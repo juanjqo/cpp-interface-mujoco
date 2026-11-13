@@ -194,7 +194,7 @@ ctest --test-dir build --output-on-failure
 
 Most tests run in headless mode. The ones that check the window need a display; on a headless machine, run
 `xvfb-run -a -s "-screen 0 1280x1024x24" ctest --test-dir build --output-on-failure`, as the
-[CI workflow](.github/workflows/ci.yml) does. If valgrind is installed, an extra test checks the destructor for reads
+[CI workflow](.github/workflows/ci.yml) does. If Valgrind is installed, an extra test checks the destructor for reads
 of uninitialized memory.
 
 ## Usage
