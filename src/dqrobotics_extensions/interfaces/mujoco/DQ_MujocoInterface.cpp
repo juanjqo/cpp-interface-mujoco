@@ -199,10 +199,27 @@ public:
     mjData* snapshot_ = nullptr;
     std::mutex state_mutex_;
 
+    // Data where the gravity forces are computed (get_joint_gravity_forces()), made on first use.
+    // Protected by physics_mutex_.
+    mjData* gravity_data_ = nullptr;
+
     // Actuator commands written while running, applied by the physics thread before each step
     std::vector<mjtNum> command_ctrl_;
     std::vector<char> command_pending_;
     std::mutex command_mutex_;
+
+    // Motor commands (set_joint_motor_commands()), one per actuator, turned into a force before
+    // each step. Protected by command_mutex_.
+    struct MotorCommand
+    {
+        double position = 0;
+        double velocity = 0;
+        double force = 0;
+        double kp = 0;
+        double kd = 0;
+    };
+    std::vector<MotorCommand> motor_commands_;
+    std::vector<char> motor_command_active_;
 
     // Viewer thread
     std::unique_ptr<ThreadManager> viewer_thread_;
@@ -368,6 +385,7 @@ public:
         _release_glfw();
 
         //free MuJoCo model and data
+        if (gravity_data_) mj_deleteData(gravity_data_);
         if (snapshot_) mj_deleteData(snapshot_);
         if (d_) mj_deleteData(d_);
         if (m_) mj_deleteModel(m_);
@@ -512,6 +530,7 @@ public:
         cameras_.reset();
         model_loaded_ = false;
         _free_visualization();
+        _free_gravity_data();
         if (snapshot_) mj_deleteData(snapshot_);
         if (d_) mj_deleteData(d_);
         if (m_) mj_deleteModel(m_);
@@ -537,6 +556,8 @@ public:
         camera_tracking_body_.clear();
         command_ctrl_.assign(m_->nu, 0);
         command_pending_.assign(m_->nu, 0);
+        motor_commands_.assign(m_->nu, MotorCommand());
+        motor_command_active_.assign(m_->nu, 0);
         // Catch up at most 50 ms of simulation per wake-up of the physics thread
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         xml_model_ = xml_model;
@@ -581,6 +602,7 @@ public:
             _anchor_real_time();
             std::lock_guard<std::mutex> lock(command_mutex_);
             std::fill(command_pending_.begin(), command_pending_.end(), 0);
+            std::fill(motor_command_active_.begin(), motor_command_active_.end(), 0);
         });
     }
 
@@ -727,10 +749,13 @@ public:
             mj_deleteData(snapshot_);
             snapshot_ = mj_makeData(m_);
         }
+        _free_gravity_data();
         {
             std::lock_guard<std::mutex> command_lock(command_mutex_);
             command_ctrl_.assign(m_->nu, 0);
             command_pending_.assign(m_->nu, 0);
+            motor_commands_.assign(m_->nu, MotorCommand());
+            motor_command_active_.assign(m_->nu, 0);
         }
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         if (m_->opt.timestep != old_timestep)
@@ -1405,6 +1430,68 @@ public:
     }
 
     /**
+     * @brief _free_gravity_data releases gravity_data_. The caller must hold physics_mutex_ or
+     *        stop the physics thread.
+     */
+    void _free_gravity_data()
+    {
+        if (gravity_data_)
+            mj_deleteData(gravity_data_);
+        gravity_data_ = nullptr;
+    }
+
+    /**
+     * @brief _get_joint_gravity_forces returns g(q) of the joints for the current positions: the
+     *        bias forces of MuJoCo (mj_rne) with zero velocities. d_ is not changed.
+     */
+    VectorXd _get_joint_gravity_forces(const std::vector<std::string>& jointnames)
+    {
+        std::vector<int> dof_adrs;
+        dof_adrs.reserve(jointnames.size());
+        for (const auto& jointname : jointnames)
+            dof_adrs.push_back(m_->jnt_dofadr[_get_single_dof_joint_handle(jointname)]);
+
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        if (!gravity_data_)
+            gravity_data_ = mj_makeData(m_);
+        if (!gravity_data_)
+            throw std::runtime_error("Failed to allocate the data to compute the gravity forces");
+        mju_copy(gravity_data_->qpos, d_->qpos, m_->nq);
+        mju_zero(gravity_data_->qvel, m_->nv);
+        mju_copy(gravity_data_->mocap_pos, d_->mocap_pos, 3 * m_->nmocap);
+        mju_copy(gravity_data_->mocap_quat, d_->mocap_quat, 4 * m_->nmocap);
+        mj_kinematics(m_, gravity_data_);
+        mj_comPos(m_, gravity_data_);
+        mj_comVel(m_, gravity_data_);
+        std::vector<mjtNum> forces(m_->nv);
+        mj_rne(m_, gravity_data_, 0, forces.data());
+
+        VectorXd gravity_forces(dof_adrs.size());
+        for (std::size_t i = 0; i < dof_adrs.size(); i++)
+            gravity_forces(i) = forces[dof_adrs[i]];
+        return gravity_forces;
+    }
+
+    /**
+     * @brief _apply_motor_commands writes the force of each motor command to d_->ctrl, with the
+     *        current state. The caller must hold physics_mutex_.
+     */
+    void _apply_motor_commands()
+    {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        for (int i = 0; i < m_->nu; i++)
+        {
+            if (!motor_command_active_[i])
+                continue;
+            const int joint_id = m_->actuator_trnid[2 * i];
+            const double q = d_->qpos[m_->jnt_qposadr[joint_id]];
+            const double q_dot = d_->qvel[m_->jnt_dofadr[joint_id]];
+            const MotorCommand& c = motor_commands_[i];
+            d_->ctrl[i] = c.force + c.kp*(c.position - q) + c.kd*(c.velocity - q_dot);
+        }
+    }
+
+    /**
      * @brief _step steps the simulation and measures the computation time. The caller must hold
      *        physics_mutex_.
      */
@@ -1432,6 +1519,7 @@ public:
         if (joint_hold_.active)
             _apply_joint_hold();
 #endif
+        _apply_motor_commands();
         const auto start = std::chrono::high_resolution_clock::now();
         mj_step(m_, d_);
         const auto end = std::chrono::high_resolution_clock::now();
@@ -1564,7 +1652,8 @@ public:
 
     /**
      * @brief command sets the control of an actuator: in d_->ctrl, or in the command buffer
-     *        while the physics thread runs, which applies it before its next step.
+     *        while the physics thread runs, which applies it before its next step. It replaces
+     *        the motor command of the actuator, if any.
      */
     void command(const int& actuator_id, const double& value)
     {
@@ -1573,12 +1662,27 @@ public:
             std::lock_guard<std::mutex> lock(command_mutex_);
             command_ctrl_[actuator_id] = value;
             command_pending_[actuator_id] = 1;
+            motor_command_active_[actuator_id] = 0;
         }
         else
         {
             std::lock_guard<std::mutex> lock(physics_mutex_);  // the viewer may be reading d_
             d_->ctrl[actuator_id] = value;
+            std::lock_guard<std::mutex> command_lock(command_mutex_);
+            motor_command_active_[actuator_id] = 0;
         }
+    }
+
+    /**
+     * @brief motor_command sets the motor command of an actuator, which replaces its control
+     *        from the next step on.
+     */
+    void motor_command(const int& actuator_id, const MotorCommand& motor_command)
+    {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        motor_commands_[actuator_id] = motor_command;
+        motor_command_active_[actuator_id] = 1;
+        command_pending_[actuator_id] = 0;
     }
 
     /**
@@ -2192,6 +2296,21 @@ public:
         command(get_actuator_handle_from_joint(jointname), force_nm);
     }
 
+    /**
+     * @brief _set_joint_motor_command sets the motor command of the actuator of a joint.
+     * @throws std::invalid_argument if the actuator is not a motor (it has its own feedback, as
+     *         a position or velocity actuator).
+     */
+    void _set_joint_motor_command(const std::string& jointname, const MotorCommand& motor_command)
+    {
+        _get_single_dof_joint_handle(jointname);
+        const int actuator_id = get_actuator_handle_from_joint(jointname);
+        if (m_->actuator_biastype[actuator_id] != mjBIAS_NONE)
+            throw std::invalid_argument("The actuator of the joint \"" + jointname + "\" is not a motor. "
+                                        "The motor commands need a <motor> actuator.");
+        this->motor_command(actuator_id, motor_command);
+    }
+
 
     /**
      * @brief _get_joint_force
@@ -2743,6 +2862,39 @@ void DQ_MujocoInterface::set_joint_target_forces(const std::vector<std::string>&
         impl_->_set_joint_target_force(jointnames.at(i), forces(i));
 }
 
+/**
+ * @brief Set motor commands, as the motors of a real robot (e.g., Unitree's) take them
+ * @param jointnames Vector of joint names
+ * @param positions Desired joint positions
+ * @param velocities Desired joint velocities
+ * @param forces Feedforward forces (N) or torques (Nm). (e.g., gravity compensation)
+ * @param kp Position gains
+ * @param kd Velocity gains
+ *
+ * Before each step, the force of each motor is
+ *     forces + kp*(positions - q) + kd*(velocities - q_dot)
+ * with the state of that step (clamped to ctrlrange if specified in XML). A command of
+ * set_joint_target_forces() replaces it.
+ *
+ * @throws std::invalid_argument if an actuator is not a motor.
+ */
+void DQ_MujocoInterface::set_joint_motor_commands(const std::vector<std::string>& jointnames,
+                                                  const VectorXd& positions,
+                                                  const VectorXd& velocities,
+                                                  const VectorXd& forces,
+                                                  const VectorXd& kp,
+                                                  const VectorXd& kd)
+{
+    _check_model();
+    check_vector_size(jointnames, positions, "set_joint_motor_commands");
+    check_vector_size(jointnames, velocities, "set_joint_motor_commands");
+    check_vector_size(jointnames, forces, "set_joint_motor_commands");
+    check_vector_size(jointnames, kp, "set_joint_motor_commands");
+    check_vector_size(jointnames, kd, "set_joint_motor_commands");
+    for (std::size_t i = 0; i < jointnames.size(); i++)
+        impl_->_set_joint_motor_command(jointnames.at(i), {positions(i), velocities(i), forces(i), kp(i), kd(i)});
+}
+
 
 /**
  * @brief get_joint_forces
@@ -2776,6 +2928,24 @@ VectorXd DQ_MujocoInterface::get_joint_forces(const std::vector<std::string>& jo
             joint_forces(i) = impl_->_get_joint_force(d, jointnames.at(i));
         return joint_forces;
     });
+}
+
+/**
+ * @brief get_joint_gravity_forces
+ * @param jointnames Vector of joint names to query
+ * @return g(q) of the joints: the forces (N) or torques (Nm) that hold the current positions
+ *         against gravity, with zero velocities (e.g., to compare with a dynamic model)
+ *
+ * It is computed from the positions that get_joint_positions() returns, with the whole model
+ * (for a floating base, the rows of its joints). Contacts are not included: the weight carried by
+ * the feet, or by an object held by the robot, is not in g(q).
+ *
+ * @see get_joint_forces() for the forces of the actuators
+ */
+VectorXd DQ_MujocoInterface::get_joint_gravity_forces(const std::vector<std::string>& jointnames) const
+{
+    _check_model();
+    return impl_->_get_joint_gravity_forces(jointnames);
 }
 
 DQ DQ_MujocoInterface::get_site_pose(const std::string &objectname) const

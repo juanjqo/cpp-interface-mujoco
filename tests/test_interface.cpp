@@ -1852,6 +1852,137 @@ static void commands_and_teleports_while_running()
     CHECK(!mi.is_simulation_running());
 }
 
+static void motor_commands()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model("test_scene.xml");
+    const double kp = 10.0;
+    const double kd = 2.0;
+
+    // The force comes from the state of the step: 1 + 10*(0.5 - 0.2) + 2*(0 - 0)
+    mi.set_joint_positions({"hinge"}, vec({0.2}));
+    mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({1.0}), vec({kp}), vec({kd}));
+    mi.trigger_next_simulation_step();
+    CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 4.0);
+
+    // Without a new command, the next step uses its own state
+    const double q = mi.get_joint_positions({"hinge"})(0);
+    const double q_dot = mi.get_joint_velocities({"hinge"})(0);
+    CHECK(q_dot > 0.0);
+    mi.trigger_next_simulation_step();
+    CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 1.0 + kp*(0.5 - q) + kd*(0.0 - q_dot));
+
+    // With no feedforward force, the joint reaches the position
+    mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({kp}), vec({kd}));
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_joint_positions({"hinge"})(0) - 0.5) < 1e-3);
+
+    // A force command replaces the motor command
+    mi.set_joint_target_forces({"hinge"}, vec({3.0}));
+    mi.trigger_next_simulation_step();
+    mi.trigger_next_simulation_step();
+    CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 3.0);
+
+    // A reset drops the motor command
+    mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({1.0}), vec({kp}), vec({kd}));
+    mi.reset_simulation();
+    mi.trigger_next_simulation_step();
+    CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 0.0);
+
+    // Only motors of hinge and slide joints, with one value per joint
+    CHECK_THROWS(std::invalid_argument,
+                 mi.set_joint_motor_commands({"hinge2"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({kp}), vec({kd})));
+    CHECK_THROWS(std::invalid_argument,
+                 mi.set_joint_motor_commands({"box_free"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({kp}), vec({kd})));
+    CHECK_THROWS(std::invalid_argument,
+                 mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({kp, kp}), vec({kd})));
+}
+
+static void joint_gravity_forces()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model("pendulum.xml");
+
+    // The pole is a capsule (length 0.5, radius 0.02, density 1000) with its center of mass 0.25
+    // below the joint, so g(q) = mass*9.81*0.25*sin(q)
+    const double r = 0.02;
+    const double mass = 1000.0*(M_PI*r*r*0.5 + 4.0/3.0*M_PI*r*r*r);
+    for (const double q : {0.0, M_PI/2.0, -M_PI/4.0, 2.0})
+    {
+        mi.set_joint_positions({"pendulum_joint"}, vec({q}));
+        CHECK_NEAR(mi.get_joint_gravity_forces({"pendulum_joint"})(0), mass*9.81*0.25*std::sin(q));
+    }
+
+    // The state is not changed
+    CHECK_NEAR(mi.get_simulation_time(), 0.0);
+    CHECK_NEAR(mi.get_joint_positions({"pendulum_joint"})(0), 2.0);
+    CHECK_NEAR(mi.get_joint_velocities({"pendulum_joint"})(0), 0.0);
+
+    // Used as the feedforward force of the motors, g(q) holds an arm still
+    DQ_MujocoModel arm;
+    arm.name = "two_link_arm.xml";
+    arm.xml = R"(<mujoco model="two link arm">
+                   <worldbody>
+                     <body name="link1" pos="0 0 1">
+                       <joint name="shoulder" axis="0 1 0"/>
+                       <geom type="capsule" fromto="0 0 0 0.4 0 0" size="0.03"/>
+                       <body name="link2" pos="0.4 0 0">
+                         <joint name="elbow" axis="0 1 0"/>
+                         <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.02"/>
+                       </body>
+                     </body>
+                   </worldbody>
+                   <actuator>
+                     <motor joint="shoulder"/>
+                     <motor joint="elbow"/>
+                   </actuator>
+                 </mujoco>)";
+    mi.load_model(arm);
+    const std::vector<std::string> joints = {"shoulder", "elbow"};
+    const VectorXd q = vec({0.3, -0.5});
+    const VectorXd zero = VectorXd::Zero(2);
+    mi.set_joint_positions(joints, q);
+    mi.set_joint_motor_commands(joints, q, zero, mi.get_joint_gravity_forces(joints), zero, zero);
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK((mi.get_joint_positions(joints) - q).norm() < 1e-9);
+
+    // Without it, the arm falls
+    mi.set_joint_motor_commands(joints, q, zero, zero, zero, zero);
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK((mi.get_joint_positions(joints) - q).norm() > 0.1);
+
+    // Only hinge and slide joints
+    mi.load_model("test_scene.xml");
+    CHECK_THROWS(std::invalid_argument, mi.get_joint_gravity_forces({"box_free"}));
+}
+
+static void motor_commands_while_running()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model("test_scene.xml");
+    mi.start_simulation();
+
+    // One command is enough: the physics thread computes the force before each step
+    mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({10.0}), vec({2.0}));
+    sleep_for(2.0);
+    CHECK(std::abs(mi.get_joint_positions({"hinge"})(0) - 0.5) < 1e-3);
+
+    // A force command replaces the motor command
+    mi.set_joint_target_forces({"hinge"}, vec({3.0}));
+    sleep_for(0.1);
+    CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 3.0);
+
+    // A reset drops the motor command, so the joint stays at zero
+    mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({10.0}), vec({2.0}));
+    mi.reset_simulation();
+    sleep_for(0.3);
+    CHECK_NEAR(mi.get_joint_positions({"hinge"})(0), 0.0);
+    CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 0.0);
+}
+
 static void viewer_draws_in_both_modes()
 {
     // The window is drawn by the viewer thread, both when stepping by hand and in real time
@@ -2008,6 +2139,9 @@ int main(int argc, char** argv)
         {"kinematic_body_while_running", kinematic_body_while_running},
         {"real_time_simulation", real_time_simulation},
         {"commands_and_teleports_while_running", commands_and_teleports_while_running},
+        {"motor_commands", motor_commands},
+        {"motor_commands_while_running", motor_commands_while_running},
+        {"joint_gravity_forces", joint_gravity_forces},
         {"viewer_draws_in_both_modes", viewer_draws_in_both_modes},
         {"load_model_from_memory", load_model_from_memory},
         {"load_model_from_memory_errors", load_model_from_memory_errors},
