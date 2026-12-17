@@ -150,6 +150,8 @@ public:
                                              const Eigen::VectorXd& kp,
                                              const Eigen::VectorXd& kd);
     Eigen::VectorXd get_joint_forces(const std::vector<std::string>& jointnames) const;
+    // g(q): the forces that hold the current positions against gravity, with zero velocities
+    Eigen::VectorXd get_joint_gravity_forces(const std::vector<std::string>& jointnames) const;
 
     // Floating bases (humanoids, quadrupeds, free objects), addressed by the body that owns the free joint
     std::vector<std::string> get_floating_base_names() const;

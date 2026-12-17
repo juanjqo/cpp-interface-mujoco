@@ -199,6 +199,10 @@ public:
     mjData* snapshot_ = nullptr;
     std::mutex state_mutex_;
 
+    // Data where the gravity forces are computed (get_joint_gravity_forces()), made on first use.
+    // Protected by physics_mutex_.
+    mjData* gravity_data_ = nullptr;
+
     // Actuator commands written while running, applied by the physics thread before each step
     std::vector<mjtNum> command_ctrl_;
     std::vector<char> command_pending_;
@@ -381,6 +385,7 @@ public:
         _release_glfw();
 
         //free MuJoCo model and data
+        if (gravity_data_) mj_deleteData(gravity_data_);
         if (snapshot_) mj_deleteData(snapshot_);
         if (d_) mj_deleteData(d_);
         if (m_) mj_deleteModel(m_);
@@ -525,6 +530,7 @@ public:
         cameras_.reset();
         model_loaded_ = false;
         _free_visualization();
+        _free_gravity_data();
         if (snapshot_) mj_deleteData(snapshot_);
         if (d_) mj_deleteData(d_);
         if (m_) mj_deleteModel(m_);
@@ -743,6 +749,7 @@ public:
             mj_deleteData(snapshot_);
             snapshot_ = mj_makeData(m_);
         }
+        _free_gravity_data();
         {
             std::lock_guard<std::mutex> command_lock(command_mutex_);
             command_ctrl_.assign(m_->nu, 0);
@@ -1420,6 +1427,49 @@ public:
                 command_pending_[i] = 0;
             }
         }
+    }
+
+    /**
+     * @brief _free_gravity_data releases gravity_data_. The caller must hold physics_mutex_ or
+     *        stop the physics thread.
+     */
+    void _free_gravity_data()
+    {
+        if (gravity_data_)
+            mj_deleteData(gravity_data_);
+        gravity_data_ = nullptr;
+    }
+
+    /**
+     * @brief _get_joint_gravity_forces returns g(q) of the joints for the current positions: the
+     *        bias forces of MuJoCo (mj_rne) with zero velocities. d_ is not changed.
+     */
+    VectorXd _get_joint_gravity_forces(const std::vector<std::string>& jointnames)
+    {
+        std::vector<int> dof_adrs;
+        dof_adrs.reserve(jointnames.size());
+        for (const auto& jointname : jointnames)
+            dof_adrs.push_back(m_->jnt_dofadr[_get_single_dof_joint_handle(jointname)]);
+
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        if (!gravity_data_)
+            gravity_data_ = mj_makeData(m_);
+        if (!gravity_data_)
+            throw std::runtime_error("Failed to allocate the data to compute the gravity forces");
+        mju_copy(gravity_data_->qpos, d_->qpos, m_->nq);
+        mju_zero(gravity_data_->qvel, m_->nv);
+        mju_copy(gravity_data_->mocap_pos, d_->mocap_pos, 3 * m_->nmocap);
+        mju_copy(gravity_data_->mocap_quat, d_->mocap_quat, 4 * m_->nmocap);
+        mj_kinematics(m_, gravity_data_);
+        mj_comPos(m_, gravity_data_);
+        mj_comVel(m_, gravity_data_);
+        std::vector<mjtNum> forces(m_->nv);
+        mj_rne(m_, gravity_data_, 0, forces.data());
+
+        VectorXd gravity_forces(dof_adrs.size());
+        for (std::size_t i = 0; i < dof_adrs.size(); i++)
+            gravity_forces(i) = forces[dof_adrs[i]];
+        return gravity_forces;
     }
 
     /**
@@ -2878,6 +2928,24 @@ VectorXd DQ_MujocoInterface::get_joint_forces(const std::vector<std::string>& jo
             joint_forces(i) = impl_->_get_joint_force(d, jointnames.at(i));
         return joint_forces;
     });
+}
+
+/**
+ * @brief get_joint_gravity_forces
+ * @param jointnames Vector of joint names to query
+ * @return g(q) of the joints: the forces (N) or torques (Nm) that hold the current positions
+ *         against gravity, with zero velocities (e.g., to compare with a dynamic model)
+ *
+ * It is computed from the positions that get_joint_positions() returns, with the whole model
+ * (for a floating base, the rows of its joints). Contacts are not included: the weight carried by
+ * the feet, or by an object held by the robot, is not in g(q).
+ *
+ * @see get_joint_forces() for the forces of the actuators
+ */
+VectorXd DQ_MujocoInterface::get_joint_gravity_forces(const std::vector<std::string>& jointnames) const
+{
+    _check_model();
+    return impl_->_get_joint_gravity_forces(jointnames);
 }
 
 DQ DQ_MujocoInterface::get_site_pose(const std::string &objectname) const

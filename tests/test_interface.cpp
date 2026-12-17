@@ -1899,6 +1899,66 @@ static void motor_commands()
                  mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({kp, kp}), vec({kd})));
 }
 
+static void joint_gravity_forces()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model("pendulum.xml");
+
+    // The pole is a capsule (length 0.5, radius 0.02, density 1000) with its center of mass 0.25
+    // below the joint, so g(q) = mass*9.81*0.25*sin(q)
+    const double r = 0.02;
+    const double mass = 1000.0*(M_PI*r*r*0.5 + 4.0/3.0*M_PI*r*r*r);
+    for (const double q : {0.0, M_PI/2.0, -M_PI/4.0, 2.0})
+    {
+        mi.set_joint_positions({"pendulum_joint"}, vec({q}));
+        CHECK_NEAR(mi.get_joint_gravity_forces({"pendulum_joint"})(0), mass*9.81*0.25*std::sin(q));
+    }
+
+    // The state is not changed
+    CHECK_NEAR(mi.get_simulation_time(), 0.0);
+    CHECK_NEAR(mi.get_joint_positions({"pendulum_joint"})(0), 2.0);
+    CHECK_NEAR(mi.get_joint_velocities({"pendulum_joint"})(0), 0.0);
+
+    // Used as the feedforward force of the motors, g(q) holds an arm still
+    DQ_MujocoModel arm;
+    arm.name = "two_link_arm.xml";
+    arm.xml = R"(<mujoco model="two link arm">
+                   <worldbody>
+                     <body name="link1" pos="0 0 1">
+                       <joint name="shoulder" axis="0 1 0"/>
+                       <geom type="capsule" fromto="0 0 0 0.4 0 0" size="0.03"/>
+                       <body name="link2" pos="0.4 0 0">
+                         <joint name="elbow" axis="0 1 0"/>
+                         <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.02"/>
+                       </body>
+                     </body>
+                   </worldbody>
+                   <actuator>
+                     <motor joint="shoulder"/>
+                     <motor joint="elbow"/>
+                   </actuator>
+                 </mujoco>)";
+    mi.load_model(arm);
+    const std::vector<std::string> joints = {"shoulder", "elbow"};
+    const VectorXd q = vec({0.3, -0.5});
+    const VectorXd zero = VectorXd::Zero(2);
+    mi.set_joint_positions(joints, q);
+    mi.set_joint_motor_commands(joints, q, zero, mi.get_joint_gravity_forces(joints), zero, zero);
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK((mi.get_joint_positions(joints) - q).norm() < 1e-9);
+
+    // Without it, the arm falls
+    mi.set_joint_motor_commands(joints, q, zero, zero, zero, zero);
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK((mi.get_joint_positions(joints) - q).norm() > 0.1);
+
+    // Only hinge and slide joints
+    mi.load_model("test_scene.xml");
+    CHECK_THROWS(std::invalid_argument, mi.get_joint_gravity_forces({"box_free"}));
+}
+
 static void motor_commands_while_running()
 {
     DQ_MujocoInterface mi(HEADLESS);
@@ -2081,6 +2141,7 @@ int main(int argc, char** argv)
         {"commands_and_teleports_while_running", commands_and_teleports_while_running},
         {"motor_commands", motor_commands},
         {"motor_commands_while_running", motor_commands_while_running},
+        {"joint_gravity_forces", joint_gravity_forces},
         {"viewer_draws_in_both_modes", viewer_draws_in_both_modes},
         {"load_model_from_memory", load_model_from_memory},
         {"load_model_from_memory_errors", load_model_from_memory_errors},
