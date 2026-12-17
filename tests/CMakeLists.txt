@@ -65,6 +65,8 @@ set(TESTS
     kinematic_body_while_running
     real_time_simulation
     commands_and_teleports_while_running
+    motor_commands
+    motor_commands_while_running
     viewer_draws_in_both_modes
     load_model_from_memory
     load_model_from_memory_errors
