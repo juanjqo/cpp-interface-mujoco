@@ -21,6 +21,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <map>
 
 // The current ImGui context of each thread (see dq_mujoco_imconfig.h)
 thread_local ImGuiContext* DQMujocoImGuiContext = nullptr;
@@ -150,6 +151,95 @@ bool has_free_joint(const mjModel* m, const int& body)
         if (m->jnt_type[j] == mjJNT_FREE)
             return true;
     return false;
+}
+
+bool has_single_dof(const mjModel* m, const int& joint)
+{
+    return m->jnt_type[joint] == mjJNT_HINGE || m->jnt_type[joint] == mjJNT_SLIDE;
+}
+
+struct Limb
+{
+    int body = 0;  // the first body of the chain, which names the limb
+    std::vector<int> joints;
+};
+
+struct Robot
+{
+    int root = 0;  // the body attached to the world, which names the robot
+    std::vector<Limb> limbs;
+};
+
+/**
+ * @brief joints_by_robot splits the hinge and slide joints into robots (the subtrees attached to
+ *        the world) and, in each robot, into limbs: the chains of the kinematic tree between the
+ *        bodies where it branches into two or more chains with joints.
+ */
+std::vector<Robot> joints_by_robot(const mjModel* m)
+{
+    // MuJoCo lists the parents before their children
+    std::vector<int> subtree_joints(m->nbody, 0);
+    for (int j = 0; j < m->njnt; j++)
+        if (has_single_dof(m, j))
+            subtree_joints[m->jnt_bodyid[j]]++;
+    std::vector<int> branches(m->nbody, 0);
+    for (int b = m->nbody - 1; b > 0; b--)
+    {
+        subtree_joints[m->body_parentid[b]] += subtree_joints[b];
+        if (subtree_joints[b] > 0)
+            branches[m->body_parentid[b]]++;
+    }
+    std::vector<int> chain(m->nbody, 0);
+    for (int b = 1; b < m->nbody; b++)
+    {
+        const int parent = m->body_parentid[b];
+        chain[b] = (parent == 0 || branches[parent] > 1) ? b : chain[parent];
+    }
+
+    std::vector<Robot> robots;
+    for (int j = 0; j < m->njnt; j++)
+    {
+        if (!has_single_dof(m, j))
+            continue;
+        const int b = m->jnt_bodyid[j];
+        auto robot = std::find_if(robots.begin(), robots.end(),
+                                  [&](const Robot& r) { return r.root == m->body_rootid[b]; });
+        if (robot == robots.end())
+            robot = robots.insert(robots.end(), Robot{m->body_rootid[b], {}});
+        auto limb = std::find_if(robot->limbs.begin(), robot->limbs.end(),
+                                 [&](const Limb& l) { return l.body == chain[b]; });
+        if (limb == robot->limbs.end())
+            limb = robot->limbs.insert(robot->limbs.end(), Limb{chain[b], {}});
+        limb->joints.push_back(j);
+    }
+    return robots;
+}
+
+/**
+ * @brief sensor_robot returns the robot of a sensor: the root of the body of its object (a site,
+ *        body, joint, ...), or 0 if it is in the world.
+ */
+int sensor_robot(const mjModel* m, const int& sensor)
+{
+    const int id = m->sensor_objid[sensor];
+    if (id < 0)
+        return 0;
+    int body = 0;
+    switch (m->sensor_objtype[sensor])
+    {
+    case mjOBJ_BODY:
+    case mjOBJ_XBODY:  body = id; break;
+    case mjOBJ_SITE:   body = m->site_bodyid[id]; break;
+    case mjOBJ_JOINT:  body = m->jnt_bodyid[id]; break;
+    case mjOBJ_GEOM:   body = m->geom_bodyid[id]; break;
+    case mjOBJ_CAMERA: body = m->cam_bodyid[id]; break;
+    case mjOBJ_ACTUATOR:
+        if (m->actuator_trntype[id] == mjTRN_JOINT || m->actuator_trntype[id] == mjTRN_JOINTINPARENT)
+            body = m->jnt_bodyid[m->actuator_trnid[2 * id]];
+        break;
+    default: break;
+    }
+    return m->body_rootid[body];
 }
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SELECT, MOVE, ROTATE };
@@ -1598,8 +1688,11 @@ void MujocoGui::_joints_panel(const Frame& frame)
         const State& s = frame.state;
         const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable
                                       | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
-        if (m->njnt == 0)
-            ImGui::TextDisabled("The model has no joints.");
+        // Free and ball joints are not listed: see the pose of their body
+        const std::vector<Robot> robots = joints_by_robot(m);
+        bool holding_drawn = false;
+        if (robots.empty())
+            ImGui::TextDisabled("The model has no hinge or slide joints.");
         else if (ImGui::BeginTable("##joints", 3, flags))
         {
             ImGui::TableSetupScrollFreeze(0, 1);
@@ -1607,15 +1700,22 @@ void MujocoGui::_joints_panel(const Frame& frame)
             ImGui::TableSetupColumn("Position (rad, m)", ImGuiTableColumnFlags_None, 1.2f);
             ImGui::TableSetupColumn("Velocity", ImGuiTableColumnFlags_None, 0.7f);
             ImGui::TableHeadersRow();
-            for (int j = 0; j < m->njnt; j++)
-            {
+            // A small indent leaves room for the names of the joints
+            ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 0.6f * ImGui::GetFontSize());
+
+            auto group_row = [](const char* id, const std::string& label, const std::size_t& joints) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                return ImGui::TreeNodeEx(id, ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAllColumns
+                                             | ImGuiTreeNodeFlags_LabelSpanAllColumns,
+                                         "%s (%zu)", label.c_str(), joints);
+            };
+            auto joint_row = [&](const int& j) {
                 const int type = m->jnt_type[j];
-                if (type != mjJNT_HINGE && type != mjJNT_SLIDE)
-                    continue;  // free and ball joints: see the pose of their body
                 const int qadr = m->jnt_qposadr[j];
                 const int vadr = m->jnt_dofadr[j];
                 if (qadr >= static_cast<int>(s.qpos.size()) || vadr >= static_cast<int>(s.qvel.size()))
-                    continue;
+                    return;
                 const double q = s.qpos[qadr];
                 const char* unit = type == mjJNT_HINGE ? "rad" : "m";
 
@@ -1663,11 +1763,53 @@ void MujocoGui::_joints_panel(const Frame& frame)
                     joint_.joint = j;
                     joint_holding_ = -1;
                 }
+                if (joint_holding_ == j)
+                    holding_drawn = true;
                 ImGui::TableNextColumn();
                 ImGui::Text("%.3f", s.qvel[vadr]);
                 ImGui::PopID();
+            };
+
+            // A robot with a single limb lists its joints directly
+            for (const Robot& robot : robots)
+            {
+                std::size_t robot_joints = 0;
+                for (const Limb& limb : robot.limbs)
+                    robot_joints += limb.joints.size();
+                ImGui::PushID(robot.root);
+                if (group_row("##robot", body_label(m, robot.root), robot_joints))
+                {
+                    for (const Limb& limb : robot.limbs)
+                    {
+                        if (robot.limbs.size() == 1)
+                        {
+                            for (const int& j : limb.joints)
+                                joint_row(j);
+                            continue;
+                        }
+                        ImGui::PushID(limb.body);
+                        if (group_row("##limb", body_label(m, limb.body), limb.joints.size()))
+                        {
+                            for (const int& j : limb.joints)
+                                joint_row(j);
+                            ImGui::TreePop();
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
             }
+            ImGui::PopStyleVar();
             ImGui::EndTable();
+        }
+
+        // The joint of a slider being dragged is hidden (its robot or limb was closed): release it
+        if (joint_holding_ >= 0 && !holding_drawn)
+        {
+            joint_.end = true;
+            joint_.joint = joint_holding_;
+            joint_holding_ = -1;
         }
     }
     ImGui::End();
@@ -1691,25 +1833,55 @@ void MujocoGui::_sensors_panel(const Frame& frame)
             ImGui::TableSetupColumn("Sensor", ImGuiTableColumnFlags_None, 1.0f);
             ImGui::TableSetupColumn("Values", ImGuiTableColumnFlags_None, 2.0f);
             ImGui::TableHeadersRow();
+            ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 0.6f * ImGui::GetFontSize());
+
+            // The sensors of each robot, and then those in the world
+            std::map<int, std::vector<int>> sensors_by_robot;
             for (int i = 0; i < m->nsensor; i++)
+                sensors_by_robot[sensor_robot(m, i)].push_back(i);
+            std::vector<int> robots;
+            for (const auto& [root, sensors] : sensors_by_robot)
+                if (root > 0)
+                    robots.push_back(root);
+            if (sensors_by_robot.count(0))
+                robots.push_back(0);
+
+            for (const int& root : robots)
             {
-                const int adr = m->sensor_adr[i];
-                const int dim = m->sensor_dim[i];
-                if (adr + dim > static_cast<int>(s.sensordata.size()))
-                    continue;
+                const std::vector<int>& sensors = sensors_by_robot[root];
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(object_label(m, mjOBJ_SENSOR, i, "sensor").c_str());
-                ImGui::TableNextColumn();
-                std::string values;
-                char value[32];
-                for (int k = 0; k < dim; k++)
+                ImGui::PushID(root);
+                const bool open = ImGui::TreeNodeEx("##robot", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAllColumns
+                                                                   | ImGuiTreeNodeFlags_LabelSpanAllColumns,
+                                                    "%s (%zu)", root > 0 ? body_label(m, root).c_str() : "World",
+                                                    sensors.size());
+                if (open)
                 {
-                    std::snprintf(value, sizeof(value), k ? "  %.3f" : "%.3f", s.sensordata[adr + k]);
-                    values += value;
+                    for (const int& i : sensors)
+                    {
+                        const int adr = m->sensor_adr[i];
+                        const int dim = m->sensor_dim[i];
+                        if (adr + dim > static_cast<int>(s.sensordata.size()))
+                            continue;
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(object_label(m, mjOBJ_SENSOR, i, "sensor").c_str());
+                        ImGui::TableNextColumn();
+                        std::string values;
+                        char value[32];
+                        for (int k = 0; k < dim; k++)
+                        {
+                            std::snprintf(value, sizeof(value), k ? "  %.3f" : "%.3f", s.sensordata[adr + k]);
+                            values += value;
+                        }
+                        ImGui::TextUnformatted(values.c_str());
+                    }
+                    ImGui::TreePop();
                 }
-                ImGui::TextUnformatted(values.c_str());
+                ImGui::PopID();
             }
+            ImGui::PopStyleVar();
             ImGui::EndTable();
         }
     }
