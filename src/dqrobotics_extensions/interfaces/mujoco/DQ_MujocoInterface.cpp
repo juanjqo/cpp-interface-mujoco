@@ -2817,7 +2817,7 @@ void DQ_MujocoInterface::set_joint_target_forces(const std::vector<std::string>&
  * @param jointnames Vector of joint names
  * @param positions Desired joint positions
  * @param velocities Desired joint velocities
- * @param forces Feedforward forces (N) or torques (Nm)
+ * @param forces Feedforward forces (N) or torques (Nm). (e.g., gravity compensation)
  * @param kp Position gains
  * @param kd Velocity gains
  *
