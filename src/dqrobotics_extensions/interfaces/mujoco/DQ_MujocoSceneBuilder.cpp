@@ -1107,6 +1107,28 @@ void DQ_MujocoSceneBuilder::remove(const std::string& name)
 }
 
 /**
+ * @brief Set whether the geometries of a body collide
+ * @param bodyname The body (an object, or a body of the scene or of a robot). Its children are not
+ *        changed.
+ * @param flag False: its geometries do not collide with anything (they are only seen), e.g., a
+ *        KINEMATIC handle dragged in the GUI that must not push the robots. True: they collide again.
+ * @throws std::invalid_argument If there is no body with that name
+ */
+void DQ_MujocoSceneBuilder::set_collisions(const std::string& bodyname, const bool& flag)
+{
+    if (bodyname.empty())
+        throw std::invalid_argument(error_msg_layout_ + "set_collisions. The name of the body is empty.");
+    mjsBody* body = impl_->body_or_world(bodyname, error_msg_layout_ + "set_collisions");
+    for (mjsElement* element = mjs_firstChild(body, mjOBJ_GEOM, 0); element;
+         element = mjs_nextChild(body, element, 0))
+    {
+        mjsGeom* geom = mjs_asGeom(element);
+        geom->contype = flag ? 1 : 0;
+        geom->conaffinity = flag ? 1 : 0;
+    }
+}
+
+/**
  * @brief Build the scene
  * @return The scene as a DQ_MujocoModel, to load with DQ_MujocoInterface::load_model(). Its xml is
  *         the MJCF of the scene, and its assets are the files of the robots (meshes, textures),

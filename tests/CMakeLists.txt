@@ -63,6 +63,7 @@ set(TESTS
     edit_scene_with_window
     kinematic_body
     kinematic_body_while_running
+    scene_builder_collisions
     real_time_simulation
     commands_and_teleports_while_running
     motor_commands

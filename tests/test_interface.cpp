@@ -1729,6 +1729,31 @@ static void kinematic_body()
     CHECK_NEAR(pose_error(mi.get_body_pose("platform"), x0), 0.0);
 }
 
+static void scene_builder_collisions()
+{
+    // Without collisions, the ball falls through the platform to the floor
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    builder.add_box("platform", 1 + 0.5*E_*(0.5*k_), {0.2, 0.2, 0.02}, BODY::KINEMATIC);
+    builder.add_sphere("ball", 1 + 0.5*E_*(0.8*k_), 0.05, BODY::FREE, {1, 0, 0, 1}, 0.1);
+    builder.set_collisions("platform", false);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - 0.05) < 0.005);
+
+    // With them again (here, while the scene is edited), it rests on the platform
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_collisions("platform", true); });
+    mi.set_base_pose("ball", 1 + 0.5*E_*(0.8*k_));
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - 0.57) < 0.005);  // 0.5 + 0.02 + 0.05
+
+    CHECK_THROWS(std::invalid_argument, builder.set_collisions("no_body", false));
+    CHECK_THROWS(std::invalid_argument, builder.set_collisions("", false));
+}
+
 static void kinematic_body_while_running()
 {
     DQ_MujocoInterface mi(HEADLESS);
@@ -2267,6 +2292,7 @@ int main(int argc, char** argv)
         {"edit_scene_with_window", edit_scene_with_window},
         {"kinematic_body", kinematic_body},
         {"kinematic_body_while_running", kinematic_body_while_running},
+        {"scene_builder_collisions", scene_builder_collisions},
         {"real_time_simulation", real_time_simulation},
         {"commands_and_teleports_while_running", commands_and_teleports_while_running},
         {"motor_commands", motor_commands},

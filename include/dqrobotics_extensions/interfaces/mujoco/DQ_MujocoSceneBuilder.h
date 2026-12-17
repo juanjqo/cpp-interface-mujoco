@@ -152,6 +152,10 @@ public:
     // the prefixed name of its root body)
     void remove(const std::string& name);
 
+    // Whether the geometries of a body collide (e.g., false for a KINEMATIC handle that is only seen
+    // and dragged in the GUI)
+    void set_collisions(const std::string& bodyname, const bool& flag);
+
     DQ_MujocoModel build() const;
 
 private:
