@@ -68,6 +68,8 @@ set(TESTS
     motor_commands
     motor_commands_while_running
     joint_gravity_forces
+    harness
+    harness_while_running
     viewer_draws_in_both_modes
     load_model_from_memory
     load_model_from_memory_errors

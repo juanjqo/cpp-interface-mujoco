@@ -221,6 +221,21 @@ public:
     std::vector<MotorCommand> motor_commands_;
     std::vector<char> motor_command_active_;
 
+    // Harnesses (add_harness()), by the name of their body, added to xfrc_applied during each step.
+    // Protected by command_mutex_.
+    struct Harness
+    {
+        int body = -1;
+        mjtNum anchor[3] = {0, 0, 0};
+        double length = 0;
+        double stiffness = 0;
+        double damping = 0;
+        HARNESS_TYPE type = HARNESS_TYPE::ROPE;
+        bool enabled = true;
+    };
+    std::map<std::string, Harness> harnesses_;
+    std::vector<mjtNum> harness_xfrc_;  // the wrenches added in the step in progress (6*nbody)
+
     // Viewer thread
     std::unique_ptr<ThreadManager> viewer_thread_;
     std::atomic<bool> viewer_release_requested_{false};
@@ -558,6 +573,8 @@ public:
         command_pending_.assign(m_->nu, 0);
         motor_commands_.assign(m_->nu, MotorCommand());
         motor_command_active_.assign(m_->nu, 0);
+        harnesses_.clear();
+        harness_xfrc_.assign(6 * m_->nbody, 0);
         // Catch up at most 50 ms of simulation per wake-up of the physics thread
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         xml_model_ = xml_model;
@@ -756,6 +773,13 @@ public:
             command_pending_.assign(m_->nu, 0);
             motor_commands_.assign(m_->nu, MotorCommand());
             motor_command_active_.assign(m_->nu, 0);
+            // The body ids can change: the harnesses whose body was removed are removed too
+            for (auto it = harnesses_.begin(); it != harnesses_.end();)
+            {
+                it->second.body = mj_name2id(m_, mjOBJ_BODY, it->first.c_str());
+                it = it->second.body > 0 ? std::next(it) : harnesses_.erase(it);
+            }
+            harness_xfrc_.assign(6 * m_->nbody, 0);
         }
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         if (m_->opt.timestep != old_timestep)
@@ -1492,6 +1516,68 @@ public:
     }
 
     /**
+     * @brief _apply_harnesses adds the wrench of each harness to d_->xfrc_applied, and keeps it in
+     *        harness_xfrc_ to remove it after the step. The pose and velocity of the bodies are those
+     *        of the last mj_forward() (the previous step). The caller must hold physics_mutex_.
+     */
+    void _apply_harnesses()
+    {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        mju_zero(harness_xfrc_.data(), 6 * m_->nbody);
+        for (const auto& [name, h] : harnesses_)
+        {
+            if (!h.enabled)
+                continue;
+            const mjtNum* p = d_->xpos + 3 * h.body;
+            mjtNum direction[3];
+            mju_sub3(direction, h.anchor, p);
+            const double distance = mju_normalize3(direction);
+            if (distance < mjMINVAL)
+                continue;
+            mjtNum velocity[6];  // angular, then linear, of the body origin
+            mj_objectVelocity(m_, d_, mjOBJ_BODY, h.body, velocity, 0);
+            const double tension = h.stiffness*(distance - h.length) - h.damping*mju_dot3(velocity + 3, direction);
+
+            // A rope only pulls, and only when it is taut
+            double magnitude = tension;
+            if (h.type == HARNESS_TYPE::ROPE)
+                magnitude = distance > h.length ? std::max(0.0, tension) : 0.0;
+
+            // The force pulls on the origin of the body, and xfrc_applied acts at its center of mass
+            mjtNum force[3], arm[3], torque[3];
+            mju_scl3(force, direction, magnitude);
+            mju_sub3(arm, p, d_->xipos + 3 * h.body);
+            mju_cross(torque, arm, force);
+            mjtNum* wrench = harness_xfrc_.data() + 6 * h.body;
+            mju_addTo3(wrench, force);
+            mju_addTo3(wrench + 3, torque);
+        }
+        mju_addTo(d_->xfrc_applied, harness_xfrc_.data(), 6 * m_->nbody);
+    }
+
+    /**
+     * @brief _remove_harnesses removes the wrenches that _apply_harnesses() added. The caller must
+     *        hold physics_mutex_.
+     */
+    void _remove_harnesses()
+    {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        mju_subFrom(d_->xfrc_applied, harness_xfrc_.data(), 6 * m_->nbody);
+    }
+
+    /**
+     * @brief _harness returns the harness of a body. The caller must hold command_mutex_.
+     * @throws std::runtime_error if the body has no harness.
+     */
+    Harness& _harness(const std::string& bodyname)
+    {
+        auto it = harnesses_.find(bodyname);
+        if (it == harnesses_.end())
+            throw std::runtime_error("The body \"" + bodyname + "\" has no harness (see add_harness())");
+        return it->second;
+    }
+
+    /**
      * @brief _step steps the simulation and measures the computation time. The caller must hold
      *        physics_mutex_.
      */
@@ -1520,9 +1606,11 @@ public:
             _apply_joint_hold();
 #endif
         _apply_motor_commands();
+        _apply_harnesses();
         const auto start = std::chrono::high_resolution_clock::now();
         mj_step(m_, d_);
         const auto end = std::chrono::high_resolution_clock::now();
+        _remove_harnesses();
         computation_time_ = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
         const double& N = computation_time_samples_;
         avg_computation_time_microseconds_ = (1.0/N)*computation_time_ + ((N-1.0)/N)*avg_computation_time_microseconds_;
@@ -3288,6 +3376,89 @@ void DQ_MujocoInterface::remove_reference_frame(const std::string& name)
     if (impl_->reference_frames_.erase(name) == 0)
         throw std::runtime_error(error_msg_layout_ + "remove_reference_frame. The reference frame \""
                                  + name + "\" does not exist.");
+}
+
+/**
+ * @brief add_harness holds a body towards an anchor point in the world, as the harness a robot
+ *        hangs from while it is tested
+ * @param bodyname The body, which the harness pulls from its origin
+ * @param anchor The anchor point in the world (a pure quaternion, e.g., 3*k_)
+ * @param length The length of the harness (m)
+ * @param stiffness (N/m)
+ * @param damping (N s/m)
+ * @param type ROPE (only pulls, when it is taut) or SPRING (also pushes)
+ *
+ * Before each step, the body is pulled towards the anchor with
+ *     stiffness*(distance - length) - damping*(velocity of the origin towards the anchor)
+ * The defaults are those of the elastic band of unitree_mujoco. The harness stays after a reset,
+ * and a new one replaces the one of the body, if any.
+ *
+ * @throws std::runtime_error if the body does not exist or the anchor is not a pure quaternion
+ * @throws std::invalid_argument if the body is the world, or a value is negative
+ */
+void DQ_MujocoInterface::add_harness(const std::string& bodyname,
+                                     const DQ& anchor,
+                                     const double& length,
+                                     const double& stiffness,
+                                     const double& damping,
+                                     const HARNESS_TYPE& type)
+{
+    _check_model();
+    if (!is_pure_quaternion(anchor))
+        throw std::runtime_error(error_msg_layout_ + "add_harness. The anchor must be a pure quaternion!");
+    if (length < 0 || stiffness < 0 || damping < 0)
+        throw std::invalid_argument(error_msg_layout_ + "add_harness. The length, stiffness and damping "
+                                    "must be non-negative.");
+    const int body = impl_->_get_body_handle(bodyname);
+    if (body == 0)
+        throw std::invalid_argument(error_msg_layout_ + "add_harness. The world cannot have a harness.");
+
+    Impl::Harness harness;
+    harness.body = body;
+    const VectorXd p = anchor.vec3();
+    for (int k = 0; k < 3; k++)
+        harness.anchor[k] = p(k);
+    harness.length = length;
+    harness.stiffness = stiffness;
+    harness.damping = damping;
+    harness.type = type;
+    std::lock_guard<std::mutex> lock(impl_->command_mutex_);
+    impl_->harnesses_[bodyname] = harness;
+}
+
+/**
+ * @brief set_harness_length changes the length of the harness of a body, e.g., to lower the body
+ *        to the ground
+ * @throws std::runtime_error if the body has no harness
+ * @throws std::invalid_argument if the length is negative
+ */
+void DQ_MujocoInterface::set_harness_length(const std::string& bodyname, const double& length)
+{
+    if (length < 0)
+        throw std::invalid_argument(error_msg_layout_ + "set_harness_length. The length must be non-negative.");
+    std::lock_guard<std::mutex> lock(impl_->command_mutex_);
+    impl_->_harness(bodyname).length = length;
+}
+
+/**
+ * @brief set_harness_enabled releases (false) or holds again (true) the body of a harness
+ * @throws std::runtime_error if the body has no harness
+ */
+void DQ_MujocoInterface::set_harness_enabled(const std::string& bodyname, const bool& flag)
+{
+    std::lock_guard<std::mutex> lock(impl_->command_mutex_);
+    impl_->_harness(bodyname).enabled = flag;
+}
+
+/**
+ * @brief remove_harness
+ * @throws std::runtime_error if the body has no harness
+ */
+void DQ_MujocoInterface::remove_harness(const std::string& bodyname)
+{
+    std::lock_guard<std::mutex> lock(impl_->command_mutex_);
+    impl_->_harness(bodyname);
+    impl_->harnesses_.erase(bodyname);
 }
 
 
