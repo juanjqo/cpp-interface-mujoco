@@ -1899,6 +1899,124 @@ static void motor_commands()
                  mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({kp, kp}), vec({kd})));
 }
 
+static double box_height(DQ_MujocoInterface& mi)
+{
+    return mi.get_base_pose("box").translation().q(3);
+}
+
+static void step(DQ_MujocoInterface& mi, const int& steps)
+{
+    for (int i = 0; i < steps; i++)
+        mi.trigger_next_simulation_step();
+}
+
+static void harness()
+{
+    using HARNESS_TYPE = DQ_MujocoInterface::HARNESS_TYPE;
+    // The box (1 kg) is at (1, 1, 1), right below the anchor. It hangs where the tension equals its
+    // weight: at a distance of length + 9.81/stiffness from the anchor.
+    const DQ anchor = i_ + j_ + 3.0*k_;
+    const double stiffness = 200.0;
+    const double damping = 20.0;
+    auto height_at_rest = [&](const double& length) { return 3.0 - (length + 9.81/stiffness); };
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model("test_scene.xml");
+    mi.add_harness("box", anchor, 1.0, stiffness, damping);
+    step(mi, 2000);
+    CHECK(std::abs(box_height(mi) - height_at_rest(1.0)) < 1e-3);
+
+    // A longer harness lowers the box
+    mi.set_harness_length("box", 1.5);
+    step(mi, 2000);
+    CHECK(std::abs(box_height(mi) - height_at_rest(1.5)) < 1e-3);
+
+    // Released, the box falls, and held again, it hangs again
+    mi.set_harness_enabled("box", false);
+    step(mi, 100);
+    CHECK(box_height(mi) < height_at_rest(1.5) - 0.1);
+    mi.set_harness_enabled("box", true);
+    step(mi, 3000);
+    CHECK(std::abs(box_height(mi) - height_at_rest(1.5)) < 1e-3);
+
+    // It stays after a reset
+    mi.reset_simulation();
+    step(mi, 3000);
+    CHECK(std::abs(box_height(mi) - height_at_rest(1.5)) < 1e-3);
+
+    // Removed, the box falls
+    mi.remove_harness("box");
+    step(mi, 100);
+    CHECK(box_height(mi) < height_at_rest(1.5) - 0.1);
+
+    // When it is slack (longer than the distance to the anchor), a rope does nothing, and a spring
+    // pushes the box away from the anchor
+    DQ_MujocoInterface free(HEADLESS), rope(HEADLESS), spring(HEADLESS);
+    free.load_model("test_scene.xml");
+    rope.load_model("test_scene.xml");
+    spring.load_model("test_scene.xml");
+    rope.add_harness("box", anchor, 3.0, stiffness, damping, HARNESS_TYPE::ROPE);
+    spring.add_harness("box", anchor, 3.0, stiffness, damping, HARNESS_TYPE::SPRING);
+    step(free, 100);
+    step(rope, 100);
+    step(spring, 100);
+    CHECK_NEAR(box_height(rope), box_height(free));
+    CHECK(box_height(spring) < box_height(free) - 0.1);
+
+    // The harness pulls on the origin of the body: a horizontal rod, with its center of mass 0.2 m
+    // away from its origin, ends up hanging below its origin, and its origin below the anchor
+    DQ_MujocoModel rod;
+    rod.name = "rod.xml";
+    rod.xml = R"(<mujoco model="rod">
+                   <worldbody>
+                     <body name="rod" pos="0 0 2">
+                       <joint type="free" damping="0.1"/>
+                       <geom type="capsule" fromto="0 0 0 0.4 0 0" size="0.02"/>
+                     </body>
+                   </worldbody>
+                 </mujoco>)";
+    DQ_MujocoInterface hanging(HEADLESS);
+    hanging.load_model(rod);
+    hanging.add_harness("rod", 3.0*k_, 0.5, stiffness, damping);
+    step(hanging, 20000);
+    const DQ x_rod = hanging.get_body_pose("rod");
+    const VectorXd origin = x_rod.translation().vec3();
+    const VectorXd axis = (x_rod.P()*i_*x_rod.P().conj()).vec3();
+    CHECK(std::abs(origin(0)) < 1e-3 && std::abs(origin(1)) < 1e-3);
+    CHECK(axis(2) < -0.99);
+
+    // Errors
+    CHECK_THROWS(std::runtime_error, mi.set_harness_length("box", 1.0));
+    CHECK_THROWS(std::runtime_error, mi.set_harness_enabled("box", true));
+    CHECK_THROWS(std::runtime_error, mi.remove_harness("box"));
+    CHECK_THROWS(std::runtime_error, mi.add_harness("no_body", anchor));
+    CHECK_THROWS(std::runtime_error, mi.add_harness("box", 1.0 + k_));
+    CHECK_THROWS(std::invalid_argument, mi.add_harness("world", anchor));
+    CHECK_THROWS(std::invalid_argument, mi.add_harness("box", anchor, -1.0));
+    CHECK_THROWS(std::invalid_argument, mi.add_harness("box", anchor, 1.0, -stiffness));
+    mi.add_harness("box", anchor);
+    CHECK_THROWS(std::invalid_argument, mi.set_harness_length("box", -1.0));
+
+    // Loading a model removes the harnesses
+    mi.load_model("test_scene.xml");
+    CHECK_THROWS(std::runtime_error, mi.remove_harness("box"));
+}
+
+static void harness_while_running()
+{
+    const DQ anchor = i_ + j_ + 3.0*k_;
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model("test_scene.xml");
+    mi.start_simulation();
+    mi.add_harness("box", anchor, 1.0, 200.0, 20.0);
+    sleep_for(2.0);
+    CHECK(std::abs(box_height(mi) - (3.0 - (1.0 + 9.81/200.0))) < 1e-3);
+
+    mi.set_harness_enabled("box", false);
+    sleep_for(0.2);
+    CHECK(box_height(mi) < 3.0 - (1.0 + 9.81/200.0) - 0.1);
+}
+
 static void joint_gravity_forces()
 {
     DQ_MujocoInterface mi(HEADLESS);
@@ -2142,6 +2260,8 @@ int main(int argc, char** argv)
         {"motor_commands", motor_commands},
         {"motor_commands_while_running", motor_commands_while_running},
         {"joint_gravity_forces", joint_gravity_forces},
+        {"harness", harness},
+        {"harness_while_running", harness_while_running},
         {"viewer_draws_in_both_modes", viewer_draws_in_both_modes},
         {"load_model_from_memory", load_model_from_memory},
         {"load_model_from_memory_errors", load_model_from_memory_errors},

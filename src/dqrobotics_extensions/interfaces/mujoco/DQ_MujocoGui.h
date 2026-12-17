@@ -60,6 +60,20 @@ public:
     };
 
     /**
+     * @brief A harness (DQ_MujocoInterface::add_harness()), as the Properties panel shows and edits it.
+     */
+    struct Harness
+    {
+        int body = -1;
+        mjtNum anchor[3] = {0, 0, 0};
+        double length = 0;
+        double stiffness = 0;
+        double damping = 0;
+        bool spring = false;  // HARNESS_TYPE::SPRING, or ROPE
+        bool enabled = true;
+    };
+
+    /**
      * @brief What the viewer thread gives the GUI to draw a frame. The caller holds the viewer lock,
      *        which protects m (its structure), opt, scn, cam and tracking_body.
      */
@@ -74,6 +88,7 @@ public:
         Statistics statistics;
         int window_width, window_height;            // screen coordinates (mouse, layout)
         int framebuffer_width, framebuffer_height;  // pixels (rendering)
+        const std::vector<Harness>& harnesses;
     };
 
     /**
@@ -148,6 +163,15 @@ public:
     };
 
     /**
+     * @brief A harness edited in the Properties panel in the last frame.
+     */
+    struct HarnessInput
+    {
+        bool changed = false;
+        Harness harness;
+    };
+
+    /**
      * @param content_scale Scale of the contents of the window (e.g., 2 on a high-DPI display).
      */
     explicit MujocoGui(const float& content_scale);
@@ -187,6 +211,7 @@ public:
     // The pose given to a body with the gizmo or the Pose fields of the Properties panel
     const GizmoInput& gizmo_input() const { return gizmo_; }
     const JointInput& joint_input() const { return joint_; }
+    const HarnessInput& harness_input() const { return harness_; }
     // Makes the geoms of the selected body and of its children glow, in the selection color (amber) (call it
     // after mjv_updateScene(), which makes the geoms of the frame)
     void highlight_selection(const mjModel* m, mjvScene& scn) const;
@@ -251,6 +276,8 @@ private:
     // The joint sliders of the Joints panel
     JointInput joint_;
     int joint_holding_ = -1;  // the joint held by its slider (-1: none)
+    // The harness edited in the Properties panel
+    HarnessInput harness_;
     bool show_scene_ = true;
     bool show_properties_ = true;
     bool show_joints_ = true;
@@ -274,6 +301,7 @@ private:
     void _visualization_panel(const Frame& frame);
     void _shortcuts(const Frame& frame);
     void _pose_section(const Frame& frame, const int& body);
+    void _harness_section(const Frame& frame, const Harness& harness);
     void _viewport_overlay(const Frame& frame, const float view_rect[4]);
     void _viewport_toolbar(const float view_rect[4]);
 };

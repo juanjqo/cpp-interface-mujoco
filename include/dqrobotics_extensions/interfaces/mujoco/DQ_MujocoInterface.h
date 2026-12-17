@@ -59,6 +59,17 @@ public:
     };
 
     /**
+     * @brief How a harness pulls its body (see add_harness()).
+     *  ROPE:   only when it is taut (longer than its length), and it never pushes.
+     *  SPRING: towards its length, also pushing (as the elastic band of unitree_mujoco).
+     */
+    enum class HARNESS_TYPE
+    {
+        ROPE,
+        SPRING
+    };
+
+    /**
      * @brief An image of a camera (see get_camera_image()).
      *
      * The layout is that of a ROS sensor_msgs/Image with encoding "rgb8" (and "32FC1" for the depth):
@@ -203,6 +214,18 @@ public:
     void set_reference_frame_pose(const std::string& name, const DQ_robotics::DQ& pose);
     DQ_robotics::DQ get_reference_frame_pose(const std::string& name) const;
     void remove_reference_frame(const std::string& name);
+
+    // Harnesses: hold a body (from its origin) towards an anchor point in the world, as the one a
+    // robot hangs from, with force = stiffness*(distance - length) - damping*(velocity towards the anchor)
+    void add_harness(const std::string& bodyname,
+                     const DQ_robotics::DQ& anchor,
+                     const double& length = 0.0,
+                     const double& stiffness = 200.0,
+                     const double& damping = 100.0,
+                     const HARNESS_TYPE& type = HARNESS_TYPE::ROPE);
+    void set_harness_length(const std::string& bodyname, const double& length);
+    void set_harness_enabled(const std::string& bodyname, const bool& flag);
+    void remove_harness(const std::string& bodyname);
 
 
     virtual ~DQ_MujocoInterface();
