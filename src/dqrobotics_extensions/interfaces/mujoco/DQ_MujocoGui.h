@@ -66,6 +66,7 @@ public:
     {
         int body = -1;
         mjtNum anchor[3] = {0, 0, 0};
+        mjtNum point[3] = {0, 0, 0};  // where it is attached, in the world (only shown)
         double length = 0;
         double stiffness = 0;
         double damping = 0;
@@ -301,7 +302,7 @@ private:
     void _visualization_panel(const Frame& frame);
     void _shortcuts(const Frame& frame);
     void _pose_section(const Frame& frame, const int& body);
-    void _harness_section(const Frame& frame, const Harness& harness);
+    void _harness_section(const Harness& harness);
     void _viewport_overlay(const Frame& frame, const float view_rect[4]);
     void _viewport_toolbar(const float view_rect[4]);
 };

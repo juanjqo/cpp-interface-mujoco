@@ -1985,12 +1985,24 @@ static void harness()
     CHECK(std::abs(origin(0)) < 1e-3 && std::abs(origin(1)) < 1e-3);
     CHECK(axis(2) < -0.99);
 
+    // Attached at its other end, the rod hangs the other way: that end below the anchor
+    DQ_MujocoInterface upside_down(HEADLESS);
+    upside_down.load_model(rod);
+    upside_down.add_harness("rod", 3.0*k_, 0.5, stiffness, damping, HARNESS_TYPE::ROPE, 0.4*i_);
+    step(upside_down, 20000);
+    const DQ x_end = upside_down.get_body_pose("rod")*(1 + 0.5*E_*0.4*i_);
+    const VectorXd end = x_end.translation().vec3();
+    const VectorXd end_axis = (x_end.P()*i_*x_end.P().conj()).vec3();
+    CHECK(std::abs(end(0)) < 1e-3 && std::abs(end(1)) < 1e-3);
+    CHECK(end_axis(2) > 0.99);
+
     // Errors
     CHECK_THROWS(std::runtime_error, mi.set_harness_length("box", 1.0));
     CHECK_THROWS(std::runtime_error, mi.set_harness_enabled("box", true));
     CHECK_THROWS(std::runtime_error, mi.remove_harness("box"));
     CHECK_THROWS(std::runtime_error, mi.add_harness("no_body", anchor));
     CHECK_THROWS(std::runtime_error, mi.add_harness("box", 1.0 + k_));
+    CHECK_THROWS(std::runtime_error, mi.add_harness("box", anchor, 1.0, stiffness, damping, HARNESS_TYPE::ROPE, 1.0 + k_));
     CHECK_THROWS(std::invalid_argument, mi.add_harness("world", anchor));
     CHECK_THROWS(std::invalid_argument, mi.add_harness("box", anchor, -1.0));
     CHECK_THROWS(std::invalid_argument, mi.add_harness("box", anchor, 1.0, -stiffness));

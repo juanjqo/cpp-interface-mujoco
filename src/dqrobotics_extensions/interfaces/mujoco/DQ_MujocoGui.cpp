@@ -1553,7 +1553,7 @@ void MujocoGui::_properties_panel(const Frame& frame)
 
         for (const Harness& harness : frame.harnesses)
             if (harness.body == b && ImGui::CollapsingHeader("Harness", ImGuiTreeNodeFlags_DefaultOpen))
-                _harness_section(frame, harness);
+                _harness_section(harness);
 
         if (ImGui::CollapsingHeader("Body", ImGuiTreeNodeFlags_DefaultOpen))
         {
@@ -1624,7 +1624,7 @@ void MujocoGui::_properties_panel(const Frame& frame)
     }
 }
 
-void MujocoGui::_harness_section(const Frame& frame, const Harness& shown)
+void MujocoGui::_harness_section(const Harness& shown)
 {
     static const char* const xyz[3] = {"X", "Y", "Z"};
     Harness harness = shown;
@@ -1647,18 +1647,14 @@ void MujocoGui::_harness_section(const Frame& frame, const Harness& shown)
     edit_row("Anchor", harness.anchor, 3, xyz, AXIS_COLORS, 0.005f, "%.3f", anchor);
     changed |= anchor.edited;
 
-    // How far the body is from the anchor, and whether the harness pulls
-    const int b = harness.body;
-    if (3 * b + 2 < static_cast<int>(frame.state.xpos.size()))
-    {
-        mjtNum offset[3];
-        mju_sub3(offset, harness.anchor, frame.state.xpos.data() + 3 * b);
-        const double distance = mju_norm3(offset);
-        const char* status = !harness.enabled ? "released"
-                             : distance > harness.length ? "taut"
-                             : harness.spring ? "compressed" : "slack";
-        ImGui::TextDisabled("Distance to the anchor: %.3f m (%s)", distance, status);
-    }
+    // How far the attachment point is from the anchor, and whether the harness pulls
+    mjtNum offset[3];
+    mju_sub3(offset, harness.anchor, harness.point);
+    const double distance = mju_norm3(offset);
+    const char* status = !harness.enabled ? "released"
+                         : distance > harness.length ? "taut"
+                         : harness.spring ? "compressed" : "slack";
+    ImGui::TextDisabled("Distance to the anchor: %.3f m (%s)", distance, status);
 
     if (changed)
     {

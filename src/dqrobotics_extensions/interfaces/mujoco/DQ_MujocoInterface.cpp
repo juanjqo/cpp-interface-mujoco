@@ -227,6 +227,7 @@ public:
     {
         int body = -1;
         mjtNum anchor[3] = {0, 0, 0};
+        mjtNum attachment[3] = {0, 0, 0};  // in the body frame
         double length = 0;
         double stiffness = 0;
         double damping = 0;
@@ -948,22 +949,22 @@ public:
     }
 
     /**
-     * @brief _draw_harness adds a harness to the scene: a line from the origin of its body to its
+     * @brief _draw_harness adds a harness to the scene: a line from where it is attached to its
      *        anchor (amber when it pulls, gray when it is slack) and a small sphere at the anchor.
      */
-    void _draw_harness(const Harness& harness, const mjtNum body_pos[3])
+    void _draw_harness(const Harness& harness, const mjtNum point[3])
     {
         if (!harness.enabled)
             return;
         mjtNum offset[3];
-        mju_sub3(offset, harness.anchor, body_pos);
+        mju_sub3(offset, harness.anchor, point);
         const bool pulls = harness.type == HARNESS_TYPE::SPRING || mju_norm3(offset) > harness.length;
         const float rgba[4] = {pulls ? 0.95f : 0.6f, pulls ? 0.65f : 0.6f, pulls ? 0.15f : 0.6f, 1.0f};
 
         mjvGeom* line = _acquire_decoration_geom();
         if (!line)
             return;
-        mjv_connector(line, mjGEOM_CAPSULE, 0.006, body_pos, harness.anchor);
+        mjv_connector(line, mjGEOM_CAPSULE, 0.006, point, harness.anchor);
         std::copy(rgba, rgba + 4, line->rgba);
         scn_.ngeom++;
 
@@ -1025,14 +1026,14 @@ public:
             MujocoGui* gui = gui_enabled_ ? gui_.get() : nullptr;
 #endif
             double simulation_time;
-            std::vector<mjtNum> harness_body_pos(3 * harnesses.size(), 0);
+            std::vector<mjtNum> harness_points(3 * harnesses.size(), 0);
             {
                 std::lock_guard<std::mutex> physics_lock(physics_mutex_);
                 mjv_updateScene(m_, d_, &opt_, &pert_, &cam_, mjCAT_ALL, &scn_);
                 simulation_time = d_->time;
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
-                        mju_copy3(harness_body_pos.data() + 3 * i, d_->xpos + 3 * harnesses[i].second.body);
+                        _harness_point(harnesses[i].second, harness_points.data() + 3 * i);
 #ifdef DQ_MUJOCO_HAS_GUI
                 if (gui)
                     gui_state_.copy(m_, d_);  // the panels are drawn without the physics lock
@@ -1041,7 +1042,7 @@ public:
             for (const auto& [name, frame] : frames)
                 _draw_reference_frame(name, frame);
             for (std::size_t i = 0; i < harnesses.size(); i++)
-                _draw_harness(harnesses[i].second, harness_body_pos.data() + 3 * i);
+                _draw_harness(harnesses[i].second, harness_points.data() + 3 * i);
 #ifdef DQ_MUJOCO_HAS_GUI
             if (gui)
                 gui->highlight_selection(m_, scn_);
@@ -1057,7 +1058,7 @@ public:
                 const MujocoGui::Statistics statistics{simulation_running_.load(), stepped_by_program_.load(),
                                                        real_time_factor_.load(), fps_,
                                                        avg_computation_time_microseconds_.load()};
-                const std::vector<MujocoGui::Harness> gui_harnesses = _gui_harnesses(harnesses);
+                const std::vector<MujocoGui::Harness> gui_harnesses = _gui_harnesses(harnesses, harness_points);
                 viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_, camera_tracking_body_, statistics,
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses});
@@ -1287,16 +1288,20 @@ public:
     }
 
     /**
-     * @brief _gui_harnesses returns the harnesses as the GUI shows them, from a copy of harnesses_.
+     * @brief _gui_harnesses returns the harnesses as the GUI shows them, from a copy of harnesses_
+     *        and the points where they are attached.
      */
-    std::vector<MujocoGui::Harness> _gui_harnesses(const std::vector<std::pair<std::string, Harness>>& harnesses) const
+    std::vector<MujocoGui::Harness> _gui_harnesses(const std::vector<std::pair<std::string, Harness>>& harnesses,
+                                                   const std::vector<mjtNum>& points) const
     {
         std::vector<MujocoGui::Harness> gui_harnesses;
-        for (const auto& [name, h] : harnesses)
+        for (std::size_t i = 0; i < harnesses.size(); i++)
         {
+            const Harness& h = harnesses[i].second;
             MujocoGui::Harness g;
             g.body = h.body;
             mju_copy3(g.anchor, h.anchor);
+            mju_copy3(g.point, points.data() + 3 * i);
             g.length = h.length;
             g.stiffness = h.stiffness;
             g.damping = h.damping;
@@ -1603,6 +1608,16 @@ public:
     }
 
     /**
+     * @brief _harness_point returns where a harness is attached, in the world frame. The caller must
+     *        hold physics_mutex_.
+     */
+    void _harness_point(const Harness& h, mjtNum p[3]) const
+    {
+        mju_mulMatVec3(p, d_->xmat + 9 * h.body, h.attachment);
+        mju_addTo3(p, d_->xpos + 3 * h.body);
+    }
+
+    /**
      * @brief _apply_harnesses adds the wrench of each harness to d_->xfrc_applied, and keeps it in
      *        harness_xfrc_ to remove it after the step. The pose and velocity of the bodies are those
      *        of the last mj_forward() (the previous step). The caller must hold physics_mutex_.
@@ -1615,22 +1630,28 @@ public:
         {
             if (!h.enabled)
                 continue;
-            const mjtNum* p = d_->xpos + 3 * h.body;
+            mjtNum p[3];
+            _harness_point(h, p);
             mjtNum direction[3];
             mju_sub3(direction, h.anchor, p);
             const double distance = mju_normalize3(direction);
             if (distance < mjMINVAL)
                 continue;
-            mjtNum velocity[6];  // angular, then linear, of the body origin
+
+            // The velocity of the attachment point: that of the body origin, plus w x (p - origin)
+            mjtNum velocity[6], offset[3], rotation[3], p_dot[3];
             mj_objectVelocity(m_, d_, mjOBJ_BODY, h.body, velocity, 0);
-            const double tension = h.stiffness*(distance - h.length) - h.damping*mju_dot3(velocity + 3, direction);
+            mju_sub3(offset, p, d_->xpos + 3 * h.body);
+            mju_cross(rotation, velocity, offset);
+            mju_add3(p_dot, velocity + 3, rotation);
+            const double tension = h.stiffness*(distance - h.length) - h.damping*mju_dot3(p_dot, direction);
 
             // A rope only pulls, and only when it is taut
             double magnitude = tension;
             if (h.type == HARNESS_TYPE::ROPE)
                 magnitude = distance > h.length ? std::max(0.0, tension) : 0.0;
 
-            // The force pulls on the origin of the body, and xfrc_applied acts at its center of mass
+            // The force pulls on the attachment point, and xfrc_applied acts at the center of mass
             mjtNum force[3], arm[3], torque[3];
             mju_scl3(force, direction, magnitude);
             mju_sub3(arm, p, d_->xipos + 3 * h.body);
@@ -3468,19 +3489,22 @@ void DQ_MujocoInterface::remove_reference_frame(const std::string& name)
 /**
  * @brief add_harness holds a body towards an anchor point in the world, as the harness a robot
  *        hangs from while it is tested
- * @param bodyname The body, which the harness pulls from its origin
+ * @param bodyname The body
  * @param anchor The anchor point in the world (a pure quaternion, e.g., 3*k_)
  * @param length The length of the harness (m)
  * @param stiffness (N/m)
  * @param damping (N s/m)
  * @param type ROPE (only pulls, when it is taut) or SPRING (also pushes)
+ * @param attachment Where the harness pulls the body, in the body frame (a pure quaternion, e.g.,
+ *        0.2*k_). By default, the origin of the body.
  *
  * Before each step, the body is pulled towards the anchor with
- *     stiffness*(distance - length) - damping*(velocity of the origin towards the anchor)
+ *     stiffness*(distance - length) - damping*(velocity of the attachment point towards the anchor)
  * The defaults are those of the elastic band of unitree_mujoco. The harness stays after a reset,
  * and a new one replaces the one of the body, if any.
  *
- * @throws std::runtime_error if the body does not exist or the anchor is not a pure quaternion
+ * @throws std::runtime_error if the body does not exist, or the anchor or the attachment point is
+ *         not a pure quaternion
  * @throws std::invalid_argument if the body is the world, or a value is negative
  */
 void DQ_MujocoInterface::add_harness(const std::string& bodyname,
@@ -3488,11 +3512,13 @@ void DQ_MujocoInterface::add_harness(const std::string& bodyname,
                                      const double& length,
                                      const double& stiffness,
                                      const double& damping,
-                                     const HARNESS_TYPE& type)
+                                     const HARNESS_TYPE& type,
+                                     const DQ& attachment)
 {
     _check_model();
-    if (!is_pure_quaternion(anchor))
-        throw std::runtime_error(error_msg_layout_ + "add_harness. The anchor must be a pure quaternion!");
+    if (!is_pure_quaternion(anchor) || !is_pure_quaternion(attachment))
+        throw std::runtime_error(error_msg_layout_ + "add_harness. The anchor and the attachment point must be "
+                                 "pure quaternions!");
     if (length < 0 || stiffness < 0 || damping < 0)
         throw std::invalid_argument(error_msg_layout_ + "add_harness. The length, stiffness and damping "
                                     "must be non-negative.");
@@ -3503,8 +3529,12 @@ void DQ_MujocoInterface::add_harness(const std::string& bodyname,
     Impl::Harness harness;
     harness.body = body;
     const VectorXd p = anchor.vec3();
+    const VectorXd a = attachment.vec3();
     for (int k = 0; k < 3; k++)
+    {
         harness.anchor[k] = p(k);
+        harness.attachment[k] = a(k);
+    }
     harness.length = length;
     harness.stiffness = stiffness;
     harness.damping = damping;
