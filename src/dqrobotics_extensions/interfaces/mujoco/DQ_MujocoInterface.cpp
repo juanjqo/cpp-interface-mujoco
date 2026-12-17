@@ -204,6 +204,19 @@ public:
     std::vector<char> command_pending_;
     std::mutex command_mutex_;
 
+    // Motor commands (set_joint_motor_commands()), one per actuator, turned into a force before
+    // each step. Protected by command_mutex_.
+    struct MotorCommand
+    {
+        double position = 0;
+        double velocity = 0;
+        double force = 0;
+        double kp = 0;
+        double kd = 0;
+    };
+    std::vector<MotorCommand> motor_commands_;
+    std::vector<char> motor_command_active_;
+
     // Viewer thread
     std::unique_ptr<ThreadManager> viewer_thread_;
     std::atomic<bool> viewer_release_requested_{false};
@@ -537,6 +550,8 @@ public:
         camera_tracking_body_.clear();
         command_ctrl_.assign(m_->nu, 0);
         command_pending_.assign(m_->nu, 0);
+        motor_commands_.assign(m_->nu, MotorCommand());
+        motor_command_active_.assign(m_->nu, 0);
         // Catch up at most 50 ms of simulation per wake-up of the physics thread
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         xml_model_ = xml_model;
@@ -581,6 +596,7 @@ public:
             _anchor_real_time();
             std::lock_guard<std::mutex> lock(command_mutex_);
             std::fill(command_pending_.begin(), command_pending_.end(), 0);
+            std::fill(motor_command_active_.begin(), motor_command_active_.end(), 0);
         });
     }
 
@@ -731,6 +747,8 @@ public:
             std::lock_guard<std::mutex> command_lock(command_mutex_);
             command_ctrl_.assign(m_->nu, 0);
             command_pending_.assign(m_->nu, 0);
+            motor_commands_.assign(m_->nu, MotorCommand());
+            motor_command_active_.assign(m_->nu, 0);
         }
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         if (m_->opt.timestep != old_timestep)
@@ -1405,6 +1423,25 @@ public:
     }
 
     /**
+     * @brief _apply_motor_commands writes the force of each motor command to d_->ctrl, with the
+     *        current state. The caller must hold physics_mutex_.
+     */
+    void _apply_motor_commands()
+    {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        for (int i = 0; i < m_->nu; i++)
+        {
+            if (!motor_command_active_[i])
+                continue;
+            const int joint_id = m_->actuator_trnid[2 * i];
+            const double q = d_->qpos[m_->jnt_qposadr[joint_id]];
+            const double q_dot = d_->qvel[m_->jnt_dofadr[joint_id]];
+            const MotorCommand& c = motor_commands_[i];
+            d_->ctrl[i] = c.force + c.kp*(c.position - q) + c.kd*(c.velocity - q_dot);
+        }
+    }
+
+    /**
      * @brief _step steps the simulation and measures the computation time. The caller must hold
      *        physics_mutex_.
      */
@@ -1432,6 +1469,7 @@ public:
         if (joint_hold_.active)
             _apply_joint_hold();
 #endif
+        _apply_motor_commands();
         const auto start = std::chrono::high_resolution_clock::now();
         mj_step(m_, d_);
         const auto end = std::chrono::high_resolution_clock::now();
@@ -1564,7 +1602,8 @@ public:
 
     /**
      * @brief command sets the control of an actuator: in d_->ctrl, or in the command buffer
-     *        while the physics thread runs, which applies it before its next step.
+     *        while the physics thread runs, which applies it before its next step. It replaces
+     *        the motor command of the actuator, if any.
      */
     void command(const int& actuator_id, const double& value)
     {
@@ -1573,12 +1612,27 @@ public:
             std::lock_guard<std::mutex> lock(command_mutex_);
             command_ctrl_[actuator_id] = value;
             command_pending_[actuator_id] = 1;
+            motor_command_active_[actuator_id] = 0;
         }
         else
         {
             std::lock_guard<std::mutex> lock(physics_mutex_);  // the viewer may be reading d_
             d_->ctrl[actuator_id] = value;
+            std::lock_guard<std::mutex> command_lock(command_mutex_);
+            motor_command_active_[actuator_id] = 0;
         }
+    }
+
+    /**
+     * @brief motor_command sets the motor command of an actuator, which replaces its control
+     *        from the next step on.
+     */
+    void motor_command(const int& actuator_id, const MotorCommand& motor_command)
+    {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        motor_commands_[actuator_id] = motor_command;
+        motor_command_active_[actuator_id] = 1;
+        command_pending_[actuator_id] = 0;
     }
 
     /**
@@ -2192,6 +2246,21 @@ public:
         command(get_actuator_handle_from_joint(jointname), force_nm);
     }
 
+    /**
+     * @brief _set_joint_motor_command sets the motor command of the actuator of a joint.
+     * @throws std::invalid_argument if the actuator is not a motor (it has its own feedback, as
+     *         a position or velocity actuator).
+     */
+    void _set_joint_motor_command(const std::string& jointname, const MotorCommand& motor_command)
+    {
+        _get_single_dof_joint_handle(jointname);
+        const int actuator_id = get_actuator_handle_from_joint(jointname);
+        if (m_->actuator_biastype[actuator_id] != mjBIAS_NONE)
+            throw std::invalid_argument("The actuator of the joint \"" + jointname + "\" is not a motor. "
+                                        "The motor commands need a <motor> actuator.");
+        this->motor_command(actuator_id, motor_command);
+    }
+
 
     /**
      * @brief _get_joint_force
@@ -2741,6 +2810,39 @@ void DQ_MujocoInterface::set_joint_target_forces(const std::vector<std::string>&
     check_vector_size(jointnames, forces, "set_joint_target_forces");
     for(std::size_t i=0;i<jointnames.size();i++)
         impl_->_set_joint_target_force(jointnames.at(i), forces(i));
+}
+
+/**
+ * @brief Set motor commands, as the motors of a real robot (e.g., Unitree's) take them
+ * @param jointnames Vector of joint names
+ * @param positions Desired joint positions
+ * @param velocities Desired joint velocities
+ * @param forces Feedforward forces (N) or torques (Nm)
+ * @param kp Position gains
+ * @param kd Velocity gains
+ *
+ * Before each step, the force of each motor is
+ *     forces + kp*(positions - q) + kd*(velocities - q_dot)
+ * with the state of that step (clamped to ctrlrange if specified in XML). A command of
+ * set_joint_target_forces() replaces it.
+ *
+ * @throws std::invalid_argument if an actuator is not a motor.
+ */
+void DQ_MujocoInterface::set_joint_motor_commands(const std::vector<std::string>& jointnames,
+                                                  const VectorXd& positions,
+                                                  const VectorXd& velocities,
+                                                  const VectorXd& forces,
+                                                  const VectorXd& kp,
+                                                  const VectorXd& kd)
+{
+    _check_model();
+    check_vector_size(jointnames, positions, "set_joint_motor_commands");
+    check_vector_size(jointnames, velocities, "set_joint_motor_commands");
+    check_vector_size(jointnames, forces, "set_joint_motor_commands");
+    check_vector_size(jointnames, kp, "set_joint_motor_commands");
+    check_vector_size(jointnames, kd, "set_joint_motor_commands");
+    for (std::size_t i = 0; i < jointnames.size(); i++)
+        impl_->_set_joint_motor_command(jointnames.at(i), {positions(i), velocities(i), forces(i), kp(i), kd(i)});
 }
 
 

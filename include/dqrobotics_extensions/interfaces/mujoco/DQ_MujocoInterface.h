@@ -142,6 +142,13 @@ public:
     void            set_joint_target_velocities(const std::vector<std::string>& jointnames,const Eigen::VectorXd& velocities_rad_per_sec);
     Eigen::VectorXd get_joint_velocities(const std::vector<std::string>& jointnames) const;
     void            set_joint_target_forces(const std::vector<std::string>& jointnames, const Eigen::VectorXd& forces);
+    // Motor actuators only: before each step, force = forces + kp*(positions - q) + kd*(velocities - q_dot)
+    void            set_joint_motor_commands(const std::vector<std::string>& jointnames,
+                                             const Eigen::VectorXd& positions,
+                                             const Eigen::VectorXd& velocities,
+                                             const Eigen::VectorXd& forces,
+                                             const Eigen::VectorXd& kp,
+                                             const Eigen::VectorXd& kd);
     Eigen::VectorXd get_joint_forces(const std::vector<std::string>& jointnames) const;
 
     // Floating bases (humanoids, quadrupeds, free objects), addressed by the body that owns the free joint
