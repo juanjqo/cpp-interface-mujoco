@@ -947,6 +947,35 @@ public:
         }
     }
 
+    /**
+     * @brief _draw_harness adds a harness to the scene: a line from the origin of its body to its
+     *        anchor (amber when it pulls, gray when it is slack) and a small sphere at the anchor.
+     */
+    void _draw_harness(const Harness& harness, const mjtNum body_pos[3])
+    {
+        if (!harness.enabled)
+            return;
+        mjtNum offset[3];
+        mju_sub3(offset, harness.anchor, body_pos);
+        const bool pulls = harness.type == HARNESS_TYPE::SPRING || mju_norm3(offset) > harness.length;
+        const float rgba[4] = {pulls ? 0.95f : 0.6f, pulls ? 0.65f : 0.6f, pulls ? 0.15f : 0.6f, 1.0f};
+
+        mjvGeom* line = _acquire_decoration_geom();
+        if (!line)
+            return;
+        mjv_connector(line, mjGEOM_CAPSULE, 0.006, body_pos, harness.anchor);
+        std::copy(rgba, rgba + 4, line->rgba);
+        scn_.ngeom++;
+
+        mjvGeom* anchor = _acquire_decoration_geom();
+        if (!anchor)
+            return;
+        const mjtNum size[3] = {0.02, 0, 0};
+        const mjtNum identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        mjv_initGeom(anchor, mjGEOM_SPHERE, size, harness.anchor, identity, rgba);
+        scn_.ngeom++;
+    }
+
     //----------------------------------------------------------------------------------------------
     // Viewer thread
     //----------------------------------------------------------------------------------------------
@@ -983,6 +1012,12 @@ public:
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             frames.assign(reference_frames_.begin(), reference_frames_.end());
         }
+        // And the harnesses
+        std::vector<std::pair<std::string, Harness>> harnesses;
+        {
+            std::lock_guard<std::mutex> lock(command_mutex_);
+            harnesses.assign(harnesses_.begin(), harnesses_.end());
+        }
 
         {
             std::lock_guard<std::mutex> viewer_lock(viewer_mutex_);
@@ -990,10 +1025,14 @@ public:
             MujocoGui* gui = gui_enabled_ ? gui_.get() : nullptr;
 #endif
             double simulation_time;
+            std::vector<mjtNum> harness_body_pos(3 * harnesses.size(), 0);
             {
                 std::lock_guard<std::mutex> physics_lock(physics_mutex_);
                 mjv_updateScene(m_, d_, &opt_, &pert_, &cam_, mjCAT_ALL, &scn_);
                 simulation_time = d_->time;
+                for (std::size_t i = 0; i < harnesses.size(); i++)
+                    if (harnesses[i].second.body < m_->nbody)
+                        mju_copy3(harness_body_pos.data() + 3 * i, d_->xpos + 3 * harnesses[i].second.body);
 #ifdef DQ_MUJOCO_HAS_GUI
                 if (gui)
                     gui_state_.copy(m_, d_);  // the panels are drawn without the physics lock
@@ -1001,6 +1040,8 @@ public:
             }
             for (const auto& [name, frame] : frames)
                 _draw_reference_frame(name, frame);
+            for (std::size_t i = 0; i < harnesses.size(); i++)
+                _draw_harness(harnesses[i].second, harness_body_pos.data() + 3 * i);
 #ifdef DQ_MUJOCO_HAS_GUI
             if (gui)
                 gui->highlight_selection(m_, scn_);
@@ -1016,9 +1057,10 @@ public:
                 const MujocoGui::Statistics statistics{simulation_running_.load(), stepped_by_program_.load(),
                                                        real_time_factor_.load(), fps_,
                                                        avg_computation_time_microseconds_.load()};
+                const std::vector<MujocoGui::Harness> gui_harnesses = _gui_harnesses(harnesses);
                 viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_, camera_tracking_body_, statistics,
                                              screen_width_.load(), screen_height_.load(),
-                                             viewport.width, viewport.height});
+                                             viewport.width, viewport.height, gui_harnesses});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -1043,6 +1085,7 @@ public:
                 _perturb(gui->perturb_input());
                 _gizmo(gui->gizmo_input());
                 _joint(gui->joint_input());
+                _harness(gui->harness_input());
                 mjr_render(viewport, &scn_, &con_);
                 gui->render();
                 gui_drawn = true;
@@ -1241,6 +1284,50 @@ public:
         }
         if (input.end)
             joint_hold_.active = false;
+    }
+
+    /**
+     * @brief _gui_harnesses returns the harnesses as the GUI shows them, from a copy of harnesses_.
+     */
+    std::vector<MujocoGui::Harness> _gui_harnesses(const std::vector<std::pair<std::string, Harness>>& harnesses) const
+    {
+        std::vector<MujocoGui::Harness> gui_harnesses;
+        for (const auto& [name, h] : harnesses)
+        {
+            MujocoGui::Harness g;
+            g.body = h.body;
+            mju_copy3(g.anchor, h.anchor);
+            g.length = h.length;
+            g.stiffness = h.stiffness;
+            g.damping = h.damping;
+            g.spring = h.type == HARNESS_TYPE::SPRING;
+            g.enabled = h.enabled;
+            gui_harnesses.push_back(g);
+        }
+        return gui_harnesses;
+    }
+
+    /**
+     * @brief _harness applies the changes of a harness made in the GUI, as the methods of the
+     *        harnesses do. Viewer thread, with viewer_mutex_ held.
+     */
+    void _harness(const MujocoGui::HarnessInput& input)
+    {
+        if (!input.changed)
+            return;
+        const MujocoGui::Harness& g = input.harness;
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        for (auto& [name, h] : harnesses_)
+        {
+            if (h.body != g.body)
+                continue;
+            mju_copy3(h.anchor, g.anchor);
+            h.length = std::max(0.0, g.length);
+            h.stiffness = std::max(0.0, g.stiffness);
+            h.damping = std::max(0.0, g.damping);
+            h.type = g.spring ? HARNESS_TYPE::SPRING : HARNESS_TYPE::ROPE;
+            h.enabled = g.enabled;
+        }
     }
 
     /**

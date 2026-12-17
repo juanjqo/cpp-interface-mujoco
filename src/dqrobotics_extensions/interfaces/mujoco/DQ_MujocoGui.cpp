@@ -519,6 +519,24 @@ void edit_row(const char* label, mjtNum* values, const int& n, const char* const
 }
 
 /**
+ * @brief scalar_row draws a label and a field to drag a non-negative value, or type it with a
+ *        double-click, as edit_row().
+ */
+bool scalar_row(const char* label, double* value, const float& speed, const char* format)
+{
+    ImGui::PushID(label);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const double low = 0.0, high = 1e6;
+    const bool changed = ImGui::DragScalar("##value", ImGuiDataType_Double, value, speed, &low, &high, format,
+                                           ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat);
+    ImGui::PopID();
+    return changed;
+}
+
+/**
  * @brief status_dot draws a filled circle aligned with the current line of text.
  */
 void status_dot(const ImU32& col)
@@ -872,6 +890,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
         selected_body_ = -1;  // the scene was edited
     gizmo_ = GizmoInput();  // set by the Properties panel or the gizmo
     joint_ = JointInput();
+    harness_ = HarnessInput();
     _scene_panel(frame);
     _properties_panel(frame);
     _joints_panel(frame);
@@ -1532,6 +1551,10 @@ void MujocoGui::_properties_panel(const Frame& frame)
         if (ImGui::CollapsingHeader("Pose", ImGuiTreeNodeFlags_DefaultOpen))
             _pose_section(frame, b);
 
+        for (const Harness& harness : frame.harnesses)
+            if (harness.body == b && ImGui::CollapsingHeader("Harness", ImGuiTreeNodeFlags_DefaultOpen))
+                _harness_section(frame, harness);
+
         if (ImGui::CollapsingHeader("Body", ImGuiTreeNodeFlags_DefaultOpen))
         {
             const char* kind = b == 0 ? "world" : has_free_joint(m, b) ? "free (floating base)"
@@ -1598,6 +1621,49 @@ void MujocoGui::_properties_panel(const Frame& frame)
         gizmo_.body = transform_body_;
         transform_holding_ = false;
         transform_editing_ = false;
+    }
+}
+
+void MujocoGui::_harness_section(const Frame& frame, const Harness& shown)
+{
+    static const char* const xyz[3] = {"X", "Y", "Z"};
+    Harness harness = shown;
+    bool changed = ImGui::Checkbox("Holds the body", &harness.enabled);
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Type");
+    ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    int type = harness.spring ? 1 : 0;
+    if (ImGui::Combo("##type", &type, "Rope (only pulls)\0Spring (pulls and pushes)\0"))
+    {
+        harness.spring = type == 1;
+        changed = true;
+    }
+    changed |= scalar_row("Length", &harness.length, 0.005f, "%.3f m");
+    changed |= scalar_row("Stiffness", &harness.stiffness, 1.0f, "%.1f N/m");
+    changed |= scalar_row("Damping", &harness.damping, 1.0f, "%.1f N s/m");
+    EditState anchor;
+    edit_row("Anchor", harness.anchor, 3, xyz, AXIS_COLORS, 0.005f, "%.3f", anchor);
+    changed |= anchor.edited;
+
+    // How far the body is from the anchor, and whether the harness pulls
+    const int b = harness.body;
+    if (3 * b + 2 < static_cast<int>(frame.state.xpos.size()))
+    {
+        mjtNum offset[3];
+        mju_sub3(offset, harness.anchor, frame.state.xpos.data() + 3 * b);
+        const double distance = mju_norm3(offset);
+        const char* status = !harness.enabled ? "released"
+                             : distance > harness.length ? "taut"
+                             : harness.spring ? "compressed" : "slack";
+        ImGui::TextDisabled("Distance to the anchor: %.3f m (%s)", distance, status);
+    }
+
+    if (changed)
+    {
+        harness_.changed = true;
+        harness_.harness = harness;
     }
 }
 
