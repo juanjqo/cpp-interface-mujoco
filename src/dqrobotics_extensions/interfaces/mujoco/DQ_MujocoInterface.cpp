@@ -21,6 +21,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <unordered_map>
 #include <mutex>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <limits>
@@ -180,6 +181,11 @@ public:
 
     std::mutex physics_mutex_;  // protects d_ and the mutable parts of m_ (site poses)
     std::mutex viewer_mutex_;   // protects cam_, opt_, scn_
+
+    // Shadows and reflections of the window (set_shadows_enabled(), set_reflections_enabled()), applied
+    // each time scn_ is made for a model
+    bool shadows_enabled_{true};
+    bool reflections_enabled_{true};
 
     // Physics thread
     std::unique_ptr<ThreadManager> physics_thread_;
@@ -674,6 +680,8 @@ public:
         // Create scene and context
         mjv_makeScene(m_, &scn_, 2000);
         mjr_makeContext(m_, &con_, mjFONTSCALE_150);
+        scn_.flags[mjRND_SHADOW] = shadows_enabled_ ? 1 : 0;
+        scn_.flags[mjRND_REFLECTION] = reflections_enabled_ ? 1 : 0;
 
         opt_.frame = mjFRAME_SITE;          // Show site frames
         _apply_visual_settings();
@@ -840,12 +848,16 @@ public:
             // The GPU context holds the textures, meshes, etc. of the model
             if (rebuild_gpu_context)
             {
+                // The new scene keeps the rendering flags of the old one (set by the program or in the GUI)
+                std::array<mjtByte, mjNRNDFLAG> flags;
+                std::copy(scn_.flags, scn_.flags + mjNRNDFLAG, flags.begin());
                 mjr_freeContext(&con_);
                 mjv_freeScene(&scn_);
                 mjv_defaultScene(&scn_);
                 mjr_defaultContext(&con_);
                 mjv_makeScene(m_, &scn_, 2000);
                 mjr_makeContext(m_, &con_, mjFONTSCALE_150);
+                std::copy(flags.begin(), flags.end(), scn_.flags);
             }
             const int body_id = camera_tracking_body_.empty()
                                 ? -1 : mj_name2id(m_, mjOBJ_BODY, camera_tracking_body_.c_str());
@@ -2768,6 +2780,52 @@ void DQ_MujocoInterface::set_wireframe_view(const bool &flag)
     _check_model();
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     impl_->scn_.flags[mjRND_WIREFRAME] = flag ? 1 : 0;
+}
+
+/**
+ * @brief Turns the shadows of the window on or off (on by default), as the Shadow checkbox of the GUI.
+ *        Without shadows, the rendering is faster, e.g. without a GPU. It can be called before
+ *        load_model(), and it is kept when the scene is edited.
+ * @param flag true for shadows.
+ */
+void DQ_MujocoInterface::set_shadows_enabled(const bool &flag)
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->shadows_enabled_ = flag;
+    impl_->scn_.flags[mjRND_SHADOW] = flag ? 1 : 0;
+}
+
+/**
+ * @brief Whether the window draws shadows, including a change made in the GUI.
+ */
+bool DQ_MujocoInterface::is_shadows_enabled() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    // Before the scene of the window is made (and always in HEADLESS mode), the value set by the program
+    return impl_->scn_.maxgeom > 0 ? impl_->scn_.flags[mjRND_SHADOW] != 0 : impl_->shadows_enabled_;
+}
+
+/**
+ * @brief Turns the reflections of the window on or off (on by default), as the Reflection checkbox of
+ *        the GUI. Without reflections, the rendering is faster, e.g. without a GPU. It can be called before
+ *        load_model(), and it is kept when the scene is edited.
+ * @param flag true for reflections.
+ */
+void DQ_MujocoInterface::set_reflections_enabled(const bool &flag)
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->reflections_enabled_ = flag;
+    impl_->scn_.flags[mjRND_REFLECTION] = flag ? 1 : 0;
+}
+
+/**
+ * @brief Whether the window draws reflections, including a change made in the GUI.
+ */
+bool DQ_MujocoInterface::is_reflections_enabled() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    // Before the scene of the window is made (and always in HEADLESS mode), the value set by the program
+    return impl_->scn_.maxgeom > 0 ? impl_->scn_.flags[mjRND_REFLECTION] != 0 : impl_->reflections_enabled_;
 }
 
 

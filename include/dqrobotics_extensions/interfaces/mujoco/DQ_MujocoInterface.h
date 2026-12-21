@@ -130,6 +130,12 @@ public:
     void set_center_of_mass_view(const bool& flag);
     void set_site_frame_view(const bool& flag);
     void set_camera_tracking(const std::string& bodyname);
+    // Shadows and reflections of the window, as the checkboxes of the GUI. Turning them off makes the
+    // rendering faster, e.g. without a GPU. They can be set before load_model().
+    void set_shadows_enabled(const bool& flag);
+    bool is_shadows_enabled() const;
+    void set_reflections_enabled(const bool& flag);
+    bool is_reflections_enabled() const;
 
     // GUI of the viewer (WINDOW mode): docked panels around the 3D view (scene tree, properties,
     // joints, sensors, visualization options) and the simulation controls. Off by default.

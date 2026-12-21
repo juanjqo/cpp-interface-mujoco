@@ -18,7 +18,8 @@ or a single one (this is how CTest calls them) with
 The tests must run from the directory that contains the test models (CTest does this).
 Most tests run in HEADLESS mode. The ones that check the window (load_model_twice,
 two_interfaces_at_once, reference_frames_more_than_scene_capacity, camera_tracking,
-viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode) need a display; on a headless machine, use
+viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode, shadows_and_reflections_in_window_mode) need a
+display; on a headless machine, use
 xvfb-run.
 */
 
@@ -2195,6 +2196,47 @@ static void gui_api()
     }
 }
 
+// Shadows and reflections are on by default, and can be set before the model is loaded
+static void shadows_and_reflections()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    CHECK(mi.is_shadows_enabled());
+    CHECK(mi.is_reflections_enabled());
+    mi.set_shadows_enabled(false);
+    mi.set_reflections_enabled(false);
+    CHECK(!mi.is_shadows_enabled());
+    CHECK(!mi.is_reflections_enabled());
+    mi.load_model(GenericQuadrupedRobot::description().model);
+    CHECK(!mi.is_shadows_enabled());
+    mi.set_shadows_enabled(true);
+    CHECK(mi.is_shadows_enabled());
+    CHECK(!mi.is_reflections_enabled());
+}
+
+// Set before the window opens, they apply to its scene, and they are kept when the scene is made again for a new
+// texture (the GPU context is rebuilt)
+static void shadows_and_reflections_in_window_mode()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    DQ_MujocoInterface mi;
+    mi.set_shadows_enabled(false);
+    mi.set_reflections_enabled(false);
+    mi.load_model(GenericQuadrupedRobot::description().model);
+    CHECK(!mi.is_shadows_enabled());
+    CHECK(!mi.is_reflections_enabled());
+    mi.start_simulation();
+    show_for(mi, 0.1);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_floor("floor2"); });
+    show_for(mi, 0.1);
+    CHECK(!mi.is_shadows_enabled());
+    CHECK(!mi.is_reflections_enabled());
+    mi.set_reflections_enabled(true);
+    show_for(mi, 0.1);
+    CHECK(!mi.is_shadows_enabled());
+    CHECK(mi.is_reflections_enabled());
+    CHECK(glfw_errors == 0);
+}
+
 static void gui_in_window_mode()
 {
     if (!DQ_MujocoInterface::is_gui_available())
@@ -2319,6 +2361,8 @@ int main(int argc, char** argv)
         {"edit_scene_robot_with_meshes", edit_scene_robot_with_meshes},
         {"gui_api", gui_api},
         {"gui_in_window_mode", gui_in_window_mode},
+        {"shadows_and_reflections", shadows_and_reflections},
+        {"shadows_and_reflections_in_window_mode", shadows_and_reflections_in_window_mode},
     };
 
     std::vector<std::string> selected;

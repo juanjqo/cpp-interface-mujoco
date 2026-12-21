@@ -90,6 +90,8 @@ set(TESTS
     edit_scene_robot_with_meshes
     gui_api
     gui_in_window_mode
+    shadows_and_reflections
+    shadows_and_reflections_in_window_mode
 )
 foreach(test_name IN LISTS TESTS)
     add_test(NAME ${test_name}
