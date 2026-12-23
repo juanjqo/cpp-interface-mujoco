@@ -2,7 +2,7 @@
 SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
-This file is part of cpp-interface-mujoco, an unofficial interface for C++17 between DQ Robotics
+This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
 and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
 It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
 
@@ -718,12 +718,16 @@ public:
         mj_forward(m_, d_);
         if (rendering_ == RENDERING::WINDOW)
         {
-            // Use the model name (<mujoco model="...">) when no title was given
+            // When no title was given: the model name (<mujoco model="...">), if it has one, and the
+            // version of this library
             std::string title = window_title_;
             if (title.empty())
-                title = m_->names;  // the model name is the first entry of the names buffer
-            if (title.empty())
-                title = "DQ_MujocoInterface";
+            {
+                const std::string model_name = m_->names;  // the first entry of the names buffer
+                if (!model_name.empty() && model_name != "MuJoCo Model")  // MuJoCo's default name
+                    title = model_name + " - ";
+                title += "cpp-interface-mujoco " + DQ_MujocoInterface::get_version();
+            }
             initialize(window_width_, window_height_, title);
         }
         model_loaded_ = true;
@@ -756,8 +760,8 @@ public:
     }
 
     /**
-     * @brief initialize opens the window (only the first time) and creates the scene and
-     *        GPU context for the current model.
+     * @brief initialize opens the window (only the first time; then it updates its title) and
+     *        creates the scene and GPU context for the current model.
      * @param width
      * @param height
      * @param title
@@ -786,6 +790,8 @@ public:
             glfwSetWindowFocusCallback(window_, &Impl::focus_callback);
 #endif
         }
+        else
+            glfwSetWindowTitle(window_, title.c_str());  // the title can have the name of the model
         glfwMakeContextCurrent(window_);
 
         // Reduce geometry quality
@@ -4155,6 +4161,16 @@ void DQ_MujocoInterface::set_camera_tracking(const std::string& bodyname)
 }
 
 /**
+ * @brief The version of this library
+ * @return The version, as major.minor.patch (e.g., "1.2.0"). It is that of the library the program
+ *         runs with, which can be other than the one it was compiled with.
+ */
+std::string DQ_MujocoInterface::get_version()
+{
+    return DQ_MUJOCO_VERSION;
+}
+
+/**
  * @brief Whether this build of the library has the GUI of the viewer (see set_gui_enabled())
  * @return false if the library was built with DQ_MUJOCO_BUILD_GUI=OFF.
  */
@@ -4168,49 +4184,13 @@ bool DQ_MujocoInterface::is_gui_available()
 }
 
 /**
- * @brief Show or hide the GUI of the viewer
+ * @brief Show or hide the GUI of the viewer: panels around the 3D view to inspect and move the bodies
+ *        and joints, read the sensors, and control the simulation (see the GUI section of the README)
  * @param flag true to show the GUI, false to show only the 3D view (default).
  *
- * The GUI surrounds the 3D view with docked panels, in the style of the editors of 3D tools:
- * - Scene: the tree of bodies, with a search box. Select a body to see its properties, here or by
- *   clicking it in the 3D view (Escape: none). The selected body and its children are highlighted.
- *   Ctrl + drag in the 3D view interacts with the selected body, as in MuJoCo's simulate: left
- *   rotates it and right moves it (Shift: in the horizontal plane). While the simulation steps, a
- *   spring force pulls the body towards the mouse, so the robot and its controller respond to it;
- *   otherwise free and kinematic bodies are moved to the mouse at once.
- * - Gizmo, as in Omniverse: the selected body gets handles to move (W) and rotate (E) it, in the
- *   world or body axes (toolbar in the 3D view; Q: no gizmo). It moves free bodies (objects,
- *   floating bases), kinematic bodies, and fixed bodies attached to the world (e.g., the base of a
- *   fixed robot, which moves the whole robot); bodies moved by their joints have none. A dragged
- *   body is held at the gizmo, also while the simulation runs, and free bodies are released with
- *   zero velocity. Fixed bodies keep their new pose, also in edit_scene(); reset_simulation() puts
- *   free and kinematic bodies back.
- * - Pose fields (Properties panel) for the bodies that the gizmo moves: the position (m) and the
- *   rotation, as Euler XYZ angles in degrees (about the world X, then Y, then Z axes: roll, pitch,
- *   yaw) or as a quaternion. Drag a value, or double-click it to type one.
- * - Joint sliders (Joints panel): move a hinge or slide joint within its limits, as
- *   set_joint_positions() does; it is held there while the slider is dragged, and then its actuator
- *   moves it again.
- * - Navigation gizmo (top-right corner of the 3D view): the axes of the world (X, Y, Z), as in
- *   Blender. Click an axis to look along it, or drag the gizmo to turn the camera.
- * - Properties: the pose of the selected body (position and rotation), its mass, and a button
- *   to follow it with the camera.
- * - Joints: the position (within its limits) and velocity of each hinge and slide joint.
- * - Sensors: the values of the sensors of the model.
- * - Visualization: rendering options, elements to show (joints, contacts, ...), frames, labels
- *   and groups.
- * The menu bar has the simulation controls (play, pause, step, reset, reset to a keyframe) and the
- * camera (free, following a body, or a camera of the model), and the status bar shows the
- * simulation time, the real-time factor and the frame rate. The panels can be moved, docked
- * elsewhere, or closed (View menu).
- *
- * The simulation controls act as the corresponding methods called by the program: play and pause
- * are start_simulation() and stop_simulation(), and step is trigger_next_simulation_step(). They run
- * in the main thread, in should_close_window(). Keys: Space (play/pause), Right (step), Backspace
- * (reset). In a program that steps the simulation itself (trigger_next_simulation_step()), play
- * and step are disabled: the program is the clock (playing would make its next step throw).
- *
  * Call it from the main thread, before or after load_model(). In HEADLESS mode it has no effect.
+ * The simulation controls of the GUI run in the main thread, in should_close_window(). Play and step
+ * are disabled in a program that steps the simulation with trigger_next_simulation_step().
  *
  * @throws std::runtime_error If flag is true and the library has no GUI (see is_gui_available())
  */

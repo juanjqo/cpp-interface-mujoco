@@ -2,12 +2,13 @@
 SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
-This file is part of cpp-interface-mujoco, an unofficial interface for C++17 between DQ Robotics
+This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
 and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
 It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
 */
 
 #include "DQ_MujocoGui.h"
+#include "DQ_MujocoOpenUrl.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -21,6 +22,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <iostream>
 #include <map>
 
 // The current ImGui context of each thread (see dq_mujoco_imconfig.h)
@@ -896,6 +898,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _joints_panel(frame);
     _sensors_panel(frame);
     _visualization_panel(frame);
+    _about_window();
     wants_mouse_ = io.WantCaptureMouse;
 
     // The 3D view is drawn in the free (central) area of the dock space
@@ -1360,6 +1363,13 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::EndMenu();
     }
 
+    if (ImGui::BeginMenu("Help"))
+    {
+        if (ImGui::MenuItem("About cpp-interface-mujoco"))
+            show_about_ = true;
+        ImGui::EndMenu();
+    }
+
     // Transport controls, in the middle of the bar
     const float h = ImGui::GetFrameHeight();
     const float width = 3 * h * 1.4f + 2 * ImGui::GetStyle().ItemSpacing.x;
@@ -1385,34 +1395,45 @@ void MujocoGui::_status_bar(const Frame& frame)
     {
         if (ImGui::BeginMenuBar())
         {
+            // What the last item is, shown when the mouse is over it
+            auto explain = [](const char* text) {
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", text);
+            };
             if (s.running)
             {
                 status_dot(IM_COL32(95, 190, 110, 255));
                 ImGui::TextUnformatted("Running");
+                explain("The simulation runs in real time (Space: pause)");
             }
             else if (s.stepped_by_program)
             {
                 status_dot(ImGui::GetColorU32(color(ACCENT)));
                 ImGui::TextUnformatted("Stepped by the program");
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", STEPPED_BY_PROGRAM);
+                explain(STEPPED_BY_PROGRAM);
             }
             else
             {
                 status_dot(IM_COL32(220, 165, 60, 255));
                 ImGui::TextUnformatted("Paused");
+                explain("The simulation is paused (Space: play, Right: one step)");
             }
             ImGui::TextDisabled("|");
             ImGui::Text("t = %.3f s", frame.state.time);
+            explain("Simulated time");
             if (s.running)
             {
                 ImGui::TextDisabled("|");
                 ImGui::Text("RTF %.2f", s.real_time_factor);
+                explain("Real-time factor: simulated time / real time.\n"
+                        "Below 1, the computer cannot keep up with real time.");
             }
             ImGui::TextDisabled("|");
-            ImGui::Text("Step %.0f us", s.step_time_us);
+            ImGui::Text("Step %.0f us / %g ms", s.step_time_us, 1000 * frame.m->opt.timestep);
+            explain("Time to compute a step / simulated time of a step (the timestep of the model)");
             ImGui::TextDisabled("|");
             ImGui::Text("%.0f FPS", s.fps);
+            explain("Frames per second: how often the window is drawn (the simulation steps do not depend on it)");
             if (perturb_button_ >= 0 && selected_body_ > 0)
             {
                 ImGui::TextDisabled("|");
@@ -1428,6 +1449,7 @@ void MujocoGui::_status_bar(const Frame& frame)
                 const float w = ImGui::CalcTextSize(model).x + ImGui::GetStyle().WindowPadding.x;
                 ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - w));
                 ImGui::TextDisabled("%s", model);
+                explain("Name of the model");
             }
             ImGui::EndMenuBar();
         }
@@ -2030,6 +2052,52 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         groups("Geoms", opt.geomgroup);
         groups("Sites", opt.sitegroup);
         groups("Joints", opt.jointgroup);
+    }
+    ImGui::End();
+}
+
+/**
+ * @brief _about_window shows the version, the license and the libraries (Help menu). A click on an
+ *        address opens it in the browser.
+ */
+void MujocoGui::_about_window()
+{
+    if (!show_about_)
+        return;
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::Begin("About cpp-interface-mujoco", &show_about_,
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse
+                     | ImGuiWindowFlags_NoSavedSettings))
+    {
+        auto link = [](const char* address) {
+            if (ImGui::TextLink(address) && !open_url(address))
+                std::cerr << "DQ_MujocoInterface: no program was found to open " << address << std::endl;
+        };
+        ImGui::TextColored(color(ACCENT), "cpp-interface-mujoco %s", DQ_MUJOCO_VERSION);
+        ImGui::TextUnformatted("An unofficial DQ Robotics interface for C++20 to interact with MuJoCo.\n"
+                               "It uses DQ Robotics but is not part of it.");
+        link("https://github.com/juanjqo/cpp-interface-mujoco");
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Copyright (C) 2025-2026 Juan Jose Quiroz Omana\n"
+                               "License: LGPL-3.0-or-later. It comes with ABSOLUTELY NO WARRANTY.");
+
+        ImGui::SeparatorText("Libraries");
+        if (ImGui::BeginTable("##libraries", 2, ImGuiTableFlags_SizingFixedFit))
+        {
+            auto library = [&link](const char* name, const char* address) {
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(name);
+                ImGui::TableNextColumn();
+                link(address);
+            };
+            library((std::string("MuJoCo ") + mj_versionString()).c_str(), "https://mujoco.org");
+            library("DQ Robotics", "https://dqrobotics.github.io");
+            library("sas_cpp", "https://github.com/MarinhoLab/sas_cpp");
+            library("Dear ImGui " IMGUI_VERSION, "https://github.com/ocornut/imgui");
+            library("ImGuizmo", "https://github.com/CedricGuillemet/ImGuizmo");
+            library("ImOGuizmo", "https://github.com/fknfilewalker/imoguizmo");
+            ImGui::EndTable();
+        }
     }
     ImGui::End();
 }

@@ -2,7 +2,7 @@
 SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
-This file is part of cpp-interface-mujoco, an unofficial interface for C++17 between DQ Robotics
+This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
 and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
 It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
 */
@@ -17,6 +17,7 @@ struct ImGuiContext;
 extern thread_local ImGuiContext* DQMujocoImGuiContext;
 #define GImGui DQMujocoImGuiContext
 
-// The library never writes files on its own (imgui.ini, imgui_log.txt) nor opens URLs
+// The library never writes files on its own (imgui.ini, imgui_log.txt), and ImGui does not open URLs:
+// the links of the About window use open_url() (DQ_MujocoOpenUrl.h)
 #define IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS
 #define IMGUI_DISABLE_OBSOLETE_FUNCTIONS

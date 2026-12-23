@@ -2,7 +2,7 @@
 SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
-This file is part of cpp-interface-mujoco, an unofficial interface for C++17 between DQ Robotics
+This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
 and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
 It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
 */
@@ -288,6 +288,7 @@ private:
     bool show_joints_ = true;
     bool show_sensors_ = true;
     bool show_visualization_ = true;
+    bool show_about_ = false;
     bool reset_layout_ = true;
     char filter_[128] = "";
 
@@ -304,6 +305,7 @@ private:
     void _joints_panel(const Frame& frame);
     void _sensors_panel(const Frame& frame);
     void _visualization_panel(const Frame& frame);
+    void _about_window();
     void _shortcuts(const Frame& frame);
     void _pose_section(const Frame& frame, const int& body);
     void _harness_section(const Harness& harness);

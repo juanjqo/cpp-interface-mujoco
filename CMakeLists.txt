@@ -38,12 +38,13 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(dqrobotics-interface-mujoco
-        VERSION 1.2
-        DESCRIPTION "An unofficial DQ Robotics interface for C++17 to interact with Mujoco."
+        VERSION 1.2.0
+        DESCRIPTION "An unofficial DQ Robotics interface for C++20 to interact with Mujoco."
         HOMEPAGE_URL "https://github.com/juanjqo/cpp-interface-mujoco"
         LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+# The public headers only use C++17, so that the programs that use this library can be in C++17
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # strongly encouraged to enable this globally to avoid conflicts between
@@ -92,6 +93,8 @@ target_link_libraries(${PROJECT_NAME}
     ${TOOL_LIBS}
 )
 
+# get_version(), the title of the window and the About window of the GUI
+target_compile_definitions(${PROJECT_NAME} PRIVATE DQ_MUJOCO_VERSION="${PROJECT_VERSION}")
 if(DQ_MUJOCO_HAS_EGL)
     target_compile_definitions(${PROJECT_NAME} PRIVATE DQ_MUJOCO_HAS_EGL)
 endif()
@@ -113,6 +116,7 @@ if(DQ_MUJOCO_BUILD_GUI)
     )
     set(GUI_SOURCES
         src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoGui.cpp
+        src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoOpenUrl.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/generated/dq_mujoco_gui_font.cpp
     )
     # The font of the GUI (Roboto, in ImGui's sources), embedded as an array

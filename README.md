@@ -1,11 +1,12 @@
 # cpp-interface-mujoco
 
-[![CI](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B17-blue)![Static Badge](https://img.shields.io/badge/MuJoCo-3.16-orange)
+[![CI](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Static Badge](https://img.shields.io/badge/MuJoCo-3.16-orange)
 
 
-![The UR3e in the window of the driver](docs/images/sample.png)
+![The generic manipulator in the viewer, with the GUI](docs/images/sample.png)
 
-An unofficial [DQ Robotics](https://dqrobotics.github.io) interface for C++17 to interact with [MuJoCo](https://mujoco.org).
+An unofficial [DQ Robotics](https://dqrobotics.github.io) interface for C++20 to interact with [MuJoCo](https://mujoco.org).
+The programs that use it can be in C++17.
 
 ## Features
 
@@ -280,7 +281,7 @@ or use `start_simulation()`.
 ### Window and headless mode
 
 ```cpp
-DQ_MujocoInterface windowed;  // opens a 1280x920 window titled with the model name
+DQ_MujocoInterface windowed;  // opens a 1280x920 window titled with the model name and the version
 DQ_MujocoInterface custom(DQ_MujocoInterface::RENDERING::WINDOW, "My simulation", 1920, 1080);
 DQ_MujocoInterface headless(DQ_MujocoInterface::RENDERING::HEADLESS);  // no window, no display needed
 ```
@@ -296,13 +297,15 @@ mi.set_gui_enabled(true);  // before or after load_model()
 mi.load_model(scene.build());
 ```
 
-The GUI surrounds the 3D view with docked panels: **Scene** (the tree of bodies, with a search box; select a body
-there or by clicking it in the 3D view, and it is highlighted with its children), **Properties**
-(the pose of the selected body: position and rotation; its mass; follow it with the camera),
-**Joints** (positions within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections,
-wireframe, joint axes, contact forces, frames, labels, groups, ...). The panels can be moved, docked elsewhere and
-closed (View menu). The menu bar has the simulation controls and the camera (free, following a body, or a camera of
-the model), and the status bar shows the simulation time, the real-time factor and the frame rate.
+The GUI surrounds the 3D view with docked panels: **Scene** (the tree of bodies, with a search box; select a body there
+or by clicking it in the 3D view, and it is highlighted with its children; Escape clears the selection), **Properties**
+(the pose of the selected body: position and rotation; its mass; follow it with the camera), **Joints** (positions
+within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections, wireframe, joint axes,
+contact forces, frames, labels, groups, ...). The panels can be moved, docked elsewhere and closed (View menu). The menu
+bar has the simulation controls (also reset to a keyframe), the camera (free, following a body, or a camera of the
+model) and the version and license of the library (Help > About cpp-interface-mujoco), and the status bar shows the
+simulation time, the real-time factor, the time to compute a step and the timestep, and the frame rate
+(place the mouse over each one to see what it is).
 
 **Ctrl + drag** in the 3D view interacts with the selected body, as in MuJoCo's simulate (MuJoCo's perturbation):
 left drag rotates it, right drag moves it (with Shift: in the horizontal plane). While the simulation steps, a spring
@@ -717,13 +720,14 @@ but not drawn.
 
 | Method | Description |
 |---|---|
-| `DQ_MujocoInterface(rendering, title, width, height)` | All arguments are optional (default: a 1280x920 window titled with the model name) |
+| `DQ_MujocoInterface(rendering, title, width, height)` | All arguments are optional (default: a 1280x920 window titled with the model name and the version of the library) |
 | `load_model(xml)` | Load an MJCF file and open the viewer window (unless headless). Can be called again to switch models |
 | `load_model(model)` | Same, from a `DQ_MujocoModel` held in memory (e.g., `GenericQuadrupedRobot::description().model` or `DQ_MujocoSceneBuilder::build()`) |
 | `edit_scene(edit)` | Edit the loaded scene with a `DQ_MujocoSceneBuilder` (add/remove objects, lights, sites, robots), also while it runs; the state is kept |
 | `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
 | `get_real_time_factor()` | Simulated time per wall-clock time over the last 0.5 s (0 when not running) |
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
+| `get_version()` | (static) Version of the library, e.g., `"1.2.0"` |
 | `get_simulation_time()` | Simulation time in seconds |
 | `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless) |
 | `reset_simulation()` / `reset_simulation(keyframe)` | Reset the state to the model's initial configuration or to a keyframe |
