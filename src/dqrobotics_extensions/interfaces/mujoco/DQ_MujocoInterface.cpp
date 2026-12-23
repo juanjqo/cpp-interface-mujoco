@@ -695,6 +695,8 @@ public:
         gizmo_hold_ = GizmoHold();
         gizmo_moved_fixed_bodies_.clear();
         joint_hold_ = JointHold();
+        if (gui_)
+            gui_->update_body_ids([](const int&) { return -1; });  // nothing is selected
 #endif
         spec_ = spec;
         vfs_ = std::move(vfs);
@@ -878,6 +880,28 @@ public:
         for (int i = 0; i < m_->nu; i++)
             old_actuator_joints.push_back(joint_of_actuator(i));
 
+        // The viewer keeps the id of its camera and of the selected body, which can change: they are
+        // found again by name (an unnamed element, only if there is still an unnamed one with its id)
+        auto all_names_of = [this](const mjtObj& type, const int& count) {
+            std::vector<std::string> names;
+            for (int i = 0; i < count; i++)
+            {
+                const char* name = mj_id2name(m_, type, i);
+                names.push_back(name ? name : "");
+            }
+            return names;
+        };
+        const std::vector<std::string> old_camera_names = all_names_of(mjOBJ_CAMERA, m_->ncam);
+        const std::vector<std::string> old_body_names = all_names_of(mjOBJ_BODY, m_->nbody);
+        auto new_id = [this](const mjtObj& type, const int& count, const std::vector<std::string>& old_names,
+                             const int& old_id) {
+            if (old_id < 0 || old_id >= static_cast<int>(old_names.size()))
+                return -1;
+            if (!old_names[old_id].empty())
+                return mj_name2id(m_, type, old_names[old_id].c_str());
+            return old_id < count && !mj_id2name(m_, type, old_id) ? old_id : -1;
+        };
+
         // Lock order: viewer_mutex_ before physics_mutex_
         std::unique_lock<std::mutex> viewer_lock(viewer_mutex_, std::defer_lock);
         if (window_)
@@ -1031,6 +1055,20 @@ public:
                     camera_tracking_body_.clear();
                 }
             }
+            else if (cam_.type == mjCAMERA_FIXED)
+            {
+                // A camera of the model, chosen in the GUI. If it was removed, the view is free again:
+                // MuJoCo exits the program when it draws from a camera that does not exist.
+                cam_.fixedcamid = new_id(mjOBJ_CAMERA, m_->ncam, old_camera_names, cam_.fixedcamid);
+                if (cam_.fixedcamid < 0)
+                    cam_.type = mjCAMERA_FREE;
+            }
+#ifdef DQ_MUJOCO_HAS_GUI
+            if (gui_)
+                gui_->update_body_ids([&](const int& body) {
+                    return new_id(mjOBJ_BODY, m_->nbody, old_body_names, body);
+                });
+#endif
         }
     }
 
@@ -2014,8 +2052,8 @@ public:
 
     /**
      * @brief read_state calls f with the data that the getters read: the snapshot while the
-     *        physics thread runs (under its lock), and d_ otherwise (only this thread writes d_
-     *        then, so it can be read without the lock).
+     *        physics thread runs, and d_ otherwise, each one under its lock. d_ needs it too: the
+     *        viewer thread writes d_ when a body or a joint is moved in the GUI.
      */
     template<typename F>
     auto read_state(F&& f)
@@ -2025,6 +2063,7 @@ public:
             std::lock_guard<std::mutex> lock(state_mutex_);
             return f(static_cast<const mjData*>(snapshot_));
         }
+        std::lock_guard<std::mutex> lock(physics_mutex_);
         return f(static_cast<const mjData*>(d_));
     }
 

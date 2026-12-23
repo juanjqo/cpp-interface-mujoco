@@ -10,6 +10,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #pragma once
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -208,6 +209,8 @@ public:
     int selected_body() const { return selected_body_; }
     // From the 3D view (the Scene panel reveals it), with the clicked point in the body frame
     void select_body(const int& body, const mjtNum local_point[3]);
+    // The body ids changed (the scene was edited): new_id gives the new id of a body, or -1 if it is gone
+    void update_body_ids(const std::function<int(const int&)>& new_id);
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
     const PerturbInput& perturb_input() const { return perturb_; }
     // The pose given to a body with the gizmo or the Pose fields of the Properties panel

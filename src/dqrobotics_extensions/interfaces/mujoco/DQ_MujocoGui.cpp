@@ -998,6 +998,20 @@ void MujocoGui::select_body(const int& body, const mjtNum local_point[3])
     mju_copy3(picked_point_, local_point);
 }
 
+void MujocoGui::update_body_ids(const std::function<int(const int&)>& new_id)
+{
+    for (int* body : {&selected_body_, &picked_body_, &gizmo_body_, &transform_body_})
+        if (*body >= 0)
+            *body = new_id(*body);
+    has_selection_ = selected_body_ > 0;
+    if (transform_body_ < 0)
+    {
+        // The body whose pose was being edited is gone
+        transform_holding_ = false;
+        transform_editing_ = false;
+    }
+}
+
 bool MujocoGui::take_pick(Pick& pick)
 {
     if (!pick_requested_)
