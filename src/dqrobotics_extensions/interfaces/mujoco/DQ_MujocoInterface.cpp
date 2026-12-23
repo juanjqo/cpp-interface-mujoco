@@ -287,6 +287,7 @@ public:
         double length = 0;
         double stiffness = 0;
         double damping = 0;
+        double swing_damping = 0;
         HARNESS_TYPE type = HARNESS_TYPE::ROPE;
         bool enabled = true;
     };
@@ -1403,6 +1404,7 @@ public:
             g.length = h.length;
             g.stiffness = h.stiffness;
             g.damping = h.damping;
+            g.swing_damping = h.swing_damping;
             g.spring = h.type == HARNESS_TYPE::SPRING;
             g.enabled = h.enabled;
             gui_harnesses.push_back(g);
@@ -1428,6 +1430,7 @@ public:
             h.length = std::max(0.0, g.length);
             h.stiffness = std::max(0.0, g.stiffness);
             h.damping = std::max(0.0, g.damping);
+            h.swing_damping = std::max(0.0, g.swing_damping);
             h.type = g.spring ? HARNESS_TYPE::SPRING : HARNESS_TYPE::ROPE;
             h.enabled = g.enabled;
         }
@@ -1717,13 +1720,21 @@ public:
 
     /**
      * @brief _apply_harnesses adds the wrench of each harness to d_->xfrc_applied, whose values are
-     *        restored after the step with _remove_harnesses(). The pose and velocity of the bodies are
-     *        those of the last mj_forward() (the previous step). The caller must hold physics_mutex_.
+     *        restored after the step with _remove_harnesses(). The caller must hold physics_mutex_.
      */
     void _apply_harnesses()
     {
         std::lock_guard<std::mutex> lock(command_mutex_);
         mju_copy(xfrc_without_harnesses_.data(), d_->xfrc_applied, 6 * m_->nbody);
+        if (std::none_of(harnesses_.begin(), harnesses_.end(), [](const auto& h) { return h.second.enabled; }))
+            return;
+
+        // After a step, the poses and velocities of the bodies are those before it. With them, the
+        // force would be late, which adds energy: the body would swing more and more
+        mj_kinematics(m_, d_);
+        mj_comPos(m_, d_);
+        mj_comVel(m_, d_);
+        mj_subtreeVel(m_, d_);
         for (const auto& [name, h] : harnesses_)
         {
             if (!h.enabled)
@@ -1756,6 +1767,22 @@ public:
             mju_cross(torque, arm, force);
             mjtNum* wrench = d_->xfrc_applied + 6 * h.body;
             mju_addTo3(wrench, force);
+            mju_addTo3(wrench + 3, torque);
+
+            // What stops a real robot from swinging and turning (the friction of the harness and the
+            // air) opposes the momentum of the whole robot: the linear one, except along the harness
+            // (damping does that), and the angular one. Not while a rope is slack.
+            if (h.type == HARNESS_TYPE::ROPE && distance <= h.length)
+                continue;
+            const int root = m_->body_rootid[h.body];
+            const mjtNum* v = d_->subtree_linvel + 3 * root;
+            mjtNum drag[3];
+            mju_addScl3(drag, v, direction, -mju_dot3(v, direction));
+            mju_scl3(drag, drag, -h.swing_damping*m_->body_subtreemass[root]);
+            mju_sub3(arm, d_->subtree_com + 3 * root, d_->xipos + 3 * h.body);
+            mju_cross(torque, arm, drag);
+            mju_addToScl3(torque, d_->subtree_angmom + 3 * root, -h.swing_damping);
+            mju_addTo3(wrench, drag);
             mju_addTo3(wrench + 3, torque);
         }
     }
@@ -3640,11 +3667,17 @@ void DQ_MujocoInterface::remove_reference_frame(const std::string& name)
  * @param type ROPE (only pulls, when it is taut) or SPRING (also pushes)
  * @param attachment Where the harness pulls the body, in the body frame (a pure quaternion, e.g.,
  *        0.2*k_). By default, the origin of the body.
+ * @param swing_damping How fast the robot stops swinging and turning (1/s), for any mass: the swing
+ *        decays as exp(-swing_damping*t/2). With the default, 0.5, it halves about every 3 s. With 0,
+ *        the robot swings forever.
  *
  * Before each step, the body is pulled towards the anchor with
  *     stiffness*(distance - length) - damping*(velocity of the attachment point towards the anchor)
- * The defaults are those of the elastic band of unitree_mujoco. The harness stays after a reset,
- * and a new one replaces the one of the body, if any.
+ * which does not stop the swing, sideways: swing_damping does, with a force and a torque against the
+ * linear and angular momentum of the whole robot. Both act only while the harness pulls or pushes
+ * (not when a rope is slack).
+ * The default stiffness and damping are those of the elastic band of unitree_mujoco. The harness
+ * stays after a reset, and a new one replaces the one of the body, if any.
  *
  * @throws std::runtime_error if the body does not exist, or the anchor or the attachment point is
  *         not a pure quaternion
@@ -3656,15 +3689,16 @@ void DQ_MujocoInterface::add_harness(const std::string& bodyname,
                                      const double& stiffness,
                                      const double& damping,
                                      const HARNESS_TYPE& type,
-                                     const DQ& attachment)
+                                     const DQ& attachment,
+                                     const double& swing_damping)
 {
     _check_model();
     if (!is_pure_quaternion(anchor) || !is_pure_quaternion(attachment))
         throw std::runtime_error(error_msg_layout_ + "add_harness. The anchor and the attachment point must be "
                                  "pure quaternions!");
-    if (length < 0 || stiffness < 0 || damping < 0)
-        throw std::invalid_argument(error_msg_layout_ + "add_harness. The length, stiffness and damping "
-                                    "must be non-negative.");
+    if (length < 0 || stiffness < 0 || damping < 0 || swing_damping < 0)
+        throw std::invalid_argument(error_msg_layout_ + "add_harness. The length, stiffness, damping and "
+                                    "swing damping must be non-negative.");
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "add_harness. The world cannot have a harness.");
@@ -3681,6 +3715,7 @@ void DQ_MujocoInterface::add_harness(const std::string& bodyname,
     harness.length = length;
     harness.stiffness = stiffness;
     harness.damping = damping;
+    harness.swing_damping = swing_damping;
     harness.type = type;
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     impl_->harnesses_[bodyname] = harness;

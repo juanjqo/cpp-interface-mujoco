@@ -71,6 +71,7 @@ set(TESTS
     edit_scene_keeps_commands
     joint_gravity_forces
     harness
+    harness_swing
     harness_with_unstable_simulation
     harness_while_running
     viewer_draws_in_both_modes

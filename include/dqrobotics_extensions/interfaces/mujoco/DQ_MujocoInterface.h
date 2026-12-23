@@ -224,13 +224,15 @@ public:
     // Harnesses: hold a body (from a point in its frame, by default its origin) towards an anchor
     // point in the world, as the one a robot hangs from, with
     // force = stiffness*(distance - length) - damping*(velocity towards the anchor)
+    // The swing decays as exp(-swing_damping*t/2) (1/s)
     void add_harness(const std::string& bodyname,
                      const DQ_robotics::DQ& anchor,
                      const double& length = 0.0,
                      const double& stiffness = 200.0,
                      const double& damping = 100.0,
                      const HARNESS_TYPE& type = HARNESS_TYPE::ROPE,
-                     const DQ_robotics::DQ& attachment = DQ_robotics::DQ(0));
+                     const DQ_robotics::DQ& attachment = DQ_robotics::DQ(0),
+                     const double& swing_damping = 0.5);
     void set_harness_length(const std::string& bodyname, const double& length);
     void set_harness_enabled(const std::string& bodyname, const bool& flag);
     void remove_harness(const std::string& bodyname);

@@ -2221,6 +2221,70 @@ static void harness()
     CHECK_THROWS(std::runtime_error, mi.remove_harness("box"));
 }
 
+static void harness_swing()
+{
+    // A quadruped hanging from a rope attached above its trunk, pushed sideways and turned: with
+    // swing damping it stops, and without it, it keeps swinging, but not more and more
+    DQ_MujocoSceneBuilder builder;
+    const DQ_MujocoRobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_",
+                                                            1 + 0.5*E_*(2.0*k_));
+    const DQ_MujocoModel model = builder.build();
+    using HARNESS_TYPE = DQ_MujocoInterface::HARNESS_TYPE;
+    for (const HARNESS_TYPE& type : {HARNESS_TYPE::ROPE, HARNESS_TYPE::SPRING})
+        for (const double& swing_damping : {0.0, 0.5})
+        {
+            DQ_MujocoInterface mi(HEADLESS);
+            mi.load_model(model);
+            mi.reset_simulation("home");
+            mi.add_harness(dog.floating_base, 4.0*k_, 1.5, 2000.0, 200.0, type, 0.1*k_, swing_damping);
+            step(mi, 5000);
+            const double height = mi.get_base_pose(dog.floating_base).translation().q(3);
+            mi.set_base_twist(dog.floating_base, 1.0*k_ + E_*(1.0*i_));
+            // How much it moves sideways in 5 s (about two swings)
+            auto swing = [&]() {
+                VectorXd low = mi.get_base_pose(dog.floating_base).translation().vec3();
+                VectorXd high = low;
+                for (int i = 0; i < 2500; i++)
+                {
+                    mi.trigger_next_simulation_step();
+                    const VectorXd p = mi.get_base_pose(dog.floating_base).translation().vec3();
+                    low = low.cwiseMin(p);
+                    high = high.cwiseMax(p);
+                }
+                return (high - low).head(2).norm();
+            };
+            const double first = swing();
+            CHECK(first > 0.2);
+            step(mi, 10000);
+            const double last = swing();  // from 25 s to 30 s
+            if (swing_damping > 0)
+            {
+                CHECK(last < 0.02*first);
+                CHECK(mi.get_base_twist(dog.floating_base).P().vec3().norm() < 0.02);  // nor turning
+                CHECK(std::abs(mi.get_base_pose(dog.floating_base).translation().q(3) - height) < 1e-3);
+            }
+            else
+                CHECK(last > 0.7*first && last < 1.1*first);
+        }
+
+    // A slack rope does not slow the robot down
+    DQ_MujocoInterface free(HEADLESS), slack(HEADLESS);
+    for (DQ_MujocoInterface* mi : {&free, &slack})
+    {
+        mi->load_model(model);
+        mi->reset_simulation("home");
+    }
+    slack.add_harness(dog.floating_base, 4.0*k_, 5.0, 2000.0, 200.0, HARNESS_TYPE::ROPE, DQ(0), 10.0);
+    for (DQ_MujocoInterface* mi : {&free, &slack})
+    {
+        mi->set_base_twist(dog.floating_base, 1.0*k_ + E_*(1.0*i_));
+        step(*mi, 100);
+    }
+    CHECK((free.get_base_pose(dog.floating_base) - slack.get_base_pose(dog.floating_base)).vec8().norm() < 1e-9);
+    CHECK_THROWS(std::invalid_argument, slack.add_harness(dog.floating_base, 4.0*k_, 1.0, 200.0, 20.0,
+                                                          HARNESS_TYPE::ROPE, DQ(0), -1.0));
+}
+
 static void harness_with_unstable_simulation()
 {
     // MuJoCo resets an unstable simulation by itself, during the step, and clears the external
@@ -2555,6 +2619,7 @@ int main(int argc, char** argv)
         {"edit_scene_keeps_commands", edit_scene_keeps_commands},
         {"joint_gravity_forces", joint_gravity_forces},
         {"harness", harness},
+        {"harness_swing", harness_swing},
         {"harness_with_unstable_simulation", harness_with_unstable_simulation},
         {"harness_while_running", harness_while_running},
         {"viewer_draws_in_both_modes", viewer_draws_in_both_modes},

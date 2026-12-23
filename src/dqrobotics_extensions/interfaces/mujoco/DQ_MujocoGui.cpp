@@ -1643,6 +1643,7 @@ void MujocoGui::_harness_section(const Harness& shown)
     changed |= scalar_row("Length", &harness.length, 0.005f, "%.3f m");
     changed |= scalar_row("Stiffness", &harness.stiffness, 1.0f, "%.1f N/m");
     changed |= scalar_row("Damping", &harness.damping, 1.0f, "%.1f N s/m");
+    changed |= scalar_row("Swing damp.", &harness.swing_damping, 0.01f, "%.2f 1/s");
     EditState anchor;
     edit_row("Anchor", harness.anchor, 3, xyz, AXIS_COLORS, 0.005f, "%.3f", anchor);
     changed |= anchor.edited;

@@ -70,6 +70,7 @@ public:
         double length = 0;
         double stiffness = 0;
         double damping = 0;
+        double swing_damping = 0;
         bool spring = false;  // HARNESS_TYPE::SPRING, or ROPE
         bool enabled = true;
     };
