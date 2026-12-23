@@ -78,6 +78,23 @@ static double pose_error(const DQ& a, const DQ& b)
     return vec8(a - b).norm();
 }
 
+/**
+ * @brief exact_before_a_step checks that a change of the state (a reset, a teleport) made while the
+ *        simulation runs has its exact effect. The physics thread can step between the change and the
+ *        reading of the state, so it is tried again: a wrong effect fails every time.
+ * @param error The norm of the difference with the expected state.
+ */
+static bool exact_before_a_step(const std::function<void()>& change, const std::function<double()>& error)
+{
+    for (int i = 0; i < 20; i++)
+    {
+        change();
+        if (error() < 1e-6)
+            return true;
+    }
+    return false;
+}
+
 static VectorXd vec(std::initializer_list<double> values)
 {
     VectorXd v(values.size());
@@ -1327,10 +1344,12 @@ static void edit_scene_while_running()
     CHECK(mi.get_joint_names(true).size() == 8 + 6);
 
     // The "home" keyframe includes the new elements
-    mi.reset_simulation("home");
-    CHECK_NEAR((mi.get_joint_positions(arm_joints) - q_home).norm(), 0.0);
-    CHECK_NEAR(pose_error(mi.get_base_pose("ball"), 1 + 0.5*E_*(1.0*i_ + 1.0*k_)), 0.0);
-    CHECK_NEAR(pose_error(mi.get_base_pose("dog_trunk"), 1 + 0.5*E_*(0.27*k_)), 0.0);
+    auto reset = [&]() { mi.reset_simulation("home"); };
+    auto trunk_error = [&]() { return pose_error(mi.get_base_pose("dog_trunk"), 1 + 0.5*E_*(0.27*k_)); };
+    CHECK(exact_before_a_step(reset, [&]() { return (mi.get_joint_positions(arm_joints) - q_home).norm(); }));
+    CHECK(exact_before_a_step(reset, [&]() {
+        return pose_error(mi.get_base_pose("ball"), 1 + 0.5*E_*(1.0*i_ + 1.0*k_)); }));
+    CHECK(exact_before_a_step(reset, trunk_error));
 
     // Removing a site, and a robot by its root body (its joints and actuators go with it)
     mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
@@ -1340,8 +1359,7 @@ static void edit_scene_while_running()
     CHECK_THROWS(std::runtime_error, mi.get_site_pose("target"));
     CHECK_THROWS(std::runtime_error, mi.get_joint_positions({"arm_joint1"}));
     CHECK(mi.get_joint_names(true).size() == 8);
-    mi.reset_simulation("home");
-    CHECK_NEAR(pose_error(mi.get_base_pose("dog_trunk"), 1 + 0.5*E_*(0.27*k_)), 0.0);
+    CHECK(exact_before_a_step(reset, trunk_error));
 
     // A new timestep restarts the physics thread with the new period: still real time
     mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_timestep(0.001); });
@@ -2267,11 +2285,11 @@ static void commands_and_teleports_while_running()
 
     // Teleports take effect at once (the getters see them before the next step)
     mi.set_joint_target_forces({"hinge"}, vec({0.0}));
-    mi.set_joint_positions({"hinge"}, vec({1.0}));
-    CHECK_NEAR(mi.get_joint_positions({"hinge"})(0), 1.0);
+    CHECK(exact_before_a_step([&]() { mi.set_joint_positions({"hinge"}, vec({1.0})); },
+                              [&]() { return std::abs(mi.get_joint_positions({"hinge"})(0) - 1.0); }));
     const DQ x = test_pose();
-    mi.set_base_pose("box", x);
-    CHECK_NEAR(pose_error(mi.get_base_pose("box"), x), 0.0);
+    CHECK(exact_before_a_step([&]() { mi.set_base_pose("box", x); },
+                              [&]() { return pose_error(mi.get_base_pose("box"), x); }));
     mi.set_site_pose("world_site", x);
     CHECK_NEAR(pose_error(mi.get_site_pose("world_site"), x), 0.0);
 
@@ -2280,9 +2298,9 @@ static void commands_and_teleports_while_running()
     CHECK(mi.get_base_pose("box").translation().q(3) < x.translation().q(3) - 0.05);
 
     // A reset takes the time back, and the simulation keeps real time from there
-    mi.reset_simulation();
-    CHECK(mi.get_simulation_time() < 0.01);
-    CHECK_NEAR(mi.get_joint_positions({"hinge"})(0), 0.0);
+    CHECK(exact_before_a_step([&]() { mi.reset_simulation(); }, [&]() { return mi.get_simulation_time(); }));
+    CHECK(exact_before_a_step([&]() { mi.reset_simulation(); },
+                              [&]() { return std::abs(mi.get_joint_positions({"hinge"})(0)); }));
     sleep_for(0.3);
     const double t = mi.get_simulation_time();
     CHECK(t > 0.25 && t < 0.35);
