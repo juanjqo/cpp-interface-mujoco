@@ -50,6 +50,14 @@ set(TESTS
     headless_mode_needs_no_display
     reference_frames_api
     reference_frames_more_than_scene_capacity
+    trajectories_api
+    trail_buffer
+    trails_follow_their_sources
+    trails_after_edits_and_loads
+    trajectories_in_window
+    center_of_mass
+    center_of_mass_after_edits_and_loads
+    center_of_mass_in_window
     base_pose_set_and_get
     base_twist_matches_motion
     base_twist_reference_frames

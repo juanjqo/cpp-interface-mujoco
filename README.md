@@ -25,6 +25,8 @@ The programs that use it can be in C++17.
 - Cameras: render cameras offscreen at their own rates, with RGB and depth, in WINDOW and HEADLESS mode (EGL), as
   images with the layout of a ROS `sensor_msgs/Image`; add them to scenes in code, on robots or in the world
 - Reference frames: draw named frames at runtime from dual quaternion poses, without editing the XML model
+- Center of mass: read it, and draw it with its projection onto the ground
+- Trajectories: draw paths, and the trails that bodies, sites and reference frames leave as they move
 - Visualization toggles: wireframe, joint axes, contact forces, center of mass, site frames
 - GUI (optional): docked panels around the 3D view, in the style of the editors of 3D tools: the tree of bodies,
   the pose of the selected body, joints within their limits, sensors,
@@ -174,7 +176,7 @@ cd ~/git/cpp-interface-mujoco/build/examples
 |---|---|
 | [`joint_control`](examples/joint_control.cpp) | Real-time simulation with a 500 Hz control loop: sinusoidal joint references tracked by position actuators; prints joint positions, velocities, torques and the real-time factor |
 | [`site_poses`](examples/site_poses.cpp) | Moves a free-standing `target` frame with `set_site_pose` and reads the `end_effector` frame with `get_site_pose` |
-| [`reference_frames`](examples/reference_frames.cpp) | Draws desired, measured and fixed reference frames, plus a trail of past poses created and removed on the fly |
+| [`reference_frames`](examples/reference_frames.cpp) | Draws desired, measured and fixed reference frames, the desired path, and the trail of the end effector |
 | [`floating_base`](examples/floating_base.cpp) | A quadruped starts from its `home` keyframe, rocks its trunk with the leg actuators and gets pushed with `set_base_twist`; the camera follows it |
 | [`sensors`](examples/sensors.cpp) | Reads sensors in real time: the IMU of a quadruped, touch sensors on its feet and a rangefinder under its trunk while it bobs up and down, and a force/torque sensor on the wrist of an arm |
 | [`cameras`](examples/cameras.cpp) | Renders two cameras while the simulation runs: one on the trunk of a quadruped (RGB and depth, 30 Hz) and one fixed in the world (FAST quality, 10 Hz); writes their latest images to PPM files once per second. Also in HEADLESS mode (`./cameras headless`) |
@@ -716,6 +718,48 @@ The axes are drawn as arrows (x red, y green, z blue) with the name as a label a
 frames apart, e.g., a semi-transparent desired pose and an opaque measured pose. In headless mode the frames are stored
 but not drawn.
 
+### Trajectories
+
+Draw a path that you know (e.g., the desired one), or the trail that a body, a site or a reference frame leaves as it
+moves. As the reference frames, they are only drawn in the window.
+
+```cpp
+using TRAIL_SOURCE = DQ_MujocoInterface::TRAIL_SOURCE;
+
+mi.add_trajectory("path", points);                               // std::vector<DQ>, positions in the world
+mi.add_trajectory("plan", other_points, {1, 0, 0, 0.5}, 2.0);    // red, half transparent, 2 pixels wide
+
+// name, what it follows, what that is, max points (default: 500), min distance (default: 0.002 m)
+mi.add_trail_trajectory("x_trail", "end_effector", TRAIL_SOURCE::SITE);
+mi.add_trail_trajectory("d_trail", "x_desired", TRAIL_SOURCE::REFERENCE_FRAME, 2000, 0.005);
+
+mi.clear_trajectory("x_trail");                                  // the trail starts again
+mi.remove_trajectory("path");
+```
+
+A trail adds a point when what it follows has moved the minimum distance, and keeps the last `max_points`: when it is
+full, the oldest point is removed before a new one is added. With the defaults, it shows about the last meter of the
+motion. `reset_simulation()` clears the trails. The color (red, green, blue, opacity) and the line width (in pixels) are
+the last two arguments of both functions.
+
+### Center of mass
+
+```cpp
+//                     body      radius  opacity  ground projection  radius of its disc
+mi.add_center_of_mass("pelvis",  0.05,   0.6,     true,              0.03);  // the defaults
+DQ p = mi.get_center_of_mass("pelvis");  // in the world, a pure quaternion
+mi.remove_center_of_mass("pelvis");
+```
+
+It is the center of mass of the body and everything attached below it: the floating base gives the whole robot, and the
+first link of an arm, the arm. MuJoCo computes it from the masses of the model; an object that the robot holds is not
+included, unless it is attached to it in the model.
+
+It is drawn as a semi-transparent sphere with a chess pattern. As it is usually inside the robot, it is also seen
+through it, fainter. The projection is a vertical line to the first surface below that is not of the robot (or z = 0, if
+there is none), with a disc where it lands. Without its radius, the disc is 0.6 times as big as the sphere.
+`set_center_of_mass_view(true)`, or "Center of Mass" in the GUI, shows those of all the robots.
+
 ## API
 
 | Method | Description |
@@ -727,7 +771,7 @@ but not drawn.
 | `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
 | `get_real_time_factor()` | Simulated time per wall-clock time over the last 0.5 s (0 when not running) |
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
-| `get_version()` | (static) Version of the library, e.g., `"1.2.0"` |
+| `get_version()` | (static) Version of the library, e.g., `"1.3.0"` |
 | `get_simulation_time()` | Simulation time in seconds |
 | `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless) |
 | `reset_simulation()` / `reset_simulation(keyframe)` | Reset the state to the model's initial configuration or to a keyframe |
@@ -749,6 +793,11 @@ but not drawn.
 | `set_camera_tracking(body)` | Make the camera follow a body (empty name: free camera) |
 | `add_reference_frame(name, length, width, opacity, label)` / `remove_reference_frame(name)` | Create or remove a frame that is only drawn (no XML needed) |
 | `set_reference_frame_pose(name, x)` / `get_reference_frame_pose(name)` | Pose of a reference frame as a unit dual quaternion |
+| `add_trajectory(name, points, rgba, line_width)` | Draw a line through fixed points (pure quaternions, in the world) |
+| `add_trail_trajectory(name, source_name, source, max_points, min_distance, rgba, line_width)` | Draw the trail of a `BODY`, a `SITE` or a `REFERENCE_FRAME`, with its last `max_points` points |
+| `get_trajectory(name)` / `clear_trajectory(name)` / `remove_trajectory(name)` | Points of a trajectory or a trail / remove its points / remove it |
+| `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
+| `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_site_frame_view` | Visualization toggles |
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show the [GUI](#gui) of the viewer (off by default) / whether it is shown / (static) whether the library has it |
 

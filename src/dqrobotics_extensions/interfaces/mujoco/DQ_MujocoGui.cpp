@@ -2018,7 +2018,15 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         checkboxes("##rendering", rendering, IM_ARRAYSIZE(rendering), mjRNDSTRING, scn.flags);
 
         ImGui::SeparatorText("Show");
-        static const int elements[] = {mjVIS_JOINT, mjVIS_ACTUATOR, mjVIS_COM, mjVIS_INERTIA, mjVIS_CONTACTPOINT,
+        bool centers_of_mass = opt.flags[mjVIS_COM] != 0;
+        if (ImGui::Checkbox("Center of Mass", &centers_of_mass))
+            opt.flags[mjVIS_COM] = centers_of_mass ? 1 : 0;
+        ImGui::Indent();
+        ImGui::BeginDisabled(!centers_of_mass);
+        ImGui::Checkbox("Ground Projection", &frame.center_of_mass_projection);
+        ImGui::EndDisabled();
+        ImGui::Unindent();
+        static const int elements[] = {mjVIS_JOINT, mjVIS_ACTUATOR, mjVIS_INERTIA, mjVIS_CONTACTPOINT,
                                        mjVIS_CONTACTFORCE, mjVIS_TRANSPARENT, mjVIS_CONVEXHULL, mjVIS_CAMERA,
                                        mjVIS_LIGHT, mjVIS_TENDON, mjVIS_RANGEFINDER, mjVIS_CONSTRAINT,
                                        mjVIS_STATIC, mjVIS_TEXTURE, mjVIS_PERTOBJ, mjVIS_PERTFORCE};

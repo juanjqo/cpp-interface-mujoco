@@ -38,7 +38,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(dqrobotics-interface-mujoco
-        VERSION 1.2.0
+        VERSION 1.3.0
         DESCRIPTION "An unofficial DQ Robotics interface for C++20 to interact with Mujoco."
         HOMEPAGE_URL "https://github.com/juanjqo/cpp-interface-mujoco"
         LANGUAGES CXX)
@@ -72,6 +72,7 @@ add_library(${PROJECT_NAME}
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoCameras.cpp
+    src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoCenterOfMass.cpp
 )
 add_library(dqrobotics_extensions::interface-mujoco ALIAS ${PROJECT_NAME})
 set_target_properties(${PROJECT_NAME} PROPERTIES EXPORT_NAME interface-mujoco)

@@ -8,14 +8,15 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 /**
-Reference frames example.
+Reference frames and trajectories example.
 
 Reference frames are created at runtime with add_reference_frame(). They do not need to be
 declared in the XML model, and they are only drawn (no physics). This example draws:
   - "home": the end-effector pose at the start (a fixed frame)
   - "x_desired": a semi-transparent desired pose moving along a circle
   - "x": the measured end-effector pose (read from the "end_effector" site)
-  - a trail with the last end-effector poses, created and removed on the fly
+  - the desired path (add_trajectory()) and the trail of the end effector (add_trail_trajectory()), whose oldest
+    points are removed when its buffer is full
 
 The model is embedded in the robots library (GenericManipulatorRobot), so the example runs from any
 directory.
@@ -27,8 +28,8 @@ directory.
 #include <atomic>
 #include <cmath>
 #include <csignal>
-#include <deque>
 #include <iostream>
+#include <vector>
 
 using namespace DQ_robotics;
 using namespace DQ_robotics_extensions;
@@ -71,10 +72,17 @@ int main()
     mi.add_reference_frame("x",         0.15,        0.006);
     mi.set_reference_frame_pose("home", mi.get_site_pose(robot.end_effector_sites.at(0)));
 
-    // Trail of past end-effector poses: one small unlabeled frame every 0.5 s, keeping the last 8
-    std::deque<std::string> trail;
-    int trail_count = 0;
-    double next_trail_time = 0.0;
+    // The path of the desired pose: a circle of radius 0.2 m at height 0.4 m
+    std::vector<DQ> circle;
+    for (int i = 0; i <= 100; i++)
+    {
+        const double angle = 2*M_PI*i/100;
+        circle.push_back(0.4*i_ + 0.2*cos(angle)*j_ + (0.4 + 0.2*sin(angle))*k_);
+    }
+    mi.add_trajectory("desired_path", circle, {0.2, 0.8, 1.0, 0.6});
+
+    // The trail of the end effector: its last 500 points, at least 2 mm apart
+    mi.add_trail_trajectory("x_trail", robot.end_effector_sites.at(0), DQ_MujocoInterface::TRAIL_SOURCE::SITE, 500, 0.002);
 
     // The simulation runs in real time in its own thread, and the window is drawn automatically
     mi.start_simulation();
@@ -100,21 +108,6 @@ int main()
         // Draw the measured end-effector pose
         const DQ x = mi.get_site_pose(robot.end_effector_sites.at(0));
         mi.set_reference_frame_pose("x", x);
-
-        // Update the trail
-        if (t >= next_trail_time)
-        {
-            const std::string name = "trail_" + std::to_string(trail_count++);
-            mi.add_reference_frame(name, 0.05, 0.003, 0.6, false);
-            mi.set_reference_frame_pose(name, x);
-            trail.push_back(name);
-            if (trail.size() > 8)
-            {
-                mi.remove_reference_frame(trail.front());
-                trail.pop_front();
-            }
-            next_trail_time += 0.5;
-        }
 
         clock.update_and_sleep();
     }

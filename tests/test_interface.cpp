@@ -17,7 +17,8 @@ or a single one (this is how CTest calls them) with
 
 The tests must run from the directory that contains the test models (CTest does this).
 Most tests run in HEADLESS mode. The ones that check the window (load_model_twice,
-two_interfaces_at_once, reference_frames_more_than_scene_capacity, camera_tracking,
+two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window,
+center_of_mass_in_window, camera_tracking,
 viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode, shadows_and_reflections_in_window_mode) need a
 display; on a headless machine, use
 xvfb-run.
@@ -75,6 +76,23 @@ static constexpr auto HEADLESS = DQ_MujocoInterface::RENDERING::HEADLESS;
 static double pose_error(const DQ& a, const DQ& b)
 {
     return vec8(a - b).norm();
+}
+
+/**
+ * @brief exact_before_a_step checks that a change of the state (a reset, a teleport) made while the
+ *        simulation runs has its exact effect. The physics thread can step between the change and the
+ *        reading of the state, so it is tried again: a wrong effect fails every time.
+ * @param error The norm of the difference with the expected state.
+ */
+static bool exact_before_a_step(const std::function<void()>& change, const std::function<double()>& error)
+{
+    for (int i = 0; i < 20; i++)
+    {
+        change();
+        if (error() < 1e-6)
+            return true;
+    }
+    return false;
 }
 
 static VectorXd vec(std::initializer_list<double> values)
@@ -328,6 +346,286 @@ static void reference_frames_more_than_scene_capacity()
     }
     mi.trigger_next_simulation_step();
     show_for(mi, 0.2);
+    CHECK(glfw_errors == 0);
+}
+
+using TRAIL = DQ_MujocoInterface::TRAIL_SOURCE;
+
+static void trajectories_api()
+{
+    // Works without a model, and in HEADLESS mode (trajectories are stored, not drawn)
+    DQ_MujocoInterface mi(HEADLESS);
+    const std::vector<DQ> points = {0.1*i_, i_, i_ + 2*j_ - 0.5*k_};
+    mi.add_trajectory("path", points, {0, 1, 0, 0.5}, 2.0);
+    const std::vector<DQ> stored = mi.get_trajectory("path");
+    CHECK(stored.size() == points.size());
+    for (std::size_t i = 0; i < points.size(); i++)
+        CHECK_NEAR(vec8(stored.at(i) - points.at(i)).norm(), 0.0);
+
+    // Trajectories are independent of the model
+    mi.load_model("test_scene.xml");
+    mi.trigger_next_simulation_step();
+    mi.reset_simulation();
+    CHECK(mi.get_trajectory("path").size() == points.size());
+
+    // Invalid calls
+    CHECK_THROWS(std::invalid_argument, mi.add_trajectory("path", points));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_trajectory("", points));
+    CHECK_THROWS(std::invalid_argument, mi.add_trajectory("a", {}));
+    CHECK_THROWS(std::invalid_argument, mi.add_trajectory("a", {i_}));
+    CHECK_THROWS(std::invalid_argument, mi.add_trajectory("a", {i_, test_pose()}));  // not a point
+    CHECK_THROWS(std::invalid_argument, mi.add_trajectory("a", {i_, std::nan("")*j_}));
+    CHECK_THROWS(std::invalid_argument, mi.add_trajectory("a", points, {0, 2, 0, 1}));
+    CHECK_THROWS(std::invalid_argument, mi.add_trajectory("a", points, {0, 1, 0, 1}, 0.0));
+    CHECK_THROWS(std::invalid_argument, mi.add_trail_trajectory("path", "world_site", TRAIL::SITE));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_trail_trajectory("a", "world_site", TRAIL::SITE, 1));
+    CHECK_THROWS(std::invalid_argument, mi.add_trail_trajectory("a", "world_site", TRAIL::SITE, 10, -0.1));
+    CHECK_THROWS(std::runtime_error, mi.add_trail_trajectory("a", "world_site", TRAIL::BODY));  // it is a site
+    CHECK_THROWS(std::runtime_error, mi.add_trail_trajectory("a", "unknown", TRAIL::SITE));
+    CHECK_THROWS(std::runtime_error, mi.add_trail_trajectory("a", "unknown", TRAIL::REFERENCE_FRAME));
+    CHECK_THROWS(std::runtime_error, mi.get_trajectory("a"));  // nothing was added
+    CHECK_THROWS(std::runtime_error, mi.clear_trajectory("a"));
+
+    mi.clear_trajectory("path");
+    CHECK(mi.get_trajectory("path").empty());
+    mi.remove_trajectory("path");
+    CHECK_THROWS(std::runtime_error, mi.remove_trajectory("path"));
+    mi.add_trajectory("path", points);  // the name can be reused after removing it
+}
+
+static void trail_buffer()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.add_reference_frame("x");
+    auto move_to = [&mi](const double& x) { mi.set_reference_frame_pose("x", 1 + 0.5*E_*(x*i_)); };
+    mi.add_trail_trajectory("trail", "x", TRAIL::REFERENCE_FRAME, 5, 0.01);
+    CHECK(mi.get_trajectory("trail").size() == 1);  // where the frame is
+
+    // The points closer than the minimum distance are skipped
+    move_to(0.004);
+    move_to(0.008);
+    CHECK(mi.get_trajectory("trail").size() == 1);
+
+    // The buffer fills up, and then the oldest point leaves before each new one
+    for (int i = 1; i <= 4; i++)
+        move_to(0.1*i);
+    std::vector<DQ> points = mi.get_trajectory("trail");
+    CHECK(points.size() == 5);
+    CHECK_NEAR(points.front().q(1), 0.0);
+    CHECK_NEAR(points.back().q(1), 0.4);
+    for (int i = 5; i <= 12; i++)
+    {
+        move_to(0.1*i);
+        points = mi.get_trajectory("trail");
+        CHECK(points.size() == 5);
+        for (int k = 0; k < 5; k++)
+            CHECK_NEAR(points.at(k).q(1), 0.1*(i - 4 + k));
+    }
+
+    // It starts again after being cleared
+    mi.clear_trajectory("trail");
+    CHECK(mi.get_trajectory("trail").empty());
+    move_to(2.0);
+    CHECK(mi.get_trajectory("trail").size() == 1);
+}
+
+static void trails_follow_their_sources()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    DQ_MujocoSceneBuilder scene("trails");
+    scene.add_sphere("ball", 1 + 0.5*E_*(2*k_), 0.05, DQ_MujocoSceneBuilder::BODY::FREE);
+    mi.load_model(scene.build());
+    mi.add_trail_trajectory("body", "ball", TRAIL::BODY, 1000, 0.0);
+
+    // At each step, whatever the frame rate: here there is no window
+    for (int i = 0; i < 100; i++)
+        mi.trigger_next_simulation_step();
+    std::vector<DQ> points = mi.get_trajectory("body");
+    CHECK(points.size() > 90 && points.size() <= 101);
+    CHECK_NEAR(points.front().q(3), 2.0);
+    for (std::size_t i = 1; i < points.size(); i++)
+        CHECK(points.at(i).q(3) < points.at(i - 1).q(3));  // it falls
+
+    // When it is moved without simulating
+    mi.set_base_pose("ball", 1 + 0.5*E_*(1*i_));
+    CHECK_NEAR(mi.get_trajectory("body").back().q(1), 1.0);
+
+    // A reset starts the trail again, without a line from the last position
+    mi.reset_simulation();
+    points = mi.get_trajectory("body");
+    CHECK(points.size() == 1);
+    CHECK_NEAR(points.front().q(3), 2.0);
+
+    // While it runs in real time
+    mi.start_simulation();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK(mi.get_trajectory("body").size() > 10);
+    mi.stop_simulation();
+}
+
+static void trails_after_edits_and_loads()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    DQ_MujocoSceneBuilder scene("trails");
+    scene.add_sphere("a", DQ(1), 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
+    scene.add_sphere("b", 1 + 0.5*E_*j_, 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
+    scene.add_site("s", 1 + 0.5*E_*k_);
+    mi.load_model(scene.build());
+    mi.add_reference_frame("x");
+    mi.add_trail_trajectory("trail_a", "a", TRAIL::BODY);
+    mi.add_trail_trajectory("trail_b", "b", TRAIL::BODY);
+    mi.add_trail_trajectory("trail_s", "s", TRAIL::SITE);
+    mi.add_trail_trajectory("trail_x", "x", TRAIL::REFERENCE_FRAME);
+
+    // "b" has another id after "a" is removed: its trail still follows it
+    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.remove("a"); });
+    mi.set_body_pose("b", 1 + 0.5*E_*(3*j_));
+    CHECK(mi.get_trajectory("trail_b").size() == 2);
+    CHECK_NEAR(mi.get_trajectory("trail_b").back().q(2), 3.0);
+    mi.set_site_pose("s", 1 + 0.5*E_*(4*k_));
+    CHECK_NEAR(mi.get_trajectory("trail_s").back().q(3), 4.0);
+
+    // The trail of "a" stays, but it does not follow a new body with the same name
+    mi.edit_scene([](DQ_MujocoSceneBuilder& s) {
+        s.add_sphere("a", DQ(1), 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC); });
+    mi.set_body_pose("a", 1 + 0.5*E_*(5*i_));
+    CHECK(mi.get_trajectory("trail_a").size() == 1);
+
+    // The same with a reference frame
+    mi.remove_reference_frame("x");
+    mi.add_reference_frame("x");
+    mi.set_reference_frame_pose("x", 1 + 0.5*E_*i_);
+    CHECK(mi.get_trajectory("trail_x").size() == 1);
+
+    // Another model: only the trails of its bodies and sites are removed
+    mi.load_model("test_scene.xml");
+    CHECK_THROWS(std::runtime_error, mi.get_trajectory("trail_b"));
+    CHECK_THROWS(std::runtime_error, mi.get_trajectory("trail_s"));
+    CHECK(mi.get_trajectory("trail_x").size() == 1);
+}
+
+static void trajectories_in_window()
+{
+    // More points than the geoms that fit in the scene, and a trail that grows while it is drawn, with
+    // and without the GUI
+    glfwSetErrorCallback(count_glfw_error);
+    DQ_MujocoInterface mi;
+    mi.load_model("test_scene.xml");
+    std::vector<DQ> points;
+    for (int i = 0; i < 20000; i++)
+        points.push_back(cos(0.01*i)*i_ + sin(0.01*i)*j_ + 0.0001*i*k_);
+    mi.add_trajectory("path", points);
+    mi.add_reference_frame("x");
+    mi.add_trail_trajectory("trail", "x", TRAIL::REFERENCE_FRAME, 100, 0.0, {0, 1, 0, 0.5});
+    mi.start_simulation();
+    for (const bool gui : {false, true})
+    {
+        if (gui && !DQ_MujocoInterface::is_gui_available())
+            continue;
+        mi.set_gui_enabled(gui);
+        for (int i = 0; i < 300; i++)
+        {
+            mi.set_reference_frame_pose("x", 1 + 0.5*E_*(0.01*i*i_));
+            mi.should_close_window();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    CHECK(mi.get_trajectory("trail").size() == 100);
+    CHECK(glfw_errors == 0);
+}
+
+// A floating base with a mass of 1 kg at x = -1, and a link with 3 kg at x = 1 that turns about the base
+static DQ_MujocoModel two_masses()
+{
+    DQ_MujocoModel model;
+    model.name = "two_masses.xml";
+    model.xml = R"(<mujoco model="two masses">
+      <worldbody>
+        <geom name="floor" type="plane" size="0 0 1"/>
+        <body name="base" pos="0 0 1">
+          <freejoint/>
+          <geom type="sphere" size="0.1" mass="1" pos="-1 0 0"/>
+          <body name="link" pos="1 0 0">
+            <joint name="hinge" axis="0 1 0" pos="-1 0 0"/>
+            <geom type="sphere" size="0.1" mass="3"/>
+          </body>
+        </body>
+      </worldbody>
+    </mujoco>)";
+    return model;
+}
+
+static void center_of_mass()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(two_masses());
+    auto check = [&mi](const std::string& body, const DQ& p) {
+        CHECK_NEAR(vec8(mi.get_center_of_mass(body) - p).norm(), 0.0);
+    };
+    check("base", 0.5*i_ + k_);  // (1*(-1) + 3*1)/4
+    check("link", i_ + k_);      // only what is below it
+
+    // It follows the robot at once, also while it runs
+    mi.set_base_pose("base", 1 + 0.5*E_*(2*j_ + 3*k_));
+    check("base", 0.5*i_ + 2*j_ + 3*k_);
+    mi.set_joint_positions({"hinge"}, vec({M_PI/2}));  // the link points down
+    check("base", -0.25*i_ + 2*j_ + (3 - 0.75)*k_);
+    mi.start_simulation();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(mi.get_center_of_mass("base").q(3) < 2.25);  // it falls
+    mi.stop_simulation();
+
+    mi.add_center_of_mass("base");
+    mi.add_center_of_mass("base", 0.1, 1.0, false);  // replaces its options
+    CHECK_THROWS(std::runtime_error, mi.get_center_of_mass("unknown"));
+    CHECK_THROWS(std::runtime_error, mi.add_center_of_mass("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.add_center_of_mass("world"));
+    CHECK_THROWS(std::invalid_argument, mi.add_center_of_mass("base", 0.0));
+    CHECK_THROWS(std::invalid_argument, mi.add_center_of_mass("base", 0.1, 1.5));
+    CHECK_THROWS(std::invalid_argument, mi.add_center_of_mass("base", 0.1, 0.5, true, -0.1));
+    CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("link"));  // not added
+    mi.remove_center_of_mass("base");
+    CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("base"));
+}
+
+static void center_of_mass_after_edits_and_loads()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    DQ_MujocoSceneBuilder scene("masses");
+    scene.add_sphere("a", DQ(1), 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
+    scene.add_sphere("b", 1 + 0.5*E_*j_, 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
+    mi.load_model(scene.build());
+    mi.add_center_of_mass("a");
+    mi.add_center_of_mass("b");
+    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.remove("a"); });
+    CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("a"));  // removed with its body
+    mi.set_body_pose("b", 1 + 0.5*E_*(3*j_));
+    CHECK_NEAR(mi.get_center_of_mass("b").q(2), 3.0);
+    mi.remove_center_of_mass("b");  // it was kept
+
+    mi.add_center_of_mass("b");
+    mi.load_model(two_masses());
+    CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("b"));
+}
+
+static void center_of_mass_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    DQ_MujocoInterface mi;
+    mi.load_model(two_masses());
+    mi.set_center_of_mass_view(true);
+    mi.start_simulation();
+    for (const bool gui : {false, true})
+    {
+        if (gui && !DQ_MujocoInterface::is_gui_available())
+            continue;
+        mi.set_gui_enabled(gui);
+        show_for(mi, 0.2);
+        mi.add_center_of_mass("base");
+        mi.add_center_of_mass("link", 0.1, 0.5, true, 0.2);
+        show_for(mi, 0.2);
+        mi.remove_center_of_mass("base");
+    }
     CHECK(glfw_errors == 0);
 }
 
@@ -1047,10 +1345,12 @@ static void edit_scene_while_running()
     CHECK(mi.get_joint_names(true).size() == 8 + 6);
 
     // The "home" keyframe includes the new elements
-    mi.reset_simulation("home");
-    CHECK_NEAR((mi.get_joint_positions(arm_joints) - q_home).norm(), 0.0);
-    CHECK_NEAR(pose_error(mi.get_base_pose("ball"), 1 + 0.5*E_*(1.0*i_ + 1.0*k_)), 0.0);
-    CHECK_NEAR(pose_error(mi.get_base_pose("dog_trunk"), 1 + 0.5*E_*(0.27*k_)), 0.0);
+    auto reset = [&]() { mi.reset_simulation("home"); };
+    auto trunk_error = [&]() { return pose_error(mi.get_base_pose("dog_trunk"), 1 + 0.5*E_*(0.27*k_)); };
+    CHECK(exact_before_a_step(reset, [&]() { return (mi.get_joint_positions(arm_joints) - q_home).norm(); }));
+    CHECK(exact_before_a_step(reset, [&]() {
+        return pose_error(mi.get_base_pose("ball"), 1 + 0.5*E_*(1.0*i_ + 1.0*k_)); }));
+    CHECK(exact_before_a_step(reset, trunk_error));
 
     // Removing a site, and a robot by its root body (its joints and actuators go with it)
     mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
@@ -1060,8 +1360,7 @@ static void edit_scene_while_running()
     CHECK_THROWS(std::runtime_error, mi.get_site_pose("target"));
     CHECK_THROWS(std::runtime_error, mi.get_joint_positions({"arm_joint1"}));
     CHECK(mi.get_joint_names(true).size() == 8);
-    mi.reset_simulation("home");
-    CHECK_NEAR(pose_error(mi.get_base_pose("dog_trunk"), 1 + 0.5*E_*(0.27*k_)), 0.0);
+    CHECK(exact_before_a_step(reset, trunk_error));
 
     // A new timestep restarts the physics thread with the new period: still real time
     mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_timestep(0.001); });
@@ -1987,11 +2286,11 @@ static void commands_and_teleports_while_running()
 
     // Teleports take effect at once (the getters see them before the next step)
     mi.set_joint_target_forces({"hinge"}, vec({0.0}));
-    mi.set_joint_positions({"hinge"}, vec({1.0}));
-    CHECK_NEAR(mi.get_joint_positions({"hinge"})(0), 1.0);
+    CHECK(exact_before_a_step([&]() { mi.set_joint_positions({"hinge"}, vec({1.0})); },
+                              [&]() { return std::abs(mi.get_joint_positions({"hinge"})(0) - 1.0); }));
     const DQ x = test_pose();
-    mi.set_base_pose("box", x);
-    CHECK_NEAR(pose_error(mi.get_base_pose("box"), x), 0.0);
+    CHECK(exact_before_a_step([&]() { mi.set_base_pose("box", x); },
+                              [&]() { return pose_error(mi.get_base_pose("box"), x); }));
     mi.set_site_pose("world_site", x);
     CHECK_NEAR(pose_error(mi.get_site_pose("world_site"), x), 0.0);
 
@@ -2000,9 +2299,9 @@ static void commands_and_teleports_while_running()
     CHECK(mi.get_base_pose("box").translation().q(3) < x.translation().q(3) - 0.05);
 
     // A reset takes the time back, and the simulation keeps real time from there
-    mi.reset_simulation();
-    CHECK(mi.get_simulation_time() < 0.01);
-    CHECK_NEAR(mi.get_joint_positions({"hinge"})(0), 0.0);
+    CHECK(exact_before_a_step([&]() { mi.reset_simulation(); }, [&]() { return mi.get_simulation_time(); }));
+    CHECK(exact_before_a_step([&]() { mi.reset_simulation(); },
+                              [&]() { return std::abs(mi.get_joint_positions({"hinge"})(0)); }));
     sleep_for(0.3);
     const double t = mi.get_simulation_time();
     CHECK(t > 0.25 && t < 0.35);
@@ -2676,6 +2975,14 @@ int main(int argc, char** argv)
         {"headless_mode_needs_no_display", headless_mode_needs_no_display},
         {"reference_frames_api", reference_frames_api},
         {"reference_frames_more_than_scene_capacity", reference_frames_more_than_scene_capacity},
+        {"trajectories_api", trajectories_api},
+        {"trail_buffer", trail_buffer},
+        {"trails_follow_their_sources", trails_follow_their_sources},
+        {"trails_after_edits_and_loads", trails_after_edits_and_loads},
+        {"trajectories_in_window", trajectories_in_window},
+        {"center_of_mass", center_of_mass},
+        {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
+        {"center_of_mass_in_window", center_of_mass_in_window},
         {"base_pose_set_and_get", base_pose_set_and_get},
         {"base_twist_matches_motion", base_twist_matches_motion},
         {"base_twist_reference_frames", base_twist_reference_frames},
