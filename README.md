@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/logo.svg" alt="Logo: a capybara" width="160"></p>
+
 # cpp-interface-mujoco
 
 [![CI](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml)[![Docs](https://img.shields.io/badge/docs-GitHub_Pages-green)](https://juanjqo.github.io/cpp-interface-mujoco/)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Static Badge](https://img.shields.io/badge/MuJoCo-3.16-orange)
@@ -141,6 +143,14 @@ cmake --install build
 > ```shell
 > cmake -S . -B build -DCMAKE_PREFIX_PATH=$HOME/opt
 > ```
+
+On Linux, the icon of the simulator in the dock comes from two files that the installation puts in `share/`. Desktops
+do not look for them in `$HOME/opt`, nor in the build folder. To see the icon there, copy them to your user folder:
+
+```shell
+install -Dm644 resources/cpp-interface-mujoco.desktop -t ~/.local/share/applications
+install -Dm644 docs/images/logo.svg ~/.local/share/icons/hicolor/scalable/apps/cpp-interface-mujoco.svg
+```
 
 The first configure downloads and compiles MuJoCo, so it takes a few minutes. After updating the library (e.g.,
 `git pull`), build and install it again.

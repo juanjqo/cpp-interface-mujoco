@@ -1,0 +1,11 @@
+# Gives the windows of the simulator their name and icon in the dock (GNOME ignores the icon that a
+# window sets). It is not shown in the menu of applications: the programs that use the library open
+# the windows. Its name is the class of the windows (see DQ_MujocoLogo.h).
+[Desktop Entry]
+Type=Application
+Name=cpp-interface-mujoco
+Comment=Simulator of the programs that use cpp-interface-mujoco
+Exec=true
+Icon=cpp-interface-mujoco
+StartupWMClass=cpp-interface-mujoco
+NoDisplay=true

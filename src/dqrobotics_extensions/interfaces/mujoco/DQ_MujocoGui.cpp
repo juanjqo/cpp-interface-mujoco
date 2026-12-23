@@ -8,6 +8,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 #include "DQ_MujocoGui.h"
+#include "DQ_MujocoLogo.h"
 #include "DQ_MujocoOpenUrl.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "imgui.h"
@@ -21,6 +22,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -2065,6 +2067,27 @@ void MujocoGui::_visualization_panel(const Frame& frame)
 }
 
 /**
+ * @brief _draw_logo draws the logo of the library. Its pixels are added to the texture of the fonts the
+ *        first time, so that ImGui's backend manages it.
+ */
+void MujocoGui::_draw_logo(const float& size)
+{
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    ImFontAtlasRect rect;
+    if (logo_ < 0)
+    {
+        logo_ = atlas->AddCustomRect(LOGO_SIZE, LOGO_SIZE, &rect);
+        if (logo_ < 0)
+            return;
+        for (int row = 0; row < LOGO_SIZE; row++)
+            std::memcpy(atlas->TexData->GetPixelsAt(rect.x, rect.y + row), dq_mujoco_logo + 4 * LOGO_SIZE * row,
+                        4 * LOGO_SIZE);
+    }
+    if (atlas->GetCustomRect(logo_, &rect))  // it moves when the texture grows
+        ImGui::Image(atlas->TexRef, ImVec2(size, size), rect.uv0, rect.uv1);
+}
+
+/**
  * @brief _about_window shows the version, the license and the libraries (Help menu). A click on an
  *        address opens it in the browser.
  */
@@ -2081,6 +2104,9 @@ void MujocoGui::_about_window()
             if (ImGui::TextLink(address) && !open_url(address))
                 std::cerr << "DQ_MujocoInterface: no program was found to open " << address << std::endl;
         };
+        _draw_logo(96 * content_scale_);
+        ImGui::SameLine(0, 14 * content_scale_);
+        ImGui::BeginGroup();
         ImGui::TextColored(color(ACCENT), "cpp-interface-mujoco %s", DQ_MUJOCO_VERSION);
         ImGui::TextUnformatted("An unofficial DQ Robotics interface for C++20 to interact with MuJoCo.\n"
                                "It uses DQ Robotics but is not part of it.");
@@ -2088,6 +2114,7 @@ void MujocoGui::_about_window()
         ImGui::Spacing();
         ImGui::TextUnformatted("Copyright (C) 2025-2026 Juan Jose Quiroz Omana\n"
                                "License: LGPL-3.0-or-later. It comes with ABSOLUTELY NO WARRANTY.");
+        ImGui::EndGroup();
 
         ImGui::SeparatorText("Libraries");
         if (ImGui::BeginTable("##libraries", 2, ImGuiTableFlags_SizingFixedFit))
