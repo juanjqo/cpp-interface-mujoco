@@ -2,7 +2,7 @@
 SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
-This file is part of cpp-interface-mujoco, an unofficial interface for C++17 between DQ Robotics
+This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
 and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
 It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
 */
@@ -2062,7 +2062,7 @@ void MujocoGui::_about_window()
                 std::cerr << "DQ_MujocoInterface: no program was found to open " << address << std::endl;
         };
         ImGui::TextColored(color(ACCENT), "cpp-interface-mujoco %s", DQ_MUJOCO_VERSION);
-        ImGui::TextUnformatted("An unofficial DQ Robotics interface for C++17 to interact with MuJoCo.\n"
+        ImGui::TextUnformatted("An unofficial DQ Robotics interface for C++20 to interact with MuJoCo.\n"
                                "It uses DQ Robotics but is not part of it.");
         link("https://github.com/juanjqo/cpp-interface-mujoco");
         ImGui::Spacing();

@@ -32,8 +32,8 @@ Depends: libdqrobotics,
  libeigen3-dev,
  ${shlibs:Depends},
  ${misc:Depends}
-Description: Unofficial DQ Robotics interface for C++17 to interact with MuJoCo
- cpp-interface-mujoco connects DQ Robotics (C++17) to MuJoCo: it loads and
+Description: Unofficial DQ Robotics interface for C++20 to interact with MuJoCo
+ cpp-interface-mujoco connects DQ Robotics (C++20) to MuJoCo: it loads and
  builds scenes, runs the simulation in real time, and reads and commands
  joints, bodies and cameras with dual quaternions.
  .

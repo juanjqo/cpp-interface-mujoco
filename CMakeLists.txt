@@ -39,11 +39,12 @@ endif()
 
 project(dqrobotics-interface-mujoco
         VERSION 1.2.0
-        DESCRIPTION "An unofficial DQ Robotics interface for C++17 to interact with Mujoco."
+        DESCRIPTION "An unofficial DQ Robotics interface for C++20 to interact with Mujoco."
         HOMEPAGE_URL "https://github.com/juanjqo/cpp-interface-mujoco"
         LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+# The public headers only use C++17, so that the programs that use this library can be in C++17
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # strongly encouraged to enable this globally to avoid conflicts between
