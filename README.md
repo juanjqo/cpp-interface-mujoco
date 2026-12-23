@@ -296,14 +296,14 @@ mi.set_gui_enabled(true);  // before or after load_model()
 mi.load_model(scene.build());
 ```
 
-The GUI surrounds the 3D view with docked panels: **Scene** (the tree of bodies, with a search box; select a body
-there or by clicking it in the 3D view, and it is highlighted with its children), **Properties**
-(the pose of the selected body: position and rotation; its mass; follow it with the camera),
-**Joints** (positions within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections,
-wireframe, joint axes, contact forces, frames, labels, groups, ...). The panels can be moved, docked elsewhere and
-closed (View menu). The menu bar has the simulation controls, the camera (free, following a body, or a camera of
-the model) and the version and license of the library (Help > About cpp-interface-mujoco), and the status bar shows
-the simulation time, the real-time factor and the frame rate.
+The GUI surrounds the 3D view with docked panels: **Scene** (the tree of bodies, with a search box; select a body there
+or by clicking it in the 3D view, and it is highlighted with its children; Escape clears the selection), **Properties**
+(the pose of the selected body: position and rotation; its mass; follow it with the camera), **Joints** (positions
+within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections, wireframe, joint axes,
+contact forces, frames, labels, groups, ...). The panels can be moved, docked elsewhere and closed (View menu). The menu
+bar has the simulation controls (also reset to a keyframe), the camera (free, following a body, or a camera of the
+model) and the version and license of the library (Help > About cpp-interface-mujoco), and the status bar shows the
+simulation time, the real-time factor and the frame rate.
 
 **Ctrl + drag** in the 3D view interacts with the selected body, as in MuJoCo's simulate (MuJoCo's perturbation):
 left drag rotates it, right drag moves it (with Shift: in the horizontal plane). While the simulation steps, a spring
