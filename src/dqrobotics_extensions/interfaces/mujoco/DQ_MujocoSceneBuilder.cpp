@@ -19,16 +19,21 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 // The precision of the numbers in the XML that MuJoCo writes: 6 significant digits by default, and
 // 0 to write each number exactly (the shortest text that reads back as the same number). Exported by
 // MuJoCo (src/xml/xml_numeric_format.h) but not in its public headers.
+/// @cond IMPLEMENTATION
 extern "C" {
 MJAPI int _mjPRIVATE__get_xml_precision();
 MJAPI void _mjPRIVATE__set_xml_precision(const int precision);
 }
+/// @endcond
 
 namespace DQ_robotics_extensions
 {
 
 using namespace DQ_robotics;
 using namespace Eigen;
+
+// The implementation details are not part of the documentation
+/// @cond IMPLEMENTATION
 
 namespace
 {
@@ -804,6 +809,8 @@ std::string DQ_MujocoSceneBuilder::Impl::to_xml() const
     return std::string(xml.data());
 }
 
+/// @endcond
+
 //--------------------------------------------------------------------------------------------------
 // DQ_MujocoSceneBuilder
 //--------------------------------------------------------------------------------------------------
@@ -949,8 +956,9 @@ void DQ_MujocoSceneBuilder::add_box(const std::string& name, const DQ& pose, con
 }
 
 /**
- * @brief Add a sphere (see add_box() for the common parameters)
+ * @brief Add a sphere
  * @param radius Radius in meters.
+ * @param name,pose,body,rgba,mass See add_box().
  */
 void DQ_MujocoSceneBuilder::add_sphere(const std::string& name, const DQ& pose, const double& radius,
                                        const BODY& body, const Vector4d& rgba, const double& mass)
@@ -960,9 +968,10 @@ void DQ_MujocoSceneBuilder::add_sphere(const std::string& name, const DQ& pose, 
 }
 
 /**
- * @brief Add a cylinder along the z axis of its pose (see add_box() for the common parameters)
+ * @brief Add a cylinder along the z axis of its pose
  * @param radius Radius in meters.
  * @param half_length Half of the length in meters.
+ * @param name,pose,body,rgba,mass See add_box().
  */
 void DQ_MujocoSceneBuilder::add_cylinder(const std::string& name, const DQ& pose, const double& radius,
                                          const double& half_length, const BODY& body, const Vector4d& rgba,
@@ -973,9 +982,10 @@ void DQ_MujocoSceneBuilder::add_cylinder(const std::string& name, const DQ& pose
 }
 
 /**
- * @brief Add a capsule along the z axis of its pose (see add_box() for the common parameters)
+ * @brief Add a capsule along the z axis of its pose
  * @param radius Radius in meters.
  * @param half_length Half of the length of the cylindrical part, in meters.
+ * @param name,pose,body,rgba,mass See add_box().
  */
 void DQ_MujocoSceneBuilder::add_capsule(const std::string& name, const DQ& pose, const double& radius,
                                         const double& half_length, const BODY& body, const Vector4d& rgba,

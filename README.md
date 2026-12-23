@@ -1,6 +1,6 @@
 # cpp-interface-mujoco
 
-[![CI](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Static Badge](https://img.shields.io/badge/MuJoCo-3.16-orange)
+[![CI](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml)[![Docs](https://img.shields.io/badge/docs-GitHub_Pages-green)](https://juanjqo.github.io/cpp-interface-mujoco/)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Static Badge](https://img.shields.io/badge/MuJoCo-3.16-orange)
 
 
 ![The generic manipulator in the viewer, with the GUI](docs/images/sample.png)
@@ -819,6 +819,28 @@ there is none), with a disc where it lands. Without its radius, the disc is 0.6 
 | `add_robot(robot, prefix, x, parent)` | A robot (e.g., of the robots library), placed at `x` in the world, or mounted at `x` on the body `parent`; returns its description in the scene |
 | `remove(name)` | Remove an object, site, sensor (by its site), camera, light, the floor, or a robot (by its prefixed root body) |
 | `build()` | The scene as a `DQ_MujocoModel`, with a "home" keyframe |
+
+## Documentation
+
+The documentation of all the classes and methods is at
+[juanjqo.github.io/cpp-interface-mujoco](https://juanjqo.github.io/cpp-interface-mujoco/). It is generated with
+[Doxygen](https://www.doxygen.nl) from the comments in the code, and updated on every push to `main`.
+
+To build it locally (it does not need CMake or the dependencies of the library):
+
+```shell
+sudo apt install doxygen
+cd ~/git/cpp-interface-mujoco
+doxygen
+xdg-open build/docs/index.html
+```
+
+Pull requests fail if Doxygen reports any warning. To run the same check (if its result is different, use the version of
+Doxygen in [`doxygen-pages.yml`](.github/workflows/doxygen-pages.yml)):
+
+```shell
+( cat Doxyfile; echo "WARN_AS_ERROR = FAIL_ON_WARNINGS" ) | doxygen -
+```
 
 ## License
 

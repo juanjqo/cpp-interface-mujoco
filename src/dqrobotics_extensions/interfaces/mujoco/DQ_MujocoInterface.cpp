@@ -47,6 +47,9 @@ namespace DQ_robotics_extensions
 using namespace DQ_robotics;
 using namespace Eigen;
 
+// The implementation details are not part of the documentation
+/// @cond IMPLEMENTATION
+
 namespace
 {
 /**
@@ -3104,6 +3107,7 @@ void check_vector_size(const std::vector<std::string>& jointnames, const VectorX
 }
 }
 
+/// @endcond
 
 DQ_MujocoInterface::DQ_MujocoInterface(const RENDERING& rendering,
                                        const std::string& window_title,
@@ -3124,6 +3128,15 @@ void DQ_MujocoInterface::_check_model() const
 
 
 
+/**
+ * @brief Load a model from an MJCF (XML) file, and open the window (in WINDOW mode)
+ * @param xml_model Path of the XML file.
+ *
+ * It can be called again to switch models. It stops the real-time simulation, if it is running.
+ *
+ * @throws std::invalid_argument If the path is empty
+ * @throws std::runtime_error If MuJoCo fails to load the model (the message includes MuJoCo's error)
+ */
 void DQ_MujocoInterface::load_model(const std::string &xml_model)
 {
     impl_->load_model(xml_model);
@@ -3131,7 +3144,7 @@ void DQ_MujocoInterface::load_model(const std::string &xml_model)
 
 /**
  * @brief Load a model held in memory
- * @param model XML text and the files it refers to (meshes, textures, <include> files).
+ * @param model XML text and the files it refers to (meshes, textures, `<include>` files).
  *
  * Works like load_model(const std::string&), but no file is read from disk: the XML and the
  * assets are given to MuJoCo through a virtual file system. Use it with the models of the
@@ -3152,7 +3165,7 @@ void DQ_MujocoInterface::load_model(const DQ_MujocoModel& model)
  * @brief Advance the simulation by one timestep (stepped simulation)
  *
  * Calls MuJoCo's mj_step() once: the simulation time advances by the timestep of the model
- * (<option timestep="..."/>, 0.002 s by default), and the getters then read the state after the
+ * (`<option timestep="..."/>`, 0.002 s by default), and the getters then read the state after the
  * step. The commands (set_joint_target_*) written before the call are applied in it. It does not
  * wait: to run in real time, pace the loop at the timestep (e.g., with a sas Clock); otherwise the
  * simulation runs as fast as the computer allows. The viewer thread draws the window meanwhile.
@@ -3179,6 +3192,11 @@ void DQ_MujocoInterface::trigger_next_simulation_step()
     impl_->stepped_by_program_ = true;
 }
 
+/**
+ * @brief Simulation time
+ * @return The time of the last step, in seconds.
+ * @throws std::runtime_error If no model is loaded
+ */
 double DQ_MujocoInterface::get_simulation_time() const
 {
     _check_model();
@@ -3285,7 +3303,6 @@ bool DQ_MujocoInterface::should_close_window() const
  * @endcode
  *
  * @note Wireframe view can also be toggled during simulation for dynamic debugging
- * @see toggle_wireframe() for easy key-binding
  */
 void DQ_MujocoInterface::set_wireframe_view(const bool &flag)
 {
@@ -3381,6 +3398,11 @@ void DQ_MujocoInterface::set_joint_view(const bool &flag)
     impl_->opt_.flags[mjVIS_JOINT] = flag ? 1 : 0; // Enable visualization of joint axes
 }
 
+/**
+ * @brief Show or hide the contact forces in the viewer
+ * @param flag true to show them, false to hide them
+ * @throws std::runtime_error If no model is loaded
+ */
 void DQ_MujocoInterface::set_contact_view(const bool &flag)
 {
     _check_model();
@@ -3721,12 +3743,29 @@ VectorXd DQ_MujocoInterface::get_joint_gravity_forces(const std::vector<std::str
     return impl_->_get_joint_gravity_forces(jointnames);
 }
 
+/**
+ * @brief Pose of a site in the world
+ * @param objectname Name of the site.
+ * @return The pose, a unit dual quaternion.
+ * @throws std::runtime_error If no model is loaded, or it has no site with that name
+ */
 DQ DQ_MujocoInterface::get_site_pose(const std::string &objectname) const
 {
     _check_model();
     return impl_->read_state([&](const mjData* d) { return impl_->_get_site_pose(d, objectname); });
 }
 
+/**
+ * @brief Move a site to a pose in the world
+ * @param objectname Name of the site.
+ * @param pose The new pose, a unit dual quaternion.
+ *
+ * The pose is stored relative to the parent body of the site: a site in the worldbody stays fixed in
+ * the world, and a site on a link of a robot moves with that link.
+ *
+ * @throws std::runtime_error If the pose is not a unit dual quaternion, no model is loaded, or it has
+ *         no site with that name
+ */
 void DQ_MujocoInterface::set_site_pose(const std::string &objectname, const DQ &pose)
 {
     // For C++20
@@ -3739,8 +3778,8 @@ void DQ_MujocoInterface::set_site_pose(const std::string &objectname, const DQ &
 }
 
 /**
- * @brief The names of the sensors of the model (MuJoCo <sensor> elements, and the sensors added with
- *        DQ_MujocoSceneBuilder::add_imu(), ...), in the order of the model.
+ * @brief The names of the sensors of the model (MuJoCo `<sensor>` elements, and the sensors added
+ *        with DQ_MujocoSceneBuilder::add_imu(), ...), in the order of the model.
  */
 std::vector<std::string> DQ_MujocoInterface::get_sensor_names() const
 {
@@ -3755,7 +3794,7 @@ std::vector<std::string> DQ_MujocoInterface::get_sensor_names() const
 /**
  * @brief The values of a sensor, by its name: any MuJoCo sensor (e.g., jointpos, framelinvel, touch),
  *        as MuJoCo computes it, also while the simulation runs
- * @param sensorname Name of the sensor (the name of the <sensor> element).
+ * @param sensorname Name of the sensor (the name of the `<sensor>` element).
  * @return Its values (e.g., 3 for an accelerometer, 4 for a framequat: w, x, y, z).
  *
  * The values are those of the last step of the simulation. For IMUs, force/torque sensors, touch
@@ -3881,7 +3920,7 @@ double DQ_MujocoInterface::get_range(const std::string& sitename) const
 
 
 /**
- * @brief The names of the cameras of the model (MuJoCo <camera> elements, and the cameras added
+ * @brief The names of the cameras of the model (MuJoCo `<camera>` elements, and the cameras added
  *        with DQ_MujocoSceneBuilder::add_camera()), in the order of the model.
  */
 std::vector<std::string> DQ_MujocoInterface::get_camera_names() const
@@ -3904,7 +3943,7 @@ std::vector<std::string> DQ_MujocoInterface::get_camera_names() const
  * @param quality FULL (as the viewer, the default) or FAST (without shadows, reflections and skybox).
  *
  * The size of the images is the resolution of the camera in the model (set by add_camera(), or the
- * resolution attribute of a <camera>), or 640x480 if it has none. A camera looks along the -z axis
+ * resolution attribute of a `<camera>`), or 640x480 if it has none. A camera looks along the -z axis
  * of its frame, with x to the right of the image and y up, and its fovy is the vertical field of view.
  *
  * The camera thread has its own OpenGL context: a hidden window in WINDOW mode, and EGL in HEADLESS
@@ -4432,7 +4471,6 @@ void DQ_MujocoInterface::remove_harness(const std::string& bodyname)
  *
  * @note This method is useful for discovering available joints without
  *       manually specifying them from the XML file.
- * @see get_number_of_joints() for getting just the count
  */
 std::vector<std::string> DQ_MujocoInterface::get_joint_names(const bool& only_single_dof) const
 {
@@ -4463,7 +4501,7 @@ void DQ_MujocoInterface::reset_simulation() {
 
 /**
  * @brief Reset simulation to a keyframe defined in the XML model
- * @param keyframe Name of the keyframe (<keyframe><key name="..."/></keyframe>)
+ * @param keyframe Name of the keyframe (`<keyframe><key name="..."/></keyframe>`)
  *
  * Like reset_simulation(), but the state (qpos, qvel, ctrl, time, etc.) is taken from the
  * keyframe. Floating-base robots usually need it: their initial configuration (qpos0) often
