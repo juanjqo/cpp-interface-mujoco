@@ -304,7 +304,7 @@ within their limits, and velocities), **Sensors**, and **Visualization** (shadow
 contact forces, frames, labels, groups, ...). The panels can be moved, docked elsewhere and closed (View menu). The menu
 bar has the simulation controls (also reset to a keyframe), the camera (free, following a body, or a camera of the
 model) and the version and license of the library (Help > About cpp-interface-mujoco), and the status bar shows the
-simulation time, the real-time factor and the frame rate.
+simulation time, the real-time factor, the time to compute a step and the timestep, and the frame rate.
 
 **Ctrl + drag** in the 3D view interacts with the selected body, as in MuJoCo's simulate (MuJoCo's perturbation):
 left drag rotates it, right drag moves it (with Shift: in the horizontal plane). While the simulation steps, a spring

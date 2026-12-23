@@ -1420,7 +1420,9 @@ void MujocoGui::_status_bar(const Frame& frame)
                 ImGui::Text("RTF %.2f", s.real_time_factor);
             }
             ImGui::TextDisabled("|");
-            ImGui::Text("Step %.0f us", s.step_time_us);
+            ImGui::Text("Step %.0f us / %g ms", s.step_time_us, 1000 * frame.m->opt.timestep);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Time to compute a step / simulated time of a step (the timestep of the model)");
             ImGui::TextDisabled("|");
             ImGui::Text("%.0f FPS", s.fps);
             if (perturb_button_ >= 0 && selected_body_ > 0)
