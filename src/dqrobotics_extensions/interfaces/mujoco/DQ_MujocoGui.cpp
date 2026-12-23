@@ -998,6 +998,20 @@ void MujocoGui::select_body(const int& body, const mjtNum local_point[3])
     mju_copy3(picked_point_, local_point);
 }
 
+void MujocoGui::update_body_ids(const std::function<int(const int&)>& new_id)
+{
+    for (int* body : {&selected_body_, &picked_body_, &gizmo_body_, &transform_body_})
+        if (*body >= 0)
+            *body = new_id(*body);
+    has_selection_ = selected_body_ > 0;
+    if (transform_body_ < 0)
+    {
+        // The body whose pose was being edited is gone
+        transform_holding_ = false;
+        transform_editing_ = false;
+    }
+}
+
 bool MujocoGui::take_pick(Pick& pick)
 {
     if (!pick_requested_)
@@ -1643,6 +1657,7 @@ void MujocoGui::_harness_section(const Harness& shown)
     changed |= scalar_row("Length", &harness.length, 0.005f, "%.3f m");
     changed |= scalar_row("Stiffness", &harness.stiffness, 1.0f, "%.1f N/m");
     changed |= scalar_row("Damping", &harness.damping, 1.0f, "%.1f N s/m");
+    changed |= scalar_row("Swing damp.", &harness.swing_damping, 0.01f, "%.2f 1/s");
     EditState anchor;
     edit_row("Anchor", harness.anchor, 3, xyz, AXIS_COLORS, 0.005f, "%.3f", anchor);
     changed |= anchor.edited;

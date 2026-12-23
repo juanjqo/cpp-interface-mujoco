@@ -45,6 +45,128 @@ namespace DQ_robotics_extensions
 using namespace DQ_robotics;
 using namespace Eigen;
 
+namespace
+{
+/**
+ * @brief rotation_from_mujoco returns the unit quaternion of a MuJoCo quaternion (w, x, y, z).
+ */
+DQ rotation_from_mujoco(const mjtNum quat[4])
+{
+    mjtNum r[4];
+    mju_copy4(r, quat);
+    mju_normalize4(r);
+    return DQ(r[0], r[1], r[2], r[3]);
+}
+
+/**
+ * @brief pose_from_mujoco returns the pose (a unit dual quaternion) of a MuJoCo position and
+ *        quaternion (w, x, y, z).
+ *
+ * It was implemented with the operations of DQ Robotics:
+ *     DQ r = DQ(quat[0], quat[1], quat[2], quat[3]).normalize();
+ *     DQ p = pos[0]*i_ + pos[1]*j_ + pos[2]*k_;
+ *     return r + 0.5*E_*p*r;
+ * Now the 8 coefficients are computed directly, to be faster: about 0.3 us instead of 45 us per
+ * getter, with the same result. Each operation above works with a whole dual quaternion (e.g.,
+ * normalize() takes about 30 us), and the getters are called in control loops, some of them while
+ * holding the lock that the physics thread needs to publish the state.
+ */
+DQ pose_from_mujoco(const mjtNum pos[3], const mjtNum quat[4])
+{
+    mjtNum r[4], d[4];
+    mju_copy4(r, quat);
+    mju_normalize4(r);
+    const mjtNum p[4] = {0, pos[0], pos[1], pos[2]};
+    mju_mulQuat(d, p, r);  // p*r
+    return DQ(r[0], r[1], r[2], r[3], 0.5*d[0], 0.5*d[1], 0.5*d[2], 0.5*d[3]);
+}
+
+/**
+ * @brief is_unit_pose checks if a dual quaternion is a pose (a unit dual quaternion), with the
+ *        tolerance of DQ Robotics.
+ *
+ * It was implemented with is_unit(pose). Now the norm is computed directly, to be faster (is_unit()
+ * takes about 10 us): the primary part r has norm 1, and it is orthogonal to the dual part.
+ * Unlike is_unit(), it rejects NaN values.
+ */
+bool is_unit_pose(const DQ& pose)
+{
+    const auto& q = pose.q;
+    const double norm = std::sqrt(q(0)*q(0) + q(1)*q(1) + q(2)*q(2) + q(3)*q(3));
+    const double dot = q(0)*q(4) + q(1)*q(5) + q(2)*q(6) + q(3)*q(7);
+    return std::abs(norm - 1.0) <= DQ_threshold && std::abs(dot/norm) <= DQ_threshold;
+}
+
+/**
+ * @brief pose_to_mujoco writes a pose (a unit dual quaternion, see is_unit_pose()) as a MuJoCo
+ *        position and quaternion (w, x, y, z). It is the inverse of pose_from_mujoco().
+ *
+ * It was implemented with the operations of DQ Robotics:
+ *     const VectorXd p = pose.translation().vec3();
+ *     const VectorXd r = pose.P().vec4();
+ * Now the coefficients are computed directly, to be faster (those two lines take about 18 us): with
+ * the pose r + E_*d, the position is 2*d*conj(r).
+ */
+void pose_to_mujoco(const DQ& pose, mjtNum pos[3], mjtNum quat[4])
+{
+    const auto& q = pose.q;
+    const mjtNum r[4] = {q(0), q(1), q(2), q(3)};
+    const mjtNum d[4] = {q(4), q(5), q(6), q(7)};
+    mjtNum r_conj[4], half_p[4];
+    mju_negQuat(r_conj, r);
+    mju_mulQuat(half_p, d, r_conj);
+    mju_scl3(pos, half_p + 1, 2);
+    mju_copy4(quat, r);
+}
+
+/**
+ * @brief same_gpu_resources checks if two models have the same data in the GPU context of MuJoCo
+ *        (mjr_makeContext()): textures, materials, meshes, height fields and planes. The number of
+ *        each one is not enough: an edit can replace a mesh by another one, and the context stores
+ *        them (and the texture of each material) by their ids.
+ */
+bool same_gpu_resources(const mjModel* a, const mjModel* b)
+{
+    if (a->ntex != b->ntex || a->ntexdata != b->ntexdata || a->nmat != b->nmat || a->nmesh != b->nmesh
+        || a->nmeshvert != b->nmeshvert || a->nmeshnormal != b->nmeshnormal
+        || a->nmeshtexcoord != b->nmeshtexcoord || a->nmeshface != b->nmeshface
+        || a->nmeshgraph != b->nmeshgraph || a->nhfield != b->nhfield || a->nhfielddata != b->nhfielddata
+        || a->nskin != b->nskin || a->nskinvert != b->nskinvert || a->nflex != b->nflex)
+        return false;
+
+    auto same = [](const auto* x, const auto* y, const std::size_t& size) { return std::equal(x, x + size, y); };
+    auto planes = [](const mjModel* m) {
+        std::vector<mjtNum> sizes;
+        for (int i = 0; i < m->ngeom; i++)
+            if (m->geom_type[i] == mjGEOM_PLANE)
+                sizes.insert(sizes.end(), m->geom_size + 3 * i, m->geom_size + 3 * i + 3);
+        return sizes;
+    };
+    return same(a->tex_type, b->tex_type, a->ntex) && same(a->tex_colorspace, b->tex_colorspace, a->ntex)
+           && same(a->tex_height, b->tex_height, a->ntex) && same(a->tex_width, b->tex_width, a->ntex)
+           && same(a->tex_nchannel, b->tex_nchannel, a->ntex) && same(a->tex_data, b->tex_data, a->ntexdata)
+           && same(a->mat_texid, b->mat_texid, a->nmat * mjNTEXROLE)
+           && same(a->mat_texuniform, b->mat_texuniform, a->nmat)
+           && same(a->mat_texrepeat, b->mat_texrepeat, 2 * a->nmat)
+           && same(a->mesh_vertadr, b->mesh_vertadr, a->nmesh) && same(a->mesh_faceadr, b->mesh_faceadr, a->nmesh)
+           && same(a->mesh_facenum, b->mesh_facenum, a->nmesh)
+           && same(a->mesh_normaladr, b->mesh_normaladr, a->nmesh)
+           && same(a->mesh_texcoordadr, b->mesh_texcoordadr, a->nmesh)
+           && same(a->mesh_graphadr, b->mesh_graphadr, a->nmesh)
+           && same(a->mesh_vert, b->mesh_vert, 3 * a->nmeshvert)
+           && same(a->mesh_normal, b->mesh_normal, 3 * a->nmeshnormal)
+           && same(a->mesh_texcoord, b->mesh_texcoord, 2 * a->nmeshtexcoord)
+           && same(a->mesh_face, b->mesh_face, 3 * a->nmeshface)
+           && same(a->mesh_facenormal, b->mesh_facenormal, 3 * a->nmeshface)
+           && same(a->mesh_facetexcoord, b->mesh_facetexcoord, 3 * a->nmeshface)
+           && same(a->mesh_graph, b->mesh_graph, a->nmeshgraph)
+           && same(a->hfield_size, b->hfield_size, 4 * a->nhfield)
+           && same(a->hfield_nrow, b->hfield_nrow, a->nhfield) && same(a->hfield_ncol, b->hfield_ncol, a->nhfield)
+           && same(a->hfield_data, b->hfield_data, a->nhfielddata)
+           && planes(a) == planes(b);
+}
+}
+
 class DQ_MujocoInterface::Impl
 {
 public:
@@ -237,11 +359,12 @@ public:
         double length = 0;
         double stiffness = 0;
         double damping = 0;
+        double swing_damping = 0;
         HARNESS_TYPE type = HARNESS_TYPE::ROPE;
         bool enabled = true;
     };
     std::map<std::string, Harness> harnesses_;
-    std::vector<mjtNum> harness_xfrc_;  // the wrenches added in the step in progress (6*nbody)
+    std::vector<mjtNum> xfrc_without_harnesses_;  // xfrc_applied before adding them (6*nbody)
 
     // Viewer thread
     std::unique_ptr<ThreadManager> viewer_thread_;
@@ -572,6 +695,8 @@ public:
         gizmo_hold_ = GizmoHold();
         gizmo_moved_fixed_bodies_.clear();
         joint_hold_ = JointHold();
+        if (gui_)
+            gui_->update_body_ids([](const int&) { return -1; });  // nothing is selected
 #endif
         spec_ = spec;
         vfs_ = std::move(vfs);
@@ -581,7 +706,7 @@ public:
         motor_commands_.assign(m_->nu, MotorCommand());
         motor_command_active_.assign(m_->nu, 0);
         harnesses_.clear();
-        harness_xfrc_.assign(6 * m_->nbody, 0);
+        xfrc_without_harnesses_.assign(6 * m_->nbody, 0);
         // Catch up at most 50 ms of simulation per wake-up of the physics thread
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         xml_model_ = xml_model;
@@ -717,7 +842,7 @@ public:
     /**
      * @brief recompile applies the edits of the specification to the model, keeping the state
      *        (mj_recompile()). Elements that did not exist before start at their "home"
-     *        configuration, and the site poses set with set_site_pose() are kept.
+     *        configuration, and the site poses set with set_site_pose() and the commands are kept.
      *
      * The threads can keep running: the physics thread and the viewer wait for the locks (a few
      * milliseconds), and the getters read the snapshot until the new one is published.
@@ -744,6 +869,38 @@ public:
                                     {m_->site_quat + 4 * i, m_->site_quat + 4 * i + 4},
                                     m_->site_sameframe[i]};
         const double old_timestep = m_->opt.timestep;
+        // The joint of each actuator (the commands are given by joint), and its new actuator
+        auto joint_of_actuator = [this](const int& i) -> std::string {
+            if (m_->actuator_trntype[i] != mjTRN_JOINT && m_->actuator_trntype[i] != mjTRN_JOINTINPARENT)
+                return "";
+            const char* name = mj_id2name(m_, mjOBJ_JOINT, m_->actuator_trnid[2 * i]);
+            return name ? name : "";
+        };
+        std::vector<std::string> old_actuator_joints;
+        for (int i = 0; i < m_->nu; i++)
+            old_actuator_joints.push_back(joint_of_actuator(i));
+
+        // The viewer keeps the id of its camera and of the selected body, which can change: they are
+        // found again by name (an unnamed element, only if there is still an unnamed one with its id)
+        auto all_names_of = [this](const mjtObj& type, const int& count) {
+            std::vector<std::string> names;
+            for (int i = 0; i < count; i++)
+            {
+                const char* name = mj_id2name(m_, type, i);
+                names.push_back(name ? name : "");
+            }
+            return names;
+        };
+        const std::vector<std::string> old_camera_names = all_names_of(mjOBJ_CAMERA, m_->ncam);
+        const std::vector<std::string> old_body_names = all_names_of(mjOBJ_BODY, m_->nbody);
+        auto new_id = [this](const mjtObj& type, const int& count, const std::vector<std::string>& old_names,
+                             const int& old_id) {
+            if (old_id < 0 || old_id >= static_cast<int>(old_names.size()))
+                return -1;
+            if (!old_names[old_id].empty())
+                return mj_name2id(m_, type, old_names[old_id].c_str());
+            return old_id < count && !mj_id2name(m_, type, old_id) ? old_id : -1;
+        };
 
         // Lock order: viewer_mutex_ before physics_mutex_
         std::unique_lock<std::mutex> viewer_lock(viewer_mutex_, std::defer_lock);
@@ -778,17 +935,40 @@ public:
         _free_gravity_data();
         {
             std::lock_guard<std::mutex> command_lock(command_mutex_);
-            command_ctrl_.assign(m_->nu, 0);
-            command_pending_.assign(m_->nu, 0);
-            motor_commands_.assign(m_->nu, MotorCommand());
-            motor_command_active_.assign(m_->nu, 0);
+            // The actuator ids can change: keep the motor commands, and the commands written after the
+            // last step, of the actuators whose joint is still there
+            std::map<std::string, int> new_actuators;
+            for (int i = 0; i < m_->nu; i++)
+                new_actuators.try_emplace(joint_of_actuator(i), i);  // the first one, as the commands use
+            std::vector<mjtNum> command_ctrl(m_->nu, 0);
+            std::vector<char> command_pending(m_->nu, 0);
+            std::vector<MotorCommand> motor_commands(m_->nu);
+            std::vector<char> motor_command_active(m_->nu, 0);
+            for (std::size_t i = 0; i < old_actuator_joints.size(); i++)
+            {
+                if (!command_pending_[i] && !motor_command_active_[i])
+                    continue;
+                const std::string& joint = old_actuator_joints[i];
+                const auto it = new_actuators.find(joint);
+                if (it == new_actuators.end() || scene.was_removed(mjOBJ_JOINT, joint))
+                    continue;
+                command_ctrl[it->second] = command_ctrl_[i];
+                command_pending[it->second] = command_pending_[i];
+                motor_commands[it->second] = motor_commands_[i];
+                motor_command_active[it->second] = motor_command_active_[i];
+            }
+            command_ctrl_ = std::move(command_ctrl);
+            command_pending_ = std::move(command_pending);
+            motor_commands_ = std::move(motor_commands);
+            motor_command_active_ = std::move(motor_command_active);
             // The body ids can change: the harnesses whose body was removed are removed too
             for (auto it = harnesses_.begin(); it != harnesses_.end();)
             {
                 it->second.body = mj_name2id(m_, mjOBJ_BODY, it->first.c_str());
-                it = it->second.body > 0 ? std::next(it) : harnesses_.erase(it);
+                const bool keep = it->second.body > 0 && !scene.was_removed(mjOBJ_BODY, it->first);
+                it = keep ? std::next(it) : harnesses_.erase(it);
             }
-            harness_xfrc_.assign(6 * m_->nbody, 0);
+            xfrc_without_harnesses_.assign(6 * m_->nbody, 0);
         }
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         if (m_->opt.timestep != old_timestep)
@@ -807,7 +987,7 @@ public:
         {
             const char* name = mj_id2name(m_, mjOBJ_SITE, i);
             auto it = name ? site_poses.find(name) : site_poses.end();
-            if (it == site_poses.end())
+            if (it == site_poses.end() || scene.was_removed(mjOBJ_SITE, name))
                 continue;
             std::copy(it->second.pos.begin(), it->second.pos.end(), m_->site_pos + 3 * i);
             std::copy(it->second.quat.begin(), it->second.quat.end(), m_->site_quat + 4 * i);
@@ -816,6 +996,9 @@ public:
 
         // New elements start at their home configuration (new objects are already at their pose)
         const int home = mj_name2id(m_, mjOBJ_KEY, DQ_MujocoSceneBuilder::Impl::home_keyframe_name_);
+        auto is_new_name = [&scene](const mjtObj& type, const std::set<std::string>& old_names, const char* name) {
+            return !old_names.count(name) || scene.was_removed(type, name);
+        };
         if (home >= 0)
         {
             const mjtNum* key_qpos = m_->key_qpos + home * m_->nq;
@@ -824,8 +1007,8 @@ public:
                 const char* joint_name = mj_id2name(m_, mjOBJ_JOINT, j);
                 const char* body_name = mj_id2name(m_, mjOBJ_BODY, m_->jnt_bodyid[j]);
                 const bool is_new = m_->jnt_type[j] == mjJNT_FREE
-                                    ? (body_name && !old_bodies.count(body_name))
-                                    : (joint_name && !old_joints.count(joint_name));
+                                    ? (body_name && is_new_name(mjOBJ_BODY, old_bodies, body_name))
+                                    : (joint_name && is_new_name(mjOBJ_JOINT, old_joints, joint_name));
                 if (!is_new)
                     continue;
                 const int adr = m_->jnt_qposadr[j];
@@ -835,7 +1018,7 @@ public:
             for (int a = 0; a < m_->nu; a++)
             {
                 const char* actuator_name = mj_id2name(m_, mjOBJ_ACTUATOR, a);
-                if (actuator_name && !old_actuators.count(actuator_name))
+                if (actuator_name && is_new_name(mjOBJ_ACTUATOR, old_actuators, actuator_name))
                     d_->ctrl[a] = m_->key_ctrl[home * m_->nu + a];
             }
         }
@@ -872,6 +1055,20 @@ public:
                     camera_tracking_body_.clear();
                 }
             }
+            else if (cam_.type == mjCAMERA_FIXED)
+            {
+                // A camera of the model, chosen in the GUI. If it was removed, the view is free again:
+                // MuJoCo exits the program when it draws from a camera that does not exist.
+                cam_.fixedcamid = new_id(mjOBJ_CAMERA, m_->ncam, old_camera_names, cam_.fixedcamid);
+                if (cam_.fixedcamid < 0)
+                    cam_.type = mjCAMERA_FREE;
+            }
+#ifdef DQ_MUJOCO_HAS_GUI
+            if (gui_)
+                gui_->update_body_ids([&](const int& body) {
+                    return new_id(mjOBJ_BODY, m_->nbody, old_body_names, body);
+                });
+#endif
         }
     }
 
@@ -1317,6 +1514,7 @@ public:
             g.length = h.length;
             g.stiffness = h.stiffness;
             g.damping = h.damping;
+            g.swing_damping = h.swing_damping;
             g.spring = h.type == HARNESS_TYPE::SPRING;
             g.enabled = h.enabled;
             gui_harnesses.push_back(g);
@@ -1342,6 +1540,7 @@ public:
             h.length = std::max(0.0, g.length);
             h.stiffness = std::max(0.0, g.stiffness);
             h.damping = std::max(0.0, g.damping);
+            h.swing_damping = std::max(0.0, g.swing_damping);
             h.type = g.spring ? HARNESS_TYPE::SPRING : HARNESS_TYPE::ROPE;
             h.enabled = g.enabled;
         }
@@ -1630,14 +1829,22 @@ public:
     }
 
     /**
-     * @brief _apply_harnesses adds the wrench of each harness to d_->xfrc_applied, and keeps it in
-     *        harness_xfrc_ to remove it after the step. The pose and velocity of the bodies are those
-     *        of the last mj_forward() (the previous step). The caller must hold physics_mutex_.
+     * @brief _apply_harnesses adds the wrench of each harness to d_->xfrc_applied, whose values are
+     *        restored after the step with _remove_harnesses(). The caller must hold physics_mutex_.
      */
     void _apply_harnesses()
     {
         std::lock_guard<std::mutex> lock(command_mutex_);
-        mju_zero(harness_xfrc_.data(), 6 * m_->nbody);
+        mju_copy(xfrc_without_harnesses_.data(), d_->xfrc_applied, 6 * m_->nbody);
+        if (std::none_of(harnesses_.begin(), harnesses_.end(), [](const auto& h) { return h.second.enabled; }))
+            return;
+
+        // After a step, the poses and velocities of the bodies are those before it. With them, the
+        // force would be late, which adds energy: the body would swing more and more
+        mj_kinematics(m_, d_);
+        mj_comPos(m_, d_);
+        mj_comVel(m_, d_);
+        mj_subtreeVel(m_, d_);
         for (const auto& [name, h] : harnesses_)
         {
             if (!h.enabled)
@@ -1668,21 +1875,36 @@ public:
             mju_scl3(force, direction, magnitude);
             mju_sub3(arm, p, d_->xipos + 3 * h.body);
             mju_cross(torque, arm, force);
-            mjtNum* wrench = harness_xfrc_.data() + 6 * h.body;
+            mjtNum* wrench = d_->xfrc_applied + 6 * h.body;
             mju_addTo3(wrench, force);
             mju_addTo3(wrench + 3, torque);
+
+            // What stops a real robot from swinging and turning (the friction of the harness and the
+            // air) opposes the momentum of the whole robot: the linear one, except along the harness
+            // (damping does that), and the angular one. Not while a rope is slack.
+            if (h.type == HARNESS_TYPE::ROPE && distance <= h.length)
+                continue;
+            const int root = m_->body_rootid[h.body];
+            const mjtNum* v = d_->subtree_linvel + 3 * root;
+            mjtNum drag[3];
+            mju_addScl3(drag, v, direction, -mju_dot3(v, direction));
+            mju_scl3(drag, drag, -h.swing_damping*m_->body_subtreemass[root]);
+            mju_sub3(arm, d_->subtree_com + 3 * root, d_->xipos + 3 * h.body);
+            mju_cross(torque, arm, drag);
+            mju_addToScl3(torque, d_->subtree_angmom + 3 * root, -h.swing_damping);
+            mju_addTo3(wrench, drag);
+            mju_addTo3(wrench + 3, torque);
         }
-        mju_addTo(d_->xfrc_applied, harness_xfrc_.data(), 6 * m_->nbody);
     }
 
     /**
-     * @brief _remove_harnesses removes the wrenches that _apply_harnesses() added. The caller must
-     *        hold physics_mutex_.
+     * @brief _remove_harnesses removes the wrenches that _apply_harnesses() added. They are not
+     *        subtracted, since MuJoCo clears xfrc_applied when it resets an unstable simulation during
+     *        the step. The caller must hold physics_mutex_.
      */
     void _remove_harnesses()
     {
-        std::lock_guard<std::mutex> lock(command_mutex_);
-        mju_subFrom(d_->xfrc_applied, harness_xfrc_.data(), 6 * m_->nbody);
+        mju_copy(d_->xfrc_applied, xfrc_without_harnesses_.data(), 6 * m_->nbody);
     }
 
     /**
@@ -1830,8 +2052,8 @@ public:
 
     /**
      * @brief read_state calls f with the data that the getters read: the snapshot while the
-     *        physics thread runs (under its lock), and d_ otherwise (only this thread writes d_
-     *        then, so it can be read without the lock).
+     *        physics thread runs, and d_ otherwise, each one under its lock. d_ needs it too: the
+     *        viewer thread writes d_ when a body or a joint is moved in the GUI.
      */
     template<typename F>
     auto read_state(F&& f)
@@ -1841,6 +2063,7 @@ public:
             std::lock_guard<std::mutex> lock(state_mutex_);
             return f(static_cast<const mjData*>(snapshot_));
         }
+        std::lock_guard<std::mutex> lock(physics_mutex_);
         return f(static_cast<const mjData*>(d_));
     }
 
@@ -2019,9 +2242,7 @@ public:
     {
         const mjtNum* qpos = d->qpos + m_->jnt_qposadr[_get_free_joint_handle(bodyname)];
         // qpos of a free joint: position (x, y, z) followed by the quaternion (w, x, y, z)
-        DQ r = DQ(qpos[3], qpos[4], qpos[5], qpos[6]).normalize();
-        DQ p = qpos[0]*i_ + qpos[1]*j_ + qpos[2]*k_;
-        return r + 0.5*E_*p*r;
+        return pose_from_mujoco(qpos, qpos + 3);
     }
 
     /**
@@ -2031,10 +2252,7 @@ public:
     void _set_base_pose(const std::string& bodyname, const DQ& pose)
     {
         mjtNum* qpos = d_->qpos + m_->jnt_qposadr[_get_free_joint_handle(bodyname)];
-        const VectorXd p = pose.translation().vec3();
-        const VectorXd r = pose.P().vec4();
-        std::copy(p.data(), p.data() + 3, qpos);
-        std::copy(r.data(), r.data() + 4, qpos + 3);
+        pose_to_mujoco(pose, qpos, qpos + 3);
     }
 
     /**
@@ -2047,43 +2265,74 @@ public:
      * The qvel of a free joint mixes frames: the first three values are the linear velocity of
      * the body origin in the WORLD frame, and the last three are the angular velocity in the BODY
      * frame.
+     *
+     * It was implemented with the operations of DQ Robotics, with x = _get_base_pose(), r = x.P(),
+     * and p_dot and w_body the pure quaternions of qvel:
+     *     BODY_FRAME:  return w_body + E_*(conj(r)*p_dot*r);
+     *     WORLD_FRAME: const DQ w = r*w_body*conj(r);
+     *                  return w + E_*(p_dot + cross(x.translation(), w));
+     * Now the coefficients are computed directly, to be faster (see pose_from_mujoco()).
      */
     DQ _get_base_twist(const mjData* d, const std::string& bodyname, const REFERENCE_FRAME& reference_frame) const
     {
-        const mjtNum* qvel = d->qvel + m_->jnt_dofadr[_get_free_joint_handle(bodyname)];
-        const DQ x = _get_base_pose(d, bodyname);
-        const DQ r = x.P();
-        const DQ p_dot = qvel[0]*i_ + qvel[1]*j_ + qvel[2]*k_;   // world frame
-        const DQ w_body = qvel[3]*i_ + qvel[4]*j_ + qvel[5]*k_;  // body frame
+        const int joint_id = _get_free_joint_handle(bodyname);
+        const mjtNum* qpos = d->qpos + m_->jnt_qposadr[joint_id];
+        const mjtNum* p_dot = d->qvel + m_->jnt_dofadr[joint_id];  // world frame
+        const mjtNum* w_body = p_dot + 3;                          // body frame
+        mjtNum r[4];
+        mju_copy4(r, qpos + 3);
+        mju_normalize4(r);
         if (reference_frame == REFERENCE_FRAME::BODY_FRAME)
-            return w_body + E_*(conj(r)*p_dot*r);
-        const DQ w = r*w_body*conj(r);
-        return w + E_*(p_dot + cross(x.translation(), w));
+        {
+            mjtNum r_conj[4], p_dot_body[3];
+            mju_negQuat(r_conj, r);
+            mju_rotVecQuat(p_dot_body, p_dot, r_conj);
+            return DQ(0, w_body[0], w_body[1], w_body[2], 0, p_dot_body[0], p_dot_body[1], p_dot_body[2]);
+        }
+        mjtNum w[3], v[3];
+        mju_rotVecQuat(w, w_body, r);
+        mju_cross(v, qpos, w);  // cross(p, w)
+        mju_addTo3(v, p_dot);
+        return DQ(0, w[0], w[1], w[2], 0, v[0], v[1], v[2]);
     }
 
     /**
      * @brief _set_base_twist writes the twist of a floating base (see _get_base_twist()) to qvel.
      *        The caller must run mj_forward().
+     *
+     * It was implemented with the operations of DQ Robotics, with x = _get_base_pose() and r = x.P():
+     *     BODY_FRAME:  p_dot = (r*twist.D()*conj(r)).vec3();
+     *                  w_body = twist.P().vec3();
+     *     WORLD_FRAME: const DQ w = twist.P();
+     *                  p_dot = (twist.D() - cross(x.translation(), w)).vec3();
+     *                  w_body = (conj(r)*w*r).vec3();
+     * Now the values are computed directly, to be faster (see pose_to_mujoco()).
      */
     void _set_base_twist(const std::string& bodyname, const DQ& twist, const REFERENCE_FRAME& reference_frame)
     {
-        mjtNum* qvel = d_->qvel + m_->jnt_dofadr[_get_free_joint_handle(bodyname)];
-        const DQ x = _get_base_pose(d_, bodyname);
-        const DQ r = x.P();
-        VectorXd p_dot, w_body;
+        const int joint_id = _get_free_joint_handle(bodyname);
+        const mjtNum* qpos = d_->qpos + m_->jnt_qposadr[joint_id];
+        mjtNum* p_dot = d_->qvel + m_->jnt_dofadr[joint_id];  // world frame
+        mjtNum* w_body = p_dot + 3;                           // body frame
+        const auto& q = twist.q;
+        const mjtNum w[3] = {q(1), q(2), q(3)};
+        const mjtNum v[3] = {q(5), q(6), q(7)};
+        mjtNum r[4];
+        mju_copy4(r, qpos + 3);
+        mju_normalize4(r);
         if (reference_frame == REFERENCE_FRAME::BODY_FRAME)
         {
-            p_dot = (r*twist.D()*conj(r)).vec3();  // body -> world
-            w_body = twist.P().vec3();
+            mju_rotVecQuat(p_dot, v, r);  // body -> world
+            mju_copy3(w_body, w);
         }
         else
         {
-            const DQ w = twist.P();
-            p_dot = (twist.D() - cross(x.translation(), w)).vec3();
-            w_body = (conj(r)*w*r).vec3();        // world -> body
+            mjtNum p_cross_w[3], r_conj[4];
+            mju_cross(p_cross_w, qpos, w);
+            mju_sub3(p_dot, v, p_cross_w);
+            mju_negQuat(r_conj, r);
+            mju_rotVecQuat(w_body, w, r_conj);  // world -> body
         }
-        std::copy(p_dot.data(), p_dot.data() + 3, qvel);
-        std::copy(w_body.data(), w_body.data() + 3, qvel + 3);
     }
 
     /**
@@ -2095,11 +2344,7 @@ public:
     DQ _get_body_pose(const mjData* d, const std::string& bodyname) const
     {
         const int body_id = _get_body_handle(bodyname);
-        const mjtNum* xpos = d->xpos + 3 * body_id;
-        const mjtNum* xquat = d->xquat + 4 * body_id;
-        DQ r = DQ(xquat[0], xquat[1], xquat[2], xquat[3]).normalize();
-        DQ p = xpos[0]*i_ + xpos[1]*j_ + xpos[2]*k_;
-        return r + 0.5*E_*p*r;
+        return pose_from_mujoco(d->xpos + 3 * body_id, d->xquat + 4 * body_id);
     }
 
     /**
@@ -2123,10 +2368,7 @@ public:
                                         "Add it with DQ_MujocoSceneBuilder::BODY::KINEMATIC (or mocap=\"true\" "
                                         "in the XML).");
         }
-        const VectorXd p = pose.translation().vec3();
-        const VectorXd r = pose.P().vec4();
-        std::copy(p.data(), p.data() + 3, d_->mocap_pos + 3 * mocap_id);
-        std::copy(r.data(), r.data() + 4, d_->mocap_quat + 4 * mocap_id);
+        pose_to_mujoco(pose, d_->mocap_pos + 3 * mocap_id, d_->mocap_quat + 4 * mocap_id);
         mj_kinematics(m_, d_);
     }
 
@@ -2257,8 +2499,8 @@ public:
         if (site_id == -1)
             throw std::runtime_error("Site '" + site_name + "' not found");
 
-        VectorXd p = pose.translation().vec3();
-        VectorXd r = pose.P().vec4();
+        mjtNum p[3], r[4];
+        pose_to_mujoco(pose, p, r);
 
         // Express the desired world pose in the frame of the parent body:
         // local = inverse(body_pose) * world_pose
@@ -2266,17 +2508,15 @@ public:
         mjtNum body_inv_pos[3], body_inv_quat[4];
         mju_negPose(body_inv_pos, body_inv_quat, d_->xpos + 3 * body_id, d_->xquat + 4 * body_id);
         mju_mulPose(m_->site_pos + 3 * site_id, m_->site_quat + 4 * site_id,
-                    body_inv_pos, body_inv_quat, p.data(), r.data());
+                    body_inv_pos, body_inv_quat, p, r);
 
         // Sites declared at the body origin are flagged by the compiler to copy the body frame
         // and ignore site_pos/site_quat. Force MuJoCo to use the values written above.
         m_->site_sameframe[site_id] = mjSAMEFRAME_NONE;
 
         // Update the runtime state so the new pose is visible before the next step
-        d_->site_xpos[3 * site_id]     = p(0);
-        d_->site_xpos[3 * site_id + 1] = p(1);
-        d_->site_xpos[3 * site_id + 2] = p(2);
-        mju_quat2Mat(d_->site_xmat + 9 * site_id, r.data());
+        mju_copy3(d_->site_xpos + 3 * site_id, p);
+        mju_quat2Mat(d_->site_xmat + 9 * site_id, r);
     }
 
 
@@ -2315,19 +2555,11 @@ public:
         if (site_id == -1)
             throw std::runtime_error("Site '" + site_name + "' not found");
 
-        // Get position from d->site_xpos (3 values per site)
-        // Note: Use site_xpos for sites, xpos is for bodies
-        const mjtNum* xpos = d->site_xpos + 3 * site_id;
-        DQ p = xpos[0] * i_ + xpos[1] * j_ + xpos[2] * k_;
-
         // mjData stores site orientations only as rotation matrices (site_xmat, 9 values per site)
         mjtNum quat[4]; // w, x, y, z
         mju_mat2Quat(quat, d->site_xmat + 9 * site_id);
-        DQ r = DQ(quat[0], quat[1], quat[2], quat[3]);
-        r = r.normalize();  // Ensure it's a unit quaternion
-
-        // Return the dual quaternion pose: r + 0.5 * ε * p * r
-        return r + 0.5 * E_ * p * r;
+        // Note: Use site_xpos for sites (3 values per site), xpos is for bodies
+        return pose_from_mujoco(d->site_xpos + 3 * site_id, quat);
     }
 
 
@@ -3213,7 +3445,7 @@ void DQ_MujocoInterface::set_site_pose(const std::string &objectname, const DQ &
     // For C++20
     // std::string function_name = static_cast<std::string>(std::source_location::current().function_name());
     std::string function_name = {"DQ_MujocoInterface::set_site_pose"};
-    if (!is_unit(pose))
+    if (!is_unit_pose(pose))
         throw std::runtime_error(function_name + ". The pose must be a unit dual quaternion!");
     _check_model();
     impl_->modify_state([&]() { impl_->_set_site_pose(objectname, pose); });
@@ -3266,8 +3498,7 @@ DQ DQ_MujocoInterface::get_imu_orientation(const std::string& sitename) const
     const int id = impl_->_get_site_sensor_id(sitename, mjSENS_FRAMEQUAT, "IMU (framequat)",
                                               error_msg_layout_ + "get_imu_orientation");
     return impl_->read_state([&](const mjData* d) {
-        const mjtNum* q = impl_->_sensor_data(d, id);
-        return DQ(q[0], q[1], q[2], q[3]).normalize();
+        return rotation_from_mujoco(impl_->_sensor_data(d, id));
     });
 }
 
@@ -3327,7 +3558,7 @@ DQ DQ_MujocoInterface::get_wrench(const std::string& sitename) const
     return impl_->read_state([&](const mjData* d) {
         const mjtNum* f = impl_->_sensor_data(d, force_id);
         const mjtNum* tau = impl_->_sensor_data(d, torque_id);
-        return DQ(0, f[0], f[1], f[2]) + E_*DQ(0, tau[0], tau[1], tau[2]);
+        return DQ(0, f[0], f[1], f[2], 0, tau[0], tau[1], tau[2]);  // f + E_*tau
     });
 }
 
@@ -3503,16 +3734,14 @@ void DQ_MujocoInterface::set_reference_frame_pose(const std::string& name, const
     if (it == impl_->reference_frames_.end())
         throw std::runtime_error(function_name + ". The reference frame \"" + name
                                  + "\" does not exist. Add it with add_reference_frame() first.");
-    if (!is_unit(pose))
+    if (!is_unit_pose(pose))
         throw std::runtime_error(function_name + ". The pose must be a unit dual quaternion!");
 
     Impl::ReferenceFrame& frame = it->second;
     frame.pose = pose;
-    VectorXd p = pose.translation().vec3();
-    VectorXd r = pose.P().vec4();
-    for (int k = 0; k < 3; k++)
-        frame.pos[k] = p(k);
-    mju_quat2Mat(frame.mat, r.data());
+    mjtNum r[4];
+    pose_to_mujoco(pose, frame.pos, r);
+    mju_quat2Mat(frame.mat, r);
 }
 
 /**
@@ -3555,11 +3784,17 @@ void DQ_MujocoInterface::remove_reference_frame(const std::string& name)
  * @param type ROPE (only pulls, when it is taut) or SPRING (also pushes)
  * @param attachment Where the harness pulls the body, in the body frame (a pure quaternion, e.g.,
  *        0.2*k_). By default, the origin of the body.
+ * @param swing_damping How fast the robot stops swinging and turning (1/s), for any mass: the swing
+ *        decays as exp(-swing_damping*t/2). With the default, 0.5, it halves about every 3 s. With 0,
+ *        the robot swings forever.
  *
  * Before each step, the body is pulled towards the anchor with
  *     stiffness*(distance - length) - damping*(velocity of the attachment point towards the anchor)
- * The defaults are those of the elastic band of unitree_mujoco. The harness stays after a reset,
- * and a new one replaces the one of the body, if any.
+ * which does not stop the swing, sideways: swing_damping does, with a force and a torque against the
+ * linear and angular momentum of the whole robot. Both act only while the harness pulls or pushes
+ * (not when a rope is slack).
+ * The default stiffness and damping are those of the elastic band of unitree_mujoco. The harness
+ * stays after a reset, and a new one replaces the one of the body, if any.
  *
  * @throws std::runtime_error if the body does not exist, or the anchor or the attachment point is
  *         not a pure quaternion
@@ -3571,15 +3806,16 @@ void DQ_MujocoInterface::add_harness(const std::string& bodyname,
                                      const double& stiffness,
                                      const double& damping,
                                      const HARNESS_TYPE& type,
-                                     const DQ& attachment)
+                                     const DQ& attachment,
+                                     const double& swing_damping)
 {
     _check_model();
     if (!is_pure_quaternion(anchor) || !is_pure_quaternion(attachment))
         throw std::runtime_error(error_msg_layout_ + "add_harness. The anchor and the attachment point must be "
                                  "pure quaternions!");
-    if (length < 0 || stiffness < 0 || damping < 0)
-        throw std::invalid_argument(error_msg_layout_ + "add_harness. The length, stiffness and damping "
-                                    "must be non-negative.");
+    if (length < 0 || stiffness < 0 || damping < 0 || swing_damping < 0)
+        throw std::invalid_argument(error_msg_layout_ + "add_harness. The length, stiffness, damping and "
+                                    "swing damping must be non-negative.");
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "add_harness. The world cannot have a harness.");
@@ -3596,6 +3832,7 @@ void DQ_MujocoInterface::add_harness(const std::string& bodyname,
     harness.length = length;
     harness.stiffness = stiffness;
     harness.damping = damping;
+    harness.swing_damping = swing_damping;
     harness.type = type;
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     impl_->harnesses_[bodyname] = harness;
@@ -3756,7 +3993,7 @@ DQ DQ_MujocoInterface::get_base_pose(const std::string& bodyname) const
  */
 void DQ_MujocoInterface::set_base_pose(const std::string& bodyname, const DQ& pose)
 {
-    if (!is_unit(pose))
+    if (!is_unit_pose(pose))
         throw std::runtime_error(error_msg_layout_ + "set_base_pose. The pose must be a unit dual quaternion!");
     _check_model();
     impl_->modify_state([&]() {
@@ -3882,7 +4119,7 @@ DQ DQ_MujocoInterface::get_body_pose(const std::string& bodyname) const
  */
 void DQ_MujocoInterface::set_body_pose(const std::string& bodyname, const DQ& pose)
 {
-    if (!is_unit(pose))
+    if (!is_unit_pose(pose))
         throw std::runtime_error(error_msg_layout_ + "set_body_pose. The pose must be a unit dual quaternion!");
     _check_model();
     impl_->modify_state([&]() { impl_->_set_body_pose(bodyname, pose); });
@@ -4095,8 +4332,7 @@ void DQ_MujocoInterface::edit_scene(const std::function<void(DQ_MujocoSceneBuild
         // the locks while the model is recompiled.
         const mjModel* c = check.model;
         const mjModel* m = impl.m_;
-        const bool gpu_resources_change = c->ntex != m->ntex || c->nmesh != m->nmesh || c->nhfield != m->nhfield
-                                          || c->nskin != m->nskin || c->nflex != m->nflex;
+        const bool gpu_resources_change = !same_gpu_resources(c, m);
         const bool rebuild_gpu_context = impl.window_ && gpu_resources_change;
         const bool restart_physics = impl.simulation_running_ && c->opt.timestep != m->opt.timestep;
         if (restart_physics)

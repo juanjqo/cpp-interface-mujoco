@@ -10,6 +10,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include "DQ_MujocoSceneBuilderImpl.h"
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <limits>
 #include <mutex>
 #include <set>
@@ -67,6 +68,14 @@ std::string name_of(const mjModel* m, const mjtObj& type, const int& id)
     return name ? name : "";
 }
 
+std::set<std::string> names_of(const mjSpec* spec, const mjtObj& type)
+{
+    std::set<std::string> names;
+    for (mjsElement* e = mjs_firstElement(spec, type); e; e = mjs_nextElement(spec, e))
+        names.insert(mjs_getString(mjs_getName(e)));
+    return names;
+}
+
 std::set<mjsElement*> elements_of(const mjSpec* spec, const mjtObj& type)
 {
     std::set<mjsElement*> elements;
@@ -78,6 +87,9 @@ std::set<mjsElement*> elements_of(const mjSpec* spec, const mjtObj& type)
 // The elements that refer to files. MuJoCo looks for them in the meshdir of the compiler (meshes,
 // skins, height fields) or in its texturedir (textures).
 const mjtObj file_types[] = {mjOBJ_MESH, mjOBJ_SKIN, mjOBJ_HFIELD, mjOBJ_TEXTURE};
+
+// The elements used by others (see used_assets())
+const mjtObj asset_types[] = {mjOBJ_MESH, mjOBJ_HFIELD, mjOBJ_MATERIAL, mjOBJ_TEXTURE};
 
 // The file names of an element (in C++, mjString is std::string), empty ones included
 std::vector<std::string*> files_of(mjsElement* element)
@@ -97,6 +109,110 @@ std::vector<std::string*> files_of(mjsElement* element)
     }
     default:           return {};
     }
+}
+
+// The assets (materials, textures, meshes and height fields) that the elements of a scene use
+std::set<mjsElement*> used_assets(const mjSpec* spec)
+{
+    std::set<mjsElement*> used;
+    auto use = [&](const mjtObj& type, const std::string& name) {
+        if (!name.empty())
+            if (mjsElement* e = mjs_findElement(spec, type, name.c_str()))
+                used.insert(e);
+    };
+    auto use_geom = [&](const mjsGeom* geom) {
+        use(mjOBJ_MATERIAL, *geom->material);
+        use(mjOBJ_MESH, *geom->meshname);
+        use(mjOBJ_HFIELD, *geom->hfieldname);
+    };
+    auto use_site = [&](const mjsSite* site) {
+        use(mjOBJ_MATERIAL, *site->material);
+        use(mjOBJ_MESH, *site->meshname);
+    };
+    // The geoms, sites and lights added to a body take the values of its default class
+    auto use_default = [&](const mjsDefault* def) {
+        if (!def)
+            return;
+        use_geom(def->geom);
+        use_site(def->site);
+        use(mjOBJ_TEXTURE, *def->light->texture);
+    };
+
+    use_default(mjs_getSpecDefault(spec));
+    for (mjsElement* e : elements_of(spec, mjOBJ_BODY))
+        use_default(mjs_getDefault(e));
+    for (mjsElement* e : elements_of(spec, mjOBJ_GEOM))
+        use_geom(mjs_asGeom(e));
+    for (mjsElement* e : elements_of(spec, mjOBJ_SITE))
+        use_site(mjs_asSite(e));
+    for (mjsElement* e : elements_of(spec, mjOBJ_LIGHT))
+        use(mjOBJ_TEXTURE, *mjs_asLight(e)->texture);
+    for (mjsElement* e : elements_of(spec, mjOBJ_TENDON))
+        use(mjOBJ_MATERIAL, *mjs_asTendon(e)->material);
+    for (mjsElement* e : elements_of(spec, mjOBJ_FLEX))
+        use(mjOBJ_MATERIAL, *mjs_asFlex(e)->material);
+    for (mjsElement* e : elements_of(spec, mjOBJ_SKIN))
+        use(mjOBJ_MATERIAL, *mjs_asSkin(e)->material);
+    for (mjsElement* e : elements_of(spec, mjOBJ_TUPLE))
+    {
+        const mjsTuple* tuple = mjs_asTuple(e);
+        for (std::size_t i = 0; i < tuple->objname->size() && i < tuple->objtype->size(); i++)
+            use(static_cast<mjtObj>(tuple->objtype->at(i)), tuple->objname->at(i));
+    }
+    // Those used by the assets above: the materials of the meshes, and then the textures of the materials
+    for (mjsElement* e : elements_of(spec, mjOBJ_MESH))
+        if (used.count(e))
+            use(mjOBJ_MATERIAL, *mjs_asMesh(e)->material);
+    for (mjsElement* e : elements_of(spec, mjOBJ_MATERIAL))
+        if (used.count(e))
+            for (const std::string& texture : *mjs_asMaterial(e)->textures)
+                use(mjOBJ_TEXTURE, texture);
+    return used;
+}
+
+/**
+ * @brief delete_default_class deletes a default class, and the ones inside it.
+ * @return False if there is no class with that name.
+ */
+bool delete_default_class(mjSpec* spec, const std::string& name)
+{
+    // MuJoCo does not number the classes of an attached model, and mjs_delete() needs their numbers
+    // (it crashes otherwise). Deleting any other class numbers them all.
+    const std::string temporary_name = name + "_temporary";
+    if (mjsDefault* temporary = mjs_addDefault(spec, temporary_name.c_str(), nullptr))
+        mjs_delete(spec, temporary->element);
+    mjsDefault* def = mjs_findDefault(spec, name.c_str());
+    return def && mjs_delete(spec, def->element) == 0;
+}
+
+/**
+ * @brief delete_unused_default_class deletes a default class, and the ones inside it, if no element
+ *        of the scene uses them.
+ */
+void delete_unused_default_class(mjSpec* spec, const std::string& name)
+{
+    if (!mjs_findDefault(spec, name.c_str()))
+        return;
+    std::set<std::string> used;
+    for (const mjtObj& type : {mjOBJ_BODY, mjOBJ_JOINT, mjOBJ_GEOM, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT,
+                               mjOBJ_FLEX, mjOBJ_MESH, mjOBJ_MATERIAL, mjOBJ_PAIR, mjOBJ_EQUALITY,
+                               mjOBJ_TENDON, mjOBJ_ACTUATOR})
+        for (mjsElement* e : elements_of(spec, type))
+            if (const mjsDefault* def = mjs_getDefault(e))
+                used.insert(*mjs_getName(def->element));
+
+    // MuJoCo does not tell which classes are inside another one: see which ones are gone in a copy
+    struct SpecCopy
+    {
+        mjSpec* spec;
+        ~SpecCopy() { if (spec) mj_deleteSpec(spec); }
+    } copy{mj_copySpec(spec)};
+    if (!copy.spec || !delete_default_class(copy.spec, name))
+        return;
+    for (const std::string& used_name : used)
+        if (!mjs_findDefault(copy.spec, used_name.c_str()))
+            return;
+    delete_default_class(spec, name);
 }
 
 std::string strip_path(const std::string& file)
@@ -404,8 +520,15 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot(const DQ_Mujoco
     std::map<mjtObj, std::set<mjsElement*>> file_elements_before;
     for (const mjtObj& type : file_types)
         file_elements_before[type] = elements_of(spec_, type);
-    const std::set<mjsElement*>& textures_before = file_elements_before[mjOBJ_TEXTURE];
-    const std::set<mjsElement*> materials_before = elements_of(spec_, mjOBJ_MATERIAL);
+    std::set<mjsElement*> assets_before;
+    for (const mjtObj& type : asset_types)
+        assets_before.merge(elements_of(spec_, type));
+    // MuJoCo keeps the keyframes and the default classes of a removed robot (see remove()). Delete
+    // those that this one brings again, since a scene cannot have two with the same name.
+    for (int k = 0; k < model->nkey; k++)
+        if (mjsElement* key = mjs_findElement(spec_, mjOBJ_KEY, (prefix + name_of(model, mjOBJ_KEY, k)).c_str()))
+            mjs_delete(spec_, key);
+    delete_unused_default_class(spec_, prefix + "main");
     mjsFrame* frame = mjs_addFrame(parent, nullptr);
     set_pose(frame->pos, frame->quat, pose, function_name);
     if (!mjs_attach(frame->element, mjs_findBody(child, root_name.c_str())->element, prefix.c_str(), ""))
@@ -417,38 +540,12 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot(const DQ_Mujoco
 
     // The attach brings all the assets of the robot's model, also those of its floor and sky
     // (e.g., a large skybox texture), which make the scene slow to compile and to render. Only the
-    // materials and textures used by the bodies of the robot are kept.
-    std::set<std::string> used_materials;
-    std::set<std::string> used_textures;
-    auto use_material = [&](const int& material_id) {
-        if (material_id < 0)
-            return;
-        used_materials.insert(prefix + name_of(model, mjOBJ_MATERIAL, material_id));
-        for (int role = 0; role < mjNTEXROLE; role++)
-        {
-            const int texture_id = model->mat_texid[material_id * mjNTEXROLE + role];
-            if (texture_id >= 0)
-                used_textures.insert(prefix + name_of(model, mjOBJ_TEXTURE, texture_id));
-        }
-    };
-    for (int g = 0; g < model->ngeom; g++)
-        if (model->geom_bodyid[g] != 0)
-            use_material(model->geom_matid[g]);
-    for (int s = 0; s < model->nsite; s++)
-        if (model->site_bodyid[s] != 0)
-            use_material(model->site_matid[s]);
-    std::vector<mjsElement*> unused;
-    for (mjsElement* e : elements_of(spec_, mjOBJ_MATERIAL))
-        if (!materials_before.count(e) && !used_materials.count(mjs_getString(mjs_getName(e))))
-            unused.push_back(e);
-    for (mjsElement* e : elements_of(spec_, mjOBJ_TEXTURE))
-    {
-        const std::string name = mjs_getString(mjs_getName(e));
-        if (!textures_before.count(e) && (name.empty() || !used_textures.count(name)))
-            unused.push_back(e);
-    }
-    for (mjsElement* e : unused)
-        mjs_delete(spec_, e);
+    // assets used by the robot are kept.
+    const std::set<mjsElement*> used = used_assets(spec_);
+    for (const mjtObj& type : asset_types)
+        for (mjsElement* e : elements_of(spec_, type))
+            if (!assets_before.count(e) && !used.count(e))
+                mjs_delete(spec_, e);
 
     // The files of the robot that the scene uses
     for (const mjtObj& type : file_types)
@@ -520,6 +617,11 @@ void DQ_MujocoSceneBuilder::Impl::remove(const std::string& name)
     {
         if (mjsElement* element = mjs_findElement(spec_, type, name.c_str()))
         {
+            const std::set<mjsElement*> assets_before = used_assets(spec_);
+            std::map<mjtObj, std::set<std::string>> names_before;
+            for (const mjtObj& named_type : {mjOBJ_BODY, mjOBJ_JOINT, mjOBJ_SITE, mjOBJ_ACTUATOR})
+                names_before[named_type] = names_of(spec_, named_type);
+
             // The sensors of a site go with it (those of the sites of a body are removed with it)
             if (type == mjOBJ_SITE)
             {
@@ -534,12 +636,49 @@ void DQ_MujocoSceneBuilder::Impl::remove(const std::string& name)
                     mjs_delete(spec_, e);
             }
             mjs_delete(spec_, element);
-            home_free_pose_.erase(name);
+
+            // The assets that only the removed element used go with it (MuJoCo keeps them, so their
+            // names could not be used again). Those that nothing used before are kept.
+            const std::set<mjsElement*> assets_after = used_assets(spec_);
+            for (mjsElement* e : assets_before)
+                if (!assets_after.count(e))
+                    mjs_delete(spec_, e);
+            std::set<std::string> files;
+            for (const mjtObj& file_type : file_types)
+                for (mjsElement* e : elements_of(spec_, file_type))
+                    for (const std::string* file : files_of(e))
+                        files.insert(*file);
+            for (auto it = assets_.begin(); it != assets_.end();)
+                it = files.count(it->first) ? std::next(it) : assets_.erase(it);
+
+            // The names that are gone, and their home values
+            for (const auto& [named_type, names] : names_before)
+            {
+                const std::set<std::string> names_after = names_of(spec_, named_type);
+                for (const std::string& old_name : names)
+                {
+                    if (old_name.empty() || names_after.count(old_name))
+                        continue;
+                    removed_[named_type].insert(old_name);
+                    if (named_type == mjOBJ_BODY)
+                        home_free_pose_.erase(old_name);
+                    else if (named_type == mjOBJ_JOINT)
+                        home_qpos_.erase(old_name);
+                    else if (named_type == mjOBJ_ACTUATOR)
+                        home_ctrl_.erase(old_name);
+                }
+            }
             return;
         }
     }
     throw std::invalid_argument("Bad call in DQ_MujocoSceneBuilder::remove. There is no object, site or "
                                 "light \"" + name + "\" in the scene.");
+}
+
+bool DQ_MujocoSceneBuilder::Impl::was_removed(const mjtObj& type, const std::string& name) const
+{
+    const auto it = removed_.find(type);
+    return it != removed_.end() && it->second.count(name) > 0;
 }
 
 void DQ_MujocoSceneBuilder::Impl::read_home(const mjModel* model, const int& keyframe_id)
@@ -1099,6 +1238,9 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::add_robot(const DQ_MujocoRobotD
  *        a robot, the name of its root body with the prefix (e.g., "arm_base" or, for a
  *        floating-base robot, its floating base, e.g., "dog_trunk"): its joints, actuators and
  *        sensors are removed with it.
+ *
+ * The meshes, textures and materials that only it used are removed too, so the same names can be used
+ * again (e.g., to add the robot again with the same prefix).
  * @throws std::invalid_argument If there is nothing with that name
  */
 void DQ_MujocoSceneBuilder::remove(const std::string& name)

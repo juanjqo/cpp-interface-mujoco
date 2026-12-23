@@ -68,8 +68,12 @@ set(TESTS
     commands_and_teleports_while_running
     motor_commands
     motor_commands_while_running
+    edit_scene_keeps_commands
     joint_gravity_forces
+    pose_conventions
     harness
+    harness_swing
+    harness_with_unstable_simulation
     harness_while_running
     viewer_draws_in_both_modes
     load_model_from_memory
@@ -86,8 +90,10 @@ set(TESTS
     cameras_headless
     cameras_while_running
     camera_in_window_mode
+    cameras_after_replacing_assets
     scene_builder_robot_with_meshes
     edit_scene_robot_with_meshes
+    remove_and_add_again
     gui_api
     gui_in_window_mode
     shadows_and_reflections

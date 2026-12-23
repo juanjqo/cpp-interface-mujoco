@@ -661,7 +661,9 @@ mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("arm2_base"); }); 
 - An edit recompiles the whole scene: about 10 ms with the scenes made of primitive shapes, but much longer with large
   meshes (e.g., about 260 ms to add a Unitree Z1 of cpp-interface-mujoco-robots to a running scene, and about 190 ms to
   add a ball to a scene with three of them). A real-time simulation keeps running: it waits while the model is recompiled (most of that time) and then
-  catches up. Site poses set with `set_site_pose()`, the camera and the reference frames are kept.
+  catches up. The commands, the site poses set with `set_site_pose()`, the camera and the reference frames are kept.
+- Something that was removed can be added again with the same name or prefix, also in the same edit. It is new: it starts
+  at its home configuration, without the commands and harnesses of the old one.
 - Call it from the main thread.
 
 > **Recommendation:** build the scene before starting the control loop, and do not edit it while the loop runs.
