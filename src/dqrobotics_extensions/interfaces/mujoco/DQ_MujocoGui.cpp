@@ -1395,36 +1395,45 @@ void MujocoGui::_status_bar(const Frame& frame)
     {
         if (ImGui::BeginMenuBar())
         {
+            // What the last item is, shown when the mouse is over it
+            auto explain = [](const char* text) {
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", text);
+            };
             if (s.running)
             {
                 status_dot(IM_COL32(95, 190, 110, 255));
                 ImGui::TextUnformatted("Running");
+                explain("The simulation runs in real time (Space: pause)");
             }
             else if (s.stepped_by_program)
             {
                 status_dot(ImGui::GetColorU32(color(ACCENT)));
                 ImGui::TextUnformatted("Stepped by the program");
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", STEPPED_BY_PROGRAM);
+                explain(STEPPED_BY_PROGRAM);
             }
             else
             {
                 status_dot(IM_COL32(220, 165, 60, 255));
                 ImGui::TextUnformatted("Paused");
+                explain("The simulation is paused (Space: play, Right: one step)");
             }
             ImGui::TextDisabled("|");
             ImGui::Text("t = %.3f s", frame.state.time);
+            explain("Simulated time");
             if (s.running)
             {
                 ImGui::TextDisabled("|");
                 ImGui::Text("RTF %.2f", s.real_time_factor);
+                explain("Real-time factor: simulated time / real time.\n"
+                        "Below 1, the computer cannot keep up with real time.");
             }
             ImGui::TextDisabled("|");
             ImGui::Text("Step %.0f us / %g ms", s.step_time_us, 1000 * frame.m->opt.timestep);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Time to compute a step / simulated time of a step (the timestep of the model)");
+            explain("Time to compute a step / simulated time of a step (the timestep of the model)");
             ImGui::TextDisabled("|");
             ImGui::Text("%.0f FPS", s.fps);
+            explain("Frames per second: how often the window is drawn (the simulation steps do not depend on it)");
             if (perturb_button_ >= 0 && selected_body_ > 0)
             {
                 ImGui::TextDisabled("|");
@@ -1440,6 +1449,7 @@ void MujocoGui::_status_bar(const Frame& frame)
                 const float w = ImGui::CalcTextSize(model).x + ImGui::GetStyle().WindowPadding.x;
                 ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - w));
                 ImGui::TextDisabled("%s", model);
+                explain("Name of the model");
             }
             ImGui::EndMenuBar();
         }
