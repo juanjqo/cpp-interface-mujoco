@@ -37,6 +37,7 @@ xvfb-run.
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <random>
 #include <thread>
@@ -2117,10 +2118,10 @@ static void step(DQ_MujocoInterface& mi, const int& steps)
         mi.trigger_next_simulation_step();
 }
 
-static void pose_getters_conventions()
+static void pose_conventions()
 {
-    // The getters compute the coefficients of the dual quaternions directly: they must be those of
-    // the operations of DQ Robotics
+    // The methods that get and set poses and twists compute the coefficients of the dual quaternions
+    // directly: they must be those of the operations of DQ Robotics
     DQ_MujocoModel model;
     model.name = "poses.xml";
     model.xml = R"(<mujoco>
@@ -2130,7 +2131,9 @@ static void pose_getters_conventions()
                          <freejoint/>
                          <geom size="0.1"/>
                          <site name="imu" pos="0.1 -0.2 0.3" quat="0.5 -0.5 0.5 0.5"/>
+                         <site name="tool"/>
                        </body>
+                       <body name="kinematic" mocap="true"/>
                      </worldbody>
                      <sensor><framequat objtype="site" objname="imu"/></sensor>
                    </mujoco>)";
@@ -2160,7 +2163,34 @@ static void pose_getters_conventions()
             CHECK(pose_error(mi.get_base_twist("base"), xi) < 1e-12);
             CHECK(pose_error(mi.get_base_twist("base", RF::BODY_FRAME),
                              conj(r)*w*r + E_*(conj(r)*p_dot*r)) < 1e-12);
+
+            // The twist given in the body frame, and the other methods that set poses
+            mi.set_base_twist("base", conj(r)*w*r + E_*(conj(r)*p_dot*r), RF::BODY_FRAME);
+            CHECK(pose_error(mi.get_base_twist("base"), xi) < 1e-12);
+            mi.set_body_pose("kinematic", x);
+            CHECK(same_pose_error(mi.get_body_pose("kinematic"), x) < 1e-12);
+            mi.set_site_pose("tool", x*x_site*x);  // on a body that is not at the origin
+            CHECK(same_pose_error(mi.get_site_pose("tool"), x*x_site*x) < 1e-12);
+            mi.set_base_pose("base", x_site);  // it moves with its body
+            CHECK(same_pose_error(mi.get_site_pose("tool"), x_site*x_site*x) < 1e-12);
         }
+
+    // Only unit dual quaternions, with the tolerance of DQ Robotics
+    const DQ x = r_site + 0.5*E_*(1.0*i_ - 2.0*j_)*r_site;
+    mi.add_reference_frame("frame");
+    const std::function<void(const DQ&)> setters[] = {
+        [&](const DQ& pose) { mi.set_base_pose("base", pose); },
+        [&](const DQ& pose) { mi.set_body_pose("kinematic", pose); },
+        [&](const DQ& pose) { mi.set_site_pose("tool", pose); },
+        [&](const DQ& pose) { mi.set_reference_frame_pose("frame", pose); }};
+    for (const auto& set : setters)
+    {
+        set(x);
+        set((1 + 1e-13)*x);
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        for (const DQ& bad : {DQ(0), (1 + 1e-11)*x, x + 1e-11*E_*r_site, 2*x, E_*r_site, DQ(1, 0, 0, 0, 0, nan, 0, 0)})
+            CHECK_THROWS(std::runtime_error, set(bad));
+    }
 }
 
 static void harness()
@@ -2664,7 +2694,7 @@ int main(int argc, char** argv)
         {"motor_commands_while_running", motor_commands_while_running},
         {"edit_scene_keeps_commands", edit_scene_keeps_commands},
         {"joint_gravity_forces", joint_gravity_forces},
-        {"pose_getters_conventions", pose_getters_conventions},
+        {"pose_conventions", pose_conventions},
         {"harness", harness},
         {"harness_swing", harness_swing},
         {"harness_with_unstable_simulation", harness_with_unstable_simulation},

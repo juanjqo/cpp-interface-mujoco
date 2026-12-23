@@ -70,7 +70,7 @@ set(TESTS
     motor_commands_while_running
     edit_scene_keeps_commands
     joint_gravity_forces
-    pose_getters_conventions
+    pose_conventions
     harness
     harness_swing
     harness_with_unstable_simulation

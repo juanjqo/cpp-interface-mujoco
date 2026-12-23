@@ -82,6 +82,44 @@ DQ pose_from_mujoco(const mjtNum pos[3], const mjtNum quat[4])
 }
 
 /**
+ * @brief is_unit_pose checks if a dual quaternion is a pose (a unit dual quaternion), with the
+ *        tolerance of DQ Robotics.
+ *
+ * It was implemented with is_unit(pose). Now the norm is computed directly, to be faster (is_unit()
+ * takes about 10 us): the primary part r has norm 1, and it is orthogonal to the dual part.
+ * Unlike is_unit(), it rejects NaN values.
+ */
+bool is_unit_pose(const DQ& pose)
+{
+    const auto& q = pose.q;
+    const double norm = std::sqrt(q(0)*q(0) + q(1)*q(1) + q(2)*q(2) + q(3)*q(3));
+    const double dot = q(0)*q(4) + q(1)*q(5) + q(2)*q(6) + q(3)*q(7);
+    return std::abs(norm - 1.0) <= DQ_threshold && std::abs(dot/norm) <= DQ_threshold;
+}
+
+/**
+ * @brief pose_to_mujoco writes a pose (a unit dual quaternion, see is_unit_pose()) as a MuJoCo
+ *        position and quaternion (w, x, y, z). It is the inverse of pose_from_mujoco().
+ *
+ * It was implemented with the operations of DQ Robotics:
+ *     const VectorXd p = pose.translation().vec3();
+ *     const VectorXd r = pose.P().vec4();
+ * Now the coefficients are computed directly, to be faster (those two lines take about 18 us): with
+ * the pose r + E_*d, the position is 2*d*conj(r).
+ */
+void pose_to_mujoco(const DQ& pose, mjtNum pos[3], mjtNum quat[4])
+{
+    const auto& q = pose.q;
+    const mjtNum r[4] = {q(0), q(1), q(2), q(3)};
+    const mjtNum d[4] = {q(4), q(5), q(6), q(7)};
+    mjtNum r_conj[4], half_p[4];
+    mju_negQuat(r_conj, r);
+    mju_mulQuat(half_p, d, r_conj);
+    mju_scl3(pos, half_p + 1, 2);
+    mju_copy4(quat, r);
+}
+
+/**
  * @brief same_gpu_resources checks if two models have the same data in the GPU context of MuJoCo
  *        (mjr_makeContext()): textures, materials, meshes, height fields and planes. The number of
  *        each one is not enough: an edit can replace a mesh by another one, and the context stores
@@ -2175,10 +2213,7 @@ public:
     void _set_base_pose(const std::string& bodyname, const DQ& pose)
     {
         mjtNum* qpos = d_->qpos + m_->jnt_qposadr[_get_free_joint_handle(bodyname)];
-        const VectorXd p = pose.translation().vec3();
-        const VectorXd r = pose.P().vec4();
-        std::copy(p.data(), p.data() + 3, qpos);
-        std::copy(r.data(), r.data() + 4, qpos + 3);
+        pose_to_mujoco(pose, qpos, qpos + 3);
     }
 
     /**
@@ -2225,26 +2260,40 @@ public:
     /**
      * @brief _set_base_twist writes the twist of a floating base (see _get_base_twist()) to qvel.
      *        The caller must run mj_forward().
+     *
+     * It was implemented with the operations of DQ Robotics, with x = _get_base_pose() and r = x.P():
+     *     BODY_FRAME:  p_dot = (r*twist.D()*conj(r)).vec3();
+     *                  w_body = twist.P().vec3();
+     *     WORLD_FRAME: const DQ w = twist.P();
+     *                  p_dot = (twist.D() - cross(x.translation(), w)).vec3();
+     *                  w_body = (conj(r)*w*r).vec3();
+     * Now the values are computed directly, to be faster (see pose_to_mujoco()).
      */
     void _set_base_twist(const std::string& bodyname, const DQ& twist, const REFERENCE_FRAME& reference_frame)
     {
-        mjtNum* qvel = d_->qvel + m_->jnt_dofadr[_get_free_joint_handle(bodyname)];
-        const DQ x = _get_base_pose(d_, bodyname);
-        const DQ r = x.P();
-        VectorXd p_dot, w_body;
+        const int joint_id = _get_free_joint_handle(bodyname);
+        const mjtNum* qpos = d_->qpos + m_->jnt_qposadr[joint_id];
+        mjtNum* p_dot = d_->qvel + m_->jnt_dofadr[joint_id];  // world frame
+        mjtNum* w_body = p_dot + 3;                           // body frame
+        const auto& q = twist.q;
+        const mjtNum w[3] = {q(1), q(2), q(3)};
+        const mjtNum v[3] = {q(5), q(6), q(7)};
+        mjtNum r[4];
+        mju_copy4(r, qpos + 3);
+        mju_normalize4(r);
         if (reference_frame == REFERENCE_FRAME::BODY_FRAME)
         {
-            p_dot = (r*twist.D()*conj(r)).vec3();  // body -> world
-            w_body = twist.P().vec3();
+            mju_rotVecQuat(p_dot, v, r);  // body -> world
+            mju_copy3(w_body, w);
         }
         else
         {
-            const DQ w = twist.P();
-            p_dot = (twist.D() - cross(x.translation(), w)).vec3();
-            w_body = (conj(r)*w*r).vec3();        // world -> body
+            mjtNum p_cross_w[3], r_conj[4];
+            mju_cross(p_cross_w, qpos, w);
+            mju_sub3(p_dot, v, p_cross_w);
+            mju_negQuat(r_conj, r);
+            mju_rotVecQuat(w_body, w, r_conj);  // world -> body
         }
-        std::copy(p_dot.data(), p_dot.data() + 3, qvel);
-        std::copy(w_body.data(), w_body.data() + 3, qvel + 3);
     }
 
     /**
@@ -2280,10 +2329,7 @@ public:
                                         "Add it with DQ_MujocoSceneBuilder::BODY::KINEMATIC (or mocap=\"true\" "
                                         "in the XML).");
         }
-        const VectorXd p = pose.translation().vec3();
-        const VectorXd r = pose.P().vec4();
-        std::copy(p.data(), p.data() + 3, d_->mocap_pos + 3 * mocap_id);
-        std::copy(r.data(), r.data() + 4, d_->mocap_quat + 4 * mocap_id);
+        pose_to_mujoco(pose, d_->mocap_pos + 3 * mocap_id, d_->mocap_quat + 4 * mocap_id);
         mj_kinematics(m_, d_);
     }
 
@@ -2414,8 +2460,8 @@ public:
         if (site_id == -1)
             throw std::runtime_error("Site '" + site_name + "' not found");
 
-        VectorXd p = pose.translation().vec3();
-        VectorXd r = pose.P().vec4();
+        mjtNum p[3], r[4];
+        pose_to_mujoco(pose, p, r);
 
         // Express the desired world pose in the frame of the parent body:
         // local = inverse(body_pose) * world_pose
@@ -2423,17 +2469,15 @@ public:
         mjtNum body_inv_pos[3], body_inv_quat[4];
         mju_negPose(body_inv_pos, body_inv_quat, d_->xpos + 3 * body_id, d_->xquat + 4 * body_id);
         mju_mulPose(m_->site_pos + 3 * site_id, m_->site_quat + 4 * site_id,
-                    body_inv_pos, body_inv_quat, p.data(), r.data());
+                    body_inv_pos, body_inv_quat, p, r);
 
         // Sites declared at the body origin are flagged by the compiler to copy the body frame
         // and ignore site_pos/site_quat. Force MuJoCo to use the values written above.
         m_->site_sameframe[site_id] = mjSAMEFRAME_NONE;
 
         // Update the runtime state so the new pose is visible before the next step
-        d_->site_xpos[3 * site_id]     = p(0);
-        d_->site_xpos[3 * site_id + 1] = p(1);
-        d_->site_xpos[3 * site_id + 2] = p(2);
-        mju_quat2Mat(d_->site_xmat + 9 * site_id, r.data());
+        mju_copy3(d_->site_xpos + 3 * site_id, p);
+        mju_quat2Mat(d_->site_xmat + 9 * site_id, r);
     }
 
 
@@ -3362,7 +3406,7 @@ void DQ_MujocoInterface::set_site_pose(const std::string &objectname, const DQ &
     // For C++20
     // std::string function_name = static_cast<std::string>(std::source_location::current().function_name());
     std::string function_name = {"DQ_MujocoInterface::set_site_pose"};
-    if (!is_unit(pose))
+    if (!is_unit_pose(pose))
         throw std::runtime_error(function_name + ". The pose must be a unit dual quaternion!");
     _check_model();
     impl_->modify_state([&]() { impl_->_set_site_pose(objectname, pose); });
@@ -3475,7 +3519,7 @@ DQ DQ_MujocoInterface::get_wrench(const std::string& sitename) const
     return impl_->read_state([&](const mjData* d) {
         const mjtNum* f = impl_->_sensor_data(d, force_id);
         const mjtNum* tau = impl_->_sensor_data(d, torque_id);
-        return DQ(0, f[0], f[1], f[2]) + E_*DQ(0, tau[0], tau[1], tau[2]);
+        return DQ(0, f[0], f[1], f[2], 0, tau[0], tau[1], tau[2]);  // f + E_*tau
     });
 }
 
@@ -3651,16 +3695,14 @@ void DQ_MujocoInterface::set_reference_frame_pose(const std::string& name, const
     if (it == impl_->reference_frames_.end())
         throw std::runtime_error(function_name + ". The reference frame \"" + name
                                  + "\" does not exist. Add it with add_reference_frame() first.");
-    if (!is_unit(pose))
+    if (!is_unit_pose(pose))
         throw std::runtime_error(function_name + ". The pose must be a unit dual quaternion!");
 
     Impl::ReferenceFrame& frame = it->second;
     frame.pose = pose;
-    VectorXd p = pose.translation().vec3();
-    VectorXd r = pose.P().vec4();
-    for (int k = 0; k < 3; k++)
-        frame.pos[k] = p(k);
-    mju_quat2Mat(frame.mat, r.data());
+    mjtNum r[4];
+    pose_to_mujoco(pose, frame.pos, r);
+    mju_quat2Mat(frame.mat, r);
 }
 
 /**
@@ -3912,7 +3954,7 @@ DQ DQ_MujocoInterface::get_base_pose(const std::string& bodyname) const
  */
 void DQ_MujocoInterface::set_base_pose(const std::string& bodyname, const DQ& pose)
 {
-    if (!is_unit(pose))
+    if (!is_unit_pose(pose))
         throw std::runtime_error(error_msg_layout_ + "set_base_pose. The pose must be a unit dual quaternion!");
     _check_model();
     impl_->modify_state([&]() {
@@ -4038,7 +4080,7 @@ DQ DQ_MujocoInterface::get_body_pose(const std::string& bodyname) const
  */
 void DQ_MujocoInterface::set_body_pose(const std::string& bodyname, const DQ& pose)
 {
-    if (!is_unit(pose))
+    if (!is_unit_pose(pose))
         throw std::runtime_error(error_msg_layout_ + "set_body_pose. The pose must be a unit dual quaternion!");
     _check_model();
     impl_->modify_state([&]() { impl_->_set_body_pose(bodyname, pose); });
