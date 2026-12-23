@@ -12,6 +12,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <dqrobotics/DQ.h>
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoModel.h>
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -70,6 +71,17 @@ public:
     };
 
     /**
+     * @brief What a trail follows (see add_trail_trajectory()): the origin of a body, a site, or a reference
+     *        frame (see add_reference_frame()).
+     */
+    enum class TRAIL_SOURCE
+    {
+        BODY,
+        SITE,
+        REFERENCE_FRAME
+    };
+
+    /**
      * @brief An image of a camera (see get_camera_image()).
      *
      * The layout is that of a ROS sensor_msgs/Image with encoding "rgb8" (and "32FC1" for the depth):
@@ -101,7 +113,7 @@ public:
     DQ_MujocoInterface(const DQ_MujocoInterface&) = delete;
     DQ_MujocoInterface& operator= (const DQ_MujocoInterface&) = delete;
 
-    static std::string get_version();  // of this library, e.g., "1.2.0"
+    static std::string get_version();  // of this library, e.g., "1.3.0"
 
     void load_model(const std::string& xml_model);
     void load_model(const DQ_MujocoModel& model);
@@ -223,6 +235,26 @@ public:
     void set_reference_frame_pose(const std::string& name, const DQ_robotics::DQ& pose);
     DQ_robotics::DQ get_reference_frame_pose(const std::string& name) const;
     void remove_reference_frame(const std::string& name);
+
+    // Trajectories: lines that are only drawn in the viewer (no XML, no physics), through fixed points
+    // (pure quaternions, in the world), or a trail left by a body, a site or a reference frame as it
+    // moves. A trail keeps the last max_points points, at least min_distance (m) apart.
+    // The line width is in pixels.
+    void add_trajectory(const std::string& name,
+                        const std::vector<DQ_robotics::DQ>& points,
+                        const std::array<double, 4>& rgba = {1.0, 0.5, 0.0, 1.0},
+                        const double& line_width = 3.0);
+    void add_trail_trajectory(const std::string& name,
+                              const std::string& source_name,
+                              const TRAIL_SOURCE& source,
+                              const int& max_points = 500,
+                              const double& min_distance = 0.002,
+                              const std::array<double, 4>& rgba = {1.0, 0.5, 0.0, 1.0},
+                              const double& line_width = 3.0);
+    // These work with both, trajectories and trails:
+    std::vector<DQ_robotics::DQ> get_trajectory(const std::string& name) const;
+    void clear_trajectory(const std::string& name);  // removes its points: a trail starts again
+    void remove_trajectory(const std::string& name);
 
     // Harnesses: hold a body (from a point in its frame, by default its origin) towards an anchor
     // point in the world, as the one a robot hangs from, with

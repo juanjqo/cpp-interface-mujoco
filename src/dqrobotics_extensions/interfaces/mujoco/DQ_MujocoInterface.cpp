@@ -24,6 +24,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <iostream>
 #include <map>
@@ -295,8 +296,8 @@ public:
     //   commands go to a buffer applied before each step, so the user never waits for mj_step().
     //
     // Locks, always taken in this order: viewer_mutex_ -> physics_mutex_ -> {state_mutex_,
-    // command_mutex_}. reference_frames_mutex_ and lookup_mutex_ are leaves: no other lock is taken
-    // while holding them.
+    // command_mutex_}. reference_frames_mutex_, trajectories_mutex_ and lookup_mutex_ are leaves: no
+    // other lock is taken while holding them.
     //----------------------------------------------------------------------------------------------
     using ThreadManager = marinholab::sas::core::ThreadManager;
     using steady_clock = std::chrono::steady_clock;
@@ -489,6 +490,41 @@ public:
     std::map<std::string, ReferenceFrame> reference_frames_;
     std::mutex reference_frames_mutex_;  // the user changes the frames while the viewer draws them
     bool scene_full_warned_{false};
+
+    // Trajectories added at runtime: lines that are only drawn. A trail grows as its source moves.
+    struct Trajectory
+    {
+        std::deque<std::array<mjtNum, 3>> points;
+        std::array<float, 4> rgba;
+        float line_width;  // pixels
+        // Only trails
+        bool is_trail{false};
+        bool has_source{false};  // false once the source is removed: the trail stays, but it does not grow
+        TRAIL_SOURCE source{TRAIL_SOURCE::BODY};
+        std::string source_name;
+        int source_id{-1};  // of the body or the site
+        std::size_t max_points{0};
+        double min_distance{0};
+
+        /**
+         * @brief add_trail_point adds a point if it is far enough from the last one. When the trail is
+         *        full, its oldest point is removed first.
+         */
+        void add_trail_point(const mjtNum p[3])
+        {
+            if (!points.empty())
+            {
+                const mjtNum distance = mju_dist3(points.back().data(), p);
+                if (distance == 0 || distance < min_distance)
+                    return;
+            }
+            if (points.size() >= max_points)
+                points.pop_front();
+            points.push_back({p[0], p[1], p[2]});
+        }
+    };
+    std::map<std::string, Trajectory> trajectories_;
+    std::mutex trajectories_mutex_;  // the trails grow in the physics thread while the viewer draws them
 
     /**
      * @brief Impl
@@ -706,6 +742,13 @@ public:
         motor_commands_.assign(m_->nu, MotorCommand());
         motor_command_active_.assign(m_->nu, 0);
         harnesses_.clear();
+        {
+            // The trails of the bodies and sites of the previous model
+            std::lock_guard<std::mutex> lock(trajectories_mutex_);
+            std::erase_if(trajectories_, [](const auto& t) {
+                return t.second.is_trail && t.second.source != TRAIL_SOURCE::REFERENCE_FRAME;
+            });
+        }
         xfrc_without_harnesses_.assign(6 * m_->nbody, 0);
         // Catch up at most 50 ms of simulation per wake-up of the physics thread
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
@@ -750,6 +793,7 @@ public:
             std::copy(site_sameframe0_.begin(), site_sameframe0_.end(), m_->site_sameframe);
             // update body/site poses, etc. to match the reset state
             mj_forward(m_, d_);
+            _clear_trails();  // without a line from the last positions to the initial ones
             // The reset sets the time and the controls: keep real time from the new time, and drop
             // the commands written before the reset
             _anchor_real_time();
@@ -976,6 +1020,18 @@ public:
             }
             xfrc_without_harnesses_.assign(6 * m_->nbody, 0);
         }
+        {
+            // The body and site ids can change. The trails whose source was removed stay as they are.
+            std::lock_guard<std::mutex> trajectories_lock(trajectories_mutex_);
+            for (auto& [name, t] : trajectories_)
+            {
+                if (!t.has_source || t.source == TRAIL_SOURCE::REFERENCE_FRAME)
+                    continue;
+                const mjtObj type = t.source == TRAIL_SOURCE::BODY ? mjOBJ_BODY : mjOBJ_SITE;
+                t.source_id = mj_name2id(m_, type, t.source_name.c_str());
+                t.has_source = t.source_id >= 0 && !scene.was_removed(type, t.source_name);
+            }
+        }
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         if (m_->opt.timestep != old_timestep)
             physics_thread_.reset();  // its period is the timestep (edit_scene() stopped it)
@@ -1164,6 +1220,135 @@ public:
     }
 
     /**
+     * @brief _update_trails adds the current positions of the bodies and sites to their trails. The
+     *        caller must hold physics_mutex_. (Those of the reference frames grow in
+     *        set_reference_frame_pose().)
+     */
+    void _update_trails()
+    {
+        std::lock_guard<std::mutex> lock(trajectories_mutex_);
+        for (auto& [name, t] : trajectories_)
+        {
+            if (!t.has_source || t.source == TRAIL_SOURCE::REFERENCE_FRAME)
+                continue;
+            t.add_trail_point((t.source == TRAIL_SOURCE::BODY ? d_->xpos : d_->site_xpos) + 3 * t.source_id);
+        }
+    }
+
+    /**
+     * @brief _clear_trails removes the points of the trails, which start again. The other
+     *        trajectories are kept.
+     */
+    void _clear_trails()
+    {
+        std::lock_guard<std::mutex> lock(trajectories_mutex_);
+        for (auto& [name, t] : trajectories_)
+            if (t.is_trail)
+                t.points.clear();
+    }
+
+    /**
+     * @brief _set_trajectory_style checks and sets the color and the line width of a trajectory.
+     */
+    static void _set_trajectory_style(Trajectory& trajectory, const std::array<double, 4>& rgba, const double& line_width,
+                                      const std::string& function_name)
+    {
+        if (!std::all_of(rgba.begin(), rgba.end(), [](const double& c) { return c >= 0 && c <= 1; }))
+            throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+        if (!std::isfinite(line_width) || line_width <= 0)
+            throw std::invalid_argument(function_name + ". The line width must be positive.");
+        for (int k = 0; k < 4; k++)
+            trajectory.rgba[k] = static_cast<float>(rgba[k]);
+        trajectory.line_width = static_cast<float>(line_width);
+    }
+
+    // The caller must hold trajectories_mutex_
+    void _insert_trajectory(const std::string& name, Trajectory&& trajectory, const std::string& function_name)
+    {
+        if (name.empty())
+            throw std::invalid_argument(function_name + ". The name cannot be empty.");
+        if (!trajectories_.try_emplace(name, std::move(trajectory)).second)
+            throw std::invalid_argument(function_name + ". The trajectory \"" + name + "\" already exists.");
+    }
+
+    // The caller must hold trajectories_mutex_
+    Trajectory& _trajectory(const std::string& name, const std::string& function_name)
+    {
+        const auto it = trajectories_.find(name);
+        if (it == trajectories_.end())
+            throw std::runtime_error(function_name + ". The trajectory \"" + name + "\" does not exist.");
+        return it->second;
+    }
+
+    // A trajectory as the viewer draws it
+    struct Polyline
+    {
+        std::vector<float> points;  // x, y, z of each point
+        std::array<float, 4> rgba;
+        float line_width;
+    };
+
+    /**
+     * @brief _get_polylines copies the trajectories, so that the physics thread and the user are not
+     *        blocked while they are drawn.
+     */
+    std::vector<Polyline> _get_polylines()
+    {
+        std::lock_guard<std::mutex> lock(trajectories_mutex_);
+        std::vector<Polyline> polylines;
+        for (const auto& [name, t] : trajectories_)
+        {
+            if (t.points.size() < 2)
+                continue;
+            Polyline& polyline = polylines.emplace_back();
+            polyline.rgba = t.rgba;
+            polyline.line_width = t.line_width;
+            polyline.points.reserve(3 * t.points.size());
+            for (const auto& p : t.points)
+                polyline.points.insert(polyline.points.end(), {static_cast<float>(p[0]), static_cast<float>(p[1]),
+                                                               static_cast<float>(p[2])});
+        }
+        return polylines;
+    }
+
+    /**
+     * @brief _draw_polylines draws the trajectories on the scene that mjr_render() just drew.
+     *
+     * Each one is a single OpenGL line strip, instead of a geom of the scene per segment
+     * (mjv_connector() with mjGEOM_LINE), to be faster: about 0.2 ms instead of 4 ms with 2000 points
+     * (Intel UHD 630, with shadows and reflections). mjr_render() leaves the matrices of the camera
+     * loaded and the depth buffer of the scene, so the objects in front of the lines hide them.
+     * The lines have no reflection on the floor.
+     */
+    void _draw_polylines(const std::vector<Polyline>& polylines) const
+    {
+        // Those views replace the colors of the scene
+        if (polylines.empty() || scn_.flags[mjRND_DEPTH] || scn_.flags[mjRND_SEGMENT])
+            return;
+        glPushAttrib(GL_ENABLE_BIT | GL_LINE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+        glDisable(GL_LIGHTING);
+        glDisable(GL_FOG);
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_DEPTH_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDisableClientState(GL_NORMAL_ARRAY);
+        glDisableClientState(GL_COLOR_ARRAY);
+        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+        glEnableClientState(GL_VERTEX_ARRAY);
+        for (const Polyline& polyline : polylines)
+        {
+            glColor4fv(polyline.rgba.data());
+            glLineWidth(polyline.line_width);
+            glVertexPointer(3, GL_FLOAT, 0, polyline.points.data());
+            glDrawArrays(GL_LINE_STRIP, 0, static_cast<GLsizei>(polyline.points.size() / 3));
+        }
+        glPopClientAttrib();
+        glPopAttrib();
+    }
+
+    /**
      * @brief _draw_harness adds a harness to the scene: a line from where it is attached to its
      *        anchor (amber when it pulls, gray when it is slack) and a small sphere at the anchor.
      */
@@ -1228,6 +1413,7 @@ public:
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             frames.assign(reference_frames_.begin(), reference_frames_.end());
         }
+        const std::vector<Polyline> polylines = _get_polylines();
         // And the harnesses
         std::vector<std::pair<std::string, Harness>> harnesses;
         {
@@ -1303,12 +1489,16 @@ public:
                 _joint(gui->joint_input());
                 _harness(gui->harness_input());
                 mjr_render(viewport, &scn_, &con_);
+                _draw_polylines(polylines);
                 gui->render();
                 gui_drawn = true;
             }
             else
 #endif
-            mjr_render(viewport, &scn_, &con_);
+            {
+                mjr_render(viewport, &scn_, &con_);
+                _draw_polylines(polylines);
+            }
 
             if (show_profiler_ && !gui_drawn)
             {
@@ -1435,6 +1625,7 @@ public:
         {
             mjv_applyPerturbPose(m_, d_, &pert_, 1);
             mj_forward(m_, d_);
+            _update_trails();
         }
     }
 
@@ -1463,7 +1654,10 @@ public:
                 if (simulation_running_)
                     _publish_state();
                 else
+                {
                     mj_forward(m_, d_);
+                    _update_trails();
+                }
             }
         }
         if (input.end && gizmo_hold_.active)
@@ -1496,7 +1690,10 @@ public:
             if (simulation_running_)
                 _publish_state();
             else
+            {
                 mj_forward(m_, d_);
+                _update_trails();
+            }
         }
         if (input.end)
             joint_hold_.active = false;
@@ -1959,6 +2156,7 @@ public:
         mj_step(m_, d_);
         const auto end = std::chrono::high_resolution_clock::now();
         _remove_harnesses();
+        _update_trails();
         computation_time_ = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
         const double& N = computation_time_samples_;
         avg_computation_time_microseconds_ = (1.0/N)*computation_time_ + ((N-1.0)/N)*avg_computation_time_microseconds_;
@@ -2083,6 +2281,7 @@ public:
     {
         std::lock_guard<std::mutex> lock(physics_mutex_);
         f();
+        _update_trails();
         if (simulation_running_)
             _publish_state();
     }
@@ -3735,7 +3934,7 @@ void DQ_MujocoInterface::add_reference_frame(const std::string& name,
 void DQ_MujocoInterface::set_reference_frame_pose(const std::string& name, const DQ& pose)
 {
     const std::string function_name = error_msg_layout_ + "set_reference_frame_pose";
-    std::lock_guard<std::mutex> lock(impl_->reference_frames_mutex_);
+    std::unique_lock<std::mutex> lock(impl_->reference_frames_mutex_);
     auto it = impl_->reference_frames_.find(name);
     if (it == impl_->reference_frames_.end())
         throw std::runtime_error(function_name + ". The reference frame \"" + name
@@ -3748,6 +3947,14 @@ void DQ_MujocoInterface::set_reference_frame_pose(const std::string& name, const
     mjtNum r[4];
     pose_to_mujoco(pose, frame.pos, r);
     mju_quat2Mat(frame.mat, r);
+    const std::array<mjtNum, 3> p = {frame.pos[0], frame.pos[1], frame.pos[2]};
+    lock.unlock();
+
+    // The trails of the frame, if any
+    std::lock_guard<std::mutex> trajectories_lock(impl_->trajectories_mutex_);
+    for (auto& [trajectory_name, t] : impl_->trajectories_)
+        if (t.has_source && t.source == TRAIL_SOURCE::REFERENCE_FRAME && t.source_name == name)
+            t.add_trail_point(p.data());
 }
 
 /**
@@ -3767,16 +3974,184 @@ DQ DQ_MujocoInterface::get_reference_frame_pose(const std::string& name) const
 }
 
 /**
- * @brief Remove a reference frame added with add_reference_frame()
+ * @brief Remove a reference frame added with add_reference_frame(). Its trails (see add_trail_trajectory()) stay
+ *        drawn, but they do not grow anymore.
  * @param name Name of the frame.
  * @throws std::runtime_error if the frame does not exist.
  */
 void DQ_MujocoInterface::remove_reference_frame(const std::string& name)
 {
-    std::lock_guard<std::mutex> lock(impl_->reference_frames_mutex_);
-    if (impl_->reference_frames_.erase(name) == 0)
-        throw std::runtime_error(error_msg_layout_ + "remove_reference_frame. The reference frame \""
-                                 + name + "\" does not exist.");
+    {
+        std::lock_guard<std::mutex> lock(impl_->reference_frames_mutex_);
+        if (impl_->reference_frames_.erase(name) == 0)
+            throw std::runtime_error(error_msg_layout_ + "remove_reference_frame. The reference frame \""
+                                     + name + "\" does not exist.");
+    }
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    for (auto& [trajectory_name, t] : impl_->trajectories_)
+        if (t.source == TRAIL_SOURCE::REFERENCE_FRAME && t.source_name == name)
+            t.has_source = false;
+}
+
+/**
+ * @brief Add a trajectory: a line through fixed points, only drawn in the viewer
+ * @param name Unique name of the trajectory (also among the trails).
+ * @param points Positions in the world (pure quaternions, e.g., x.translation()), at least two.
+ * @param rgba Red, green, blue and opacity, from 0 to 1, e.g., {1, 0, 0, 0.5}.
+ * @param line_width In pixels.
+ *
+ * Use it for a path that is known, e.g., the desired one. As the reference frames, a trajectory is not
+ * part of the simulation, does not need a model, and stays after load_model() and reset_simulation().
+ * In HEADLESS mode it is stored but not drawn, and it is not in the images of the cameras.
+ *
+ * Example usage:
+ * @code
+ * std::vector<DQ> circle;
+ * for (int i = 0; i <= 100; i++)
+ *     circle.push_back(0.4*i_ + 0.2*cos(2*M_PI*i/100)*j_ + (0.4 + 0.2*sin(2*M_PI*i/100))*k_);
+ * mi.add_trajectory("desired", circle);
+ * @endcode
+ *
+ * @throws std::invalid_argument if the name is empty or already used, a point is not a pure
+ *         quaternion, there are fewer than two, or the color or the line width is out of range.
+ */
+void DQ_MujocoInterface::add_trajectory(const std::string& name,
+                                        const std::vector<DQ>& points,
+                                        const std::array<double, 4>& rgba,
+                                        const double& line_width)
+{
+    const std::string function_name = error_msg_layout_ + "add_trajectory";
+    Impl::Trajectory trajectory;
+    impl_->_set_trajectory_style(trajectory, rgba, line_width, function_name);
+    if (points.size() < 2)
+        throw std::invalid_argument(function_name + ". A trajectory needs at least two points.");
+    for (const DQ& p : points)
+    {
+        const auto& q = p.q;
+        if (!q.allFinite() || std::abs(q(0)) > DQ_threshold || q.tail(4).cwiseAbs().maxCoeff() > DQ_threshold)
+            throw std::invalid_argument(function_name + ". The points must be pure quaternions (e.g., the "
+                                                        "translation() of a pose).");
+        trajectory.points.push_back({q(1), q(2), q(3)});
+    }
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    impl_->_insert_trajectory(name, std::move(trajectory), function_name);
+}
+
+/**
+ * @brief Add a trail: the line that a body, a site or a reference frame leaves as it moves, only drawn in
+ *        the viewer
+ * @param name Unique name of the trail (also among the trajectories).
+ * @param source_name Name of the body, the site or the reference frame.
+ * @param source What source_name is: TRAIL_SOURCE::BODY, SITE or REFERENCE_FRAME.
+ * @param max_points Size of the buffer, at least 2: when the trail is full, its oldest point is removed
+ *        before a new one is added.
+ * @param min_distance Distance between two consecutive points, in meters: a point is added when the
+ *        source is at least this far from the last one. With 0, each time it moves.
+ * @param rgba Red, green, blue and opacity, from 0 to 1, e.g., {1, 0, 0, 0.5}.
+ * @param line_width In pixels.
+ *
+ * With the defaults, the trail shows about the last meter of the motion (500 points, 2 mm apart).
+ *
+ * The trail of a body or a site grows at each simulation step (whatever the frame rate), and when the
+ * program moves it (e.g., set_joint_positions()); that of a reference frame, at each
+ * set_reference_frame_pose(). reset_simulation() clears the trails. After another jump, a line joins
+ * both positions, unless clear_trajectory() is called.
+ *
+ * If the source is removed, the trail stays but does not grow anymore. load_model() removes the trails
+ * of the bodies and sites of the previous model.
+ *
+ * Example usage:
+ * @code
+ * mi.add_trail_trajectory("x_trail", "end_effector", DQ_MujocoInterface::TRAIL_SOURCE::SITE);
+ * @endcode
+ *
+ * @throws std::invalid_argument if the name is empty or already used, or max_points, min_distance, the
+ *         color or the line width is out of range.
+ * @throws std::runtime_error if the source does not exist.
+ */
+void DQ_MujocoInterface::add_trail_trajectory(const std::string& name,
+                                              const std::string& source_name,
+                                              const TRAIL_SOURCE& source,
+                                              const int& max_points,
+                                              const double& min_distance,
+                                              const std::array<double, 4>& rgba,
+                                              const double& line_width)
+{
+    const std::string function_name = error_msg_layout_ + "add_trail_trajectory";
+    Impl::Trajectory trail;
+    impl_->_set_trajectory_style(trail, rgba, line_width, function_name);
+    if (max_points < 2)
+        throw std::invalid_argument(function_name + ". max_points must be at least 2.");
+    if (!std::isfinite(min_distance) || min_distance < 0)
+        throw std::invalid_argument(function_name + ". The minimum distance must be non-negative.");
+    trail.is_trail = true;
+    trail.has_source = true;
+    trail.source = source;
+    trail.source_name = source_name;
+    trail.max_points = static_cast<std::size_t>(max_points);
+    trail.min_distance = min_distance;
+
+    if (source == TRAIL_SOURCE::REFERENCE_FRAME)
+    {
+        {
+            std::lock_guard<std::mutex> lock(impl_->reference_frames_mutex_);
+            const auto it = impl_->reference_frames_.find(source_name);
+            if (it == impl_->reference_frames_.end())
+                throw std::runtime_error(function_name + ". The reference frame \"" + source_name
+                                         + "\" does not exist. Add it with add_reference_frame() first.");
+            trail.add_trail_point(it->second.pos);
+        }
+        std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+        impl_->_insert_trajectory(name, std::move(trail), function_name);
+        return;
+    }
+
+    _check_model();
+    const bool is_body = source == TRAIL_SOURCE::BODY;
+    std::lock_guard<std::mutex> physics_lock(impl_->physics_mutex_);
+    trail.source_id = mj_name2id(impl_->m_, is_body ? mjOBJ_BODY : mjOBJ_SITE, source_name.c_str());
+    if (trail.source_id < 0)
+        throw std::runtime_error(function_name + ". The " + (is_body ? "body" : "site") + " \"" + source_name
+                                 + "\" does not exist in the model.");
+    trail.add_trail_point((is_body ? impl_->d_->xpos : impl_->d_->site_xpos) + 3 * trail.source_id);
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    impl_->_insert_trajectory(name, std::move(trail), function_name);
+}
+
+/**
+ * @brief Get the points of a trajectory or a trail, from the oldest to the newest
+ * @return Positions in the world, as pure quaternions.
+ * @throws std::runtime_error if the trajectory does not exist.
+ */
+std::vector<DQ> DQ_MujocoInterface::get_trajectory(const std::string& name) const
+{
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    std::vector<DQ> points;
+    for (const auto& p : impl_->_trajectory(name, error_msg_layout_ + "get_trajectory").points)
+        points.push_back(DQ(0, p[0], p[1], p[2]));
+    return points;
+}
+
+/**
+ * @brief Remove the points of a trajectory or a trail. A trail starts again from where its source is
+ *        when it next moves.
+ * @throws std::runtime_error if the trajectory does not exist.
+ */
+void DQ_MujocoInterface::clear_trajectory(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    impl_->_trajectory(name, error_msg_layout_ + "clear_trajectory").points.clear();
+}
+
+/**
+ * @brief Remove a trajectory or a trail
+ * @throws std::runtime_error if the trajectory does not exist.
+ */
+void DQ_MujocoInterface::remove_trajectory(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    impl_->_trajectory(name, error_msg_layout_ + "remove_trajectory");  // throws if it does not exist
+    impl_->trajectories_.erase(name);
 }
 
 /**
@@ -4162,7 +4537,7 @@ void DQ_MujocoInterface::set_camera_tracking(const std::string& bodyname)
 
 /**
  * @brief The version of this library
- * @return The version, as major.minor.patch (e.g., "1.2.0"). It is that of the library the program
+ * @return The version, as major.minor.patch (e.g., "1.3.0"). It is that of the library the program
  *         runs with, which can be other than the one it was compiled with.
  */
 std::string DQ_MujocoInterface::get_version()
