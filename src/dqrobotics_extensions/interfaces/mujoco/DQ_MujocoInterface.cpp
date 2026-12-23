@@ -45,6 +45,56 @@ namespace DQ_robotics_extensions
 using namespace DQ_robotics;
 using namespace Eigen;
 
+namespace
+{
+/**
+ * @brief same_gpu_resources checks if two models have the same data in the GPU context of MuJoCo
+ *        (mjr_makeContext()): textures, materials, meshes, height fields and planes. The number of
+ *        each one is not enough: an edit can replace a mesh by another one, and the context stores
+ *        them (and the texture of each material) by their ids.
+ */
+bool same_gpu_resources(const mjModel* a, const mjModel* b)
+{
+    if (a->ntex != b->ntex || a->ntexdata != b->ntexdata || a->nmat != b->nmat || a->nmesh != b->nmesh
+        || a->nmeshvert != b->nmeshvert || a->nmeshnormal != b->nmeshnormal
+        || a->nmeshtexcoord != b->nmeshtexcoord || a->nmeshface != b->nmeshface
+        || a->nmeshgraph != b->nmeshgraph || a->nhfield != b->nhfield || a->nhfielddata != b->nhfielddata
+        || a->nskin != b->nskin || a->nskinvert != b->nskinvert || a->nflex != b->nflex)
+        return false;
+
+    auto same = [](const auto* x, const auto* y, const std::size_t& size) { return std::equal(x, x + size, y); };
+    auto planes = [](const mjModel* m) {
+        std::vector<mjtNum> sizes;
+        for (int i = 0; i < m->ngeom; i++)
+            if (m->geom_type[i] == mjGEOM_PLANE)
+                sizes.insert(sizes.end(), m->geom_size + 3 * i, m->geom_size + 3 * i + 3);
+        return sizes;
+    };
+    return same(a->tex_type, b->tex_type, a->ntex) && same(a->tex_colorspace, b->tex_colorspace, a->ntex)
+           && same(a->tex_height, b->tex_height, a->ntex) && same(a->tex_width, b->tex_width, a->ntex)
+           && same(a->tex_nchannel, b->tex_nchannel, a->ntex) && same(a->tex_data, b->tex_data, a->ntexdata)
+           && same(a->mat_texid, b->mat_texid, a->nmat * mjNTEXROLE)
+           && same(a->mat_texuniform, b->mat_texuniform, a->nmat)
+           && same(a->mat_texrepeat, b->mat_texrepeat, 2 * a->nmat)
+           && same(a->mesh_vertadr, b->mesh_vertadr, a->nmesh) && same(a->mesh_faceadr, b->mesh_faceadr, a->nmesh)
+           && same(a->mesh_facenum, b->mesh_facenum, a->nmesh)
+           && same(a->mesh_normaladr, b->mesh_normaladr, a->nmesh)
+           && same(a->mesh_texcoordadr, b->mesh_texcoordadr, a->nmesh)
+           && same(a->mesh_graphadr, b->mesh_graphadr, a->nmesh)
+           && same(a->mesh_vert, b->mesh_vert, 3 * a->nmeshvert)
+           && same(a->mesh_normal, b->mesh_normal, 3 * a->nmeshnormal)
+           && same(a->mesh_texcoord, b->mesh_texcoord, 2 * a->nmeshtexcoord)
+           && same(a->mesh_face, b->mesh_face, 3 * a->nmeshface)
+           && same(a->mesh_facenormal, b->mesh_facenormal, 3 * a->nmeshface)
+           && same(a->mesh_facetexcoord, b->mesh_facetexcoord, 3 * a->nmeshface)
+           && same(a->mesh_graph, b->mesh_graph, a->nmeshgraph)
+           && same(a->hfield_size, b->hfield_size, 4 * a->nhfield)
+           && same(a->hfield_nrow, b->hfield_nrow, a->nhfield) && same(a->hfield_ncol, b->hfield_ncol, a->nhfield)
+           && same(a->hfield_data, b->hfield_data, a->nhfielddata)
+           && planes(a) == planes(b);
+}
+}
+
 class DQ_MujocoInterface::Impl
 {
 public:
@@ -241,7 +291,7 @@ public:
         bool enabled = true;
     };
     std::map<std::string, Harness> harnesses_;
-    std::vector<mjtNum> harness_xfrc_;  // the wrenches added in the step in progress (6*nbody)
+    std::vector<mjtNum> xfrc_without_harnesses_;  // xfrc_applied before adding them (6*nbody)
 
     // Viewer thread
     std::unique_ptr<ThreadManager> viewer_thread_;
@@ -581,7 +631,7 @@ public:
         motor_commands_.assign(m_->nu, MotorCommand());
         motor_command_active_.assign(m_->nu, 0);
         harnesses_.clear();
-        harness_xfrc_.assign(6 * m_->nbody, 0);
+        xfrc_without_harnesses_.assign(6 * m_->nbody, 0);
         // Catch up at most 50 ms of simulation per wake-up of the physics thread
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         xml_model_ = xml_model;
@@ -717,7 +767,7 @@ public:
     /**
      * @brief recompile applies the edits of the specification to the model, keeping the state
      *        (mj_recompile()). Elements that did not exist before start at their "home"
-     *        configuration, and the site poses set with set_site_pose() are kept.
+     *        configuration, and the site poses set with set_site_pose() and the commands are kept.
      *
      * The threads can keep running: the physics thread and the viewer wait for the locks (a few
      * milliseconds), and the getters read the snapshot until the new one is published.
@@ -744,6 +794,16 @@ public:
                                     {m_->site_quat + 4 * i, m_->site_quat + 4 * i + 4},
                                     m_->site_sameframe[i]};
         const double old_timestep = m_->opt.timestep;
+        // The joint of each actuator (the commands are given by joint), and its new actuator
+        auto joint_of_actuator = [this](const int& i) -> std::string {
+            if (m_->actuator_trntype[i] != mjTRN_JOINT && m_->actuator_trntype[i] != mjTRN_JOINTINPARENT)
+                return "";
+            const char* name = mj_id2name(m_, mjOBJ_JOINT, m_->actuator_trnid[2 * i]);
+            return name ? name : "";
+        };
+        std::vector<std::string> old_actuator_joints;
+        for (int i = 0; i < m_->nu; i++)
+            old_actuator_joints.push_back(joint_of_actuator(i));
 
         // Lock order: viewer_mutex_ before physics_mutex_
         std::unique_lock<std::mutex> viewer_lock(viewer_mutex_, std::defer_lock);
@@ -778,17 +838,40 @@ public:
         _free_gravity_data();
         {
             std::lock_guard<std::mutex> command_lock(command_mutex_);
-            command_ctrl_.assign(m_->nu, 0);
-            command_pending_.assign(m_->nu, 0);
-            motor_commands_.assign(m_->nu, MotorCommand());
-            motor_command_active_.assign(m_->nu, 0);
+            // The actuator ids can change: keep the motor commands, and the commands written after the
+            // last step, of the actuators whose joint is still there
+            std::map<std::string, int> new_actuators;
+            for (int i = 0; i < m_->nu; i++)
+                new_actuators.try_emplace(joint_of_actuator(i), i);  // the first one, as the commands use
+            std::vector<mjtNum> command_ctrl(m_->nu, 0);
+            std::vector<char> command_pending(m_->nu, 0);
+            std::vector<MotorCommand> motor_commands(m_->nu);
+            std::vector<char> motor_command_active(m_->nu, 0);
+            for (std::size_t i = 0; i < old_actuator_joints.size(); i++)
+            {
+                if (!command_pending_[i] && !motor_command_active_[i])
+                    continue;
+                const std::string& joint = old_actuator_joints[i];
+                const auto it = new_actuators.find(joint);
+                if (it == new_actuators.end() || scene.was_removed(mjOBJ_JOINT, joint))
+                    continue;
+                command_ctrl[it->second] = command_ctrl_[i];
+                command_pending[it->second] = command_pending_[i];
+                motor_commands[it->second] = motor_commands_[i];
+                motor_command_active[it->second] = motor_command_active_[i];
+            }
+            command_ctrl_ = std::move(command_ctrl);
+            command_pending_ = std::move(command_pending);
+            motor_commands_ = std::move(motor_commands);
+            motor_command_active_ = std::move(motor_command_active);
             // The body ids can change: the harnesses whose body was removed are removed too
             for (auto it = harnesses_.begin(); it != harnesses_.end();)
             {
                 it->second.body = mj_name2id(m_, mjOBJ_BODY, it->first.c_str());
-                it = it->second.body > 0 ? std::next(it) : harnesses_.erase(it);
+                const bool keep = it->second.body > 0 && !scene.was_removed(mjOBJ_BODY, it->first);
+                it = keep ? std::next(it) : harnesses_.erase(it);
             }
-            harness_xfrc_.assign(6 * m_->nbody, 0);
+            xfrc_without_harnesses_.assign(6 * m_->nbody, 0);
         }
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         if (m_->opt.timestep != old_timestep)
@@ -807,7 +890,7 @@ public:
         {
             const char* name = mj_id2name(m_, mjOBJ_SITE, i);
             auto it = name ? site_poses.find(name) : site_poses.end();
-            if (it == site_poses.end())
+            if (it == site_poses.end() || scene.was_removed(mjOBJ_SITE, name))
                 continue;
             std::copy(it->second.pos.begin(), it->second.pos.end(), m_->site_pos + 3 * i);
             std::copy(it->second.quat.begin(), it->second.quat.end(), m_->site_quat + 4 * i);
@@ -816,6 +899,9 @@ public:
 
         // New elements start at their home configuration (new objects are already at their pose)
         const int home = mj_name2id(m_, mjOBJ_KEY, DQ_MujocoSceneBuilder::Impl::home_keyframe_name_);
+        auto is_new_name = [&scene](const mjtObj& type, const std::set<std::string>& old_names, const char* name) {
+            return !old_names.count(name) || scene.was_removed(type, name);
+        };
         if (home >= 0)
         {
             const mjtNum* key_qpos = m_->key_qpos + home * m_->nq;
@@ -824,8 +910,8 @@ public:
                 const char* joint_name = mj_id2name(m_, mjOBJ_JOINT, j);
                 const char* body_name = mj_id2name(m_, mjOBJ_BODY, m_->jnt_bodyid[j]);
                 const bool is_new = m_->jnt_type[j] == mjJNT_FREE
-                                    ? (body_name && !old_bodies.count(body_name))
-                                    : (joint_name && !old_joints.count(joint_name));
+                                    ? (body_name && is_new_name(mjOBJ_BODY, old_bodies, body_name))
+                                    : (joint_name && is_new_name(mjOBJ_JOINT, old_joints, joint_name));
                 if (!is_new)
                     continue;
                 const int adr = m_->jnt_qposadr[j];
@@ -835,7 +921,7 @@ public:
             for (int a = 0; a < m_->nu; a++)
             {
                 const char* actuator_name = mj_id2name(m_, mjOBJ_ACTUATOR, a);
-                if (actuator_name && !old_actuators.count(actuator_name))
+                if (actuator_name && is_new_name(mjOBJ_ACTUATOR, old_actuators, actuator_name))
                     d_->ctrl[a] = m_->key_ctrl[home * m_->nu + a];
             }
         }
@@ -1630,14 +1716,14 @@ public:
     }
 
     /**
-     * @brief _apply_harnesses adds the wrench of each harness to d_->xfrc_applied, and keeps it in
-     *        harness_xfrc_ to remove it after the step. The pose and velocity of the bodies are those
-     *        of the last mj_forward() (the previous step). The caller must hold physics_mutex_.
+     * @brief _apply_harnesses adds the wrench of each harness to d_->xfrc_applied, whose values are
+     *        restored after the step with _remove_harnesses(). The pose and velocity of the bodies are
+     *        those of the last mj_forward() (the previous step). The caller must hold physics_mutex_.
      */
     void _apply_harnesses()
     {
         std::lock_guard<std::mutex> lock(command_mutex_);
-        mju_zero(harness_xfrc_.data(), 6 * m_->nbody);
+        mju_copy(xfrc_without_harnesses_.data(), d_->xfrc_applied, 6 * m_->nbody);
         for (const auto& [name, h] : harnesses_)
         {
             if (!h.enabled)
@@ -1668,21 +1754,20 @@ public:
             mju_scl3(force, direction, magnitude);
             mju_sub3(arm, p, d_->xipos + 3 * h.body);
             mju_cross(torque, arm, force);
-            mjtNum* wrench = harness_xfrc_.data() + 6 * h.body;
+            mjtNum* wrench = d_->xfrc_applied + 6 * h.body;
             mju_addTo3(wrench, force);
             mju_addTo3(wrench + 3, torque);
         }
-        mju_addTo(d_->xfrc_applied, harness_xfrc_.data(), 6 * m_->nbody);
     }
 
     /**
-     * @brief _remove_harnesses removes the wrenches that _apply_harnesses() added. The caller must
-     *        hold physics_mutex_.
+     * @brief _remove_harnesses removes the wrenches that _apply_harnesses() added. They are not
+     *        subtracted, since MuJoCo clears xfrc_applied when it resets an unstable simulation during
+     *        the step. The caller must hold physics_mutex_.
      */
     void _remove_harnesses()
     {
-        std::lock_guard<std::mutex> lock(command_mutex_);
-        mju_subFrom(d_->xfrc_applied, harness_xfrc_.data(), 6 * m_->nbody);
+        mju_copy(d_->xfrc_applied, xfrc_without_harnesses_.data(), 6 * m_->nbody);
     }
 
     /**
@@ -4095,8 +4180,7 @@ void DQ_MujocoInterface::edit_scene(const std::function<void(DQ_MujocoSceneBuild
         // the locks while the model is recompiled.
         const mjModel* c = check.model;
         const mjModel* m = impl.m_;
-        const bool gpu_resources_change = c->ntex != m->ntex || c->nmesh != m->nmesh || c->nhfield != m->nhfield
-                                          || c->nskin != m->nskin || c->nflex != m->nflex;
+        const bool gpu_resources_change = !same_gpu_resources(c, m);
         const bool rebuild_gpu_context = impl.window_ && gpu_resources_change;
         const bool restart_physics = impl.simulation_running_ && c->opt.timestep != m->opt.timestep;
         if (restart_physics)

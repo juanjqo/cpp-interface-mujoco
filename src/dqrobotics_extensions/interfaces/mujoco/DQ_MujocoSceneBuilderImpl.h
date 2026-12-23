@@ -14,6 +14,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h>
 #include "mujoco/mujoco.h"
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,10 @@ public:
     // stored once, and different files never share a path (or a file name, which MuJoCo's virtual
     // file system also matches). build() returns them; edit_scene() adds them to the interface.
     std::map<std::string, std::vector<unsigned char>> assets_;
+
+    // The names of the bodies, joints, sites and actuators that remove() removed. An element added
+    // later with one of these names is a new one: edit_scene() does not give it the old state.
+    std::map<mjtObj, std::set<std::string>> removed_;
 
     static constexpr const char* home_keyframe_name_ = "home";
 
@@ -76,6 +81,8 @@ public:
                                         const std::string& prefix, const DQ_robotics::DQ& pose,
                                         const std::string& parent_body);
     void remove(const std::string& name);
+    // True if an element with that name was removed (another one may have that name now)
+    bool was_removed(const mjtObj& type, const std::string& name) const;
 
     // Reads the "home" values from a keyframe of a model
     void read_home(const mjModel* model, const int& keyframe_id);

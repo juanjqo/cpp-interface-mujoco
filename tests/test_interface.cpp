@@ -1517,6 +1517,66 @@ static void camera_in_window_mode()
     CHECK(glfw_errors == 0);
 }
 
+// A robot that is only a tetrahedron of the given size (a mesh) with a material
+static DQ_MujocoRobotDescription tetrahedron_robot(const double& size, const std::string& material_xml)
+{
+    const std::string a = std::to_string(size);
+    DQ_MujocoRobotDescription robot;
+    robot.model.xml = "<mujoco><asset>" + material_xml + "<mesh name='mesh' vertex='-" + a + " -" + a + " -" + a
+                      + "  " + a + " -" + a + " -" + a + "  0 " + a + " -" + a + "  0 0 " + a + "'/></asset>"
+                      "<worldbody><body name='base'><geom type='mesh' mesh='mesh' material='material'/></body>"
+                      "</worldbody></mujoco>";
+    return robot;
+}
+
+static void cameras_after_replacing_assets()
+{
+    // The GPU has the meshes and materials by their ids: it must be updated when an edit replaces
+    // them, also if their number does not change, and when their ids change
+    const std::string red = "<material name='material' rgba='1 0 0 1'/>";
+    const std::string green = "<texture name='texture' type='2d' builtin='flat' rgb1='0 1 0' width='8' height='8'/>"
+                              "<material name='material' texture='texture'/>";
+    const DQ x_a = 1 + 0.5*E_*(2.0*i_ + 1.0*k_);
+    const DQ x_b = 1 + 0.5*E_*(2.0*i_ + 1.0*j_ + 1.0*k_);  // to the left in the image
+    auto count_pixels = [](const DQ_MujocoInterface::CameraImage& image, auto&& is_color) {
+        int count = 0;
+        for (int row = 0; row < image.height; row++)
+            for (int col = 0; col < image.width; col++)
+                count += is_color(pixel(image, row, col));
+        return count;
+    };
+    auto next_image = [](const DQ_MujocoInterface& mi) {
+        return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2);
+    };
+
+    DQ_MujocoSceneBuilder builder;
+    builder.add_camera("cam", DQ_MujocoSceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_), "", 60, 160, 120);
+    builder.add_robot(tetrahedron_robot(0.1, red), "a_", x_a);
+    builder.add_robot(tetrahedron_robot(0.3, green), "b_", x_b);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.start_camera("cam", 100.0);
+    const auto image = next_image(mi);
+    const int small_red = count_pixels(image, is_red);
+    const int all_green = count_pixels(image, is_green);
+    CHECK(small_red > 20 && all_green > 200);
+
+    // A mesh replaced by a larger one (3 times, 9 times the area)
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        scene.remove("a_base");
+        scene.add_robot(tetrahedron_robot(0.3, red), "a_", x_a);
+    });
+    const auto replaced = next_image(mi);
+    CHECK(count_pixels(replaced, is_red) > 5*small_red);
+    CHECK(std::abs(count_pixels(replaced, is_green) - all_green) < 0.05*all_green);
+
+    // The material of the other robot gets another id: it keeps its texture
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("a_base"); });
+    const auto removed = next_image(mi);
+    CHECK(count_pixels(removed, is_red) == 0);
+    CHECK(std::abs(count_pixels(removed, is_green) - all_green) < 0.05*all_green);
+}
+
 static void scene_builder_mounted_robot()
 {
     // An arm mounted on the back of a quadruped: it is at home where it was mounted, and it moves with
@@ -1656,6 +1716,79 @@ static void edit_scene_robot_with_meshes()
         });
         mi.reset_simulation("home");
         check_placed_at_home(mi, robot, x);
+    }
+}
+
+static void remove_and_add_again()
+{
+    // The assets of a removed robot (also those shared by its geoms) and of the floor go with it, so
+    // that they can be added again with the same names, and the scene can be saved and loaded
+    const DQ x_1 = 1 + 0.5*E_*(0.5*j_);
+    const DQ x_2 = 1 + 0.5*E_*(-0.5*j_);
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    builder.add_robot(meshed_robot(), "a_", x_1);
+    builder.add_robot(GenericQuadrupedRobot::description(), "dog_", 1 + 0.5*E_*(2.0*i_));
+    CHECK(builder.build().assets.size() == 2);
+    for (const char* name : {"floor", "a_base", "dog_trunk"})
+        builder.remove(name);
+    const DQ_MujocoModel empty = builder.build();
+    CHECK(empty.assets.empty());
+    CHECK(empty.xml.find("a_link") == std::string::npos);
+    CHECK(empty.xml.find("floor_texture") == std::string::npos);
+    CHECK(empty.xml.find("<material") == std::string::npos);
+    for (int i = 0; i < 2; i++)
+    {
+        builder.add_floor();
+        const DQ_MujocoRobotDescription a = builder.add_robot(meshed_robot(), "a_", x_2);
+        builder.add_robot(GenericQuadrupedRobot::description(), "dog_", 1 + 0.5*E_*(2.0*i_));
+        const DQ_MujocoModel model = builder.build();
+        CHECK(model.assets.size() == 2);
+        DQ_MujocoInterface mi(HEADLESS);
+        mi.load_model(model);
+        mi.reset_simulation("home");
+        check_placed_at_home(mi, a, x_2);
+        for (const char* name : {"floor", "a_base", "dog_trunk"})
+            builder.remove(name);
+    }
+
+    // The files of a robot are kept while another one uses them
+    DQ_MujocoSceneBuilder two;
+    two.add_robot(meshed_robot(), "a_", x_1);
+    const DQ_MujocoRobotDescription b = two.add_robot(meshed_robot(), "b_", x_2);
+    two.remove("a_base");
+    CHECK(two.build().assets.size() == 2);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(two.build());
+    mi.reset_simulation("home");
+    check_placed_at_home(mi, b, x_2);
+
+    // In the loaded scene, in one edit or in two. The new robot starts at home, without the state,
+    // commands and harness of the old one, and the other robot is not affected
+    for (const bool& in_one_edit : {true, false})
+    {
+        DQ_MujocoRobotDescription a;
+        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) { a = scene.add_robot(meshed_robot(), "a_", x_1); });
+        check_placed_at_home(mi, a, x_1);
+        mi.set_joint_positions(a.joint_names, vec({1.0, 1.0}));
+        mi.set_joint_target_positions(a.joint_names, vec({1.0, 1.0}));
+        mi.set_joint_positions(b.joint_names, vec({0.7, 0.2}));
+        mi.add_harness("a_forearm", 3.0*k_, 1.0, 100.0, 10.0);
+        auto add = [&](DQ_MujocoSceneBuilder& scene) { a = scene.add_robot(meshed_robot(), "a_", x_1); };
+        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+            scene.remove("a_base");
+            if (in_one_edit)
+                add(scene);
+        });
+        if (!in_one_edit)
+            mi.edit_scene(add);
+        check_placed_at_home(mi, a, x_1);
+        CHECK_NEAR((mi.get_joint_positions(b.joint_names) - vec({0.7, 0.2})).norm(), 0.0);
+        CHECK_THROWS(std::runtime_error, mi.remove_harness("a_forearm"));
+        for (int i = 0; i < 500; i++)
+            mi.trigger_next_simulation_step();
+        CHECK((mi.get_joint_positions(a.joint_names) - meshed_robot_q_home()).norm() < 0.05);
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("a_base"); });
     }
 }
 
@@ -1925,6 +2058,54 @@ static void motor_commands()
                  mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({kp, kp}), vec({kd})));
 }
 
+static void edit_scene_keeps_commands()
+{
+    // A motor command holds its joint after edits, also those that change the ids of the actuators
+    DQ_MujocoSceneBuilder builder;
+    builder.add_robot(GenericManipulatorRobot::description(), "first_", 1 + 0.5*E_*(3.0*i_));
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    const std::vector<std::string> first = mi.get_joint_names(true);
+    CHECK(!first.empty());
+
+    mi.load_model("test_scene.xml");
+    mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({10.0}), vec({2.0}));
+    for (int i = 0; i < 20; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(mi.get_joint_positions({"hinge"})(0) < 0.4);  // still moving
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_site("new_site", 1 + 0.5*E_*(1.0*k_)); });
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_joint_positions({"hinge"})(0) - 0.5) < 1e-3);
+
+    // The commands follow their joints when a robot with lower actuator ids is removed
+    builder.add_robot(GenericManipulatorRobot::description(), "second_");
+    mi.load_model(builder.build());
+    std::vector<std::string> second;
+    for (const std::string& name : first)
+        second.push_back("second_" + name.substr(std::string("first_").size()));
+    const VectorXd q = VectorXd::Constant(second.size(), 0.1);
+    for (const bool& remove_first : {false, true})
+        for (int i = 0; i < 5; i++)
+        {
+            // Commands sent just before the edit, while the simulation runs, are applied
+            const VectorXd target = (i % 2 ? 1.0 : -1.0)*q;
+            mi.start_simulation();
+            sleep_for(0.02);
+            mi.set_joint_target_positions(second, target);
+            mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                if (remove_first && i == 0)
+                    scene.remove("first_base");
+                else
+                    scene.add_site("site_" + std::to_string(remove_first) + std::to_string(i), DQ(1));
+            });
+            mi.stop_simulation();
+            for (int step = 0; step < 1000; step++)
+                mi.trigger_next_simulation_step();
+            CHECK((mi.get_joint_positions(second) - target).norm() < 0.05);
+        }
+}
+
 static double box_height(DQ_MujocoInterface& mi)
 {
     return mi.get_base_pose("box").translation().q(3);
@@ -2038,6 +2219,38 @@ static void harness()
     // Loading a model removes the harnesses
     mi.load_model("test_scene.xml");
     CHECK_THROWS(std::runtime_error, mi.remove_harness("box"));
+}
+
+static void harness_with_unstable_simulation()
+{
+    // MuJoCo resets an unstable simulation by itself, during the step, and clears the external
+    // forces: the wrench of the harness must not stay in the body afterwards
+    DQ_MujocoModel model;
+    model.name = "unstable.xml";
+    model.xml = "<mujoco><option gravity='0 0 0'/><worldbody>"
+                "<body name='ball' pos='0 0 1'><freejoint/><geom size='0.1' mass='1'/></body>"
+                "<body pos='3 0 0'><joint name='slide' type='slide'/><geom size='0.1' mass='1'/></body>"
+                "</worldbody></mujoco>";
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(model);
+    mi.add_harness("ball", 3.0*k_, 1.0, 50.0, 20.0);
+    for (int i = 0; i < 10; i++)
+        mi.trigger_next_simulation_step();
+    mi.set_joint_positions({"slide"}, vec({1e11}));  // the limit of MuJoCo is 1e10
+    mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_joint_positions({"slide"})(0)) < 1.0);  // it was reset
+    mi.remove_harness("ball");
+    mi.reset_simulation();
+    mi.trigger_next_simulation_step();
+    mi.set_joint_positions({"slide"}, vec({1e11}));
+    mi.add_harness("ball", 3.0*k_, 1.0, 50.0, 20.0);
+    mi.trigger_next_simulation_step();
+    mi.remove_harness("ball");
+    mi.set_base_pose("ball", 1 + 0.5*E_*(1.0*k_));
+    mi.set_base_twist("ball", DQ(0));
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK((mi.get_base_pose("ball").translation() - 1.0*k_).vec4().norm() < 1e-9);
 }
 
 static void harness_while_running()
@@ -2339,8 +2552,10 @@ int main(int argc, char** argv)
         {"commands_and_teleports_while_running", commands_and_teleports_while_running},
         {"motor_commands", motor_commands},
         {"motor_commands_while_running", motor_commands_while_running},
+        {"edit_scene_keeps_commands", edit_scene_keeps_commands},
         {"joint_gravity_forces", joint_gravity_forces},
         {"harness", harness},
+        {"harness_with_unstable_simulation", harness_with_unstable_simulation},
         {"harness_while_running", harness_while_running},
         {"viewer_draws_in_both_modes", viewer_draws_in_both_modes},
         {"load_model_from_memory", load_model_from_memory},
@@ -2354,11 +2569,13 @@ int main(int argc, char** argv)
         {"cameras_headless", cameras_headless},
         {"cameras_while_running", cameras_while_running},
         {"camera_in_window_mode", camera_in_window_mode},
+        {"cameras_after_replacing_assets", cameras_after_replacing_assets},
         {"sensors_of_a_model", sensors_of_a_model},
         {"scene_builder_sensors", scene_builder_sensors},
         {"edit_scene_sensors_while_running", edit_scene_sensors_while_running},
         {"scene_builder_robot_with_meshes", scene_builder_robot_with_meshes},
         {"edit_scene_robot_with_meshes", edit_scene_robot_with_meshes},
+        {"remove_and_add_again", remove_and_add_again},
         {"gui_api", gui_api},
         {"gui_in_window_mode", gui_in_window_mode},
         {"shadows_and_reflections", shadows_and_reflections},
