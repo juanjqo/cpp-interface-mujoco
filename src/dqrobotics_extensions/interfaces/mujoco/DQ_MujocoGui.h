@@ -290,6 +290,7 @@ private:
     bool show_sensors_ = true;
     bool show_visualization_ = true;
     bool show_about_ = false;
+    int logo_ = -1;  // the logo of the About window, in the texture of the fonts (-1: not there yet)
     bool reset_layout_ = true;
     char filter_[128] = "";
 
@@ -307,6 +308,7 @@ private:
     void _sensors_panel(const Frame& frame);
     void _visualization_panel(const Frame& frame);
     void _about_window();
+    void _draw_logo(const float& size);
     void _shortcuts(const Frame& frame);
     void _pose_section(const Frame& frame, const int& body);
     void _harness_section(const Harness& harness);

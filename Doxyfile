@@ -19,6 +19,8 @@ PROJECT_NAME           = "cpp-interface-mujoco"
 PROJECT_BRIEF          = "An unofficial DQ Robotics interface for C++20 to interact with MuJoCo"
 # The workflow sets it to the version in CMakeLists.txt (empty in local builds)
 PROJECT_NUMBER         = $(PROJECT_VERSION)
+PROJECT_LOGO           = docs/images/logo_small.svg
+PROJECT_ICON           = docs/images/logo.png
 OUTPUT_DIRECTORY       = build
 HTML_OUTPUT            = docs
 
@@ -45,9 +47,10 @@ STRIP_FROM_INC_PATH    = include robots/include
 EXCLUDE_SYMBOLS        = *::embedded_models
 
 # README.md: its links to files of the repository go to GitHub, since those
-#            files are not part of the site. Its images are fitted to the page.
+#            files are not part of the site. Its images are fitted to the page,
+#            and its logo is removed: it is in the header of every page.
 # *.h, *.cpp: the license at the top of each file is not documentation.
-FILTER_PATTERNS        = "*.md=sed -E 's,\]\((examples|robots|cmake|\.github|LICENSE|COPYING),](https://github.com/juanjqo/cpp-interface-mujoco/blob/main/\1,g; s,\]\(docs/images/[^)]+\),&{width=100%},g'" \
+FILTER_PATTERNS        = "*.md=sed -E 's,\]\((examples|robots|cmake|\.github|LICENSE|COPYING),](https://github.com/juanjqo/cpp-interface-mujoco/blob/main/\1,g; s,\]\(docs/images/[^)]+\),&{width=100%},g; /logo\.svg/s,.*,,'" \
                          "*.h=sed '1s,^/\*\*,/*,'" \
                          "*.cpp=sed '1s,^/\*\*,/*,'"
 

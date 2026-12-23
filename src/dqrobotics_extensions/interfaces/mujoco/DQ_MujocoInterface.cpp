@@ -15,6 +15,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoSceneBuilderImpl.h"
 #include "DQ_MujocoCameras.h"
 #include "DQ_MujocoCenterOfMass.h"
+#include "DQ_MujocoLogo.h"
 #ifdef DQ_MUJOCO_HAS_GUI
 #include "DQ_MujocoGui.h"
 #endif
@@ -836,9 +837,12 @@ public:
         if (!window_)
         {
             _acquire_glfw();
+            set_window_class_hints(WINDOW_CLASS);
             window_ =  glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
+            set_window_class_hints("");  // the program can create its own windows
             if (window_ == nullptr)
                 throw std::runtime_error("Error in window()");
+            set_window_icon(window_);
 
             // Store this pointer for callbacks
             glfwSetWindowUserPointer(window_, this);
