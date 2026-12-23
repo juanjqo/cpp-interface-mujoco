@@ -718,12 +718,16 @@ public:
         mj_forward(m_, d_);
         if (rendering_ == RENDERING::WINDOW)
         {
-            // Use the model name (<mujoco model="...">) when no title was given
+            // When no title was given: the model name (<mujoco model="...">), if it has one, and the
+            // version of this library
             std::string title = window_title_;
             if (title.empty())
-                title = m_->names;  // the model name is the first entry of the names buffer
-            if (title.empty())
-                title = "DQ_MujocoInterface";
+            {
+                const std::string model_name = m_->names;  // the first entry of the names buffer
+                if (!model_name.empty() && model_name != "MuJoCo Model")  // MuJoCo's default name
+                    title = model_name + " - ";
+                title += "cpp-interface-mujoco " + DQ_MujocoInterface::get_version();
+            }
             initialize(window_width_, window_height_, title);
         }
         model_loaded_ = true;
@@ -4152,6 +4156,16 @@ void DQ_MujocoInterface::set_camera_tracking(const std::string& bodyname)
     cam.trackbodyid = body_id;
     cam.type = mjCAMERA_TRACKING;
     cam.fixedcamid = -1;
+}
+
+/**
+ * @brief The version of this library
+ * @return The version, as major.minor.patch (e.g., "1.2.0"). It is that of the library the program
+ *         runs with, which can be other than the one it was compiled with.
+ */
+std::string DQ_MujocoInterface::get_version()
+{
+    return DQ_MUJOCO_VERSION;
 }
 
 /**

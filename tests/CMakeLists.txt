@@ -14,6 +14,7 @@ add_executable(test_interface test_interface.cpp)
 # GLFW is linked directly because one test checks the GLFW error state
 target_link_libraries(test_interface PRIVATE dqrobotics_extensions::interface-mujoco-generic-robots glfw)
 add_dependencies(test_interface copy_test_models)
+target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}")
 
 # Embeds tests/models/embedded, to test dq_mujoco_embed_model (DQ_MUJOCO_BUILD_ROBOTS includes it)
 dq_mujoco_embed_model(test_interface
@@ -94,6 +95,7 @@ set(TESTS
     scene_builder_robot_with_meshes
     edit_scene_robot_with_meshes
     remove_and_add_again
+    version
     gui_api
     gui_in_window_mode
     shadows_and_reflections

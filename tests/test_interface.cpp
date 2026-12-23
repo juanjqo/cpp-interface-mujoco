@@ -2526,6 +2526,11 @@ static void viewer_draws_in_both_modes()
  * GUI
  * *******************************************/
 
+static void version()
+{
+    CHECK(DQ_MujocoInterface::get_version() == EXPECTED_VERSION);  // that of CMakeLists.txt
+}
+
 static void gui_api()
 {
     // In HEADLESS mode the GUI can be enabled, with no effect. Without the GUI, enabling it throws.
@@ -2718,6 +2723,7 @@ int main(int argc, char** argv)
         {"scene_builder_robot_with_meshes", scene_builder_robot_with_meshes},
         {"edit_scene_robot_with_meshes", edit_scene_robot_with_meshes},
         {"remove_and_add_again", remove_and_add_again},
+        {"version", version},
         {"gui_api", gui_api},
         {"gui_in_window_mode", gui_in_window_mode},
         {"shadows_and_reflections", shadows_and_reflections},

@@ -89,7 +89,8 @@ public:
     /**
      * @brief DQ_MujocoInterface
      * @param rendering WINDOW (default) or HEADLESS.
-     * @param window_title Title of the window. If empty, the name of the model is used.
+     * @param window_title Title of the window. If empty, the name of the model and the version of
+     *        this library are used.
      * @param window_width Width of the window in screen coordinates.
      * @param window_height Height of the window in screen coordinates.
      */
@@ -99,6 +100,8 @@ public:
                                 const int& window_height = 920);
     DQ_MujocoInterface(const DQ_MujocoInterface&) = delete;
     DQ_MujocoInterface& operator= (const DQ_MujocoInterface&) = delete;
+
+    static std::string get_version();  // of this library, e.g., "1.2.0"
 
     void load_model(const std::string& xml_model);
     void load_model(const DQ_MujocoModel& model);

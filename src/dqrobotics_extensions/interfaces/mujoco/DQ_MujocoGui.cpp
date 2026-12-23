@@ -896,6 +896,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _joints_panel(frame);
     _sensors_panel(frame);
     _visualization_panel(frame);
+    _about_window();
     wants_mouse_ = io.WantCaptureMouse;
 
     // The 3D view is drawn in the free (central) area of the dock space
@@ -1357,6 +1358,13 @@ void MujocoGui::_menu_bar(const Frame& frame)
                 }
             }
         }
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Help"))
+    {
+        if (ImGui::MenuItem("About cpp-interface-mujoco"))
+            show_about_ = true;
         ImGui::EndMenu();
     }
 
@@ -2030,6 +2038,48 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         groups("Geoms", opt.geomgroup);
         groups("Sites", opt.sitegroup);
         groups("Joints", opt.jointgroup);
+    }
+    ImGui::End();
+}
+
+/**
+ * @brief _about_window shows the version, the license and the libraries (Help menu). The addresses are
+ *        text: the shell functions of ImGui, which open links, are disabled (dq_mujoco_imconfig.h).
+ */
+void MujocoGui::_about_window()
+{
+    if (!show_about_)
+        return;
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::Begin("About cpp-interface-mujoco", &show_about_,
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse
+                     | ImGuiWindowFlags_NoSavedSettings))
+    {
+        ImGui::TextColored(color(ACCENT), "cpp-interface-mujoco %s", DQ_MUJOCO_VERSION);
+        ImGui::TextUnformatted("An unofficial DQ Robotics interface for C++17 to interact with MuJoCo.\n"
+                               "It uses DQ Robotics but is not part of it.");
+        ImGui::TextUnformatted("https://github.com/juanjqo/cpp-interface-mujoco");
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Copyright (C) 2025-2026 Juan Jose Quiroz Omana\n"
+                               "License: LGPL-3.0-or-later. It comes with ABSOLUTELY NO WARRANTY.");
+
+        ImGui::SeparatorText("Libraries");
+        if (ImGui::BeginTable("##libraries", 2, ImGuiTableFlags_SizingFixedFit))
+        {
+            auto library = [](const char* name, const char* address) {
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(name);
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%s", address);
+            };
+            library((std::string("MuJoCo ") + mj_versionString()).c_str(), "https://mujoco.org");
+            library("DQ Robotics", "https://dqrobotics.github.io");
+            library("sas_cpp", "https://github.com/MarinhoLab/sas_cpp");
+            library("Dear ImGui " IMGUI_VERSION, "https://github.com/ocornut/imgui");
+            library("ImGuizmo", "https://github.com/CedricGuillemet/ImGuizmo");
+            library("ImOGuizmo", "https://github.com/fknfilewalker/imoguizmo");
+            ImGui::EndTable();
+        }
     }
     ImGui::End();
 }
