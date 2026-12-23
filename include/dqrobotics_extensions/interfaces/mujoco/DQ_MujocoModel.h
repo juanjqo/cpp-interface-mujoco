@@ -20,7 +20,7 @@ namespace DQ_robotics_extensions
  * @brief A MuJoCo model held in memory: the MJCF (XML) text and the files it refers to.
  *
  * Load it with DQ_MujocoInterface::load_model(const DQ_MujocoModel&). No file is read from disk:
- * MuJoCo resolves every file name in the XML (meshes, textures, <include> files) from assets.
+ * MuJoCo resolves every file name in the XML (meshes, textures, `<include>` files) from assets.
  *
  * Example:
  * @code

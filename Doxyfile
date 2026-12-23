@@ -1,0 +1,74 @@
+# Doxygen configuration for the project documentation website.
+#
+# Only the settings that differ from Doxygen's defaults are listed here; any
+# tag not set falls back to its default. Run `doxygen -x Doxyfile` to see the
+# full effective configuration.
+#
+# Build locally with:   doxygen
+# Output:               build/docs/index.html
+#
+# The GitHub Actions workflow in .github/workflows/doxygen-pages.yml runs the
+# same command and publishes build/docs to GitHub Pages.
+#
+# It follows https://github.com/Adorno-Lab/development-guidelines/tree/main/5-documentation
+
+#---------------------------------------------------------------------------
+# Project
+#---------------------------------------------------------------------------
+PROJECT_NAME           = "cpp-interface-mujoco"
+PROJECT_BRIEF          = "An unofficial DQ Robotics interface for C++20 to interact with MuJoCo"
+# The workflow sets it to the version in CMakeLists.txt (empty in local builds)
+PROJECT_NUMBER         = $(PROJECT_VERSION)
+OUTPUT_DIRECTORY       = build
+HTML_OUTPUT            = docs
+
+#---------------------------------------------------------------------------
+# Input
+#---------------------------------------------------------------------------
+# The public headers, and the sources with the comments of their methods. The
+# other files in src are implementation details.
+INPUT                  = README.md \
+                         include \
+                         src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.cpp \
+                         src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.cpp \
+                         robots/include \
+                         robots/src
+RECURSIVE              = YES
+FILE_PATTERNS          = *.h *.hpp *.cpp *.md
+USE_MDFILE_AS_MAINPAGE = README.md
+# The links to the sections of the README work as in GitHub
+MARKDOWN_ID_STYLE      = GITHUB
+IMAGE_PATH             = docs/images
+STRIP_FROM_PATH        = .
+STRIP_FROM_INC_PATH    = include robots/include
+# The rest of the implementation details is between @cond and @endcond in the sources
+EXCLUDE_SYMBOLS        = *::embedded_models
+
+# README.md: its links to files of the repository go to GitHub, since those
+#            files are not part of the site. Its images are fitted to the page.
+# *.h, *.cpp: the license at the top of each file is not documentation.
+FILTER_PATTERNS        = "*.md=sed -E 's,\]\((examples|robots|cmake|\.github|LICENSE|COPYING),](https://github.com/juanjqo/cpp-interface-mujoco/blob/main/\1,g; s,\]\(docs/images/[^)]+\),&{width=100%},g'" \
+                         "*.h=sed '1s,^/\*\*,/*,'" \
+                         "*.cpp=sed '1s,^/\*\*,/*,'"
+
+#---------------------------------------------------------------------------
+# Extraction
+#---------------------------------------------------------------------------
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+# The static functions of the sources are implementation details
+EXTRACT_STATIC         = NO
+
+#---------------------------------------------------------------------------
+# Output
+#---------------------------------------------------------------------------
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+GENERATE_TREEVIEW      = YES
+SOURCE_BROWSER         = YES
+
+#---------------------------------------------------------------------------
+# Warnings
+#---------------------------------------------------------------------------
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO

@@ -22,14 +22,35 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 namespace DQ_robotics_extensions
 {
 
+/**
+ * @brief Loads a MuJoCo model, simulates it (in real time or step by step) and draws it in a window,
+ *        with the poses, twists and wrenches given as DQ Robotics types.
+ *
+ * Example:
+ * @code
+ * const DQ_MujocoRobotDescription robot = GenericManipulatorRobot::description();
+ * DQ_MujocoInterface mi;
+ * mi.load_model(robot.model);  // or, for your own model file: mi.load_model("my_robot.xml")
+ * mi.reset_simulation(robot.home_keyframe);
+ * mi.start_simulation();       // the physics runs in real time in its own thread
+ * while (!mi.should_close_window())
+ * {
+ *     DQ x = mi.get_site_pose(robot.end_effector_sites.at(0));
+ *     mi.set_joint_target_positions(robot.joint_names, controller(x));
+ *     clock.update_and_sleep();  // the control rate, e.g., with a sas Clock
+ * }
+ * mi.stop_simulation();
+ * @endcode
+ */
 class DQ_MujocoInterface
 {
 public:
     /**
      * @brief How the simulation is visualized.
-     *  WINDOW:   load_model() opens a window, which a viewer thread draws at 60 Hz.
-     *  HEADLESS: no window is opened. Use it to run simulations without a display (e.g.,
-     *            automated tests, CI, or batch experiments).
+     *
+     * - WINDOW: load_model() opens a window, which a viewer thread draws at 60 Hz.
+     * - HEADLESS: no window is opened. Use it to run simulations without a display (e.g.,
+     *   automated tests, CI, or batch experiments).
      */
     enum class RENDERING
     {
@@ -39,8 +60,9 @@ public:
 
     /**
      * @brief Frame in which a twist is expressed (see get_base_twist() and set_base_twist()).
-     *  WORLD_FRAME: world frame, reference point at the world origin (x_dot = 0.5*xi*x).
-     *  BODY_FRAME:  body frame, reference point at the body origin (x_dot = 0.5*x*xi).
+     *
+     * - WORLD_FRAME: world frame, reference point at the world origin (x_dot = 0.5*xi*x).
+     * - BODY_FRAME: body frame, reference point at the body origin (x_dot = 0.5*x*xi).
      */
     enum class REFERENCE_FRAME
     {
@@ -50,8 +72,9 @@ public:
 
     /**
      * @brief How a camera renders its images (see start_camera()).
-     *  FULL: as the viewer, with shadows, reflections and the skybox.
-     *  FAST: without them: about 2 times faster on a GPU, and 3 times faster with software rendering.
+     *
+     * - FULL: as the viewer, with shadows, reflections and the skybox.
+     * - FAST: without them: about 2 times faster on a GPU, and 3 times faster with software rendering.
      */
     enum class CAMERA_QUALITY
     {
@@ -61,8 +84,9 @@ public:
 
     /**
      * @brief How a harness pulls its body (see add_harness()).
-     *  ROPE:   only when it is taut (longer than its length), and it never pushes.
-     *  SPRING: towards its length, also pushing (as the elastic band of unitree_mujoco).
+     *
+     * - ROPE: only when it is taut (longer than its length), and it never pushes.
+     * - SPRING: towards its length, also pushing (as the elastic band of unitree_mujoco).
      */
     enum class HARNESS_TYPE
     {
@@ -89,8 +113,8 @@ public:
      */
     struct CameraImage
     {
-        int width = 0;
-        int height = 0;
+        int width = 0;                  ///< in pixels
+        int height = 0;                 ///< in pixels
         std::vector<std::uint8_t> rgb;  ///< 3*width*height bytes: R, G, B of each pixel
         std::vector<float> depth;       ///< width*height distances in meters along the optical axis
                                         ///< (empty if the camera was started without depth)
@@ -99,7 +123,7 @@ public:
     };
 
     /**
-     * @brief DQ_MujocoInterface
+     * @brief Create the interface. load_model() then loads a model, and opens the window (if any).
      * @param rendering WINDOW (default) or HEADLESS.
      * @param window_title Title of the window. If empty, the name of the model and the version of
      *        this library are used.
