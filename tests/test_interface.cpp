@@ -2117,6 +2117,52 @@ static void step(DQ_MujocoInterface& mi, const int& steps)
         mi.trigger_next_simulation_step();
 }
 
+static void pose_getters_conventions()
+{
+    // The getters compute the coefficients of the dual quaternions directly: they must be those of
+    // the operations of DQ Robotics
+    DQ_MujocoModel model;
+    model.name = "poses.xml";
+    model.xml = R"(<mujoco>
+                     <option gravity="0 0 0"/>
+                     <worldbody>
+                       <body name="base">
+                         <freejoint/>
+                         <geom size="0.1"/>
+                         <site name="imu" pos="0.1 -0.2 0.3" quat="0.5 -0.5 0.5 0.5"/>
+                       </body>
+                     </worldbody>
+                     <sensor><framequat objtype="site" objname="imu"/></sensor>
+                   </mujoco>)";
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(model);
+    const DQ r_site = 0.5 - 0.5*i_ + 0.5*j_ + 0.5*k_;
+    const DQ x_site = r_site + 0.5*E_*(0.1*i_ - 0.2*j_ + 0.3*k_)*r_site;
+    const DQ axes[] = {i_, j_, k_, (1.0*i_ - 2.0*j_ + 2.0*k_)*(1.0/3.0)};
+    using RF = DQ_MujocoInterface::REFERENCE_FRAME;
+    // x and -x are the same pose
+    auto same_pose_error = [](const DQ& a, const DQ& b) { return std::min(pose_error(a, b), pose_error(a, -1*b)); };
+    for (const DQ& axis : axes)
+        for (const double& angle : {0.0, 0.7, M_PI, 4.0, -2.5})
+        {
+            const DQ r = std::cos(angle/2) + std::sin(angle/2)*axis;
+            const DQ p = 1.5*i_ - 2.0*j_ + 0.7*k_;
+            const DQ x = r + 0.5*E_*p*r;
+            const DQ w = 0.3*i_ - 0.5*j_ + 0.8*k_;
+            const DQ p_dot = 0.2*i_ + 0.1*j_ - 0.4*k_;
+            const DQ xi = w + E_*(p_dot + cross(p, w));
+            mi.set_base_pose("base", x);
+            mi.set_base_twist("base", xi);
+            CHECK(pose_error(mi.get_base_pose("base"), x) < 1e-12);
+            CHECK(same_pose_error(mi.get_body_pose("base"), x) < 1e-12);
+            CHECK(same_pose_error(mi.get_site_pose("imu"), x*x_site) < 1e-12);
+            CHECK(same_pose_error(mi.get_imu_orientation("imu"), r*r_site) < 1e-12);
+            CHECK(pose_error(mi.get_base_twist("base"), xi) < 1e-12);
+            CHECK(pose_error(mi.get_base_twist("base", RF::BODY_FRAME),
+                             conj(r)*w*r + E_*(conj(r)*p_dot*r)) < 1e-12);
+        }
+}
+
 static void harness()
 {
     using HARNESS_TYPE = DQ_MujocoInterface::HARNESS_TYPE;
@@ -2618,6 +2664,7 @@ int main(int argc, char** argv)
         {"motor_commands_while_running", motor_commands_while_running},
         {"edit_scene_keeps_commands", edit_scene_keeps_commands},
         {"joint_gravity_forces", joint_gravity_forces},
+        {"pose_getters_conventions", pose_getters_conventions},
         {"harness", harness},
         {"harness_swing", harness_swing},
         {"harness_with_unstable_simulation", harness_with_unstable_simulation},
