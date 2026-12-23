@@ -14,6 +14,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h>
 #include "DQ_MujocoSceneBuilderImpl.h"
 #include "DQ_MujocoCameras.h"
+#include "DQ_MujocoCenterOfMass.h"
 #ifdef DQ_MUJOCO_HAS_GUI
 #include "DQ_MujocoGui.h"
 #endif
@@ -296,8 +297,8 @@ public:
     //   commands go to a buffer applied before each step, so the user never waits for mj_step().
     //
     // Locks, always taken in this order: viewer_mutex_ -> physics_mutex_ -> {state_mutex_,
-    // command_mutex_}. reference_frames_mutex_, trajectories_mutex_ and lookup_mutex_ are leaves: no
-    // other lock is taken while holding them.
+    // command_mutex_}. reference_frames_mutex_, trajectories_mutex_, centers_of_mass_mutex_ and
+    // lookup_mutex_ are leaves: no other lock is taken while holding them.
     //----------------------------------------------------------------------------------------------
     using ThreadManager = marinholab::sas::core::ThreadManager;
     using steady_clock = std::chrono::steady_clock;
@@ -524,6 +525,18 @@ public:
         }
     };
     std::map<std::string, Trajectory> trajectories_;
+    // Centers of mass drawn in the viewer (add_center_of_mass()), by body
+    struct CenterOfMass
+    {
+        int body;
+        double radius;
+        double opacity;
+        bool projected;
+    };
+    std::map<std::string, CenterOfMass> centers_of_mass_;
+    std::mutex centers_of_mass_mutex_;
+    bool center_of_mass_projection_{true};  // of set_center_of_mass_view(), with viewer_mutex_
+
     std::mutex trajectories_mutex_;  // the trails grow in the physics thread while the viewer draws them
 
     /**
@@ -742,6 +755,10 @@ public:
         motor_commands_.assign(m_->nu, MotorCommand());
         motor_command_active_.assign(m_->nu, 0);
         harnesses_.clear();
+        {
+            std::lock_guard<std::mutex> lock(centers_of_mass_mutex_);
+            centers_of_mass_.clear();
+        }
         {
             // The trails of the bodies and sites of the previous model
             std::lock_guard<std::mutex> lock(trajectories_mutex_);
@@ -1021,6 +1038,16 @@ public:
             xfrc_without_harnesses_.assign(6 * m_->nbody, 0);
         }
         {
+            // The same with the centers of mass
+            std::lock_guard<std::mutex> centers_lock(centers_of_mass_mutex_);
+            for (auto it = centers_of_mass_.begin(); it != centers_of_mass_.end();)
+            {
+                it->second.body = mj_name2id(m_, mjOBJ_BODY, it->first.c_str());
+                const bool keep = it->second.body > 0 && !scene.was_removed(mjOBJ_BODY, it->first);
+                it = keep ? std::next(it) : centers_of_mass_.erase(it);
+            }
+        }
+        {
             // The body and site ids can change. The trails whose source was removed stay as they are.
             std::lock_guard<std::mutex> trajectories_lock(trajectories_mutex_);
             for (auto& [name, t] : trajectories_)
@@ -1217,6 +1244,43 @@ public:
             geom->label[sizeof(geom->label) - 1] = '\0';
             scn_.ngeom++;
         }
+    }
+
+    /**
+     * @brief _get_center_of_mass_markers returns the centers of mass to draw: those of
+     *        add_center_of_mass() and, with set_center_of_mass_view(), those of all the robots (the
+     *        kinematic trees with hinge, slide or ball joints). The caller must hold viewer_mutex_
+     *        and physics_mutex_.
+     */
+    std::vector<CenterOfMassMarker> _get_center_of_mass_markers()
+    {
+        std::vector<CenterOfMassMarker> markers;
+        auto add = [&](const CenterOfMass& c) {
+            CenterOfMassMarker& marker = markers.emplace_back();
+            mju_copy3(marker.position, d_->subtree_com + 3 * c.body);
+            marker.radius = c.radius;
+            marker.opacity = c.opacity;
+            marker.projected = c.projected;
+            if (c.projected)
+                project_on_ground(m_, d_, m_->body_rootid[c.body], marker.position, marker.ground, marker.normal);
+        };
+        std::set<int> bodies;
+        {
+            std::lock_guard<std::mutex> lock(centers_of_mass_mutex_);
+            for (const auto& [name, c] : centers_of_mass_)
+            {
+                add(c);
+                bodies.insert(c.body);
+            }
+        }
+        if (opt_.flags[mjVIS_COM])
+            for (int j = 0; j < m_->njnt; j++)
+            {
+                const int root = m_->body_rootid[m_->jnt_bodyid[j]];
+                if (m_->jnt_type[j] != mjJNT_FREE && bodies.insert(root).second)
+                    add({root, m_->stat.meansize * m_->vis.scale.com, 0.6, center_of_mass_projection_});
+            }
+        return markers;
     }
 
     /**
@@ -1428,9 +1492,13 @@ public:
 #endif
             double simulation_time;
             std::vector<mjtNum> harness_points(3 * harnesses.size(), 0);
+            std::vector<CenterOfMassMarker> centers_of_mass;
             {
                 std::lock_guard<std::mutex> physics_lock(physics_mutex_);
-                mjv_updateScene(m_, d_, &opt_, &pert_, &cam_, mjCAT_ALL, &scn_);
+                centers_of_mass = _get_center_of_mass_markers();
+                mjvOption options = opt_;
+                options.flags[mjVIS_COM] = 0;  // the markers replace the spheres of MuJoCo
+                mjv_updateScene(m_, d_, &options, &pert_, &cam_, mjCAT_ALL, &scn_);
                 simulation_time = d_->time;
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
@@ -1460,7 +1528,8 @@ public:
                                                        real_time_factor_.load(), fps_,
                                                        avg_computation_time_microseconds_.load()};
                 const std::vector<MujocoGui::Harness> gui_harnesses = _gui_harnesses(harnesses, harness_points);
-                viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_, camera_tracking_body_, statistics,
+                viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_, camera_tracking_body_,
+                                             center_of_mass_projection_, statistics,
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
@@ -1490,6 +1559,7 @@ public:
                 _harness(gui->harness_input());
                 mjr_render(viewport, &scn_, &con_);
                 _draw_polylines(polylines);
+                draw_centers_of_mass(scn_, centers_of_mass);
                 gui->render();
                 gui_drawn = true;
             }
@@ -1498,6 +1568,7 @@ public:
             {
                 mjr_render(viewport, &scn_, &con_);
                 _draw_polylines(polylines);
+                draw_centers_of_mass(scn_, centers_of_mass);
             }
 
             if (show_profiler_ && !gui_drawn)
@@ -1937,6 +2008,7 @@ public:
         mju_copy(snapshot_->qfrc_actuator, d_->qfrc_actuator, m_->nv);
         mju_copy(snapshot_->xpos, d_->xpos, 3 * m_->nbody);
         mju_copy(snapshot_->xquat, d_->xquat, 4 * m_->nbody);
+        mju_copy(snapshot_->subtree_com, d_->subtree_com, 3 * m_->nbody);
         mju_copy(snapshot_->site_xpos, d_->site_xpos, 3 * m_->nsite);
         mju_copy(snapshot_->site_xmat, d_->site_xmat, 9 * m_->nsite);
         mju_copy(snapshot_->sensordata, d_->sensordata, m_->nsensordata);
@@ -2575,6 +2647,7 @@ public:
         }
         pose_to_mujoco(pose, d_->mocap_pos + 3 * mocap_id, d_->mocap_quat + 4 * mocap_id);
         mj_kinematics(m_, d_);
+        mj_comPos(m_, d_);  // the centers of mass
     }
 
     /**
@@ -3313,6 +3386,13 @@ void DQ_MujocoInterface::set_contact_view(const bool &flag)
     impl_->opt_.flags[mjVIS_CONTACTFORCE] = flag ? 1 : 0;
 }
 
+/**
+ * @brief Show or hide the center of mass of all the robots of the scene, with their projections onto the
+ *        ground
+ *
+ * The robots are the kinematic trees with hinge, slide or ball joints: loose objects are not included.
+ * To choose the body, the size, the opacity and the projection, use add_center_of_mass().
+ */
 void DQ_MujocoInterface::set_center_of_mass_view(const bool &flag)
 {
     _check_model();
@@ -4152,6 +4232,74 @@ void DQ_MujocoInterface::remove_trajectory(const std::string& name)
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     impl_->_trajectory(name, error_msg_layout_ + "remove_trajectory");  // throws if it does not exist
     impl_->trajectories_.erase(name);
+}
+
+/**
+ * @brief Get the center of mass of a body and everything attached below it
+ * @param bodyname Name of the body: the floating base for a whole robot, or, e.g., the first link of an
+ *        arm for the arm.
+ * @return Position in the world (a pure quaternion).
+ *
+ * @note MuJoCo computes it (subtree_com) from the masses of the model. As get_body_pose(), after
+ *       trigger_next_simulation_step() it corresponds to the state before that step.
+ * @note An object held by the robot is not included, unless it is attached to it in the model.
+ * @throws std::runtime_error If the body does not exist
+ */
+DQ DQ_MujocoInterface::get_center_of_mass(const std::string& bodyname) const
+{
+    _check_model();
+    return impl_->read_state([&](const mjData* d) {
+        const mjtNum* p = d->subtree_com + 3 * impl_->_get_body_handle(bodyname);
+        return DQ(0, p[0], p[1], p[2]);
+    });
+}
+
+/**
+ * @brief Draw the center of mass of a body and everything attached below it (see get_center_of_mass())
+ * @param bodyname Name of the body, e.g., the floating base of a robot.
+ * @param radius Radius of the sphere, in meters.
+ * @param opacity Between 0 (invisible) and 1 (opaque).
+ * @param project_on_ground Draw a vertical line to the ground, with a disc where it lands.
+ *
+ * It is a sphere with a chess pattern, only drawn in the viewer. As the center of mass is usually inside
+ * the robot, it is also seen through it, fainter. The projection is on the first surface below that
+ * collides and is not of the robot (e.g., the floor, a step), or on z = 0 if there is none.
+ *
+ * Calling it again for the same body replaces its options. It is removed with its body, and by
+ * load_model(). In HEADLESS mode it is stored but not drawn.
+ *
+ * @throws std::runtime_error If the body does not exist
+ * @throws std::invalid_argument If the body is the world or has no mass, or the radius or the opacity is
+ *         out of range
+ */
+void DQ_MujocoInterface::add_center_of_mass(const std::string& bodyname,
+                                            const double& radius,
+                                            const double& opacity,
+                                            const bool& project_on_ground)
+{
+    const std::string function_name = error_msg_layout_ + "add_center_of_mass";
+    _check_model();
+    const int body = impl_->_get_body_handle(bodyname);
+    if (body == 0 || impl_->m_->body_subtreemass[body] <= 0)
+        throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" is the world or has no mass.");
+    if (!std::isfinite(radius) || radius <= 0)
+        throw std::invalid_argument(function_name + ". The radius must be positive.");
+    if (!(opacity >= 0 && opacity <= 1))
+        throw std::invalid_argument(function_name + ". The opacity must be between 0 and 1.");
+    std::lock_guard<std::mutex> lock(impl_->centers_of_mass_mutex_);
+    impl_->centers_of_mass_[bodyname] = {body, radius, opacity, project_on_ground};
+}
+
+/**
+ * @brief Remove the drawing of a center of mass added with add_center_of_mass()
+ * @throws std::runtime_error If it was not added
+ */
+void DQ_MujocoInterface::remove_center_of_mass(const std::string& bodyname)
+{
+    std::lock_guard<std::mutex> lock(impl_->centers_of_mass_mutex_);
+    if (impl_->centers_of_mass_.erase(bodyname) == 0)
+        throw std::runtime_error(error_msg_layout_ + "remove_center_of_mass. The center of mass of \"" + bodyname
+                                 + "\" was not added.");
 }
 
 /**

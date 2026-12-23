@@ -256,6 +256,17 @@ public:
     void clear_trajectory(const std::string& name);  // removes its points: a trail starts again
     void remove_trajectory(const std::string& name);
 
+    // Center of mass of a body and everything attached below it (e.g., the floating base: the whole
+    // robot), in the world (a pure quaternion), also while the simulation runs
+    DQ_robotics::DQ get_center_of_mass(const std::string& bodyname) const;
+    // Draws it in the viewer: a sphere with a chess pattern, also seen through the robot, and its
+    // projection onto the ground
+    void add_center_of_mass(const std::string& bodyname,
+                            const double& radius = 0.05,
+                            const double& opacity = 0.6,
+                            const bool& project_on_ground = true);
+    void remove_center_of_mass(const std::string& bodyname);
+
     // Harnesses: hold a body (from a point in its frame, by default its origin) towards an anchor
     // point in the world, as the one a robot hangs from, with
     // force = stiffness*(distance - length) - damping*(velocity towards the anchor)

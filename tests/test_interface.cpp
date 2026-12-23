@@ -17,7 +17,8 @@ or a single one (this is how CTest calls them) with
 
 The tests must run from the directory that contains the test models (CTest does this).
 Most tests run in HEADLESS mode. The ones that check the window (load_model_twice,
-two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window, camera_tracking,
+two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window,
+center_of_mass_in_window, camera_tracking,
 viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode, shadows_and_reflections_in_window_mode) need a
 display; on a headless machine, use
 xvfb-run.
@@ -513,6 +514,100 @@ static void trajectories_in_window()
         }
     }
     CHECK(mi.get_trajectory("trail").size() == 100);
+    CHECK(glfw_errors == 0);
+}
+
+// A floating base with a mass of 1 kg at x = -1, and a link with 3 kg at x = 1 that turns about the base
+static DQ_MujocoModel two_masses()
+{
+    DQ_MujocoModel model;
+    model.name = "two_masses.xml";
+    model.xml = R"(<mujoco model="two masses">
+      <worldbody>
+        <geom name="floor" type="plane" size="0 0 1"/>
+        <body name="base" pos="0 0 1">
+          <freejoint/>
+          <geom type="sphere" size="0.1" mass="1" pos="-1 0 0"/>
+          <body name="link" pos="1 0 0">
+            <joint name="hinge" axis="0 1 0" pos="-1 0 0"/>
+            <geom type="sphere" size="0.1" mass="3"/>
+          </body>
+        </body>
+      </worldbody>
+    </mujoco>)";
+    return model;
+}
+
+static void center_of_mass()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(two_masses());
+    auto check = [&mi](const std::string& body, const DQ& p) {
+        CHECK_NEAR(vec8(mi.get_center_of_mass(body) - p).norm(), 0.0);
+    };
+    check("base", 0.5*i_ + k_);  // (1*(-1) + 3*1)/4
+    check("link", i_ + k_);      // only what is below it
+
+    // It follows the robot at once, also while it runs
+    mi.set_base_pose("base", 1 + 0.5*E_*(2*j_ + 3*k_));
+    check("base", 0.5*i_ + 2*j_ + 3*k_);
+    mi.set_joint_positions({"hinge"}, vec({M_PI/2}));  // the link points down
+    check("base", -0.25*i_ + 2*j_ + (3 - 0.75)*k_);
+    mi.start_simulation();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(mi.get_center_of_mass("base").q(3) < 2.25);  // it falls
+    mi.stop_simulation();
+
+    mi.add_center_of_mass("base");
+    mi.add_center_of_mass("base", 0.1, 1.0, false);  // replaces its options
+    CHECK_THROWS(std::runtime_error, mi.get_center_of_mass("unknown"));
+    CHECK_THROWS(std::runtime_error, mi.add_center_of_mass("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.add_center_of_mass("world"));
+    CHECK_THROWS(std::invalid_argument, mi.add_center_of_mass("base", 0.0));
+    CHECK_THROWS(std::invalid_argument, mi.add_center_of_mass("base", 0.1, 1.5));
+    CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("link"));  // not added
+    mi.remove_center_of_mass("base");
+    CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("base"));
+}
+
+static void center_of_mass_after_edits_and_loads()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    DQ_MujocoSceneBuilder scene("masses");
+    scene.add_sphere("a", DQ(1), 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
+    scene.add_sphere("b", 1 + 0.5*E_*j_, 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
+    mi.load_model(scene.build());
+    mi.add_center_of_mass("a");
+    mi.add_center_of_mass("b");
+    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.remove("a"); });
+    CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("a"));  // removed with its body
+    mi.set_body_pose("b", 1 + 0.5*E_*(3*j_));
+    CHECK_NEAR(mi.get_center_of_mass("b").q(2), 3.0);
+    mi.remove_center_of_mass("b");  // it was kept
+
+    mi.add_center_of_mass("b");
+    mi.load_model(two_masses());
+    CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("b"));
+}
+
+static void center_of_mass_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    DQ_MujocoInterface mi;
+    mi.load_model(two_masses());
+    mi.set_center_of_mass_view(true);
+    mi.start_simulation();
+    for (const bool gui : {false, true})
+    {
+        if (gui && !DQ_MujocoInterface::is_gui_available())
+            continue;
+        mi.set_gui_enabled(gui);
+        show_for(mi, 0.2);
+        mi.add_center_of_mass("base");
+        mi.add_center_of_mass("link", 0.1, 0.5, false);
+        show_for(mi, 0.2);
+        mi.remove_center_of_mass("base");
+    }
     CHECK(glfw_errors == 0);
 }
 
@@ -2866,6 +2961,9 @@ int main(int argc, char** argv)
         {"trails_follow_their_sources", trails_follow_their_sources},
         {"trails_after_edits_and_loads", trails_after_edits_and_loads},
         {"trajectories_in_window", trajectories_in_window},
+        {"center_of_mass", center_of_mass},
+        {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
+        {"center_of_mass_in_window", center_of_mass_in_window},
         {"base_pose_set_and_get", base_pose_set_and_get},
         {"base_twist_matches_motion", base_twist_matches_motion},
         {"base_twist_reference_frames", base_twist_reference_frames},
