@@ -115,6 +115,7 @@ if(DQ_MUJOCO_BUILD_GUI)
     )
     set(GUI_SOURCES
         src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoGui.cpp
+        src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoOpenUrl.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/generated/dq_mujoco_gui_font.cpp
     )
     # The font of the GUI (Roboto, in ImGui's sources), embedded as an array

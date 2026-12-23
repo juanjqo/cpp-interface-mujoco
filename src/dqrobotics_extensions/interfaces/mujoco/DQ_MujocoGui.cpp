@@ -8,6 +8,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 #include "DQ_MujocoGui.h"
+#include "DQ_MujocoOpenUrl.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -21,6 +22,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <iostream>
 #include <map>
 
 // The current ImGui context of each thread (see dq_mujoco_imconfig.h)
@@ -2043,8 +2045,8 @@ void MujocoGui::_visualization_panel(const Frame& frame)
 }
 
 /**
- * @brief _about_window shows the version, the license and the libraries (Help menu). The addresses are
- *        text: the shell functions of ImGui, which open links, are disabled (dq_mujoco_imconfig.h).
+ * @brief _about_window shows the version, the license and the libraries (Help menu). A click on an
+ *        address opens it in the browser.
  */
 void MujocoGui::_about_window()
 {
@@ -2055,10 +2057,14 @@ void MujocoGui::_about_window()
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse
                      | ImGuiWindowFlags_NoSavedSettings))
     {
+        auto link = [](const char* address) {
+            if (ImGui::TextLink(address) && !open_url(address))
+                std::cerr << "DQ_MujocoInterface: no program was found to open " << address << std::endl;
+        };
         ImGui::TextColored(color(ACCENT), "cpp-interface-mujoco %s", DQ_MUJOCO_VERSION);
         ImGui::TextUnformatted("An unofficial DQ Robotics interface for C++17 to interact with MuJoCo.\n"
                                "It uses DQ Robotics but is not part of it.");
-        ImGui::TextUnformatted("https://github.com/juanjqo/cpp-interface-mujoco");
+        link("https://github.com/juanjqo/cpp-interface-mujoco");
         ImGui::Spacing();
         ImGui::TextUnformatted("Copyright (C) 2025-2026 Juan Jose Quiroz Omana\n"
                                "License: LGPL-3.0-or-later. It comes with ABSOLUTELY NO WARRANTY.");
@@ -2066,11 +2072,11 @@ void MujocoGui::_about_window()
         ImGui::SeparatorText("Libraries");
         if (ImGui::BeginTable("##libraries", 2, ImGuiTableFlags_SizingFixedFit))
         {
-            auto library = [](const char* name, const char* address) {
+            auto library = [&link](const char* name, const char* address) {
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(name);
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("%s", address);
+                link(address);
             };
             library((std::string("MuJoCo ") + mj_versionString()).c_str(), "https://mujoco.org");
             library("DQ Robotics", "https://dqrobotics.github.io");

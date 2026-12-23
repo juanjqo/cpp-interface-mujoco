@@ -17,6 +17,7 @@ struct ImGuiContext;
 extern thread_local ImGuiContext* DQMujocoImGuiContext;
 #define GImGui DQMujocoImGuiContext
 
-// The library never writes files on its own (imgui.ini, imgui_log.txt) nor opens URLs
+// The library never writes files on its own (imgui.ini, imgui_log.txt), and ImGui does not open URLs:
+// the links of the About window use open_url() (DQ_MujocoOpenUrl.h)
 #define IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS
 #define IMGUI_DISABLE_OBSOLETE_FUNCTIONS
