@@ -260,11 +260,12 @@ public:
     // robot), in the world (a pure quaternion), also while the simulation runs
     DQ_robotics::DQ get_center_of_mass(const std::string& bodyname) const;
     // Draws it in the viewer: a sphere with a chess pattern, also seen through the robot, and its
-    // projection onto the ground
+    // projection onto the ground: a line and a disc (projection_radius: 0 for 0.6*radius)
     void add_center_of_mass(const std::string& bodyname,
                             const double& radius = 0.05,
                             const double& opacity = 0.6,
-                            const bool& project_on_ground = true);
+                            const bool& project_on_ground = true,
+                            const double& projection_radius = 0.0);
     void remove_center_of_mass(const std::string& bodyname);
 
     // Harnesses: hold a body (from a point in its frame, by default its origin) towards an anchor

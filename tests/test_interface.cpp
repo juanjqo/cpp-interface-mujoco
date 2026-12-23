@@ -582,6 +582,7 @@ static void center_of_mass()
     CHECK_THROWS(std::invalid_argument, mi.add_center_of_mass("world"));
     CHECK_THROWS(std::invalid_argument, mi.add_center_of_mass("base", 0.0));
     CHECK_THROWS(std::invalid_argument, mi.add_center_of_mass("base", 0.1, 1.5));
+    CHECK_THROWS(std::invalid_argument, mi.add_center_of_mass("base", 0.1, 0.5, true, -0.1));
     CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("link"));  // not added
     mi.remove_center_of_mass("base");
     CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("base"));
@@ -621,7 +622,7 @@ static void center_of_mass_in_window()
         mi.set_gui_enabled(gui);
         show_for(mi, 0.2);
         mi.add_center_of_mass("base");
-        mi.add_center_of_mass("link", 0.1, 0.5, false);
+        mi.add_center_of_mass("link", 0.1, 0.5, true, 0.2);
         show_for(mi, 0.2);
         mi.remove_center_of_mass("base");
     }

@@ -79,26 +79,28 @@ void draw_sphere(const CenterOfMassMarker& marker, const float eye[3], const dou
 
 void draw_projection(const CenterOfMassMarker& marker, const double& alpha)
 {
+    auto yellow = [&alpha]() { glColor4d(1.0, 0.85, 0.1, alpha); };
     // The line, from the bottom of the sphere
     const double bottom = marker.position[2] - marker.radius;
     if (bottom > marker.ground[2])
     {
         glLineWidth(2.0f);
-        glColor4d(1.0, 0.85, 0.1, alpha);
+        yellow();
         glBegin(GL_LINES);
         glVertex3d(marker.position[0], marker.position[1], bottom);
         glVertex3d(marker.ground[0], marker.ground[1], marker.ground[2]);
         glEnd();
     }
 
-    // The disc, on the surface, with four black and white quarters
+    // The disc, on the surface, with four black and white quarters and a yellow outline, to be seen on any
+    // floor and in the shadow of the robot
     mjtNum u[3], v[3];
     const mjtNum x[3] = {1, 0, 0}, y[3] = {0, 1, 0};
     mju_cross(v, marker.normal, std::abs(marker.normal[0]) < 0.9 ? x : y);
     mju_normalize3(v);
     mju_cross(u, v, marker.normal);
     constexpr int SEGMENTS = 32;
-    const double radius = 0.6 * marker.radius;
+    const double radius = marker.projection_radius, inner_radius = 0.85 * radius;
     auto vertex = [&](const double& distance, const double& angle) {
         mjtNum p[3];
         for (int k = 0; k < 3; k++)
@@ -109,12 +111,27 @@ void draw_projection(const CenterOfMassMarker& marker, const double& alpha)
     glBegin(GL_TRIANGLES);
     for (int i = 0; i < SEGMENTS; i++)
     {
+        const double angle = 2 * pi * i / SEGMENTS, next_angle = 2 * pi * (i + 1) / SEGMENTS;
         const double gray = (4 * i / SEGMENTS) % 2 ? 1.0 : 0.05;
         glColor4d(gray, gray, gray, alpha);
         vertex(0, 0);
-        vertex(radius, 2 * pi * i / SEGMENTS);
-        vertex(radius, 2 * pi * (i + 1) / SEGMENTS);
+        vertex(inner_radius, angle);
+        vertex(inner_radius, next_angle);
+        yellow();
+        vertex(inner_radius, angle);
+        vertex(radius, angle);
+        vertex(radius, next_angle);
+        vertex(inner_radius, angle);
+        vertex(radius, next_angle);
+        vertex(inner_radius, next_angle);
     }
+    glEnd();
+    // From far away the outline is thinner than a pixel: this line keeps it continuous
+    glLineWidth(2.0f);
+    yellow();
+    glBegin(GL_LINE_LOOP);
+    for (int i = 0; i < SEGMENTS; i++)
+        vertex(radius, 2 * pi * i / SEGMENTS);
     glEnd();
 }
 }  // namespace

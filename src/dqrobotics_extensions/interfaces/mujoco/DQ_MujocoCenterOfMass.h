@@ -24,6 +24,7 @@ struct CenterOfMassMarker
     double radius;
     double opacity;
     bool projected;
+    double projection_radius;  // of the disc
     mjtNum ground[3];  // the projection, and the normal of the surface there
     mjtNum normal[3];
 };

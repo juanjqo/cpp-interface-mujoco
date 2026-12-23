@@ -745,9 +745,9 @@ the last two arguments of both functions.
 ### Center of mass
 
 ```cpp
-//                     body      radius  opacity  ground projection
-mi.add_center_of_mass("pelvis",  0.05,   0.6,     true);   // the defaults
-DQ p = mi.get_center_of_mass("pelvis");                    // in the world, a pure quaternion
+//                     body      radius  opacity  ground projection  radius of its disc
+mi.add_center_of_mass("pelvis",  0.05,   0.6,     true,              0.03);  // the defaults
+DQ p = mi.get_center_of_mass("pelvis");  // in the world, a pure quaternion
 mi.remove_center_of_mass("pelvis");
 ```
 
@@ -757,8 +757,8 @@ included, unless it is attached to it in the model.
 
 It is drawn as a semi-transparent sphere with a chess pattern. As it is usually inside the robot, it is also seen
 through it, fainter. The projection is a vertical line to the first surface below that is not of the robot (or z = 0, if
-there is none), with a disc where it lands. `set_center_of_mass_view(true)`, or "Center of Mass" in the GUI, shows those
-of all the robots.
+there is none), with a disc where it lands. Without its radius, the disc is 0.6 times as big as the sphere.
+`set_center_of_mass_view(true)`, or "Center of Mass" in the GUI, shows those of all the robots.
 
 ## API
 
@@ -797,7 +797,7 @@ of all the robots.
 | `add_trail_trajectory(name, source_name, source, max_points, min_distance, rgba, line_width)` | Draw the trail of a `BODY`, a `SITE` or a `REFERENCE_FRAME`, with its last `max_points` points |
 | `get_trajectory(name)` / `clear_trajectory(name)` / `remove_trajectory(name)` | Points of a trajectory or a trail / remove its points / remove it |
 | `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
-| `add_center_of_mass(body, radius, opacity, project_on_ground)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |
+| `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_site_frame_view` | Visualization toggles |
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show the [GUI](#gui) of the viewer (off by default) / whether it is shown / (static) whether the library has it |
 

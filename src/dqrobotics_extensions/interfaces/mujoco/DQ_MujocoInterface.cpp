@@ -532,6 +532,7 @@ public:
         double radius;
         double opacity;
         bool projected;
+        double projection_radius;
     };
     std::map<std::string, CenterOfMass> centers_of_mass_;
     std::mutex centers_of_mass_mutex_;
@@ -1261,6 +1262,7 @@ public:
             marker.radius = c.radius;
             marker.opacity = c.opacity;
             marker.projected = c.projected;
+            marker.projection_radius = c.projection_radius > 0 ? c.projection_radius : 0.6 * c.radius;
             if (c.projected)
                 project_on_ground(m_, d_, m_->body_rootid[c.body], marker.position, marker.ground, marker.normal);
         };
@@ -1278,7 +1280,7 @@ public:
             {
                 const int root = m_->body_rootid[m_->jnt_bodyid[j]];
                 if (m_->jnt_type[j] != mjJNT_FREE && bodies.insert(root).second)
-                    add({root, m_->stat.meansize * m_->vis.scale.com, 0.6, center_of_mass_projection_});
+                    add({root, m_->stat.meansize * m_->vis.scale.com, 0.6, center_of_mass_projection_, 0});
             }
         return markers;
     }
@@ -4260,6 +4262,7 @@ DQ DQ_MujocoInterface::get_center_of_mass(const std::string& bodyname) const
  * @param radius Radius of the sphere, in meters.
  * @param opacity Between 0 (invisible) and 1 (opaque).
  * @param project_on_ground Draw a vertical line to the ground, with a disc where it lands.
+ * @param projection_radius Radius of the disc, in meters. With 0, it is 0.6*radius.
  *
  * It is a sphere with a chess pattern, only drawn in the viewer. As the center of mass is usually inside
  * the robot, it is also seen through it, fainter. The projection is on the first surface below that
@@ -4275,7 +4278,8 @@ DQ DQ_MujocoInterface::get_center_of_mass(const std::string& bodyname) const
 void DQ_MujocoInterface::add_center_of_mass(const std::string& bodyname,
                                             const double& radius,
                                             const double& opacity,
-                                            const bool& project_on_ground)
+                                            const bool& project_on_ground,
+                                            const double& projection_radius)
 {
     const std::string function_name = error_msg_layout_ + "add_center_of_mass";
     _check_model();
@@ -4284,10 +4288,12 @@ void DQ_MujocoInterface::add_center_of_mass(const std::string& bodyname,
         throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" is the world or has no mass.");
     if (!std::isfinite(radius) || radius <= 0)
         throw std::invalid_argument(function_name + ". The radius must be positive.");
+    if (!std::isfinite(projection_radius) || projection_radius < 0)
+        throw std::invalid_argument(function_name + ". The radius of the projection must be non-negative.");
     if (!(opacity >= 0 && opacity <= 1))
         throw std::invalid_argument(function_name + ". The opacity must be between 0 and 1.");
     std::lock_guard<std::mutex> lock(impl_->centers_of_mass_mutex_);
-    impl_->centers_of_mass_[bodyname] = {body, radius, opacity, project_on_ground};
+    impl_->centers_of_mass_[bodyname] = {body, radius, opacity, project_on_ground, projection_radius};
 }
 
 /**
