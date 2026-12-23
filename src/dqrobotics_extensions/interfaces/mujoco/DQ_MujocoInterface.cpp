@@ -760,8 +760,8 @@ public:
     }
 
     /**
-     * @brief initialize opens the window (only the first time) and creates the scene and
-     *        GPU context for the current model.
+     * @brief initialize opens the window (only the first time; then it updates its title) and
+     *        creates the scene and GPU context for the current model.
      * @param width
      * @param height
      * @param title
@@ -790,6 +790,8 @@ public:
             glfwSetWindowFocusCallback(window_, &Impl::focus_callback);
 #endif
         }
+        else
+            glfwSetWindowTitle(window_, title.c_str());  // the title can have the name of the model
         glfwMakeContextCurrent(window_);
 
         // Reduce geometry quality
