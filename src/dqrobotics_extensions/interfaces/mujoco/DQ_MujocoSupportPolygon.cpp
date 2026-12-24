@@ -50,6 +50,12 @@ std::vector<Point> convex_hull(std::vector<Point> points)
 {
     if (points.size() < 2)
         return points;
+    // Points with the same x, except for rounding errors, are sorted by y: in another order, the chain
+    // would go back over an edge and drop its corner
+    std::sort(points.begin(), points.end());
+    for (std::size_t i = 1; i < points.size(); i++)
+        if (points[i][0] - points[i - 1][0] < TOLERANCE)
+            points[i][0] = points[i - 1][0];
     std::sort(points.begin(), points.end());
     std::vector<Point> hull;
     auto add_chain = [&hull](auto begin, auto end) {

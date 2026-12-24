@@ -698,6 +698,12 @@ static void support_polygon()
     check("cargo", {0.02*i_ - 0.03*j_ + 0.6*k_, 0.06*i_ - 0.03*j_ + 0.6*k_,
                     0.06*i_ + 0.03*j_ + 0.6*k_, 0.02*i_ + 0.03*j_ + 0.6*k_});
     check_margin("cargo", 0.02);
+    // In each step: the rounding errors of the contacts, which change their order, do not remove a corner
+    for (int i = 0; i < 100; i++)
+    {
+        mi.trigger_next_simulation_step();
+        check("pelvis", both_feet);
+    }
 
     // The same while it runs
     mi.start_simulation();
