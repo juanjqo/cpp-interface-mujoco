@@ -61,6 +61,7 @@ option(DQ_MUJOCO_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(DQ_MUJOCO_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 option(DQ_MUJOCO_BUILD_ROBOTS "Build the generic robots library (generic robot models embedded in the library)" ON)
 option(DQ_MUJOCO_BUILD_GUI "Build the GUI of the viewer (Dear ImGui, built into the library)" ON)
+option(DQ_MUJOCO_BUILD_EDITOR "Build the editor of models (needs the GUI)" ${PROJECT_IS_TOP_LEVEL})
 
 include(dependencies.cmake)
 include(GNUInstallDirs)
@@ -275,6 +276,20 @@ install(FILES
 #---------------------------------------------------------------------------------------------------
 # Examples and tests
 #---------------------------------------------------------------------------------------------------
+# The editor of models: mujoco_editor [model.xml]
+if(DQ_MUJOCO_BUILD_EDITOR AND DQ_MUJOCO_BUILD_GUI)
+    add_executable(mujoco_editor apps/mujoco_editor.cpp)
+    target_link_libraries(mujoco_editor PRIVATE ${PROJECT_NAME})
+    # Finds the library when both are installed
+    file(RELATIVE_PATH LIBRARY_FROM_BIN ${CMAKE_INSTALL_FULL_BINDIR} ${CMAKE_INSTALL_FULL_LIBDIR})
+    if(APPLE)
+        set_target_properties(mujoco_editor PROPERTIES INSTALL_RPATH "@loader_path/${LIBRARY_FROM_BIN}")
+    elseif(UNIX)
+        set_target_properties(mujoco_editor PROPERTIES INSTALL_RPATH "$ORIGIN/${LIBRARY_FROM_BIN}")
+    endif()
+    install(TARGETS mujoco_editor RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
 if(DQ_MUJOCO_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()

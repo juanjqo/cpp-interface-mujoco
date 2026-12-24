@@ -585,6 +585,20 @@ void DQ_MujocoSceneBuilder::Impl::rename_site(const std::string& name, const std
     mjsElement* element = mjs_findElement(spec_, mjOBJ_SITE, name.c_str());
     if (!element)
         throw std::invalid_argument("There is no site \"" + name + "\" in the scene.");
+    // MuJoCo cannot change the sites of a tendon
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_TENDON); e; e = mjs_nextElement(spec_, e))
+    {
+        const mjsTendon* tendon = mjs_asTendon(e);
+        for (int k = 0; k < mjs_getWrapNum(tendon); k++)
+        {
+            const mjsWrap* wrap = mjs_getWrap(tendon, k);
+            const mjsSite* side = wrap->type == mjWRAP_SPHERE || wrap->type == mjWRAP_CYLINDER ? mjs_getWrapSideSite(wrap)
+                                                                                              : nullptr;
+            if ((wrap->type == mjWRAP_SITE && mjs_getWrapTarget(wrap) == element) || (side && side->element == element))
+                throw std::invalid_argument("The site \"" + name + "\" cannot be renamed: the tendon \""
+                                            + mjs_getString(mjs_getName(e)) + "\" uses it.");
+        }
+    }
     if (mjsBody* body = own_body(name))
     {
         check_name_is_free(mjOBJ_BODY, new_name);
@@ -607,6 +621,24 @@ void DQ_MujocoSceneBuilder::Impl::rename_site(const std::string& name, const std
         }
         if (sensor->reftype == mjOBJ_SITE && mjs_getString(sensor->refname) == name)
             mjs_setString(sensor->refname, new_name.c_str());
+    }
+    auto rename = [&](mjString* site) {
+        if (mjs_getString(site) == name)
+            mjs_setString(site, new_name.c_str());
+    };
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_EQUALITY); e; e = mjs_nextElement(spec_, e))
+        if (mjsEquality* equality = mjs_asEquality(e); equality->objtype == mjOBJ_SITE)
+        {
+            rename(equality->name1);
+            rename(equality->name2);
+        }
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_ACTUATOR); e; e = mjs_nextElement(spec_, e))
+    {
+        mjsActuator* actuator = mjs_asActuator(e);
+        if (actuator->trntype == mjTRN_SITE || actuator->trntype == mjTRN_SLIDERCRANK)
+            rename(actuator->target);
+        rename(actuator->refsite);
+        rename(actuator->slidersite);
     }
 }
 
@@ -1224,7 +1256,11 @@ std::string DQ_MujocoSceneBuilder::Impl::to_xml() const
     if (!model)
         throw std::runtime_error(function_name + ". Invalid scene: " + mjs_getError(copy.spec));
     mj_deleteModel(model);
+    return write_xml(copy.spec, function_name);
+}
 
+std::string DQ_MujocoSceneBuilder::Impl::write_xml(const mjSpec* spec, const std::string& function_name)
+{
     // Written with exact numbers: with the default 6 significant digits, the poses, inertias and
     // keyframes of the scene would change (e.g., a joint at pi/2 would be at 1.5708). The precision
     // is global in MuJoCo, so this is done by one thread at a time, and restored afterwards.
@@ -1238,13 +1274,134 @@ std::string DQ_MujocoSceneBuilder::Impl::to_xml() const
     } exact_precision;
 
     char error[1000] = "";
-    const int size = mj_saveXMLString(copy.spec, nullptr, 0, error, sizeof(error));
+    const int size = mj_saveXMLString(spec, nullptr, 0, error, sizeof(error));
     if (size < 0)
         throw std::runtime_error(function_name + ". Failed to write the scene: " + error);
     std::vector<char> xml(size + 1, '\0');
-    if (mj_saveXMLString(copy.spec, xml.data(), static_cast<int>(xml.size()), error, sizeof(error)) != 0)
+    if (mj_saveXMLString(spec, xml.data(), static_cast<int>(xml.size()), error, sizeof(error)) != 0)
         throw std::runtime_error(function_name + ". Failed to write the scene: " + error);
     return std::string(xml.data());
+}
+
+DQ_MujocoSceneBuilder::Impl::SavedScene DQ_MujocoSceneBuilder::Impl::save(const mjSpec* spec, const Files& memory_files,
+                                                                          const std::filesystem::path& model_folder,
+                                                                          const std::filesystem::path& folder)
+{
+    namespace fs = std::filesystem;
+    const std::string function_name = "Bad call in DQ_MujocoInterface::save_model";
+    struct SpecCopy
+    {
+        mjSpec* spec;
+        ~SpecCopy() { if (spec) mj_deleteSpec(spec); }
+    } copy{mj_copySpec(spec)};
+    if (!copy.spec)
+        throw std::runtime_error(function_name + ". Failed to copy the scene.");
+    copy.spec->compiler.saveinertial = 1;  // as in to_xml()
+
+    // MuJoCo does not write the folders of the attached models (their meshdir, texturedir and own folder), so
+    // their files would be lost, or worse, replaced by others with the same name: all the paths are written again,
+    // relative to the folder of the saved file.
+    SavedScene scene;
+    Files all_files;                           // to compile it, by their new path
+    std::map<std::string, std::string> paths;  // original path -> new one
+    std::set<mjSpec*> origins = {copy.spec};
+    auto new_path = [&](const std::string& original) {
+        // In memory, or in the disk. A file of add_mesh() is not in the meshdir of the model: it is found by its name.
+        auto memory = memory_files.find(original);
+        const fs::path file = model_folder / original;
+        std::error_code error;
+        const bool on_disk = memory == memory_files.end() && !model_folder.empty() && fs::is_regular_file(file, error);
+        for (auto it = memory_files.begin(); memory == memory_files.end() && !on_disk && it != memory_files.end(); ++it)
+            if (strip_path(it->first) == strip_path(original))
+                memory = it;
+        if (!on_disk && memory == memory_files.end())
+            throw std::runtime_error(function_name + ". Failed to find the file \"" + original + "\" of the model.");
+        const std::vector<unsigned char> content = on_disk ? read_file(file.string(), function_name) : memory->second;
+
+        // Already in the folder of the saved file: used where it is
+        if (on_disk)
+        {
+            const fs::path relative = fs::weakly_canonical(file).lexically_relative(fs::weakly_canonical(folder));
+            if (!relative.empty() && *relative.begin() != "..")
+            {
+                all_files[relative.generic_string()] = content;
+                return relative.generic_string();
+            }
+        }
+        // Otherwise it is copied. Files of the same name can be different, also one that is already there.
+        const fs::path in_memory = on_disk ? fs::path() : fs::path(memory->first).lexically_normal();
+        const bool keep_path = !in_memory.empty() && in_memory.is_relative() && *in_memory.begin() != "..";
+        std::string path = keep_path ? in_memory.generic_string() : "assets/" + strip_path(original);
+        auto is_another = [&](const std::string& p) {
+            const auto it = all_files.find(p);
+            if (it != all_files.end())
+                return it->second != content;
+            return fs::exists(folder / p) && read_file((folder / p).string(), function_name) != content;
+        };
+        if (is_another(path))
+            path = (fs::path(path).parent_path() / strip_path(scene_path(original, content))).generic_string();
+        all_files[path] = content;
+        scene.files[path] = content;
+        return path;
+    };
+    for (const mjtObj& type : file_types)
+    {
+        mjsElement* e = mjs_firstElement(copy.spec, type);
+        for (; e; e = mjs_nextElement(copy.spec, e))
+        {
+            if (mjSpec* origin = mjs_getOriginSpec(e))
+                origins.insert(origin);
+            for (std::string* name : files_of(e))
+            {
+                if (name->empty())
+                    continue;
+                const std::string original = original_path(copy.spec, e, *name);
+                const auto it = paths.find(original);
+                *name = it != paths.end() ? it->second : paths.emplace(original, new_path(original)).first->second;
+            }
+        }
+    }
+
+    // The paths are now relative to the new folder. The attached models are shared with the scene, which goes on:
+    // they get their folders back.
+    struct Folders
+    {
+        struct Values { mjSpec* spec; std::string meshdir, texturedir, folder; mjtBool strippath; };
+        std::vector<Values> values;
+        explicit Folders(const std::set<mjSpec*>& specs)
+        {
+            for (mjSpec* s : specs)
+            {
+                values.push_back({s, mjs_getString(s->compiler.meshdir), mjs_getString(s->compiler.texturedir),
+                                  mjs_getString(s->modelfiledir), s->strippath});
+                set(s, "", "", "", 0);
+            }
+        }
+        ~Folders()
+        {
+            for (const Values& v : values)
+                set(v.spec, v.meshdir, v.texturedir, v.folder, v.strippath);
+        }
+        static void set(mjSpec* s, const std::string& meshdir, const std::string& texturedir, const std::string& folder,
+                        const mjtBool& strippath)
+        {
+            mjs_setString(s->compiler.meshdir, meshdir.c_str());
+            mjs_setString(s->compiler.texturedir, texturedir.c_str());
+            mjs_setString(s->modelfiledir, folder.c_str());
+            s->strippath = strippath;
+        }
+    } folders(origins);
+
+    ScopedVFS vfs;
+    for (const auto& [name, content] : all_files)
+        if (!vfs.add(name, content.data(), content.size()))
+            throw std::runtime_error(function_name + ". Failed to read the file \"" + name + "\".");
+    mjModel* model = mj_compile(copy.spec, &vfs.vfs);
+    if (!model)
+        throw std::runtime_error(function_name + ". Invalid scene: " + mjs_getError(copy.spec));
+    mj_deleteModel(model);
+    scene.xml = write_xml(copy.spec, function_name);
+    return scene;
 }
 
 /// @endcond

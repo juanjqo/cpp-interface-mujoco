@@ -183,6 +183,8 @@ public:
     // Each edit stalls the simulation while it is recompiled (longer with meshes): prefer building
     // the scene before the control loop starts.
     void edit_scene(const std::function<void(DQ_MujocoSceneBuilder&)>& edit);
+    // Save the scene in a file, with its meshes and textures next to it, to load it later with load_model()
+    void save_model(const std::string& file);
 
 
     // Two ways to run the simulation (the window, if any, is drawn by a viewer thread in both):
@@ -220,6 +222,9 @@ public:
     static bool is_gui_available();
     void set_gui_enabled(const bool& flag);
     bool is_gui_enabled() const;
+    // The GUI as an editor of models (as the program mujoco_editor), which can also open other ones
+    void set_editor_enabled(const bool& flag);
+    bool is_editor_enabled() const;
 
     // Signals of the program (e.g., the error of the controller) in the Plots panel of the GUI, which can also show the
     // joints and the sensors

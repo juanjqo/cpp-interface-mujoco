@@ -35,6 +35,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <ctime>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <iostream>
 #include <map>
@@ -443,13 +444,14 @@ public:
     struct GizmoHold
     {
         bool active = false;
+        bool initial = false;  // a free or kinematic body, placed where it starts
         int body = -1;
         MujocoGui::Movable movable = MujocoGui::Movable::NONE;
         mjtNum pos[3] = {0, 0, 0};
         mjtNum quat[4] = {1, 0, 0, 0};
     };
     GizmoHold gizmo_hold_;
-    std::vector<std::string> gizmo_moved_fixed_bodies_;
+    std::vector<int> gizmo_moved_bodies_;
     // The same with the sites and the cameras: their type and name (true: also their shape or field of view)
     std::map<std::pair<mjtObj, std::string>, bool> gui_changed_sites_;
     // The joint dragged with its slider (Joints panel), held at its position before each step
@@ -481,6 +483,14 @@ public:
     using VFSPtr = std::unique_ptr<mjVFS, VFSDeleter>;
     mjSpec* spec_ = nullptr;
     VFSPtr vfs_;
+    // Where its files are, for save_model(): in memory (MuJoCo does not give back those of vfs_), or in the folder of the
+    // model, if it was loaded from a file
+    std::map<std::string, std::vector<unsigned char>> memory_files_;
+    std::filesystem::path model_folder_;
+    std::atomic<bool> modified_{false};  // it has changes that are not saved
+    bool editor_enabled_ = false;
+    std::string document_file_;           // the file of the model, for the File menu
+    bool document_saved_ = false;         // it was written with that menu
     std::string camera_tracking_body_;  // re-resolved after edits, since body ids can change
 
     mjvCamera cam_;                      // abstract camera
@@ -739,6 +749,9 @@ public:
             throw std::runtime_error("Failed to load the xml model \"" + xml_model + "\": " + message);
         }
         _set_model(m, spec, nullptr, xml_model);
+        memory_files_.clear();
+        model_folder_ = std::filesystem::absolute(xml_model).parent_path();
+        document_file_ = std::filesystem::absolute(xml_model).lexically_normal().string();
     }
 
     /**
@@ -786,6 +799,8 @@ public:
             throw std::runtime_error("Failed to load the model \"" + model.name + "\": " + message);
         }
         _set_model(m, spec, std::move(vfs_holder), model.name);
+        memory_files_ = model.assets;
+        model_folder_.clear();
     }
 
     /**
@@ -833,7 +848,8 @@ public:
         perturb_force_applied_ = false;
 #ifdef DQ_MUJOCO_HAS_GUI
         gizmo_hold_ = GizmoHold();
-        gizmo_moved_fixed_bodies_.clear();
+        document_title_.clear();
+        gizmo_moved_bodies_.clear();
         gui_changed_sites_.clear();
         joint_hold_ = JointHold();
         step_times_ = MujocoGui::StepTimes();
@@ -849,6 +865,9 @@ public:
 #endif
         spec_ = spec;
         vfs_ = std::move(vfs);
+        modified_ = false;
+        document_file_.clear();
+        document_saved_ = false;
         camera_tracking_body_.clear();
         command_ctrl_.assign(m_->nu, 0);
         command_pending_.assign(m_->nu, 0);
@@ -1092,14 +1111,32 @@ public:
             viewer_lock.lock();
         std::lock_guard<std::mutex> lock(physics_mutex_);
         // First the structure, which also creates the pending keyframes, then the keyframes (same
-        // layout). The changes were checked on a copy, so these do not fail.
-        if (mj_recompile(spec_, vfs_.get(), m_, d_) != 0)
-            throw std::runtime_error(std::string("Failed to apply the changes to the scene: ")
-                                     + mjs_getError(spec_));
+        // layout). The changes were checked on a copy, but this can still fail (e.g., MuJoCo finds a renamed
+        // element in the copy of a tendon, but not in the tendon), and then it deletes the model and the data:
+        // they are kept to go on with them.
+        struct Previous
+        {
+            mjModel* model;
+            mjData* data;
+            ~Previous()
+            {
+                if (data) mj_deleteData(data);
+                if (model) mj_deleteModel(model);
+            }
+        } previous{mj_copyModel(nullptr, m_), nullptr};
+        previous.data = previous.model ? mj_copyData(nullptr, m_, d_) : nullptr;
+        if (!previous.data)
+            throw std::runtime_error("Failed to copy the model before changing the scene.");
+        auto apply = [&]() {
+            if (mj_recompile(spec_, vfs_.get(), m_, d_) == 0)
+                return;
+            m_ = std::exchange(previous.model, nullptr);
+            d_ = std::exchange(previous.data, nullptr);
+            throw std::runtime_error(std::string("Failed to apply the changes to the scene: ") + mjs_getError(spec_));
+        };
+        apply();
         scene.fix_keyframes(spec_, m_);
-        if (mj_recompile(spec_, vfs_.get(), m_, d_) != 0)
-            throw std::runtime_error(std::string("Failed to apply the changes to the scene: ")
-                                     + mjs_getError(spec_));
+        apply();
         _apply_visual_settings();
         // The body ids can change: stop dragging any body
         mjv_defaultPerturb(&pert_);
@@ -2171,9 +2208,90 @@ public:
         {
             _run_gui_requests();
             _keep_gui_changes();
+            _update_document();
         }
 #endif
     }
+
+#ifdef DQ_MUJOCO_HAS_GUI
+    // The scene of File > New
+    static DQ_MujocoModel _new_scene()
+    {
+        DQ_MujocoSceneBuilder scene("scene");
+        scene.add_floor();
+        return scene.build();
+    }
+
+    /**
+     * @brief _run_file_request runs an action of the File menu. Main thread only.
+     */
+    void _run_file_request(const MujocoGui::FileRequest& request)
+    {
+        using Action = MujocoGui::FileRequest::Action;
+        if (request.action == Action::NONE)
+            return;
+        try
+        {
+            switch (request.action)
+            {
+            case Action::NEW:
+                load_model(_new_scene());
+                break;
+            case Action::OPEN:
+                load_model(request.file);
+                break;
+            case Action::SAVE:
+                _save_model(request.file);
+                document_file_ = std::filesystem::absolute(request.file).lexically_normal().string();
+                document_saved_ = true;
+                modified_ = false;
+                gui_->show_message("Saved " + std::filesystem::path(request.file).filename().string(), document_file_, false);
+                break;
+            case Action::QUIT:
+                modified_ = false;
+                glfwSetWindowShouldClose(window_, GLFW_TRUE);
+                break;
+            case Action::NONE:
+                break;
+            }
+            _update_document();
+            if (request.action == Action::SAVE)
+                gui_->file_saved(true);
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "DQ_MujocoInterface: " << e.what() << std::endl;
+            if (request.action == Action::SAVE)
+                gui_->file_saved(false);
+            gui_->show_message(request.action == Action::SAVE ? "The model was not saved" : "The model was not opened",
+                               e.what(), true);
+        }
+    }
+
+    /**
+     * @brief _update_document tells the GUI what is the file of the model, and whether it has changes. In the editor, the
+     *        title of the window shows them, and the window asks before it is closed with changes. Main thread only.
+     */
+    void _update_document()
+    {
+        const bool modified = modified_;
+        gui_->set_document({document_file_, document_saved_, modified, editor_enabled_});
+        if (!editor_enabled_)
+            return;
+        if (modified && glfwWindowShouldClose(window_))
+        {
+            glfwSetWindowShouldClose(window_, GLFW_FALSE);
+            gui_->ask_to_quit();
+        }
+        const std::string name = std::filesystem::path(document_file_).filename().string();
+        const std::string title = (name.empty() ? "New scene" : name) + (modified ? " *" : "")
+                                  + " - " + (window_title_.empty() ? "cpp-interface-mujoco" : window_title_);
+        if (title != document_title_)
+            glfwSetWindowTitle(window_, title.c_str());
+        document_title_ = title;
+    }
+    std::string document_title_;
+#endif
 
 #ifdef DQ_MUJOCO_HAS_GUI
     /**
@@ -2233,6 +2351,12 @@ public:
                 gizmo_hold_.active = true;
                 gizmo_hold_.body = input.body;
                 gizmo_hold_.movable = movable;
+                // Before the simulation starts, free and kinematic bodies are placed where they will start
+                if (movable != MujocoGui::Movable::FIXED && !simulation_running_ && d_->time == 0)
+                {
+                    _move_initial_pose(input.body, input.pos, input.quat);
+                    gizmo_hold_.initial = true;
+                }
                 mju_copy3(gizmo_hold_.pos, input.pos);
                 mju_copy4(gizmo_hold_.quat, input.quat);
                 _apply_gizmo_hold();
@@ -2247,11 +2371,47 @@ public:
         }
         if (input.end && gizmo_hold_.active)
         {
-            if (gizmo_hold_.movable == MujocoGui::Movable::FIXED)
-                if (const char* name = mj_id2name(m_, mjOBJ_BODY, gizmo_hold_.body))
-                    gizmo_moved_fixed_bodies_.push_back(name);
-            gizmo_hold_.active = false;
+            if (gizmo_hold_.movable == MujocoGui::Movable::FIXED || gizmo_hold_.initial)
+            {
+                gizmo_moved_bodies_.push_back(gizmo_hold_.body);
+                modified_ = true;
+            }
+            gizmo_hold_ = GizmoHold();
         }
+    }
+
+    /**
+     * @brief _move_initial_pose changes where a free or a kinematic body starts, after a reset too: at a new pose, given
+     *        that it is now where it starts. In the keyframes, where it can start somewhere else, it moves in the same
+     *        way. The caller must hold physics_mutex_.
+     */
+    void _move_initial_pose(const int& body, const mjtNum pos[3], const mjtNum quat[4])
+    {
+        // The motion from the current pose to the new one, in the world
+        mjtNum inverse_pos[3], inverse_quat[4], motion_pos[3], motion_quat[4];
+        mju_negPose(inverse_pos, inverse_quat, d_->xpos + 3 * body, d_->xquat + 4 * body);
+        mju_mulPose(motion_pos, motion_quat, pos, quat, inverse_pos, inverse_quat);
+        auto move = [&](mjtNum* p, mjtNum* q) {
+            mjtNum new_pos[3], new_quat[4];
+            mju_mulPose(new_pos, new_quat, motion_pos, motion_quat, p, q);
+            mju_normalize4(new_quat);
+            mju_copy3(p, new_pos);
+            mju_copy4(q, new_quat);
+        };
+        const int mocap = m_->body_mocapid[body];
+        if (mocap >= 0)
+        {
+            move(m_->body_pos + 3 * body, m_->body_quat + 4 * body);
+            for (int k = 0; k < m_->nkey; k++)
+                move(m_->key_mpos + 3 * (k * m_->nmocap + mocap), m_->key_mquat + 4 * (k * m_->nmocap + mocap));
+            return;
+        }
+        const int adr = m_->jnt_qposadr[m_->body_jntadr[body]];
+        move(m_->qpos0 + adr, m_->qpos0 + adr + 3);
+        mju_copy3(m_->body_pos + 3 * body, m_->qpos0 + adr);
+        mju_copy4(m_->body_quat + 4 * body, m_->qpos0 + adr + 3);
+        for (int k = 0; k < m_->nkey; k++)
+            move(m_->key_qpos + k * m_->nq + adr, m_->key_qpos + k * m_->nq + adr + 3);
     }
 
     /**
@@ -2300,6 +2460,7 @@ public:
             std::copy(input.rgba, input.rgba + 4, m_->site_rgba + 4 * i);
         }
         gui_changed_sites_[{input.type, name}] |= input.new_shape;
+        modified_ = true;
         if (simulation_running_)
             _publish_state();
         else
@@ -2546,22 +2707,34 @@ public:
         {
             std::string name;
             mjtObj type = mjOBJ_BODY;
+            int id = -1;  // of a body, which can have no name
             bool new_shape = false;
             mjtNum pos[3], quat[4], size[3], fovy = 0;
             int shape = 0;
             float rgba[4];
         };
         std::vector<Change> changes;
+        bool new_keyframes = false;  // the bodies start at other poses
+        std::vector<double> key_qpos, key_mpos, key_mquat;
         {
             std::lock_guard<std::mutex> lock(physics_mutex_);
-            for (const std::string& name : gizmo_moved_fixed_bodies_)
-                if (const int body = mj_name2id(m_, mjOBJ_BODY, name.c_str()); body >= 0)
-                {
-                    Change& change = changes.emplace_back();
-                    change.name = name;
-                    mju_copy3(change.pos, m_->body_pos + 3 * body);
-                    mju_copy4(change.quat, m_->body_quat + 4 * body);
-                }
+            for (const int& body : gizmo_moved_bodies_)
+            {
+                Change& change = changes.emplace_back();
+                change.id = body;
+                const char* name = mj_id2name(m_, mjOBJ_BODY, body);
+                change.name = name ? name : "";
+                mju_copy3(change.pos, m_->body_pos + 3 * body);
+                mju_copy4(change.quat, m_->body_quat + 4 * body);
+                if (MujocoGui::movable(m_, body) != MujocoGui::Movable::FIXED)
+                    new_keyframes = true;
+            }
+            if (new_keyframes)
+            {
+                key_qpos.assign(m_->key_qpos, m_->key_qpos + m_->nkey * m_->nq);
+                key_mpos.assign(m_->key_mpos, m_->key_mpos + 3 * m_->nkey * m_->nmocap);
+                key_mquat.assign(m_->key_mquat, m_->key_mquat + 4 * m_->nkey * m_->nmocap);
+            }
             for (const auto& [object, new_shape] : gui_changed_sites_)
             {
                 const auto& [type, name] = object;
@@ -2584,12 +2757,27 @@ public:
                 change.shape = m_->site_type[id];
                 std::copy(m_->site_rgba + 4 * id, m_->site_rgba + 4 * id + 4, change.rgba);
             }
-            gizmo_moved_fixed_bodies_.clear();
+            gizmo_moved_bodies_.clear();
             gui_changed_sites_.clear();
+        }
+        int key = 0;
+        for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY); new_keyframes && e; e = mjs_nextElement(spec_, e), key++)
+        {
+            auto part = [&](mjDoubleVec* values, const std::vector<double>& all) {
+                const int size = m_->nkey > 0 ? static_cast<int>(all.size() / m_->nkey) : 0;
+                if (size > 0 && key < m_->nkey)
+                    mjs_setDouble(values, all.data() + key * size, size);
+            };
+            part(mjs_asKey(e)->qpos, key_qpos);
+            part(mjs_asKey(e)->mpos, key_mpos);
+            part(mjs_asKey(e)->mquat, key_mquat);
         }
         for (Change& change : changes)
         {
-            mjsElement* element = mjs_findElement(spec_, change.type, change.name.c_str());
+            mjsElement* element = change.id < 0 ? mjs_findElement(spec_, change.type, change.name.c_str())
+                                                : mjs_firstElement(spec_, change.type);
+            while (change.id >= 0 && element && mjs_getId(element) != change.id)
+                element = mjs_nextElement(spec_, element);
             if (!element || !_to_spec_frame(element, change.name, change.pos, change.quat))
                 continue;
             auto set_pose = [&change](auto* object) {
@@ -2754,6 +2942,8 @@ public:
             } resume{impl, rebuild_gpu_context, restart_physics, gpu_resources_change};
 
             impl.recompile(*scene.impl_, rebuild_gpu_context);
+            impl.modified_ = true;
+            impl.memory_files_.insert(scene.impl_->assets_.begin(), scene.impl_->assets_.end());
         }
         catch (...)
         {
@@ -2764,6 +2954,55 @@ public:
             throw;
         }
         mj_deleteSpec(backup);
+    }
+
+    /**
+     * @brief _save_model saves the scene (see DQ_MujocoInterface::save_model()). Main thread only.
+     */
+    void _save_model(const std::string& file_name)
+    {
+        namespace fs = std::filesystem;
+        const std::string function_name = "Bad call in DQ_MujocoInterface::save_model";
+        fs::path file = file_name;
+        if (file.extension().empty())
+            file += ".xml";
+        const fs::path folder = fs::absolute(file).parent_path();
+        if (file.filename().empty() || file.extension() != ".xml")
+            throw std::invalid_argument(function_name + ". The name of the file \"" + file_name + "\" must end in .xml.");
+        if (!fs::is_directory(folder))
+            throw std::invalid_argument(function_name + ". There is no folder \"" + folder.string() + "\".");
+#ifdef DQ_MUJOCO_HAS_GUI
+        _keep_gui_changes();
+#endif
+        const DQ_MujocoSceneBuilder::Impl::SavedScene scene =
+            DQ_MujocoSceneBuilder::Impl::save(spec_, memory_files_, model_folder_, folder);
+
+        auto write = [&](const fs::path& path, const void* content, const std::size_t& size) {
+            std::ofstream stream(path, std::ios::binary);
+            stream.write(static_cast<const char*>(content), static_cast<std::streamsize>(size));
+            stream.close();
+            if (!stream)
+                throw std::runtime_error(function_name + ". Failed to write the file \"" + path.string() + "\".");
+        };
+        std::error_code error;
+        for (const auto& [name, content] : scene.files)
+        {
+            const fs::path path = folder / name;
+            fs::create_directories(path.parent_path(), error);
+            if (!fs::exists(path))  // otherwise it is the same file
+                write(path, content.data(), content.size());
+        }
+        // The model at the end, and at once: if something fails, the previous file is still there
+        fs::path unfinished = folder / file.filename();
+        unfinished += ".part";
+        write(unfinished, scene.xml.data(), scene.xml.size());
+        fs::rename(unfinished, folder / file.filename(), error);
+        if (error)
+        {
+            const std::string reason = error.message();
+            fs::remove(unfinished, error);
+            throw std::runtime_error(function_name + ". Failed to write the file \"" + file.string() + "\": " + reason);
+        }
     }
 
 #ifdef DQ_MUJOCO_HAS_GUI
@@ -2964,6 +3203,7 @@ public:
                 reset(requests.reset_keyframe);
             _run_gui_capture(gui_->take_capture_request());
             _run_scene_edits();
+            _run_file_request(gui_->take_file_request());
             // The cameras of the windows that were opened or closed. If the program turned the shadows off
             // (e.g., without a GPU), they are rendered in the fast way too.
             std::map<std::string, bool> windows;
@@ -6404,6 +6644,35 @@ bool DQ_MujocoInterface::is_gui_enabled() const
 }
 
 /**
+ * @brief Make the GUI an editor of models, as in the program mujoco_editor (off by default)
+ * @param flag true to enable it. It also shows the GUI.
+ *
+ * The File menu can then also open other models and make new ones, and everything that can be added in the window can
+ * be renamed, deleted or moved to another body, also what the model had. The title of the window shows the file, and
+ * the window asks before it loses changes that are not saved.
+ *
+ * Enable it only in programs that do not depend on what the model has: the user can change it, or open another one, in
+ * should_close_window(). A program that controls a robot can save its scene with File > Save, or with save_model(),
+ * without it.
+ *
+ * @throws std::runtime_error If flag is true and the library has no GUI (see is_gui_available())
+ */
+void DQ_MujocoInterface::set_editor_enabled(const bool& flag)
+{
+    if (flag)
+        set_gui_enabled(true);
+    impl_->editor_enabled_ = flag;
+}
+
+/**
+ * @brief Whether the GUI is an editor of models (see set_editor_enabled())
+ */
+bool DQ_MujocoInterface::is_editor_enabled() const
+{
+    return impl_->editor_enabled_;
+}
+
+/**
  * @brief Edit the loaded scene, also while the simulation runs: add or remove objects, sites,
  *        lights and robots
  * @param edit A function that edits the scene with the methods of DQ_MujocoSceneBuilder, e.g.,
@@ -6440,6 +6709,33 @@ void DQ_MujocoInterface::edit_scene(const std::function<void(DQ_MujocoSceneBuild
 {
     _check_model();
     impl_->_edit_scene(edit);
+}
+
+/**
+ * @brief Save the scene in an XML file (MJCF), with the changes made with edit_scene() and in the GUI
+ * @param file The file, which is overwritten if it exists. It must end in .xml (added if it has no extension), and
+ *        its folder must exist.
+ *
+ * The saved file can be loaded with load_model(). The meshes and textures of the scene that are not already in the
+ * folder of the file (or in one inside it) are copied next to it, in assets/ or robot_assets/. A file of the folder with
+ * the same name and another content is not overwritten: the copy gets another name.
+ *
+ * The scene is saved as it starts, not as it is now: the positions of the joints and of the free objects, and the poses
+ * and welds set by the program (e.g., with set_site_pose()), are not saved. In the GUI, free objects that are placed with
+ * the gizmo before the simulation starts (at the time 0) do keep their pose.
+ *
+ * MuJoCo writes the file: the comments, the includes and the format of the original one are lost, so save it with another
+ * name if they matter.
+ *
+ * Call it from the main thread. The simulation goes on while it is saved.
+ *
+ * @throws std::invalid_argument If the file does not end in .xml, or its folder does not exist
+ * @throws std::runtime_error If a file cannot be read or written
+ */
+void DQ_MujocoInterface::save_model(const std::string& file)
+{
+    _check_model();
+    impl_->_save_model(file);
 }
 
 } // namespace DQ_robotics_extensions

@@ -179,6 +179,27 @@ public:
     };
 
     /**
+     * @brief What the File menu shows about the model. The main thread sets it.
+     */
+    struct Document
+    {
+        std::string file;       // its path; empty if it is not from a file
+        bool saved = false;     // file was written by this window: Save writes it again without asking
+        bool modified = false;  // it has changes that are not saved
+        bool editor = false;    // the window can also open other models, and edit all of this one
+    };
+
+    /**
+     * @brief An action of the File menu, run by the main thread.
+     */
+    struct FileRequest
+    {
+        enum class Action { NONE, NEW, OPEN, SAVE, QUIT };
+        Action action = Action::NONE;
+        std::string file;  // OPEN, SAVE
+    };
+
+    /**
      * @brief A signal of the simulation in the Plots panel, sampled at each step.
      */
     struct PlotSource
@@ -340,6 +361,11 @@ public:
     Requests take_requests();
     CaptureRequest take_capture_request();
     std::vector<SceneEdit> take_scene_edits();
+    FileRequest take_file_request();
+    void set_document(const Document& document);
+    // The model was saved, or not: what was waiting for it (e.g., to open another one) goes on, or is dropped
+    void file_saved(const bool& saved);
+    void ask_to_quit();  // the window is being closed with changes that are not saved
     // Shows a short text in the status bar for some seconds, and the details with the mouse over it. Any thread.
     void show_message(const std::string& text, const std::string& details, const bool& is_error);
     // The cameras whose windows are open (true: they show the depth), for the renderer of the cameras.
@@ -414,6 +440,10 @@ private:
     Requests requests_;
     CaptureRequest capture_request_;
     std::vector<SceneEdit> scene_edits_;
+    FileRequest file_request_;
+    Document document_;
+    bool quit_asked_ = false;
+    enum class SaveResult { NONE, SAVED, FAILED } save_result_ = SaveResult::NONE;
     struct Message
     {
         std::string text, details;
@@ -422,6 +452,27 @@ private:
     };
     Message message_;
     bool capture_only_view_ = false;  // viewer thread only
+
+    // The dialogs of the File menu (viewer thread only)
+    struct FileDialog
+    {
+        struct Entry { std::string name; bool is_folder; };
+        FileRequest::Action action = FileRequest::Action::NONE;  // OPEN, SAVE, or NONE: closed
+        std::string folder;
+        std::vector<Entry> entries;
+        char folder_text[1024] = "";
+        char name[256] = "";
+        std::string error;
+        std::string replace;  // the existing file that it asks to replace
+        bool open_popup = false;
+        bool focus_name = false;
+    };
+    FileDialog file_dialog_;
+    FileRequest::Action pending_ = FileRequest::Action::NONE;  // what waits for the answer about the changes, or for the file
+    bool ask_changes_ = false;
+    bool save_asked_ = false;  // after that answer
+    bool is_editor_ = false;   // of document_
+    bool pending_after_save_ = false;
 
     // State of the panels (viewer thread only)
     int selected_body_ = -1;
@@ -559,6 +610,17 @@ private:
                           const std::function<void(const std::string&)>& save = nullptr);
 
     void _menu_bar(const Frame& frame);
+    Document _document();
+    void _file_menu(const Frame& frame);
+    void _file_shortcuts(const Frame& frame);
+    // NEW, OPEN or QUIT, after asking what to do with the changes that are not saved
+    void _leave_model(const FileRequest::Action& action);
+    void _continue_pending();
+    void _save(const Frame& frame, const bool& as);
+    void _open_file_dialog(const FileRequest::Action& action, const std::string& folder, const std::string& name);
+    void _read_folder(const std::string& folder);
+    void _request_file(const FileRequest::Action& action, const std::string& file = "");
+    void _file_windows(const Frame& frame);
     void _status_bar(const Frame& frame);
     void _dock_layout(const unsigned int& dockspace_id);
     void _scene_panel(const Frame& frame);

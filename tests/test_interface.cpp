@@ -2742,6 +2742,157 @@ static void scene_builder_robot_with_meshes()
     std::filesystem::remove_all(directory);
 }
 
+// A directory for the files of a test, deleted with it
+struct TestDirectory
+{
+    const std::filesystem::path path;
+    explicit TestDirectory(const std::string& name) : path(std::filesystem::temp_directory_path() / name)
+    {
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directories(path);
+    }
+    ~TestDirectory() { std::filesystem::remove_all(path); }
+    std::string write(const std::string& name, const std::string& content) const
+    {
+        std::ofstream(path / name, std::ios::binary) << content;
+        return (path / name).string();
+    }
+};
+
+// An OBJ file with a tetrahedron of the given size
+static std::string tetrahedron_file(const std::string& size)
+{
+    return "v 0 0 0\nv " + size + " 0 0\nv 0 " + size + " 0\nv 0 0 " + size
+           + "\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
+}
+
+static void save_model()
+{
+    // A model with another one attached. Each one has its own mesh, in files with the same name
+    const TestDirectory folder("dq_mujoco_test_save_model");
+    std::filesystem::create_directories(folder.path / "arm" / "meshes");
+    std::filesystem::create_directories(folder.path / "saved");
+    folder.write("part.obj", tetrahedron_file("0.1"));
+    folder.write("arm/meshes/part.obj", tetrahedron_file("0.3"));
+    folder.write("arm/arm.xml", R"(<mujoco model="arm">
+        <compiler meshdir="meshes"/>
+        <asset><mesh name="part" file="part.obj"/></asset>
+        <worldbody><body name="link"><joint name="j" axis="0 1 0"/><geom type="mesh" mesh="part"/></body></worldbody>
+        </mujoco>)");
+    const std::string original = folder.write("main.xml", R"(<mujoco model="main">
+        <asset><mesh name="part" file="part.obj"/><model name="arm" file="arm/arm.xml"/></asset>
+        <worldbody>
+          <body name="object" pos="0 0 1"><freejoint/><geom type="mesh" mesh="part"/><site name="tip"/></body>
+          <body name="base" pos="1 0 1"><attach model="arm" body="link" prefix="arm_"/></body>
+        </worldbody>
+        <keyframe><key name="up" qpos="0 0 2 1 0 0 0 0.5"/></keyframe>
+        </mujoco>)");
+    const std::string saved = (folder.path / "saved" / "model.xml").string();
+
+    auto check_same = [](DQ_MujocoInterface& a, DQ_MujocoInterface& b) {
+        a.reset_simulation("up");
+        b.reset_simulation("up");
+        for (int i = 0; i < 100; i++)
+        {
+            a.trigger_next_simulation_step();
+            b.trigger_next_simulation_step();
+        }
+        const auto joints = a.get_joint_names(true);
+        CHECK(joints == b.get_joint_names(true));
+        CHECK((a.get_joint_positions(joints) - b.get_joint_positions(joints)).norm() < 1E-9);
+        for (const auto& name : {"object", "arm_link"})
+        {
+            // Each one has its own mesh
+            CHECK((a.get_center_of_mass(name) - b.get_center_of_mass(name)).vec4().norm() < 1E-9);
+            CHECK(error_of(a.get_body_pose(name) - b.get_body_pose(name)) < 1E-9);
+        }
+    };
+    DQ_MujocoInterface mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.save_model(saved));  // there is no model
+    mi.load_model(original);
+    mi.save_model((folder.path / "saved" / "model").string());  // ".xml" is added
+    CHECK(std::filesystem::exists(saved));
+    {
+        DQ_MujocoInterface copy(HEADLESS);
+        copy.load_model(saved);
+        check_same(mi, copy);
+        // The center of mass of a tetrahedron is at a quarter of its size, along each axis
+        auto size = [&copy](const std::string& name) {
+            return 4/std::sqrt(3.0)
+                   *(copy.get_center_of_mass(name) - translation(copy.get_body_pose(name))).vec4().norm();
+        };
+        CHECK(std::abs(size("object") - 0.1) < 1E-4 && std::abs(size("arm_link") - 0.3) < 1E-4);
+    }
+
+    // With changes, over the same file, and next to the original, whose files stay as they are
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.add_site("point", 1 + 0.5*E_*(0.1*k_));
+        scene.attach_site("point", 1 + 0.5*E_*(0.1*k_), "arm_link");
+        scene.add_box("box", 1 + 0.5*E_*(3*i_ + k_), {0.1, 0.1, 0.1});
+    });
+    mi.save_model(saved);
+    const std::string edited = (folder.path / "edited.xml").string();
+    mi.save_model(edited);
+    for (const auto& file : {saved, edited})
+    {
+        DQ_MujocoInterface copy(HEADLESS);
+        copy.load_model(file);
+        check_same(mi, copy);
+        CHECK(error_of(copy.get_body_pose("box") - mi.get_body_pose("box")) < 1E-9);
+        CHECK(error_of(copy.get_site_pose("point") - mi.get_site_pose("point")) < 1E-9);
+    }
+    auto content = [](const std::filesystem::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    CHECK(content(folder.path / "part.obj") == tetrahedron_file("0.1"));
+    CHECK(content(folder.path / "arm" / "meshes" / "part.obj") == tetrahedron_file("0.3"));
+    CHECK(content(original).find("arm/arm.xml") != std::string::npos);
+
+    CHECK_THROWS(std::invalid_argument, mi.save_model((folder.path / "no_folder" / "model.xml").string()));
+}
+
+static void save_model_from_memory()
+{
+    // A scene of the scene builder, with a robot with a mesh and a texture
+    const TestDirectory folder("dq_mujoco_test_save_scene");
+    DQ_MujocoSceneBuilder builder("scene");
+    builder.add_floor();
+    const auto robot = builder.add_robot(meshed_robot(), "a_");
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.save_model((folder.path / "scene.xml").string());
+
+    DQ_MujocoInterface copy(HEADLESS);
+    copy.load_model((folder.path / "scene.xml").string());
+    CHECK(copy.get_joint_names(true) == mi.get_joint_names(true));
+    copy.reset_simulation("home");
+    check_placed_at_home(copy, robot, DQ(1));
+}
+
+static void failed_edits_keep_the_simulation()
+{
+    // MuJoCo finds that the tendon has lost its site only when it changes the simulation
+    const TestDirectory folder("dq_mujoco_test_failed_edits");
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(folder.write("tendon.xml", R"(<mujoco><worldbody>
+        <body name="a" pos="0 0 1"><freejoint/><geom size="0.1"/><site name="s1"/><site name="s2" pos="0.1 0 0"/></body>
+        <body name="b" pos="1 0 1"><freejoint/><geom size="0.1"/><site name="s3"/></body>
+        </worldbody><tendon><spatial name="t"><site site="s1"/><site site="s3"/></spatial></tendon></mujoco>)"));
+    for (int i = 0; i < 10; i++)
+        mi.trigger_next_simulation_step();
+    const double time = mi.get_simulation_time();
+    const DQ x = mi.get_body_pose("a");
+    CHECK_THROWS(std::exception, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("s1"); }));
+    CHECK(mi.get_simulation_time() == time);
+    CHECK(error_of(mi.get_body_pose("a") - x) < 1E-12);
+    mi.trigger_next_simulation_step();
+    CHECK(mi.get_simulation_time() > time);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("s2"); });
+    mi.get_site_pose("s1");
+    CHECK_THROWS(std::exception, mi.get_site_pose("s2"));
+}
+
 static void scene_builder_robot_from_file()
 {
     // The same scene with a robot from a file (with an <include> file, a mesh and a texture) and from memory
@@ -3052,23 +3203,6 @@ static void remove_and_add_again()
         mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("a_base"); });
     }
 }
-
-// A directory for the files of a test, deleted with it
-struct TestDirectory
-{
-    const std::filesystem::path path;
-    explicit TestDirectory(const std::string& name) : path(std::filesystem::temp_directory_path() / name)
-    {
-        std::filesystem::remove_all(path);
-        std::filesystem::create_directories(path);
-    }
-    ~TestDirectory() { std::filesystem::remove_all(path); }
-    std::string write(const std::string& name, const std::string& content) const
-    {
-        std::ofstream(path / name, std::ios::binary) << content;
-        return (path / name).string();
-    }
-};
 
 // A box from the origin to size, as an OBJ file (with a material, which is ignored) or a binary STL file
 static std::string box_file(const Vector3d& size, const bool& stl)
@@ -4326,9 +4460,17 @@ static void gui_api()
         CHECK(!mi.should_close_window());
         mi.set_gui_enabled(false);
         CHECK(!mi.is_gui_enabled());
+        // The editor of models shows the GUI
+        CHECK(!mi.is_editor_enabled());
+        mi.set_editor_enabled(true);
+        CHECK(mi.is_editor_enabled() && mi.is_gui_enabled());
+        mi.set_editor_enabled(false);
+        CHECK(!mi.is_editor_enabled() && mi.is_gui_enabled());
     }
     else
     {
+        CHECK_THROWS(std::runtime_error, mi.set_editor_enabled(true));
+        CHECK(!mi.is_editor_enabled());
         CHECK_THROWS(std::runtime_error, mi.set_gui_enabled(true));
         mi.set_gui_enabled(false);
         CHECK(!mi.is_gui_enabled());
@@ -4975,6 +5117,9 @@ int main(int argc, char** argv)
         {"sites_on_bodies", sites_on_bodies},
         {"sensors_on_other_bodies", sensors_on_other_bodies},
         {"scene_builder_robot_with_meshes", scene_builder_robot_with_meshes},
+        {"save_model", save_model},
+        {"save_model_from_memory", save_model_from_memory},
+        {"failed_edits_keep_the_simulation", failed_edits_keep_the_simulation},
         {"scene_builder_robot_from_file", scene_builder_robot_from_file},
         {"scene_builder_robot_from_file_with_several", scene_builder_robot_from_file_with_several},
         {"edit_scene_robot_with_meshes", edit_scene_robot_with_meshes},

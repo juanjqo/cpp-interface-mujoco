@@ -25,6 +25,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -941,6 +942,43 @@ void MujocoGui::_request_capture(const CaptureRequest::Action& action,
     message_ = Message();  // of the previous one
 }
 
+MujocoGui::FileRequest MujocoGui::take_file_request()
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    return std::exchange(file_request_, FileRequest());
+}
+
+void MujocoGui::set_document(const Document& document)
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    document_ = document;
+}
+
+void MujocoGui::file_saved(const bool& saved)
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    save_result_ = saved ? SaveResult::SAVED : SaveResult::FAILED;
+}
+
+void MujocoGui::ask_to_quit()
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    quit_asked_ = true;
+}
+
+void MujocoGui::_request_file(const FileRequest::Action& action, const std::string& file)
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    file_request_ = {action, file};
+    message_ = Message();  // of the previous one
+}
+
+MujocoGui::Document MujocoGui::_document()
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    return document_;
+}
+
 std::vector<MujocoGui::SceneEdit> MujocoGui::take_scene_edits()
 {
     std::lock_guard<std::mutex> lock(requests_mutex_);
@@ -1090,6 +1128,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _profiler_panel(frame);
     _plots_panel(frame);
     _about_window();
+    _file_windows(frame);
     wants_mouse_ = io.WantCaptureMouse;
 
     // The 3D view is drawn in the free (central) area of the dock space
@@ -1573,7 +1612,10 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
 
 void MujocoGui::_shortcuts(const Frame& frame)
 {
-    // Not while the user types in a text field
+    // Not while the user answers a dialog, or types in a text field
+    if (ImGui::GetTopMostPopupModal())
+        return;
+    _file_shortcuts(frame);
     if (ImGui::GetIO().WantTextInput)
         return;
     const bool stepped = frame.statistics.stepped_by_program;
@@ -1612,6 +1654,346 @@ void MujocoGui::_shortcuts(const Frame& frame)
 
 
 //--------------------------------------------------------------------------------------------------
+// Files
+//--------------------------------------------------------------------------------------------------
+
+void MujocoGui::_file_menu(const Frame& frame)
+{
+    using Action = FileRequest::Action;
+    const bool editor = _document().editor;
+    if (editor)
+    {
+        if (ImGui::MenuItem("New", "Ctrl+N"))
+            _leave_model(Action::NEW);
+        if (ImGui::MenuItem("Open...", "Ctrl+O"))
+            _leave_model(Action::OPEN);
+        ImGui::Separator();
+    }
+    if (ImGui::MenuItem("Save", "Ctrl+S"))
+        _save(frame, false);
+    if (ImGui::MenuItem("Save as...", "Ctrl+Shift+S"))
+        _save(frame, true);
+    if (editor)
+    {
+        ImGui::Separator();
+        if (ImGui::MenuItem("Quit"))
+            _leave_model(Action::QUIT);
+    }
+}
+
+void MujocoGui::_file_shortcuts(const Frame& frame)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!io.KeyCtrl)
+        return;
+    if (ImGui::IsKeyPressed(ImGuiKey_S, false))
+        _save(frame, io.KeyShift);
+    if (!_document().editor)
+        return;
+    if (ImGui::IsKeyPressed(ImGuiKey_O, false))
+        _leave_model(FileRequest::Action::OPEN);
+    if (ImGui::IsKeyPressed(ImGuiKey_N, false))
+        _leave_model(FileRequest::Action::NEW);
+}
+
+void MujocoGui::_leave_model(const FileRequest::Action& action)
+{
+    pending_ = action;
+    if (_document().modified)
+        ask_changes_ = true;
+    else
+        _continue_pending();
+}
+
+void MujocoGui::_continue_pending()
+{
+    const FileRequest::Action action = std::exchange(pending_, FileRequest::Action::NONE);
+    pending_after_save_ = false;
+    if (action == FileRequest::Action::OPEN)
+        _open_file_dialog(action, std::filesystem::path(_document().file).parent_path().string(), "");
+    else if (action != FileRequest::Action::NONE)
+        _request_file(action);
+}
+
+/**
+ * @brief _save saves the model in its file, or asks for one. The file that the model was loaded from is only written if
+ *        the user chooses it, since MuJoCo does not keep its comments nor its includes.
+ */
+void MujocoGui::_save(const Frame& frame, const bool& as)
+{
+    const Document document = _document();
+    if (document.saved && !as)
+    {
+        _request_file(FileRequest::Action::SAVE, document.file);
+        return;
+    }
+    const std::filesystem::path file(document.file);
+    std::string name = file.filename().string();
+    if (name.empty())
+    {
+        for (const char c : std::string(frame.m->names))  // the name of the model, without what a file cannot have
+            name += std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' ? c : '_';
+        name = (name.empty() ? "scene" : name) + ".xml";
+    }
+    else if (!document.saved)
+        name = file.stem().string() + "_edited.xml";
+    _open_file_dialog(FileRequest::Action::SAVE, file.parent_path().string(), name);
+}
+
+void MujocoGui::_open_file_dialog(const FileRequest::Action& action, const std::string& folder, const std::string& name)
+{
+    std::error_code error;
+    // The folder of the model, or the last one, or that of the program
+    std::string start = folder.empty() ? file_dialog_.folder : folder;
+    if (start.empty())
+        start = std::filesystem::current_path(error).string();
+    file_dialog_ = FileDialog();
+    file_dialog_.action = action;
+    file_dialog_.open_popup = true;
+    file_dialog_.focus_name = action == FileRequest::Action::SAVE;
+    std::snprintf(file_dialog_.name, sizeof(file_dialog_.name), "%s", name.c_str());
+    _read_folder(start);
+}
+
+void MujocoGui::_read_folder(const std::string& folder)
+{
+    namespace fs = std::filesystem;
+    FileDialog& dialog = file_dialog_;
+    std::error_code error;
+    const fs::path path = fs::weakly_canonical(folder, error);
+    std::vector<FileDialog::Entry> entries;
+    fs::directory_iterator it(path, fs::directory_options::skip_permission_denied, error);
+    for (; !error && it != fs::directory_iterator(); it.increment(error))
+    {
+        std::error_code ignored;
+        const std::string name = it->path().filename().string();
+        const bool is_folder = it->is_directory(ignored);
+        std::string extension = it->path().extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (name.empty() || name[0] == '.' || (!is_folder && extension != ".xml"))
+            continue;
+        entries.push_back({name, is_folder});
+    }
+    if (error)
+    {
+        dialog.error = "The folder cannot be read: " + error.message();
+        return;  // it stays in the previous one
+    }
+    auto lower = [](std::string text) {
+        for (char& c : text)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return text;
+    };
+    std::sort(entries.begin(), entries.end(), [&](const FileDialog::Entry& a, const FileDialog::Entry& b) {
+        return a.is_folder != b.is_folder ? a.is_folder : lower(a.name) < lower(b.name);
+    });
+    dialog.folder = path.string();
+    dialog.entries = std::move(entries);
+    dialog.error.clear();
+    std::snprintf(dialog.folder_text, sizeof(dialog.folder_text), "%s", dialog.folder.c_str());
+}
+
+/**
+ * @brief _file_windows draws the dialogs of the File menu: to choose a file, and to ask about the changes that are not
+ *        saved.
+ */
+void MujocoGui::_file_windows(const Frame& frame)
+{
+    using Action = FileRequest::Action;
+    const Document document = _document();
+    is_editor_ = document.editor;
+    SaveResult result;
+    bool quit_asked;
+    {
+        std::lock_guard<std::mutex> lock(requests_mutex_);
+        result = std::exchange(save_result_, SaveResult::NONE);
+        quit_asked = std::exchange(quit_asked_, false);
+    }
+    if (quit_asked)
+        _leave_model(Action::QUIT);
+    if (pending_after_save_ && result == SaveResult::SAVED)
+        _continue_pending();
+    else if (result == SaveResult::FAILED)
+    {
+        pending_ = Action::NONE;
+        pending_after_save_ = false;
+    }
+
+    const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    const ImVec2 button_size(ImGui::GetFontSize() * 7, 0);
+    const char* changes_title = "Changes not saved";
+    if (std::exchange(ask_changes_, false))
+        ImGui::OpenPopup(changes_title);
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal(changes_title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove))
+    {
+        const std::string name = std::filesystem::path(document.file).filename().string();
+        ImGui::Text("%s has changes that are not saved.", name.empty() ? "The new scene" : name.c_str());
+        ImGui::Spacing();
+        if (ImGui::Button("Save", button_size))
+        {
+            pending_after_save_ = true;
+            if (document.saved)
+                _request_file(Action::SAVE, document.file);
+            else
+                save_asked_ = true;  // the other dialog, once this one is closed
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Don't save", button_size))
+        {
+            _continue_pending();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", button_size) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        {
+            pending_ = Action::NONE;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (std::exchange(save_asked_, false))
+        _save(frame, false);
+
+    FileDialog& dialog = file_dialog_;
+    if (dialog.action == Action::NONE)
+        return;
+    const bool saving = dialog.action == Action::SAVE;
+    const char* title = saving ? "Save the model" : "Open a model";
+    if (std::exchange(dialog.open_popup, false))
+        ImGui::OpenPopup(title);
+    const ImVec2 window = ImGui::GetMainViewport()->WorkSize;
+    const float em = ImGui::GetFontSize();
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(40 * em, 0.9f * window.x), std::min(30 * em, 0.9f * window.y)),
+                             ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoCollapse))
+        return;
+
+    std::string go_to;    // another folder
+    bool accept = false;  // the file of the name field
+    // The folder: up, or typed
+    const std::filesystem::path folder(dialog.folder);
+    ImGui::BeginDisabled(!folder.has_parent_path() || folder == folder.parent_path());
+    if (ImGui::Button("Up"))
+        go_to = folder.parent_path().string();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::InputText("##folder", dialog.folder_text, sizeof(dialog.folder_text), ImGuiInputTextFlags_EnterReturnsTrue))
+        go_to = dialog.folder_text;
+
+    // Its folders and models
+    const float below = 2 * ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing()
+                        + ImGui::GetStyle().ItemSpacing.y;
+    if (ImGui::BeginChild("##files", ImVec2(0, -below), ImGuiChildFlags_Borders))
+    {
+        for (std::size_t i = 0; i < dialog.entries.size(); i++)
+        {
+            const FileDialog::Entry& entry = dialog.entries[i];
+            ImGui::PushID(static_cast<int>(i));
+            const std::string text = entry.is_folder ? entry.name + "/" : entry.name;
+            const bool selected = !entry.is_folder && entry.name == dialog.name;
+            if (entry.is_folder)
+                ImGui::PushStyleColor(ImGuiCol_Text, color(ACCENT));
+            if (ImGui::Selectable(text.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick))
+            {
+                const bool twice = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                if (entry.is_folder && twice)
+                    go_to = (folder / entry.name).string();
+                else if (!entry.is_folder)
+                {
+                    std::snprintf(dialog.name, sizeof(dialog.name), "%s", entry.name.c_str());
+                    dialog.replace.clear();
+                    accept = twice;
+                }
+            }
+            if (entry.is_folder)
+                ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+        if (dialog.entries.empty())
+            ImGui::TextDisabled("No folders nor XML files");
+    }
+    ImGui::EndChild();
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Name");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (std::exchange(dialog.focus_name, false))
+        ImGui::SetKeyboardFocusHere();
+    if (ImGui::InputText("##name", dialog.name, sizeof(dialog.name), ImGuiInputTextFlags_EnterReturnsTrue))
+        accept = true;
+    if (ImGui::IsItemEdited())
+        dialog.replace.clear();
+    if (!dialog.error.empty())
+        ImGui::TextColored(color(SELECTION), "%s", dialog.error.c_str());
+    else if (!dialog.replace.empty())
+        ImGui::TextColored(color(SELECTION), "%s already exists. Replace it?", dialog.name);
+    else
+        ImGui::TextDisabled("%s", saving ? "Its meshes and textures are copied next to it" : "");
+
+    // The name can be a path
+    std::filesystem::path file(dialog.name);
+    ImGui::BeginDisabled(file.empty());
+    if (ImGui::Button(!saving ? "Open" : (dialog.replace.empty() ? "Save" : "Replace"), button_size))
+        accept = true;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    bool close = false;
+    if (ImGui::Button("Cancel", button_size) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    {
+        pending_ = Action::NONE;
+        pending_after_save_ = false;
+        close = true;
+    }
+    if (accept && !close && !file.empty())
+    {
+        std::error_code error;
+        file = folder / file;  // or the file, if it is an absolute path
+        if (std::filesystem::is_directory(file, error))
+        {
+            go_to = file.string();
+            dialog.name[0] = 0;
+        }
+        else
+        {
+            if (file.extension().empty())
+                file += ".xml";
+            const bool exists = std::filesystem::exists(file, error);
+            if (!saving && !exists)
+                dialog.error = "There is no file " + file.filename().string();
+            else if (saving && exists && dialog.replace != file.string())
+            {
+                dialog.error.clear();
+                dialog.replace = file.string();  // asks before writing it
+            }
+            else
+            {
+                _request_file(dialog.action, file.string());
+                close = true;
+            }
+        }
+    }
+    if (!go_to.empty())
+    {
+        dialog.replace.clear();
+        _read_folder(go_to);
+    }
+    if (close)
+    {
+        dialog.action = Action::NONE;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+
+//--------------------------------------------------------------------------------------------------
 // Bars
 //--------------------------------------------------------------------------------------------------
 
@@ -1622,6 +2004,12 @@ void MujocoGui::_menu_bar(const Frame& frame)
     const bool stepped = frame.statistics.stepped_by_program;
     if (!ImGui::BeginMainMenuBar())
         return;
+
+    if (ImGui::BeginMenu("File"))
+    {
+        _file_menu(frame);
+        ImGui::EndMenu();
+    }
 
     if (ImGui::BeginMenu("Simulation"))
     {
@@ -2054,6 +2442,10 @@ void view_pose(const mjvScene& scn, mjtNum pos[3], mjtNum quat[4])
 bool MujocoGui::_was_added(const mjModel* m, const int& type, const int& id) const
 {
     const char* name = id >= 0 && id < object_count(m, type) ? mj_id2name(m, type, id) : nullptr;
+    // In the editor there is no program that uses the others
+    if (name && is_editor_ && (type == mjOBJ_SITE || type == mjOBJ_CAMERA
+                               || (type == mjOBJ_BODY && id > 0 && m->body_parentid[id] == 0)))
+        return true;
     return name && added_.count({type, name}) > 0;
 }
 

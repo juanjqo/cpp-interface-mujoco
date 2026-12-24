@@ -43,6 +43,8 @@ The programs that use it can be in C++17.
   mouse (Ctrl + drag, MuJoCo's perturbation), or place them with a gizmo, and turn the camera with a navigation gizmo
   that shows the axes of the world. Floating windows show what the cameras of the model see, and
   bodies and sites can leave trails. Built with [Dear ImGui](https://github.com/ocornut/imgui)
+- Editor of models, `mujoco_editor`: open an MJCF file, add sites, sensors, cameras and objects in the window, place
+  them and save it. A program can also save its scene, with `save_model()`
 - Plots of the joints, the sensors and the signals of your program (e.g., the error of a controller), while the
   simulation runs
 - Screenshots and videos (MP4 or GIF) of the window, from the program or from the GUI
@@ -111,6 +113,7 @@ cd ~/git/cpp-interface-mujoco
 #    To build only the library, add -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
 #    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
+#    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr/local
@@ -133,6 +136,7 @@ sudo ldconfig
 #    To build only the library, add -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
 #    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
+#    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=$HOME/opt
@@ -393,7 +397,8 @@ The **gizmo**, as in Omniverse, moves (W) and rotates (E) the selected body with
 kinematic bodies, and fixed bodies attached to the world, such as the base of a fixed robot, which moves the whole
 robot, and sites and cameras; bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
 simulation runs (free bodies are released with zero velocity). Fixed bodies, sites and cameras keep their new pose, also in `edit_scene()`;
-`reset_simulation()` puts free and kinematic bodies back. The **navigation gizmo**, in the top-right corner, shows the
+`reset_simulation()` puts free and kinematic bodies back, unless they were moved before the simulation started (at time
+0): then they start where they were placed. The **navigation gizmo**, in the top-right corner, shows the
 axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or drag the gizmo to turn the camera.
 
 The **Add** menu (or a right click on a body or a joint of the Scene panel) adds a **site** to the selected body: a
@@ -412,8 +417,8 @@ view** does the same later, and its field of view can be changed. The program re
 
 What was added in the window can be deleted (Del), and its sites, sensors and cameras renamed and moved to another body,
 but not what the program or the model has, since the program can be using it. Each of these changes recompiles the scene as
-`edit_scene()` does, so with large meshes the simulation stops for some tenths of a second. They are not saved in a file:
-they are lost when the program ends.
+`edit_scene()` does, so with large meshes the simulation stops for some tenths of a second. They are lost when the
+program ends, unless they are saved in a file (see [Editor](#editor)).
 
 The **Trails** of the Properties panel draw the line that the selected body, or one of its sites (e.g., an end effector),
 leaves as it moves, with the color, the width and the length that you choose. They are only of the GUI: the program does
@@ -437,6 +442,33 @@ the program". Reset, selection, the gizmos and Ctrl + drag still work. They are 
 The GUI is off by default, and has no effect in headless mode. `DQ_MujocoInterface::is_gui_available()` is `false`
 if the library was built with `-DDQ_MUJOCO_BUILD_GUI=OFF`; `set_gui_enabled(true)` then throws. The API is the same
 in both builds.
+
+### Editor
+
+`mujoco_editor` is the same window as a program, to edit models. It is installed with the library:
+
+```shell
+mujoco_editor model.xml   # or without a file, to start with a new scene
+```
+
+The simulation is paused, so the model is edited as it starts. Add what you need (see [GUI](#gui)), place it with the
+gizmo or in the Properties panel, and save it with **File > Save** (Ctrl+S). The first time, it asks for the name of a new
+file, so that the original is not replaced by accident. Play the simulation to try the model, and reset it to go on.
+
+In the editor, the sites and cameras of the model can also be renamed, moved to another body and deleted, and the bodies
+of the world (e.g., an object or a whole robot) deleted. The **File** menu can also open another model or make a
+new scene, and the window asks before it loses changes that are not saved.
+
+Your own programs with the GUI have **File > Save** too, e.g., to place a site by hand while the robot moves, and keep it.
+`mi.save_model("scene.xml")` does the same from the code, and `mi.set_editor_enabled(true)` makes the window an editor.
+
+- The meshes and textures are copied next to the saved file, in the folder `assets`, except those that are already in
+  its folder. The folder can be moved to another computer.
+- What is saved is the model as it starts, not its state: the positions of the joints are not saved, nor are the poses
+  that the program gave to bodies and sites.
+- It is written again by MuJoCo: the simulation is the same, but the comments, the format and the `<include>` files of
+  the original are not kept.
+- There is no undo yet.
 
 ### Plots
 
@@ -1098,6 +1130,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `load_model(xml)` | Load an MJCF file and open the viewer window (unless headless). Can be called again to switch models |
 | `load_model(model)` | Same, from a `DQ_MujocoModel` held in memory (e.g., `GenericQuadrupedRobot::description().model` or `DQ_MujocoSceneBuilder::build()`) |
 | `edit_scene(edit)` | Edit the loaded scene with a `DQ_MujocoSceneBuilder` (add/remove objects, lights, sites, robots), also while it runs; the state is kept |
+| `save_model(file)` | Save the loaded scene, with its changes, in an MJCF file, and its meshes and textures next to it (see [Editor](#editor)) |
 | `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
 | `get_real_time_factor()` | Simulated time per wall-clock time over the last 0.5 s (0 when not running) |
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
@@ -1138,6 +1171,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `set_weld_enabled(name, flag)` / `is_weld_enabled(name)` / `get_weld_names()` | Hold the bodies of a weld as they are now, or release them / whether they are held / names of the welds |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Visualization toggles |
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show the [GUI](#gui) of the viewer (off by default) / whether it is shown / (static) whether the library has it |
+| `set_editor_enabled(flag)` / `is_editor_enabled()` | Make the GUI an [editor](#editor) of models, as `mujoco_editor` (off by default) / whether it is one |
 | `plot(name, value)` | Plot a number or a vector of the program in the [Plots](#plots) panel of the GUI |
 | `save_screenshot(file, area)` | Save an image of the window, or only of the 3D view (`.png`) |
 | `start_recording(file, fps, area)` / `stop_recording()` / `is_recording()` | Record the window in a video (`.mp4` or `.gif`, with ffmpeg) / complete it / whether it is being recorded |

@@ -13,6 +13,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #pragma once
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h>
 #include "mujoco/mujoco.h"
+#include <filesystem>
 #include <map>
 #include <set>
 #include <string>
@@ -130,6 +131,20 @@ public:
 
     // Compiles a copy of the scene with its "home" keyframe and returns it as MJCF
     std::string to_xml() const;
+    // Writes a compiled scene as MJCF, with exact numbers
+    static std::string write_xml(const mjSpec* spec, const std::string& function_name);
+
+    // A scene ready to be written in a folder, with the files to write there, by their path in it. The files that are
+    // already in the folder are used where they are.
+    using Files = std::map<std::string, std::vector<unsigned char>>;
+    struct SavedScene
+    {
+        std::string xml;
+        Files files;
+    };
+    // spec is not changed. Its files are in memory_files, or in the disk, in model_folder (if it is not empty).
+    static SavedScene save(const mjSpec* spec, const Files& memory_files, const std::filesystem::path& model_folder,
+                           const std::filesystem::path& folder);
 };
 
 }
