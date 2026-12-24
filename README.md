@@ -5,7 +5,7 @@
 [![CI](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml)[![Docs](https://img.shields.io/badge/docs-GitHub_Pages-green)](https://juanjqo.github.io/cpp-interface-mujoco/)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Static Badge](https://img.shields.io/badge/MuJoCo-3.16-orange)
 
 
-![The demo example in the viewer, with the GUI: a humanoid, two manipulators and two quadrupeds, with their trails](docs/images/demo.gif)
+![The demo example in the viewer, with the GUI: a humanoid, two manipulators, two quadrupeds and a mobile manipulator, with their trails](docs/images/demo.gif)
 
 An unofficial [DQ Robotics](https://dqrobotics.github.io) interface for C++20 to interact with [MuJoCo](https://mujoco.org).
 The programs that use it can be in C++17.
@@ -233,14 +233,14 @@ cd ~/git/cpp-interface-mujoco/build/examples
 | [`scene_builder`](examples/scene_builder.cpp) | Builds a scene in code (a table, two quadrupeds, an arm and a kinematic block moved with `set_body_pose`) and edits it while it runs in real time: a ball is dropped every 2 s and the oldest is removed; the arm's kinematics, moved to where it was placed, are drawn on its end effector |
 | [`gui`](examples/gui.cpp) | The GUI of the viewer with a scene built in code (an arm, a quadruped, a rangefinder, a camera and free objects): select bodies to see their poses, watch the joints and sensors, change the visualization options, and pause, step and reset the simulation from the menu bar |
 | [`mobile_manipulator`](examples/mobile_manipulator.cpp) | An arm on a differential-drive base: the hand follows a path much larger than the reach of the arm. A single controller, with the whole-body model of DQ Robotics (`DQ_WholeBody`) and the constraint of the wheels, moves the wheels and the joints of the arm |
-| [`demo`](examples/demo.cpp) | Several robots in one scene, each with its controller: a humanoid driven by torques bends its knees and moves its hands, with its support polygon and center of mass; two arms follow a circle and a figure of eight with kinematic control; two quadrupeds trot around them. With reference frames, desired paths and trails |
+| [`demo`](examples/demo.cpp) | Several robots in one scene, each with its controller: a humanoid driven by torques bends its knees and moves its hands, with its support polygon and center of mass; two arms follow a circle and a figure of eight with kinematic control; two quadrupeds trot around them; a mobile manipulator drives at their side while its hand follows a figure of eight. With reference frames, desired paths and trails |
 | [`twist_open_loop`](examples/twist_open_loop.cpp) | Stepped simulation paced by a sas `Clock`: commands a floating box with constant twists (no feedback) in `WORLD_FRAME` and `BODY_FRAME`, before every step: rise, orbit the world z axis, spin in place, drive in a circle, descend |
 
 All the examples show the [GUI](#gui) (`set_gui_enabled()`), if the library was built with it. The first three
 examples use `GenericManipulatorRobot`, a generic 6-DoF arm, `floating_base` uses
 `GenericQuadrupedRobot`, `scene_builder` and `gui` use both, `mobile_manipulator` uses `GenericManipulatorRobot` on a
-`GenericDifferentialRobot`, and `demo` also uses `GenericHumanoidRobot`, all from the [robots library](#robots-library),
-so they need no model files.
+`GenericDifferentialRobot`, and `demo` uses all of them and `GenericHumanoidRobot`. They are from the
+[robots library](#robots-library), so they need no model files.
 `twist_open_loop` uses [`examples/models/floating_box.xml`](examples/models/floating_box.xml), a box with gravity
 compensation, which is copied next to the executables at build time.
 
@@ -870,7 +870,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
 | `get_real_time_factor()` | Simulated time per wall-clock time over the last 0.5 s (0 when not running) |
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
-| `get_version()` | (static) Version of the library, e.g., `"1.3.2"` |
+| `get_version()` | (static) Version of the library, e.g., `"1.3.3"` |
 | `get_simulation_time()` | Simulation time in seconds |
 | `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless) |
 | `reset_simulation()` / `reset_simulation(keyframe)` | Reset the state to the model's initial configuration or to a keyframe |

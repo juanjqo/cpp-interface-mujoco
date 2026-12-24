@@ -17,18 +17,23 @@ Several robots of the robots library in the same scene, each one with its own co
   - two manipulators follow a circle and a figure of eight, with the kinematic control of the pose of
     their end effectors, with DQ Robotics
   - two quadrupeds trot around them, in opposite directions
+  - a mobile manipulator (an arm on a differential-drive base) drives at their side while its hand follows a figure of
+    eight. A single controller moves the wheels and the arm (see the mobile_manipulator example). The long yellow line is
+    its distance sensor
 
 It also shows reference frames (the desired and the current poses), the desired paths (add_trajectory) and the
-trails of the hands, the end effectors and the quadrupeds (add_trail_trajectory).
+trails of the hands, the end effectors, the quadrupeds and the mobile base (add_trail_trajectory).
 
 No model file is needed.
 */
 
 #include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
 #include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
+#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericDifferentialRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
+#include <dqrobotics/robot_modeling/DQ_WholeBody.h>
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
@@ -36,6 +41,7 @@ No model file is needed.
 #include <csignal>
 #include <functional>
 #include <iostream>
+#include <memory>
 
 using namespace DQ_robotics;
 using namespace DQ_robotics_extensions;
@@ -135,6 +141,125 @@ private:
     DQ x_base_;
     std::function<DQ(double)> path_;
     DQ_SerialManipulatorDH kinematics_;
+    VectorXd q_target_;
+};
+
+/*********************************************
+ * MOBILE MANIPULATOR: WHOLE-BODY KINEMATIC CONTROL
+ * *******************************************/
+
+class MobileManipulator
+{
+public:
+    /// The base of the arm, seen from the mobile base: on its top
+    static DQ mount()
+    {
+        return pose(DQ(1), 0.15*k_);
+    }
+
+    /// The arm folded, with its hand in front of the base
+    static VectorXd folded_arm()
+    {
+        return (VectorXd(6) << 0, -0.2, 1.9, 0, 3*M_PI/4 - 1.7, 0).finished();
+    }
+
+    /// The pose of the base with the hand at the beginning of the path, when the arm is folded
+    static DQ initial_base_pose(const DQ& center)
+    {
+        const double reach = GenericManipulatorRobot::kinematics().fkm(folded_arm()).translation().q(1);
+        const DQ r = rotation(heading(0), k_);
+        return pose(r, center - reach*r*i_*conj(r));
+    }
+
+    /// @param center Of the figure of eight that the hand follows, on the ground
+    MobileManipulator(DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& base,
+                      const DQ_MujocoRobotDescription& arm, const DQ& center)
+        : mi_(mi), base_(base), arm_(arm), center_(center), wheels_(GenericDifferentialRobot::kinematics()),
+          body_(whole_body()), q_target_(folded_arm())
+    {
+        mi.set_joint_positions(arm.joint_names, q_target_);
+        mi.set_joint_target_positions(arm.joint_names, q_target_);
+        mi.add_trajectory("mobile path", sample_path(pose(DQ(1), center), position), {0.2, 0.8, 1.0, 0.5});
+        mi.add_trail_trajectory("mobile hand trail", arm.end_effector_sites.at(0), TRAIL_SOURCE::SITE, 1200, 0.005,
+                                {1.0, 0.8, 0.1, 1.0});
+        mi.add_trail_trajectory("mobile base trail", base.floating_base, TRAIL_SOURCE::BODY, 600, 0.01,
+                                {0.9, 0.6, 0.3, 0.8});
+        mi.add_reference_frame("mobile desired", 0.18, 0.008, 0.4, false);
+        mi.add_reference_frame("mobile hand", 0.14, 0.005);
+    }
+
+    void update(const double& t)
+    {
+        // The configuration: x, y and phi of the base, and the joints of the arm
+        const DQ x_base = mi_.get_base_pose(base_.floating_base);
+        const DQ p = x_base.translation(), r = x_base.P();
+        VectorXd q(9);
+        q << p.q(1), p.q(2), 2*std::atan2(r.q(3), r.q(0)), mi_.get_joint_positions(arm_.joint_names);
+
+        // The desired pose and its derivative. Both change their sign to be near the current pose
+        const DQ x = body_.fkm(q);
+        const auto desired_pose = [&](const double& time) {
+            const DQ x_desired = this->desired_pose(time);
+            return vec8(x_desired).dot(vec8(x)) < 0 ? -1*x_desired : x_desired;
+        };
+        const DQ x_desired = desired_pose(t);
+        const VectorXd x_desired_dot = vec8(desired_pose(t + 1e-4) - desired_pose(t - 1e-4))/2e-4;
+
+        // The Jacobian: the constraint of the wheels turns the columns of x, y and phi into one for each wheel
+        const MatrixXd J_body = body_.pose_jacobian(q);
+        MatrixXd J(8, 8);
+        J << J_body.leftCols(3)*wheels_.constraint_jacobian(q(2)), J_body.rightCols(6);
+
+        // The velocities of the wheels and of the arm that follow the desired pose, near the ones that fold the arm.
+        // The scale lets the wheels turn more than the joints
+        VectorXd to_folded(8), scale(8);
+        to_folded << 0, 0, folded_arm() - q.tail(6);
+        scale << 10, 10, VectorXd::Ones(6);
+        const VectorXd v = x_desired_dot + 4.0*vec8(x_desired - x) - J*to_folded;
+        const VectorXd u = to_folded + scale.cwiseProduct(damped_solution(J*scale.asDiagonal(), v));
+
+        mi_.set_joint_target_velocities(base_.joint_names, u.head(2).cwiseMax(-12.0).cwiseMin(12.0));
+        q_target_ += SAMPLING_TIME*u.tail(6).cwiseMax(-2.0).cwiseMin(2.0);
+        mi_.set_joint_target_positions(arm_.joint_names, q_target_);
+
+        mi_.set_reference_frame_pose("mobile desired", x_desired);
+        mi_.set_reference_frame_pose("mobile hand", x);
+    }
+
+private:
+    /// The direction of the path, as an angle about the vertical axis
+    static double heading(const double& a)
+    {
+        return std::atan2(std::cos(2*a), std::cos(a));
+    }
+
+    /// The path, seen from its center, as a function of an angle
+    static DQ position(const double& a)
+    {
+        return 1.1*std::sin(a)*i_ + 0.55*std::sin(2*a)*j_ + (0.6 + 0.1*std::sin(3*a))*k_;
+    }
+
+    /// The hand points forward, along the path, and down
+    DQ desired_pose(const double& t) const
+    {
+        const double a = 0.25*(t - (1 - std::exp(-t)));  // it starts slowly
+        return pose(rotation(heading(a), k_)*rotation(3*M_PI/4, j_), center_ + position(a));
+    }
+
+    static DQ_WholeBody whole_body()
+    {
+        const auto base = std::make_shared<DQ_HolonomicBase>();
+        base->set_frame_displacement(mount());
+        DQ_WholeBody body(base);
+        body.add(std::make_shared<DQ_SerialManipulatorDH>(GenericManipulatorRobot::kinematics()));
+        return body;
+    }
+
+    DQ_MujocoInterface& mi_;
+    DQ_MujocoRobotDescription base_, arm_;
+    DQ center_;
+    DQ_DifferentialDriveRobot wheels_;
+    DQ_WholeBody body_;
     VectorXd q_target_;
 };
 
@@ -308,6 +433,11 @@ int main()
                                       pose(rotation(M_PI/2, k_), radius1*i_));
     const auto dog2 = scene.add_robot(GenericQuadrupedRobot::description(), "dog2_",
                                       pose(rotation(-M_PI/2, k_), radius2*i_));
+    const DQ mobile_center = 3.2*j_;  // beside the circles of the quadrupeds
+    const auto mobile_base = scene.add_robot(GenericDifferentialRobot::description(), "mobile_",
+                                             MobileManipulator::initial_base_pose(mobile_center));
+    const auto mobile_arm = scene.add_robot(GenericManipulatorRobot::description(), "mobile_arm_",
+                                            MobileManipulator::mount(), mobile_base.floating_base);
 
     DQ_MujocoInterface mi;
     mi.set_gui_enabled(DQ_MujocoInterface::is_gui_available());  // the GUI, if the library has it
@@ -327,6 +457,7 @@ int main()
     });
     Quadruped dog1_control(mi, dog1, radius1, 1, {0.3, 0.9, 0.3, 0.8});
     Quadruped dog2_control(mi, dog2, radius2, -1, {0.9, 0.4, 0.9, 0.8});
+    MobileManipulator mobile_control(mi, mobile_base, mobile_arm, mobile_center);
 
     //--------------------------------------------------------------------------------------------
     // Run it in real time
@@ -343,6 +474,7 @@ int main()
         eight.update(t);
         dog1_control.update(t);
         dog2_control.update(t);
+        mobile_control.update(t);
 
         if (t >= next_print_time)
         {

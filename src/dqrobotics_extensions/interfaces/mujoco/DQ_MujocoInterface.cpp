@@ -4944,7 +4944,7 @@ void DQ_MujocoInterface::set_camera_tracking(const std::string& bodyname)
 
 /**
  * @brief The version of this library
- * @return The version, as major.minor.patch (e.g., "1.3.2"). It is that of the library the program
+ * @return The version, as major.minor.patch (e.g., "1.3.3"). It is that of the library the program
  *         runs with, which can be other than the one it was compiled with.
  */
 std::string DQ_MujocoInterface::get_version()
