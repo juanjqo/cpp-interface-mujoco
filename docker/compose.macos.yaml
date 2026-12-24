@@ -38,6 +38,7 @@ services:
     ipc: "service:display"  # the shared memory of X, to draw the window faster
     volumes: !override
       - x11:/tmp/.X11-unix
+      - ./captures:/opt/cpp-interface-mujoco/examples/captures  # the screenshots and videos of the GUI
     depends_on:
       display:
         condition: service_healthy

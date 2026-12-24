@@ -20,5 +20,6 @@ services:
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix
       - ${XAUTHORITY:-/dev/null}:/root/.Xauthority:ro
+      - ./captures:/opt/cpp-interface-mujoco/examples/captures  # the screenshots and videos of the GUI
     network_mode: host  # the permission of XAUTHORITY is for the name of the host
     ipc: host           # the shared memory of X, to draw the window faster

@@ -32,6 +32,7 @@ Depends: libdqrobotics,
  libeigen3-dev,
  ${shlibs:Depends},
  ${misc:Depends}
+Suggests: ffmpeg
 Description: Unofficial DQ Robotics interface for C++20 to interact with MuJoCo
  cpp-interface-mujoco connects DQ Robotics (C++20) to MuJoCo: it loads and
  builds scenes, runs the simulation in real time, and reads and commands

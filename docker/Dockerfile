@@ -23,12 +23,13 @@ RUN apt-get update && \
 
 ########################################################################################################
 # The build tools, GLFW and OpenGL (the window), EGL and Mesa (to draw without a GPU, and the cameras without a
-# display), DQ Robotics and sas_cpp
+# display), DQ Robotics and sas_cpp, and ffmpeg (to record videos)
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         build-essential \
         ccache \
         cmake \
+        ffmpeg \
         git \
         libeigen3-dev \
         libglfw3-dev \

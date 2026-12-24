@@ -134,6 +134,8 @@ set(TESTS
     gui_api
     gui_in_window_mode
     camera_windows
+    window_screenshots
+    window_recording
     shadows_and_reflections
     shadows_and_reflections_in_window_mode
 )

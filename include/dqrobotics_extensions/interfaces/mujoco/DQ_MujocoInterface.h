@@ -82,6 +82,18 @@ public:
     };
 
     /**
+     * @brief What is saved in a screenshot or a video (see save_screenshot() and start_recording()).
+     *
+     * - WINDOW: the whole window, as it is shown.
+     * - VIEW_3D: only the 3D view, without the panels of the GUI, the gizmos and the text of the profiler.
+     */
+    enum class CAPTURE_AREA
+    {
+        WINDOW,
+        VIEW_3D
+    };
+
+    /**
      * @brief How a harness pulls its body (see add_harness()).
      *
      * - ROPE: only when it is taut (longer than its length), and it never pushes.
@@ -163,7 +175,7 @@ public:
     DQ_MujocoInterface(const DQ_MujocoInterface&) = delete;
     DQ_MujocoInterface& operator= (const DQ_MujocoInterface&) = delete;
 
-    static std::string get_version();  // of this library, e.g., "1.4.1"
+    static std::string get_version();  // of this library, e.g., "1.4.2"
 
     void load_model(const std::string& xml_model);
     void load_model(const DQ_MujocoModel& model);
@@ -208,6 +220,13 @@ public:
     static bool is_gui_available();
     void set_gui_enabled(const bool& flag);
     bool is_gui_enabled() const;
+
+    // Screenshots (.png) and videos (.mp4 or .gif, with ffmpeg) of the window
+    void save_screenshot(const std::string& file, const CAPTURE_AREA& area = CAPTURE_AREA::WINDOW);
+    void start_recording(const std::string& file, const double& fps = 30,
+                         const CAPTURE_AREA& area = CAPTURE_AREA::WINDOW);
+    void stop_recording();
+    bool is_recording() const;
 
 
     void reset_simulation();

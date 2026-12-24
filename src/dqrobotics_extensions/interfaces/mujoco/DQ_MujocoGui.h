@@ -144,6 +144,9 @@ public:
         const std::vector<Harness>& harnesses;
         const CameraRenderer* cameras;  // the images of the camera windows (nullptr: no camera was started)
         const std::vector<Trajectory>& trajectories;
+        bool recording;      // the window is being recorded
+        bool capture_busy;   // a screenshot or a video is being started or written
+        bool screenshot;     // this frame is a screenshot
     };
 
     /**
@@ -156,6 +159,16 @@ public:
         bool step = false;               // trigger_next_simulation_step(), if not running
         bool reset = false;              // reset_simulation(), to reset_keyframe if >= 0
         int reset_keyframe = -1;
+    };
+
+    /**
+     * @brief A screenshot or a video asked in the GUI, run by the main thread.
+     */
+    struct CaptureRequest
+    {
+        enum class Action { NONE, SCREENSHOT, RECORD_MP4, RECORD_GIF, STOP_RECORDING };
+        Action action = Action::NONE;
+        bool only_view = false;  // the 3D view, instead of the window
     };
 
     /**
@@ -267,6 +280,9 @@ public:
     // Whether a body is selected: Ctrl + drag in the 3D view is then for the body, not the camera
     bool has_selection() const { return has_selection_; }
     Requests take_requests();
+    CaptureRequest take_capture_request();
+    // Shows a short text in the status bar for some seconds, and the details with the mouse over it. Any thread.
+    void show_message(const std::string& text, const std::string& details, const bool& is_error);
     // The cameras whose windows are open (true: they show the depth), for the renderer of the cameras.
     // False if they did not change since the last call.
     bool take_camera_windows(std::map<std::string, bool>& windows);
@@ -321,6 +337,15 @@ private:
 
     std::mutex requests_mutex_;
     Requests requests_;
+    CaptureRequest capture_request_;
+    struct Message
+    {
+        std::string text, details;
+        bool is_error = false;
+        std::chrono::steady_clock::time_point time;
+    };
+    Message message_;
+    bool capture_only_view_ = false;  // viewer thread only
 
     // State of the panels (viewer thread only)
     int selected_body_ = -1;
@@ -415,6 +440,7 @@ private:
     void _process_events();
     void _apply_style();
     void _request(const Requests& request);
+    void _request_capture(const CaptureRequest::Action& action);
 
     void _menu_bar(const Frame& frame);
     void _status_bar(const Frame& frame);

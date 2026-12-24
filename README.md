@@ -42,6 +42,7 @@ The programs that use it can be in C++17.
   mouse (Ctrl + drag, MuJoCo's perturbation), or place them with a gizmo, and turn the camera with a navigation gizmo
   that shows the axes of the world. Floating windows show what the cameras of the model see, and
   bodies and sites can leave trails. Built with [Dear ImGui](https://github.com/ocornut/imgui)
+- Screenshots and videos (MP4 or GIF) of the window, from the program or from the GUI
 - Simulation reset, to the initial configuration or to a keyframe of the model
 - Headless mode (no window) for automated tests, CI and batch experiments
 - Generic robots library: generic robot models embedded in the library, loaded by including a header (no model files
@@ -69,6 +70,7 @@ The programs that use it can be in C++17.
 | [DQ Robotics C++](https://github.com/dqrobotics/cpp) | Install manually (see below) |
 | Eigen3, GLFW, OpenGL | System packages |
 | EGL (optional, Linux) | System package. It renders the cameras in HEADLESS mode (no display needed); without it, cameras need WINDOW mode |
+| [ffmpeg](https://ffmpeg.org) (optional) | System package (`sudo apt install ffmpeg` or `brew install ffmpeg`). It is only needed to [record videos](#screenshots-and-videos), not to build the library |
 | [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) and [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) | For the GUI (`DQ_MUJOCO_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
 
 Ubuntu:
@@ -199,6 +201,8 @@ Without a GPU, the window is faster if you turn off Shadow and Reflection in the
 
 To run another example, give its name, e.g., `docker compose run --rm demo ./gui` (with the same `-f` file).
 
+The screenshots and videos taken from the GUI are saved in `docker/captures` of this repository.
+
 ### Debian package
 
 `debian/` builds the library as the Debian package `libdqrobotics-interface-mujoco` (the library, its headers, the CMake
@@ -259,7 +263,7 @@ ctest --test-dir build --output-on-failure
 Most tests run in headless mode. The ones that check the window need a display; on a headless machine, run
 `xvfb-run -a -s "-screen 0 1280x1024x24" ctest --test-dir build --output-on-failure`, as the
 [CI workflow](.github/workflows/ci.yml) does. If Valgrind is installed, an extra test checks the destructor for reads
-of uninitialized memory.
+of uninitialized memory. The videos are only tested if ffmpeg is installed.
 
 ## Usage
 
@@ -407,6 +411,32 @@ the program". Reset, selection, the gizmos and Ctrl + drag still work. They are 
 The GUI is off by default, and has no effect in headless mode. `DQ_MujocoInterface::is_gui_available()` is `false`
 if the library was built with `-DDQ_MUJOCO_BUILD_GUI=OFF`; `set_gui_enabled(true)` then throws. The API is the same
 in both builds.
+
+### Screenshots and videos
+
+```cpp
+using CAPTURE_AREA = DQ_MujocoInterface::CAPTURE_AREA;
+
+mi.save_screenshot("robot.png");                                 // the whole window
+mi.save_screenshot("robot.png", CAPTURE_AREA::VIEW_3D);          // without the panels and the gizmos
+
+mi.start_recording("robot.mp4");                                 // 30 frames per second
+mi.start_recording("robot.gif", 20, CAPTURE_AREA::VIEW_3D);      // or a GIF, at most 960 pixels wide
+// ... the control loop ...
+mi.stop_recording();
+```
+
+In the GUI, the buttons next to reset save a screenshot (F12) and start and stop a video (F10). The **Capture** menu can
+also record a GIF, and leave out the panels. The files are saved in the folder `captures` of the working directory, with
+the name of the model and the time.
+
+Videos need [ffmpeg](https://ffmpeg.org), which compresses them in another process, so the simulation does not wait for
+it. A video plays at the speed of the window, also while the simulation is paused. If the computer cannot keep up,
+the video has fewer images, but its speed is right. A GIF has only 256 colors, taken from its first image: record an MP4 if
+other colors appear later.
+
+The images are read as they are drawn, not from the screen: other windows are not seen, and macOS asks for no permission.
+There is no window to record in headless mode: use the [cameras](#cameras) there.
 
 ### Joint commands and actuators
 
@@ -1008,7 +1038,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
 | `get_real_time_factor()` | Simulated time per wall-clock time over the last 0.5 s (0 when not running) |
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
-| `get_version()` | (static) Version of the library, e.g., `"1.4.1"` |
+| `get_version()` | (static) Version of the library, e.g., `"1.4.2"` |
 | `get_simulation_time()` | Simulation time in seconds |
 | `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless) |
 | `reset_simulation()` / `reset_simulation(keyframe)` | Reset the state to the model's initial configuration or to a keyframe |
@@ -1044,6 +1074,8 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `set_weld_enabled(name, flag)` / `is_weld_enabled(name)` / `get_weld_names()` | Hold the bodies of a weld as they are now, or release them / whether they are held / names of the welds |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Visualization toggles |
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show the [GUI](#gui) of the viewer (off by default) / whether it is shown / (static) whether the library has it |
+| `save_screenshot(file, area)` | Save an image of the window, or only of the 3D view (`.png`) |
+| `start_recording(file, fps, area)` / `stop_recording()` / `is_recording()` | Record the window in a video (`.mp4` or `.gif`, with ffmpeg) / complete it / whether it is being recorded |
 
 `DQ_MujocoSceneBuilder`:
 

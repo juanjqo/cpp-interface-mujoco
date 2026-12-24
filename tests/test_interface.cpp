@@ -19,9 +19,9 @@ The tests must run from the directory that contains the test models (CTest does 
 Most tests run in HEADLESS mode. The ones that check the window (load_model_twice,
 two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window,
 center_of_mass_in_window, support_polygon_in_window, camera_tracking,
-viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode, shadows_and_reflections_in_window_mode) need a
-display; on a headless machine, use
-xvfb-run.
+viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode, shadows_and_reflections_in_window_mode,
+window_screenshots, window_recording) need a display; on a headless machine, use xvfb-run. window_recording needs
+ffmpeg (it is skipped without it).
 */
 
 #include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
@@ -36,6 +36,8 @@ xvfb-run.
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -4130,6 +4132,174 @@ static void gui_api()
     }
 }
 
+/*********************************************
+ * SCREENSHOTS AND VIDEOS
+ * *******************************************/
+
+using CAPTURE_AREA = DQ_MujocoInterface::CAPTURE_AREA;
+
+static std::string read_binary(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(file), {});
+}
+
+// The width and the height of a PNG file, after its signature
+static std::array<int, 2> png_size(const std::filesystem::path& path)
+{
+    const std::string png = read_binary(path);
+    CHECK(png.size() > 24 && png.substr(1, 3) == "PNG");
+    auto integer = [&](const std::size_t& i) {
+        int value = 0;
+        for (std::size_t k = i; k < i + 4; k++)
+            value = 256*value + static_cast<unsigned char>(png[k]);
+        return value;
+    };
+    return {integer(16), integer(20)};
+}
+
+// An empty folder for the files of a test
+static std::filesystem::path empty_folder(const std::string& name)
+{
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("dq_mujoco_" + name);
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    return folder;
+}
+
+static void window_screenshots()
+{
+    const std::filesystem::path folder = empty_folder("window_screenshots");
+    auto file = [&](const std::string& name) { return (folder / name).string(); };
+
+    DQ_MujocoInterface headless(HEADLESS);
+    CHECK_THROWS(std::runtime_error, headless.save_screenshot(file("a.png")));  // no model
+    headless.load_model("test_scene.xml");
+    CHECK_THROWS(std::runtime_error, headless.save_screenshot(file("a.png")));  // no window
+
+    DQ_MujocoSceneBuilder scene("scene");
+    scene.add_floor("floor");
+    scene.add_box("box", 1 + 0.5*E_*(0.5*k_), {0.2, 0.2, 0.2}, BODY::KINEMATIC, {1, 0, 0, 1});
+    DQ_MujocoInterface mi;
+    mi.load_model(scene.build());
+    mi.save_screenshot(file("window.png"));
+    mi.save_screenshot(file("view.png"), CAPTURE_AREA::VIEW_3D);
+    CHECK(png_size(file("window.png")) == png_size(file("view.png")));  // without the GUI, the view fills the window
+
+    // The image has the changes made before the call, and it is the same if nothing changes
+    mi.save_screenshot(file("same.png"), CAPTURE_AREA::VIEW_3D);
+    CHECK(read_binary(file("same.png")) == read_binary(file("view.png")));
+    for (int i = 1; i <= 5; i++)
+    {
+        const std::string before = read_binary(file("same.png"));
+        mi.set_body_pose("box", 1 + 0.5*E_*(0.1*i*i_ + 0.5*k_));
+        mi.save_screenshot(file("same.png"), CAPTURE_AREA::VIEW_3D);
+        CHECK(read_binary(file("same.png")) != before);
+    }
+
+    if (DQ_MujocoInterface::is_gui_available())
+    {
+        mi.set_gui_enabled(true);
+        mi.save_screenshot(file("window_gui.png"));
+        mi.save_screenshot(file("view_gui.png"), CAPTURE_AREA::VIEW_3D);
+        CHECK(png_size(file("window_gui.png")) == png_size(file("window.png")));
+        CHECK(png_size(file("view_gui.png"))[0] < png_size(file("window.png"))[0]);
+        CHECK(png_size(file("view_gui.png"))[1] < png_size(file("window.png"))[1]);
+    }
+
+    CHECK_THROWS(std::invalid_argument, mi.save_screenshot(file("a.jpg")));
+    CHECK_THROWS(std::invalid_argument, mi.save_screenshot(file("")));
+    CHECK_THROWS(std::invalid_argument, mi.save_screenshot(file("nowhere/a.png")));
+    std::filesystem::create_directories(folder / "folder.png");
+    CHECK_THROWS(std::runtime_error, mi.save_screenshot(file("folder.png")));
+    std::filesystem::remove_all(folder);
+}
+
+// The number of frames of a video, counted by ffprobe, which is installed with ffmpeg
+static int count_frames(const std::string& file)
+{
+    const std::string command = "ffprobe -v error -count_frames -select_streams v -show_entries stream=nb_read_frames "
+                                "-of csv=p=0 \"" + file + "\"";
+    FILE* output = popen(command.c_str(), "r");
+    CHECK(output != nullptr);
+    int frames = -1;
+    const int values = fscanf(output, "%d", &frames);
+    CHECK(pclose(output) == 0 && values == 1);
+    return frames;
+}
+
+static void window_recording()
+{
+    const std::filesystem::path folder = empty_folder("window_recording");
+    auto file = [&](const std::string& name) { return (folder / name).string(); };
+
+    DQ_MujocoInterface headless(HEADLESS);
+    headless.load_model("test_scene.xml");
+    CHECK_THROWS(std::runtime_error, headless.start_recording(file("a.mp4")));  // no window
+    headless.stop_recording();  // nothing to stop
+
+    {
+        DQ_MujocoInterface mi;
+        mi.load_model("floating_base.xml");
+        CHECK(!mi.is_recording());
+        CHECK_THROWS(std::invalid_argument, mi.start_recording(file("a.avi")));
+        CHECK_THROWS(std::invalid_argument, mi.start_recording(file("nowhere/a.mp4")));
+        CHECK_THROWS(std::invalid_argument, mi.start_recording(file("a.mp4"), 0));
+        CHECK_THROWS(std::invalid_argument, mi.start_recording(file("a.mp4"), 61));
+
+        // Without ffmpeg
+        const std::string path = std::getenv("PATH");
+        setenv("PATH", folder.c_str(), 1);
+        CHECK_THROWS(std::runtime_error, mi.start_recording(file("a.mp4")));
+        setenv("PATH", path.c_str(), 1);
+        CHECK(!mi.is_recording());
+        if (std::system("ffprobe -version > /dev/null 2>&1") != 0)
+        {
+            std::cout << "ffmpeg is not installed: the videos are not tested" << std::endl;
+            return;
+        }
+
+        // The video lasts what the recording lasts, whatever the program does meanwhile
+        mi.start_simulation();
+        const auto start = std::chrono::steady_clock::now();
+        mi.start_recording(file("a.mp4"));
+        CHECK(mi.is_recording());
+        CHECK_THROWS(std::runtime_error, mi.start_recording(file("b.mp4")));
+        CHECK(!std::filesystem::exists(file("b.mp4")));
+        show_for(mi, 0.5);
+        mi.stop_simulation();
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_floor("floor2"); });
+        mi.load_model("pendulum.xml");
+        show_for(mi, 0.5);
+        mi.save_screenshot(file("a.png"));  // also while recording
+        const double before = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        mi.stop_recording();
+        const double after = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        CHECK(!mi.is_recording());
+        mi.stop_recording();
+        const int frames = count_frames(file("a.mp4"));
+        CHECK(frames >= 30*(before - 0.5) && frames <= 30*after + 1);  // it starts when ffmpeg is ready
+
+        // Stopped at once: it has a frame
+        mi.start_recording(file("one.mp4"));
+        mi.stop_recording();
+        CHECK(count_frames(file("one.mp4")) >= 1);
+
+        // If ffmpeg cannot write the file, the program goes on
+        std::filesystem::create_directories(folder / "folder.mp4");
+        mi.start_recording(file("folder.mp4"));
+        show_for(mi, 0.3);
+        CHECK_THROWS(std::runtime_error, mi.stop_recording());
+        CHECK(!mi.is_recording());
+
+        mi.start_recording(file("a.gif"), 20, CAPTURE_AREA::VIEW_3D);
+        show_for(mi, 0.5);
+        // destroyed while recording: the file is completed
+    }
+    CHECK(count_frames(file("a.gif")) >= 5);
+    std::filesystem::remove_all(folder);
+}
+
 // Shadows and reflections are on by default, and can be set before the model is loaded
 static void shadows_and_reflections()
 {
@@ -4405,6 +4575,8 @@ int main(int argc, char** argv)
         {"gui_api", gui_api},
         {"gui_in_window_mode", gui_in_window_mode},
         {"camera_windows", camera_windows},
+        {"window_screenshots", window_screenshots},
+        {"window_recording", window_recording},
         {"shadows_and_reflections", shadows_and_reflections},
         {"shadows_and_reflections_in_window_mode", shadows_and_reflections_in_window_mode},
     };

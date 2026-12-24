@@ -38,7 +38,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(dqrobotics-interface-mujoco
-        VERSION 1.4.1
+        VERSION 1.4.2
         DESCRIPTION "An unofficial DQ Robotics interface for C++20 to interact with Mujoco."
         HOMEPAGE_URL "https://github.com/juanjqo/cpp-interface-mujoco"
         LANGUAGES CXX)
@@ -72,6 +72,7 @@ add_library(${PROJECT_NAME}
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoCameras.cpp
+    src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoCapture.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoCenterOfMass.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoContacts.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoDistance.cpp
@@ -128,6 +129,14 @@ set(LOGO_SOURCES
 target_sources(${PROJECT_NAME} PRIVATE ${LOGO_SOURCES})
 if(NOT WIN32)
     set_source_files_properties(${LOGO_SOURCES} PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
+endif()
+
+# LodePNG writes the screenshots. MuJoCo, which downloads it, does not export it: it is built into this library too
+FetchContent_GetProperties(lodepng)
+target_sources(${PROJECT_NAME} PRIVATE ${lodepng_SOURCE_DIR}/lodepng.cpp)
+target_include_directories(${PROJECT_NAME} PRIVATE $<BUILD_INTERFACE:${lodepng_SOURCE_DIR}>)
+if(NOT WIN32)
+    set_source_files_properties(${lodepng_SOURCE_DIR}/lodepng.cpp PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden;-w")
 endif()
 
 # GUI of the viewer (set_gui_enabled()). Dear ImGui, ImGuizmo and ImOGuizmo are implementation details, like

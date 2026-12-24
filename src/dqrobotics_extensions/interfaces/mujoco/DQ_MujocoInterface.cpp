@@ -14,6 +14,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h>
 #include "DQ_MujocoSceneBuilderImpl.h"
 #include "DQ_MujocoCameras.h"
+#include "DQ_MujocoCapture.h"
 #include "DQ_MujocoCenterOfMass.h"
 #include "DQ_MujocoContacts.h"
 #include "DQ_MujocoDistance.h"
@@ -28,8 +29,11 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstring>
+#include <ctime>
 #include <deque>
+#include <filesystem>
 #include <limits>
 #include <iostream>
 #include <map>
@@ -387,6 +391,29 @@ public:
     std::atomic<int> screen_height_{0};
     steady_clock::time_point last_event_poll_;
 
+    // Screenshots and videos of the window (save_screenshot(), start_recording()). The viewer thread reads the
+    // pixels of the frames that it draws, for the screenshots that wait for one and for the recorder.
+    struct Screenshot
+    {
+        CAPTURE_AREA area = CAPTURE_AREA::WINDOW;
+        bool done = false;
+        WindowImage image;
+    };
+    std::mutex capture_mutex_;  // protects these members
+    std::condition_variable capture_condition_;
+    std::vector<std::shared_ptr<Screenshot>> screenshots_;
+    std::shared_ptr<VideoRecorder> recorder_;
+    CAPTURE_AREA recording_area_ = CAPTURE_AREA::WINDOW;
+    bool closing_ = false;
+    std::mutex recording_mutex_;  // one start_recording() or stop_recording() at a time
+#ifdef DQ_MUJOCO_HAS_GUI
+    // Those asked in the GUI run in this thread, one at a time, so that the main loop of the program does not wait
+    std::thread capture_thread_;
+    std::atomic<bool> capture_busy_{false};
+    std::string capture_name_;  // of the files, set before the thread starts
+    int gui_frames_ = 0;  // drawn, only used by the viewer thread
+#endif
+
     // GUI of the viewer (set_gui_enabled()). gui_ is created by the main thread, under viewer_mutex_,
     // and drawn by the viewer thread. Its requests (play, pause, step, reset) are run by the main
     // thread in poll_events(), like calls of the user.
@@ -593,6 +620,7 @@ public:
      */
     ~Impl(){
         // stop the threads before anything they use is freed
+        _finish_captures();
         _stop_simulation();
         physics_thread_.reset();
         _delete_camera_renderer();
@@ -1669,6 +1697,9 @@ public:
             viewer_has_context_ = true;
         }
 
+        // Before the state is copied, so that a screenshot shows the changes made before it
+        FrameCapture capture = _next_capture();
+
         // Copy the reference frames, so that the user is not blocked while they are drawn
         std::vector<std::pair<std::string, ReferenceFrame>> frames;
         {
@@ -1721,7 +1752,8 @@ public:
                 gui->highlight_selection(m_, scn_);
 #endif
 
-            mjrRect viewport = {0, 0, framebuffer_width_.load(), framebuffer_height_.load()};
+            const mjrRect window_rect = {0, 0, framebuffer_width_.load(), framebuffer_height_.load()};
+            mjrRect viewport = window_rect;
             bool gui_drawn = false;
 #ifdef DQ_MUJOCO_HAS_GUI
             if (gui)
@@ -1736,7 +1768,8 @@ public:
                                              center_of_mass_projection_, support_polygon_view_, statistics,
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
-                                             _gui_trajectories()});
+                                             _gui_trajectories(), _is_recording(),
+                                             capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -1767,8 +1800,10 @@ public:
                 _draw_polylines(polylines);
                 draw_support_polygons(scn_, support_polygons);
                 draw_centers_of_mass(scn_, centers_of_mass);
+                _read_window(capture, CAPTURE_AREA::VIEW_3D, viewport);
                 gui->render();
                 gui_drawn = true;
+                gui_frames_++;
             }
             else
 #endif
@@ -1777,6 +1812,7 @@ public:
                 _draw_polylines(polylines);
                 draw_support_polygons(scn_, support_polygons);
                 draw_centers_of_mass(scn_, centers_of_mass);
+                _read_window(capture, CAPTURE_AREA::VIEW_3D, viewport);
             }
 
             if (show_profiler_ && !gui_drawn)
@@ -1797,11 +1833,243 @@ public:
                                 text.c_str(), nullptr, &con_);
                 }
             }
+            _read_window(capture, CAPTURE_AREA::WINDOW, window_rect);
         }
 
         glfwSwapBuffers(window_);  // allowed from any thread
         update_fps();
     }
+
+    //----------------------------------------------------------------------------------------------
+    // Screenshots and videos
+    //----------------------------------------------------------------------------------------------
+
+    /**
+     * @brief FrameCapture is what must be read of a frame of the viewer: the screenshots asked before it, and the
+     *        frame of the video.
+     */
+    struct FrameCapture
+    {
+        std::vector<std::shared_ptr<Screenshot>> screenshots;
+        std::shared_ptr<VideoRecorder> recorder;
+        CAPTURE_AREA recording_area = CAPTURE_AREA::WINDOW;
+    };
+
+    /**
+     * @brief _next_capture returns what must be read of the frame that starts. Viewer thread only.
+     */
+    FrameCapture _next_capture()
+    {
+        FrameCapture capture;
+        std::lock_guard<std::mutex> lock(capture_mutex_);
+#ifdef DQ_MUJOCO_HAS_GUI
+        // The panels need a few frames to take their places
+        if (gui_enabled_ && gui_frames_ < 5)
+            return capture;
+#endif
+        capture.screenshots.swap(screenshots_);
+        if (recorder_ && recorder_->wants_frame())
+        {
+            capture.recorder = recorder_;
+            capture.recording_area = recording_area_;
+        }
+        return capture;
+    }
+
+    /**
+     * @brief _read_window reads the pixels of an area of the frame being drawn, for what was asked of that area.
+     *        Viewer thread only.
+     */
+    void _read_window(FrameCapture& capture, const CAPTURE_AREA& area, const mjrRect& rect)
+    {
+        auto read = [&](WindowImage& image) {
+            image.width = std::max(0, rect.width);
+            image.height = std::max(0, rect.height);
+            image.rgb.resize(3 * static_cast<std::size_t>(image.width) * image.height);
+            if (!image.rgb.empty())
+                mjr_readPixels(image.rgb.data(), nullptr, rect, &con_);
+        };
+        for (const auto& screenshot : capture.screenshots)
+        {
+            if (screenshot->area != area)
+                continue;
+            read(screenshot->image);
+            {
+                std::lock_guard<std::mutex> lock(capture_mutex_);
+                screenshot->done = true;
+            }
+            capture_condition_.notify_all();
+        }
+        if (capture.recorder && capture.recording_area == area)
+        {
+            WindowImage image = capture.recorder->buffer();
+            read(image);
+            capture.recorder->add_frame(std::move(image));
+        }
+    }
+
+    /**
+     * @brief _take_screenshot returns the next frame that the viewer draws. It cannot be called with a lock that
+     *        the viewer needs.
+     */
+    WindowImage _take_screenshot(const CAPTURE_AREA& area)
+    {
+        if (rendering_ != RENDERING::WINDOW)
+            throw std::runtime_error("There is no window in HEADLESS mode.");
+        auto screenshot = std::make_shared<Screenshot>();
+        screenshot->area = area;
+        std::unique_lock<std::mutex> lock(capture_mutex_);
+        screenshots_.push_back(screenshot);
+        capture_condition_.wait_for(lock, std::chrono::seconds(10), [&]() { return screenshot->done || closing_; });
+        if (!screenshot->done)
+        {
+            screenshots_.erase(std::remove(screenshots_.begin(), screenshots_.end(), screenshot), screenshots_.end());
+            throw std::runtime_error("The window was not drawn.");
+        }
+        if (screenshot->image.rgb.empty())
+            throw std::runtime_error("The window is minimized, or too small.");
+        return std::move(screenshot->image);
+    }
+
+    void _save_screenshot(const std::string& file, const CAPTURE_AREA& area)
+    {
+        check_capture_file(file, {".png"});
+        write_png(file, _take_screenshot(area));
+    }
+
+    void _start_recording(const std::string& file, const double& fps, const CAPTURE_AREA& area)
+    {
+        if (!(fps > 0 && fps <= 60))
+            throw std::invalid_argument("The frames per second must be greater than 0 and at most 60.");
+        check_capture_file(file, {".mp4", ".gif"});
+        std::lock_guard<std::mutex> recording_lock(recording_mutex_);
+        if (_is_recording())
+            throw std::runtime_error("The window is already being recorded.");
+        // The size of the video is that of the window now
+        auto recorder = std::make_shared<VideoRecorder>(file, fps, _take_screenshot(area));
+        std::lock_guard<std::mutex> lock(capture_mutex_);
+        recorder_ = std::move(recorder);
+        recording_area_ = area;
+    }
+
+    /**
+     * @brief _stop_recording completes the video, if the window is being recorded.
+     * @return Its file, or an empty string.
+     */
+    std::string _stop_recording()
+    {
+        std::lock_guard<std::mutex> recording_lock(recording_mutex_);
+        std::shared_ptr<VideoRecorder> recorder;
+        {
+            std::lock_guard<std::mutex> lock(capture_mutex_);
+            recorder.swap(recorder_);
+        }
+        if (!recorder)
+            return "";
+        recorder->finish();
+        return recorder->file();
+    }
+
+    bool _is_recording()
+    {
+        std::lock_guard<std::mutex> lock(capture_mutex_);
+        return recorder_ != nullptr;
+    }
+
+    /**
+     * @brief _finish_captures completes the video, if the window is being recorded, before it is closed.
+     */
+    void _finish_captures()
+    {
+        {
+            std::lock_guard<std::mutex> lock(capture_mutex_);
+            closing_ = true;
+        }
+        capture_condition_.notify_all();
+#ifdef DQ_MUJOCO_HAS_GUI
+        if (capture_thread_.joinable())
+            capture_thread_.join();
+#endif
+        try
+        {
+            _stop_recording();
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "DQ_MujocoInterface: " << e.what() << std::endl;
+        }
+    }
+
+#ifdef DQ_MUJOCO_HAS_GUI
+    /**
+     * @brief _capture_file returns the file of a screenshot or a video of the GUI: in the folder captures of the
+     *        working directory, with the name of the model and the time.
+     */
+    std::string _capture_file(const std::string& extension) const
+    {
+        const std::filesystem::path folder = std::filesystem::current_path() / "captures";
+        std::filesystem::create_directories(folder);
+        const std::time_t now = std::time(nullptr);
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &now);
+#else
+        localtime_r(&now, &local);
+#endif
+        char time[32];
+        std::strftime(time, sizeof(time), "%Y-%m-%d_%H-%M-%S", &local);
+        const std::string name = capture_name_ + "_" + time;
+        std::filesystem::path file = folder / (name + extension);
+        for (int i = 2; std::filesystem::exists(file); i++)  // in the same second
+            file = folder / (name + "_" + std::to_string(i) + extension);
+        return file.string();
+    }
+
+    /**
+     * @brief _run_gui_capture runs a screenshot or a recording asked in the GUI, in its thread, and shows the result
+     *        in the status bar. Main thread only.
+     */
+    void _run_gui_capture(const MujocoGui::CaptureRequest& request)
+    {
+        using Action = MujocoGui::CaptureRequest::Action;
+        if (request.action == Action::NONE || capture_busy_)
+            return;
+        if (capture_thread_.joinable())
+            capture_thread_.join();  // it already ended
+        capture_name_.clear();
+        for (const char c : std::string(m_->names))  // the name of the model, without what a file cannot have
+            capture_name_ += std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' ? c : '_';
+        if (capture_name_.empty())
+            capture_name_ = "mujoco";
+        capture_busy_ = true;
+        capture_thread_ = std::thread([this, request]() {
+            const CAPTURE_AREA area = request.only_view ? CAPTURE_AREA::VIEW_3D : CAPTURE_AREA::WINDOW;
+            try
+            {
+                std::string file;
+                if (request.action == Action::SCREENSHOT)
+                {
+                    file = _capture_file(".png");
+                    _save_screenshot(file, area);
+                }
+                else if (request.action == Action::STOP_RECORDING)
+                    file = _stop_recording();
+                else
+                    _start_recording(_capture_file(request.action == Action::RECORD_GIF ? ".gif" : ".mp4"),
+                                     request.action == Action::RECORD_GIF ? 20 : 30, area);
+                if (!file.empty())
+                    gui_->show_message("Saved in captures", file, false);  // short, for narrow windows
+            }
+            catch (const std::exception& e)
+            {
+                std::cerr << "DQ_MujocoInterface: " << e.what() << std::endl;
+                gui_->show_message(request.action == Action::SCREENSHOT ? "The screenshot failed"
+                                                                         : "The recording failed", e.what(), true);
+            }
+            capture_busy_ = false;
+        });
+    }
+#endif
 
     /**
      * @brief _start_viewer moves the OpenGL context to a new viewer thread. Main thread only.
@@ -2280,6 +2548,7 @@ public:
                 step_simulation();
             if (requests.reset)
                 reset(requests.reset_keyframe);
+            _run_gui_capture(gui_->take_capture_request());
             // The cameras of the windows that were opened or closed. If the program turned the shadows off
             // (e.g., without a GPU), they are rendered in the fast way too.
             std::map<std::string, bool> windows;
@@ -5377,8 +5646,71 @@ void DQ_MujocoInterface::set_camera_tracking(const std::string& bodyname)
 }
 
 /**
+ * @brief Save an image of the window in a PNG file
+ * @param file The file, which must end in .png and is overwritten if it exists. Its folder must exist.
+ * @param area CAPTURE_AREA::WINDOW (default), as it is shown, or CAPTURE_AREA::VIEW_3D: without the panels of the
+ *        GUI, the gizmos and the text of the profiler.
+ *
+ * It waits for the next frame of the window, so the image has the changes made before the call. The image is read as
+ * it is drawn, not from the screen: other windows over it are not seen, and it needs no permission of the system.
+ *
+ * @throws std::invalid_argument If the file does not end in .png, or its folder does not exist
+ * @throws std::runtime_error If there is no window (HEADLESS mode), it is minimized, or the file cannot be written
+ */
+void DQ_MujocoInterface::save_screenshot(const std::string& file, const CAPTURE_AREA& area)
+{
+    _check_model();
+    impl_->_save_screenshot(file, area);
+}
+
+/**
+ * @brief Record the window in a video, until stop_recording() or the end of the interface
+ * @param file The file, which is overwritten if it exists: .mp4 (H.264), or .gif (at most 960 pixels wide). Its folder
+ *        must exist.
+ * @param fps Frames per second of the video, at most 60 (the rate of the window).
+ * @param area CAPTURE_AREA::WINDOW (default), as it is shown, or CAPTURE_AREA::VIEW_3D: without the panels of the
+ *        GUI, the gizmos and the text of the profiler.
+ *
+ * It needs the program ffmpeg, which compresses the video in another process: the simulation does not wait for it.
+ * The video lasts what the recording lasts, in real time, also while the simulation is paused. If the computer cannot
+ * keep up, frames are left out, but the speed of the video is right. If the size of the window changes, the video keeps
+ * its size and the window is fitted in it.
+ *
+ * A GIF has 256 colors, chosen from its first frame: record an MP4 if other colors appear later.
+ *
+ * @throws std::invalid_argument If the file does not end in .mp4 or .gif, its folder does not exist, or fps is not valid
+ * @throws std::runtime_error If there is no window (HEADLESS mode), it is already being recorded, or ffmpeg is not
+ *         installed
+ */
+void DQ_MujocoInterface::start_recording(const std::string& file, const double& fps, const CAPTURE_AREA& area)
+{
+    _check_model();
+    impl_->_start_recording(file, fps, area);
+}
+
+/**
+ * @brief Stop the recording of the window and complete the video. It does nothing if the window is not being recorded.
+ *
+ * It waits until the file is complete, usually less than a second.
+ *
+ * @throws std::runtime_error If the video could not be written, e.g., the disk is full
+ */
+void DQ_MujocoInterface::stop_recording()
+{
+    impl_->_stop_recording();
+}
+
+/**
+ * @brief Whether the window is being recorded, by start_recording() or from the GUI
+ */
+bool DQ_MujocoInterface::is_recording() const
+{
+    return impl_->_is_recording();
+}
+
+/**
  * @brief The version of this library
- * @return The version, as major.minor.patch (e.g., "1.4.1"). It is that of the library the program
+ * @return The version, as major.minor.patch (e.g., "1.4.2"). It is that of the library the program
  *         runs with, which can be other than the one it was compiled with.
  */
 std::string DQ_MujocoInterface::get_version()

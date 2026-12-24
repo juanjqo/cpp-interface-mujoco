@@ -67,6 +67,7 @@ const unsigned int SELECTION = 0xFFB020;
 const char* const STEPPED_BY_PROGRAM =
     "The program steps the simulation (trigger_next_simulation_step()),\n"
     "so it cannot be played or stepped from the GUI.";   // amber: stands out against the blue floor and robots
+const ImU32 RECORDING = IM_COL32(225, 75, 70, 255);
 const unsigned int BACKGROUND = 0x1F2125;  // also behind the 3D view while it is drawn
 const ImU32 AXIS_COLORS[4] = {IM_COL32(200, 70, 70, 255),    // x: red
                               IM_COL32(95, 165, 60, 255),    // y: green
@@ -247,7 +248,7 @@ int sensor_robot(const mjModel* m, const int& sensor)
     return m->body_rootid[body];
 }
 
-enum class Icon { PLAY, PAUSE, STEP, RESET, SELECT, MOVE, ROTATE };
+enum class Icon { PLAY, PAUSE, STEP, RESET, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING };
 
 /**
  * @brief icon_button draws a button with a vector icon (the font has no icons).
@@ -318,6 +319,23 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         draw->AddTriangleFilled(c + ImVec2(0, l), c + ImVec2(-w, s), c + ImVec2(w, s), col);
         break;
     }
+    case Icon::SCREENSHOT:  // a photo camera
+    {
+        const float t = std::max(1.5f, 0.22f * r);
+        draw->AddRect(c + ImVec2(-1.1f * r, -0.6f * r), c + ImVec2(1.1f * r, 0.85f * r), col, 0.25f * r, t);
+        draw->AddRectFilled(c + ImVec2(-0.45f * r, -0.95f * r), c + ImVec2(0.45f * r, -0.55f * r), col, 0.1f * r);
+        draw->AddCircle(c + ImVec2(0, 0.12f * r), 0.38f * r, col, 0, t);
+        break;
+    }
+    case Icon::RECORD:
+        draw->AddCircle(c, 0.95f * r, col, 0, std::max(1.5f, 0.2f * r));
+        draw->AddCircleFilled(c, 0.55f * r, enabled ? RECORDING : col);
+        break;
+    case Icon::STOP_RECORDING:
+        draw->AddCircle(c, 0.95f * r, enabled ? RECORDING : col, 0, std::max(1.5f, 0.2f * r));
+        draw->AddRectFilled(c + ImVec2(-0.42f * r, -0.42f * r), c + ImVec2(0.42f * r, 0.42f * r),
+                            enabled ? RECORDING : col, 1);
+        break;
     case Icon::ROTATE:  // an orbit with an arrow
     {
         const float t = std::max(1.5f, 0.22f * r);
@@ -823,6 +841,27 @@ MujocoGui::Requests MujocoGui::take_requests()
     return requests;
 }
 
+MujocoGui::CaptureRequest MujocoGui::take_capture_request()
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    const CaptureRequest request = capture_request_;
+    capture_request_ = CaptureRequest();
+    return request;
+}
+
+void MujocoGui::show_message(const std::string& text, const std::string& details, const bool& is_error)
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    message_ = {text, details, is_error, std::chrono::steady_clock::now()};
+}
+
+void MujocoGui::_request_capture(const CaptureRequest::Action& action)
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    capture_request_ = {action, capture_only_view_};
+    message_ = Message();  // of the previous one
+}
+
 void MujocoGui::_request(const Requests& request)
 {
     std::lock_guard<std::mutex> lock(requests_mutex_);
@@ -1319,6 +1358,14 @@ void MujocoGui::_shortcuts(const Frame& frame)
         _request({false, false, true, -1});
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
         selected_body_ = -1;
+    if (!frame.capture_busy)
+    {
+        if (ImGui::IsKeyPressed(ImGuiKey_F12, false))
+            _request_capture(CaptureRequest::Action::SCREENSHOT);
+        if (ImGui::IsKeyPressed(ImGuiKey_F10, false))
+            _request_capture(frame.recording ? CaptureRequest::Action::STOP_RECORDING
+                                             : CaptureRequest::Action::RECORD_MP4);
+    }
     // Tools of the gizmo, as in Omniverse
     if (!ImGui::GetIO().KeyCtrl)
     {
@@ -1437,6 +1484,27 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::EndMenu();
     }
 
+    if (ImGui::BeginMenu("Capture"))
+    {
+        if (ImGui::MenuItem("Save a screenshot", "F12", false, !frame.capture_busy))
+            _request_capture(CaptureRequest::Action::SCREENSHOT);
+        if (frame.recording)
+        {
+            if (ImGui::MenuItem("Stop recording", "F10", false, !frame.capture_busy))
+                _request_capture(CaptureRequest::Action::STOP_RECORDING);
+        }
+        else
+        {
+            if (ImGui::MenuItem("Record a video", "F10", false, !frame.capture_busy))
+                _request_capture(CaptureRequest::Action::RECORD_MP4);
+            if (ImGui::MenuItem("Record a GIF", nullptr, false, !frame.capture_busy))
+                _request_capture(CaptureRequest::Action::RECORD_GIF);
+        }
+        ImGui::Separator();
+        ImGui::MenuItem("Only the 3D view", nullptr, &capture_only_view_, !frame.recording);
+        ImGui::EndMenu();
+    }
+
     if (ImGui::BeginMenu("Help"))
     {
         if (ImGui::MenuItem("About cpp-interface-mujoco"))
@@ -1446,7 +1514,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
 
     // Transport controls, in the middle of the bar
     const float h = ImGui::GetFrameHeight();
-    const float width = 3 * h * 1.4f + 2 * ImGui::GetStyle().ItemSpacing.x;
+    const float width = 5 * h * 1.4f + 4 * ImGui::GetStyle().ItemSpacing.x;
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), (ImGui::GetWindowWidth() - width) * 0.5f));
     if (icon_button("##play", running ? Icon::PAUSE : Icon::PLAY,
                     stepped ? STEPPED_BY_PROGRAM : (running ? "Pause (Space)" : "Play (Space)"), !stepped))
@@ -1455,6 +1523,13 @@ void MujocoGui::_menu_bar(const Frame& frame)
         _request({false, true, false, -1});
     if (icon_button("##reset", Icon::RESET, "Reset (Backspace)"))
         _request({false, false, true, -1});
+    // A screenshot does not show the text of its button
+    if (icon_button("##screenshot", Icon::SCREENSHOT, frame.screenshot ? nullptr : "Save a screenshot (F12)",
+                    !frame.capture_busy))
+        _request_capture(CaptureRequest::Action::SCREENSHOT);
+    if (icon_button("##record", frame.recording ? Icon::STOP_RECORDING : Icon::RECORD,
+                    frame.recording ? "Stop recording (F10)" : "Record a video (F10)", !frame.capture_busy))
+        _request_capture(frame.recording ? CaptureRequest::Action::STOP_RECORDING : CaptureRequest::Action::RECORD_MP4);
 
     ImGui::EndMainMenuBar();
 }
@@ -1515,6 +1590,19 @@ void MujocoGui::_status_bar(const Frame& frame)
                 ImGui::TextColored(color(SELECTION), "%s %s",
                                    perturb_button_ == ImGuiMouseButton_Right ? "Moving" : "Rotating",
                                    body_label(frame.m, selected_body_).c_str());
+            }
+            // The result of a screenshot or a video (not in the next ones)
+            Message message;
+            {
+                std::lock_guard<std::mutex> lock(requests_mutex_);
+                message = message_;
+            }
+            if (!message.text.empty() && !frame.screenshot && !frame.recording
+                && std::chrono::steady_clock::now() - message.time < std::chrono::seconds(message.is_error ? 15 : 6))
+            {
+                ImGui::TextDisabled("|");
+                ImGui::TextColored(color(message.is_error ? SELECTION : ACCENT), "%s", message.text.c_str());
+                explain(message.details.c_str());
             }
 
             // On the right, the name of the model, and this library and its author. In a narrow window, only what
