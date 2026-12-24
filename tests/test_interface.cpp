@@ -26,6 +26,7 @@ xvfb-run.
 
 #include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
 #include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
+#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
 #include <GLFW/glfw3.h>
@@ -1132,6 +1133,38 @@ static void generic_quadruped_description()
         CHECK(std::abs(mi.get_site_pose(site).translation().q(3)) < 0.03);
 }
 
+static void generic_humanoid_description()
+{
+    const DQ_MujocoRobotDescription robot = GenericHumanoidRobot::description();
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(robot.model);
+    mi.reset_simulation(robot.home_keyframe);
+
+    // The names in the description match the model
+    CHECK(mi.get_floating_base_names() == std::vector<std::string>{robot.floating_base});
+    CHECK(mi.get_joint_names(true) == robot.joint_names);
+    CHECK(robot.joint_names.size() == 29);
+    for (const auto& site : robot.end_effector_sites)
+        mi.get_site_pose(site);  // throws if the site does not exist
+    mi.get_imu_orientation(robot.imu_site);
+
+    // The keyframe stands on both soles, and the motors hold it with a joint PD: after 5 s it has not moved
+    const VectorXd q = mi.get_joint_positions(robot.joint_names);
+    const VectorXd zero = VectorXd::Zero(29), ones = VectorXd::Ones(29);
+    const DQ p_start = mi.get_base_pose(robot.floating_base).translation();
+    mi.set_joint_motor_commands(robot.joint_names, q, zero, zero, 500*ones, 8*ones);
+    for (int i = 0; i < 2500; i++)
+        mi.trigger_next_simulation_step();
+    const DQ x_base = mi.get_base_pose(robot.floating_base);
+    CHECK(vec4(x_base.translation() - p_start).norm() < 0.05);
+    const DQ z_axis = x_base.P()*k_*conj(x_base.P());
+    CHECK(z_axis.q(3) > 0.99);
+    for (const auto& site : {"left_foot", "right_foot"})
+        CHECK(std::abs(mi.get_site_pose(site).translation().q(3)) < 0.005);
+    CHECK(mi.get_support_polygon(robot.floating_base).size() >= 4);
+    CHECK(mi.get_stability_margin(robot.floating_base) > 0.03);
+}
+
 static void generic_manipulator_description()
 {
     const DQ_MujocoRobotDescription robot = GenericManipulatorRobot::description();
@@ -1199,6 +1232,47 @@ static void generic_manipulator_kinematics()
             q(i) = std::uniform_real_distribution<double>(q_min(i), q_max(i))(generator);
         mi.set_joint_positions(robot.joint_names, q);
         CHECK(same_pose_error(arm.fkm(q), mi.get_site_pose(effector)) < 1e-9);
+    }
+}
+
+static void generic_humanoid_kinematics()
+{
+    // The DQ Robotics limbs must agree with the MuJoCo model, for any pose of the base and configuration: the
+    // legs in the frame of the pelvis, and the arms in that of the torso
+    const DQ_MujocoRobotDescription robot = GenericHumanoidRobot::description();
+    std::vector<DQ_SerialManipulatorDH> limbs = GenericHumanoidRobot::kinematics();
+    CHECK(limbs.size() == robot.end_effector_sites.size());
+    const std::vector<int> first_joints = {0, 6, 15, 22}, dofs = {6, 6, 7, 7};
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(robot.model);
+    std::mt19937 generator(7);
+    std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+    for (int k = 0; k < 30; k++)
+    {
+        const DQ axis = (uniform(generator)*i_ + uniform(generator)*j_ + uniform(generator)*k_).normalize();
+        const double angle = M_PI*uniform(generator);
+        const DQ r = cos(angle/2) + axis*sin(angle/2);
+        mi.set_base_pose(robot.floating_base, r + 0.5*E_*(uniform(generator)*i_ + 2*k_)*r);
+
+        VectorXd q = VectorXd::Zero(29);
+        q.segment(12, 3) = 0.5*vec({uniform(generator), uniform(generator), uniform(generator)});  // the waist
+        for (std::size_t i = 0; i < limbs.size(); i++)
+        {
+            CHECK(limbs.at(i).get_dim_configuration_space() == dofs.at(i));
+            const VectorXd q_min = limbs.at(i).get_lower_q_limit(), q_max = limbs.at(i).get_upper_q_limit();
+            for (int j = 0; j < dofs.at(i); j++)
+                q(first_joints.at(i) + j) = std::uniform_real_distribution<double>(q_min(j), q_max(j))(generator);
+        }
+        mi.set_joint_positions(robot.joint_names, q);
+
+        for (std::size_t i = 0; i < limbs.size(); i++)
+        {
+            const DQ x_parent = mi.get_body_pose(i < 2 ? "pelvis" : "torso_link");
+            const DQ x = x_parent*limbs.at(i).fkm(q.segment(first_joints.at(i), dofs.at(i)));
+            const DQ x_site = mi.get_site_pose(robot.end_effector_sites.at(i));
+            CHECK(std::min(vec8(x - x_site).norm(), vec8(x + x_site).norm()) < 1e-9);
+        }
     }
 }
 
@@ -3195,6 +3269,8 @@ int main(int argc, char** argv)
         {"generic_manipulator_description", generic_manipulator_description},
         {"generic_manipulator_kinematics", generic_manipulator_kinematics},
         {"generic_quadruped_kinematics", generic_quadruped_kinematics},
+        {"generic_humanoid_description", generic_humanoid_description},
+        {"generic_humanoid_kinematics", generic_humanoid_kinematics},
         {"scene_builder_mounted_robot", scene_builder_mounted_robot},
         {"cameras_headless", cameras_headless},
         {"cameras_while_running", cameras_while_running},

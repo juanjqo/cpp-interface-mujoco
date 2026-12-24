@@ -17,6 +17,7 @@ set(ROBOT_EXAMPLES
     scene_builder
     sensors
     cameras
+    demo
 )
 if(DQ_MUJOCO_BUILD_GUI)
     list(APPEND ROBOT_EXAMPLES gui)

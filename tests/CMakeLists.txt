@@ -98,6 +98,8 @@ set(TESTS
     generic_manipulator_description
     generic_manipulator_kinematics
     generic_quadruped_kinematics
+    generic_humanoid_description
+    generic_humanoid_kinematics
     scene_builder_mounted_robot
     sensors_of_a_model
     scene_builder_sensors

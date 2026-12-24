@@ -181,6 +181,7 @@ cd ~/git/cpp-interface-mujoco/build/examples
 ./floating_base
 ./twist_open_loop
 ./scene_builder
+./demo
 ```
 
 | Example | What it shows |
@@ -193,11 +194,12 @@ cd ~/git/cpp-interface-mujoco/build/examples
 | [`cameras`](examples/cameras.cpp) | Renders two cameras while the simulation runs: one on the trunk of a quadruped (RGB and depth, 30 Hz) and one fixed in the world (FAST quality, 10 Hz); writes their latest images to PPM files once per second. Also in HEADLESS mode (`./cameras headless`) |
 | [`scene_builder`](examples/scene_builder.cpp) | Builds a scene in code (a table, two quadrupeds, an arm and a kinematic block moved with `set_body_pose`) and edits it while it runs in real time: a ball is dropped every 2 s and the oldest is removed; the arm's kinematics, moved to where it was placed, are drawn on its end effector |
 | [`gui`](examples/gui.cpp) | The GUI of the viewer with a scene built in code (an arm, a quadruped, a rangefinder, a camera and free objects): select bodies to see their poses, watch the joints and sensors, change the visualization options, and pause, step and reset the simulation from the menu bar |
+| [`demo`](examples/demo.cpp) | Several robots in one scene, each with its controller: a humanoid driven by torques bends its knees and moves its hands, with its support polygon and center of mass; two arms follow a circle and a figure of eight with kinematic control; two quadrupeds trot around them. With reference frames, desired paths and trails |
 | [`twist_open_loop`](examples/twist_open_loop.cpp) | Stepped simulation paced by a sas `Clock`: commands a floating box with constant twists (no feedback) in `WORLD_FRAME` and `BODY_FRAME`, before every step: rise, orbit the world z axis, spin in place, drive in a circle, descend |
 
 All the examples show the [GUI](#gui) (`set_gui_enabled()`), if the library was built with it. The first three
 examples use `GenericManipulatorRobot`, a generic 6-DoF arm, `floating_base` uses
-`GenericQuadrupedRobot`, and `scene_builder` and `gui` use both, all from the
+`GenericQuadrupedRobot`, `scene_builder` and `gui` use both, and `demo` also uses `GenericHumanoidRobot`, all from the
 [robots library](#robots-library), so they need no model files.
 `twist_open_loop` uses [`examples/models/floating_box.xml`](examples/models/floating_box.xml), a box with gravity
 compensation, which is copied next to the executables at build time.
@@ -545,6 +547,7 @@ DQ x_foot = mi.get_site_pose(robot.end_effector_sites.at(0));   // "FL_foot"
 |---|---|---|
 | `GenericManipulatorRobot` | [`GenericManipulatorRobot.h`](robots/include/dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h) | 6-DoF arm built from primitive shapes, with position actuators; fixed base, end effector `end_effector`, keyframe `home`. Also has a free-standing `target` site in the world. `kinematics()` returns its `DQ_SerialManipulatorDH` |
 | `GenericQuadrupedRobot` | [`GenericQuadrupedRobot.h`](robots/include/dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h) | Quadruped with 2 joints per leg, built from primitive shapes; floating base `trunk`, feet `FL_foot`, `FR_foot`, `RL_foot`, `RR_foot`, keyframe `home`. `kinematics()` returns one `DQ_SerialManipulatorDH` per leg, in the trunk frame |
+| `GenericHumanoidRobot` | [`GenericHumanoidRobot.h`](robots/include/dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h) | Humanoid with 29 joints: the bodies, joints, inertias, motors and sensors (and their names) are those of the Unitree G1, with generic shapes; floating base `pelvis`, end effectors `left_foot`, `right_foot`, `left_hand`, `right_hand`, keyframe `home`. It is driven by torques, so it needs a controller to stand (e.g., `set_joint_motor_commands`). `kinematics()` returns one `DQ_SerialManipulatorDH` per leg, in the pelvis frame, and one per arm, in the frame of `torso_link` |
 
 Robots can also provide their DQ Robotics kinematic model, which matches the MuJoCo model (a test checks that
 `fkm(q)` equals the pose of the end-effector site), so a controller and the simulation share the same geometry:
@@ -890,8 +893,10 @@ This project uses [DQ Robotics](https://github.com/dqrobotics/cpp) (LGPL-3.0-or-
 Robotics project. It also uses [MuJoCo](https://github.com/google-deepmind/mujoco) (Apache-2.0), which is downloaded at
 build time and installed with the library; the mouse and scroll handling of the viewer is adapted from MuJoCo's
 `sample/basic.cc`. Its threads are run by [sas_cpp](https://github.com/MarinhoLab/sas_cpp) (LGPL-3.0), which prints
-its license notice when a thread is created.
+its license notice when a thread is created. The model of `GenericHumanoidRobot` has the data (not the meshes) of the
+G1 model of [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco) (BSD-3-Clause, see
+[its license](cmake/third_party/unitree_mujoco/LICENSE)). It is not a product of Unitree Robotics.
 
 The installation includes the licenses, in `share/doc/dqrobotics-interface-mujoco`: those of this library, and those
 of MuJoCo and of the libraries built into it (`third_party/`: libccd, LodePNG, MarchingCubeCpp, miniz, Qhull,
-tinyobjloader and TinyXML-2).
+tinyobjloader and TinyXML-2), and of the G1 model.

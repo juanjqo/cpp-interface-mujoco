@@ -19,6 +19,7 @@ set(ROBOTS_TARGET ${PROJECT_NAME}-generic-robots)
 add_library(${ROBOTS_TARGET}
     src/GenericManipulatorRobot.cpp
     src/GenericQuadrupedRobot.cpp
+    src/GenericHumanoidRobot.cpp
 )
 add_library(dqrobotics_extensions::interface-mujoco-generic-robots ALIAS ${ROBOTS_TARGET})
 set_target_properties(${ROBOTS_TARGET} PROPERTIES EXPORT_NAME interface-mujoco-generic-robots)
@@ -32,6 +33,11 @@ dq_mujoco_embed_model(${ROBOTS_TARGET}
     FUNCTION  generic_quadruped
     DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/generic_quadruped
     MAIN      generic_quadruped.xml
+)
+dq_mujoco_embed_model(${ROBOTS_TARGET}
+    FUNCTION  generic_humanoid
+    DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/generic_humanoid
+    MAIN      generic_humanoid.xml
 )
 
 target_include_directories(${ROBOTS_TARGET} PUBLIC
@@ -54,3 +60,6 @@ install(TARGETS ${ROBOTS_TARGET}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+# The generic humanoid has the data (not the meshes) of the Unitree G1 model of unitree_mujoco
+install(FILES ${PROJECT_SOURCE_DIR}/cmake/third_party/unitree_mujoco/LICENSE
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}/third_party/unitree_mujoco)

@@ -8,8 +8,10 @@ Comment: The binary package also contains MuJoCo
  Dear ImGui (https://github.com/ocornut/imgui, MIT), ImGuizmo
  (https://github.com/CedricGuillemet/ImGuizmo, MIT) and ImOGuizmo
  (https://github.com/fknfilewalker/imoguizmo, MIT), downloaded at build
- time, and the Roboto font from ImGui's sources (Apache-2.0). Their licenses are
- installed in /usr/share/doc/dqrobotics-interface-mujoco/third_party/.
+ time, and the Roboto font from ImGui's sources (Apache-2.0). The model of the
+ generic humanoid has the data of the Unitree G1 model of unitree_mujoco
+ (https://github.com/unitreerobotics/unitree_mujoco, BSD-3-Clause). Their
+ licenses are installed in /usr/share/doc/dqrobotics-interface-mujoco/third_party/.
 
 Files: *
 Copyright: 2025-2026 Juan Jose Quiroz Omana

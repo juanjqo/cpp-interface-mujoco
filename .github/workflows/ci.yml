@@ -67,6 +67,7 @@ jobs:
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/imguizmo/LICENSE"
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/imoguizmo/LICENSE"
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/roboto/NOTICE"
+          test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/unitree_mujoco/LICENSE"
           test -f "${{ runner.temp }}/install/share/applications/cpp-interface-mujoco.desktop"
           test -f "${{ runner.temp }}/install/share/icons/hicolor/scalable/apps/cpp-interface-mujoco.svg"
           # Dear ImGui and the gizmos are built into the library: no headers installed, no symbols exported

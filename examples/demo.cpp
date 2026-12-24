@@ -1,0 +1,359 @@
+/**
+SPDX-License-Identifier: LGPL-3.0-or-later
+Copyright (C) 2025-2026 Juan Jose Quiroz Omana
+
+This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
+and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
+It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
+*/
+
+/**
+demo example
+
+Several robots of the robots library in the same scene, each one with its own controller:
+  - a humanoid (GenericHumanoidRobot, modeled as the Unitree G1) bends its knees and turns its waist while
+    its hands draw circles. Its joints are driven by torques, with a joint PD in the motors
+    (set_joint_motor_commands). Its support polygon and its center of mass are drawn
+  - two manipulators follow a circle and a figure of eight, with the kinematic control of the pose of
+    their end effectors, with DQ Robotics
+  - two quadrupeds trot around them, in opposite directions
+
+It also shows reference frames (the desired and the current poses), the desired paths (add_trajectory) and the
+trails of the hands, the end effectors and the quadrupeds (add_trail_trajectory).
+
+No model file is needed.
+*/
+
+#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
+#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
+#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
+#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
+#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
+#include <marinholab/sas/core/sas_clock.hpp>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <csignal>
+#include <functional>
+#include <iostream>
+
+using namespace DQ_robotics;
+using namespace DQ_robotics_extensions;
+using namespace Eigen;
+using marinholab::sas::core::Clock;
+using BODY = DQ_MujocoSceneBuilder::BODY;
+using TRAIL_SOURCE = DQ_MujocoInterface::TRAIL_SOURCE;
+
+/*********************************************
+ * SIGNAL HANDLER
+ * *******************************************/
+
+static std::atomic_bool kill_this_process(false);
+
+static void sig_int_handler(int)
+{
+    kill_this_process = true;
+}
+
+/*********************************************
+ * HELPERS
+ * *******************************************/
+
+constexpr double SAMPLING_TIME = 0.002;  // sampling time of the control loop, in seconds (500 Hz)
+
+/// The pose with the rotation r (a unit quaternion) and the position p (a pure quaternion)
+static DQ pose(const DQ& r, const DQ& p)
+{
+    return r + 0.5*E_*p*r;
+}
+
+static DQ rotation(const double& angle, const DQ& axis)
+{
+    return cos(angle/2) + axis*sin(angle/2);
+}
+
+/// The points of a closed path, a function of an angle, seen from a frame
+static std::vector<DQ> sample_path(const DQ& frame, const std::function<DQ(double)>& path)
+{
+    std::vector<DQ> points;
+    for (int i = 0; i <= 100; i++)
+        points.push_back((frame*pose(DQ(1), path(2*M_PI*i/100))).translation());
+    return points;
+}
+
+/// J^T (J J^T + damping^2 I)^-1 v: the least squares solution of J*u = v, which is damped near singularities
+static VectorXd damped_solution(const MatrixXd& J, const VectorXd& v, const double& damping = 0.02)
+{
+    const MatrixXd A = J*J.transpose() + damping*damping*MatrixXd::Identity(J.rows(), J.rows());
+    return J.transpose()*A.ldlt().solve(v);
+}
+
+/*********************************************
+ * MANIPULATOR: KINEMATIC CONTROL OF THE POSE
+ * *******************************************/
+
+class Manipulator
+{
+public:
+    /// @param path Position of the end effector, seen from the base, as a function of an angle
+    Manipulator(DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& robot, const std::string& name,
+                const DQ& x_base, const std::function<DQ(double)>& path, const Vector4d& color)
+        : mi_(mi), robot_(robot), name_(name), x_base_(x_base), path_(path),
+          kinematics_(GenericManipulatorRobot::kinematics()), q_target_(mi.get_joint_positions(robot.joint_names))
+    {
+        kinematics_.set_reference_frame(x_base*kinematics_.get_reference_frame());
+        mi.add_trajectory(name + " path", sample_path(x_base, path), {color(0), color(1), color(2), 0.5});
+        mi.add_trail_trajectory(name + " trail", robot.end_effector_sites.at(0), TRAIL_SOURCE::SITE, 400, 0.002,
+                                {1.0, 0.8, 0.1, 1.0});
+        mi.add_reference_frame(name + " desired", 0.18, 0.008, 0.4, false);
+        mi.add_reference_frame(name, 0.14, 0.005);
+    }
+
+    void update(const double& t)
+    {
+        // The desired pose: the end effector points forward and down, and rolls while it follows the path
+        const DQ r = rotation(3*M_PI/4, j_)*rotation(0.8*sin(0.7*t), k_);
+        DQ x_desired = x_base_*pose(r, path_(0.8*t));
+
+        // Kinematic control: J*q_dot = gain*(x_desired - x)
+        const VectorXd q = mi_.get_joint_positions(robot_.joint_names);
+        const DQ x = kinematics_.fkm(q);
+        if (vec8(x_desired).dot(vec8(x)) < 0)
+            x_desired = -1*x_desired;  // x and -x are the same pose: the nearest one
+        const VectorXd q_dot = damped_solution(kinematics_.pose_jacobian(q), 10.0*vec8(x_desired - x));
+        q_target_ += SAMPLING_TIME*q_dot.cwiseMax(-2.0).cwiseMin(2.0);
+        mi_.set_joint_target_positions(robot_.joint_names, q_target_);
+
+        mi_.set_reference_frame_pose(name_ + " desired", x_desired);
+        mi_.set_reference_frame_pose(name_, x);
+    }
+
+private:
+    DQ_MujocoInterface& mi_;
+    DQ_MujocoRobotDescription robot_;
+    std::string name_;
+    DQ x_base_;
+    std::function<DQ(double)> path_;
+    DQ_SerialManipulatorDH kinematics_;
+    VectorXd q_target_;
+};
+
+/*********************************************
+ * QUADRUPED: TROT ALONG A CIRCLE
+ * *******************************************/
+
+class Quadruped
+{
+public:
+    /// @param radius Of the circle, around the origin of the world
+    /// @param direction 1: counterclockwise, seen from above. -1: clockwise
+    Quadruped(DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& robot, const double& radius,
+              const double& direction, const std::array<double, 4>& color)
+        : mi_(mi), robot_(robot), radius_(radius), direction_(direction)
+    {
+        mi.add_trail_trajectory(robot.floating_base + " trail", robot.floating_base, TRAIL_SOURCE::BODY, 600, 0.01, color);
+        mi.add_reference_frame(robot.floating_base, 0.2, 0.006, 1.0, false);
+    }
+
+    void update(const double& t)
+    {
+        // Steer towards the tangent of the circle, and back to it if the robot is inside or outside
+        const DQ x = mi_.get_base_pose(robot_.floating_base);
+        mi_.set_reference_frame_pose(robot_.floating_base, x);
+        const VectorXd p = x.translation().vec3();
+        const VectorXd forward = (x.P()*i_*conj(x.P())).vec3();
+        const double distance = std::hypot(p(0), p(1));
+        const double tangent = std::atan2(p(1), p(0)) + direction_*M_PI/2;
+        const double heading = tangent + direction_*std::clamp(1.5*(distance - radius_), -0.8, 0.8);
+        const double error = std::remainder(heading - std::atan2(forward(1), forward(0)), 2*M_PI);
+        const double turn = std::clamp(direction_*0.04 + 0.25*error, -0.09, 0.09);
+
+        // The legs in diagonal pairs move out of phase. The steps of one side are longer, to turn.
+        VectorXd q(8);
+        for (int leg = 0; leg < 4; leg++)  // FL, FR, RL, RR
+        {
+            const bool is_left = leg % 2 == 0;
+            const bool is_first_pair = leg == 0 || leg == 3;
+            const double step = std::min(1.0, t)*(STEP + (is_left ? -turn : turn));
+            const double phase = std::fmod(t/PERIOD + (is_first_pair ? 0.0 : 0.5), 1.0);
+            double foot_x, foot_z = -HEIGHT;
+            if (phase < STANCE)  // on the ground: it moves backwards, which pushes the robot forwards
+                foot_x = step*(0.5 - phase/STANCE);
+            else                 // in the air
+            {
+                const double s = (phase - STANCE)/(1 - STANCE);
+                foot_x = step*(-0.5*std::cos(M_PI*s));
+                foot_z += LIFT*std::sin(M_PI*s);
+            }
+            // Inverse kinematics of the leg: two links of 0.15 m
+            const double length = std::min(std::hypot(foot_x, foot_z), 0.299);
+            const double knee = -2*std::acos(length/0.3);
+            q(2*leg) = -knee/2 + std::atan2(-foot_x, -foot_z);
+            q(2*leg + 1) = knee;
+        }
+        mi_.set_joint_target_positions(robot_.joint_names, q);
+    }
+
+private:
+    static constexpr double STEP = 0.10, LIFT = 0.04, HEIGHT = 0.24;  // in meters
+    static constexpr double PERIOD = 0.4, STANCE = 0.55;              // in seconds, and a fraction of the period
+
+    DQ_MujocoInterface& mi_;
+    DQ_MujocoRobotDescription robot_;
+    double radius_;
+    double direction_;
+};
+
+/*********************************************
+ * HUMANOID: JOINT PD, WITH THE HANDS ON CIRCLES
+ * *******************************************/
+
+class Humanoid
+{
+public:
+    Humanoid(DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& robot, const std::string& prefix)
+        : mi_(mi), robot_(robot), torso_(prefix + "torso_link"), limbs_(GenericHumanoidRobot::kinematics()),
+          q_home_(mi.get_joint_positions(robot.joint_names)), q_target_(q_home_)
+    {
+        mi.add_support_polygon(robot.floating_base);
+        mi.add_center_of_mass(robot.floating_base);
+        for (const int hand : {LEFT_HAND, RIGHT_HAND})
+        {
+            const std::string& site = robot.end_effector_sites.at(hand);
+            mi.add_trail_trajectory(site + " trail", site, TRAIL_SOURCE::SITE, 300, 0.003,
+                                    hand == LEFT_HAND ? std::array<double, 4>{1.0, 0.3, 0.6, 1.0}
+                                                      : std::array<double, 4>{0.3, 1.0, 0.6, 1.0});
+            mi.add_reference_frame(site, 0.1, 0.004, 1.0, false);
+        }
+    }
+
+    void update(const double& t)
+    {
+        const VectorXd q = mi_.get_joint_positions(robot_.joint_names);
+        const double start = std::min(1.0, t/2.0);  // the motions start smoothly
+
+        // Bend the knees. The hips and the ankles keep the trunk upright and the soles on the ground
+        const double bend = 0.2*start*(1 - std::cos(0.9*t));
+        for (const int leg : {0, 6})
+        {
+            q_target_(leg + HIP_PITCH)   = q_home_(leg + HIP_PITCH) - bend;
+            q_target_(leg + KNEE)        = q_home_(leg + KNEE) + 2*bend;
+            q_target_(leg + ANKLE_PITCH) = q_home_(leg + ANKLE_PITCH) - bend;
+        }
+        q_target_(WAIST_YAW) = 0.35*start*std::sin(0.6*t);
+
+        // The hands draw circles in front of the torso, with the kinematics of the arms in its frame
+        const DQ x_torso = mi_.get_body_pose(torso_);
+        for (const int hand : {LEFT_HAND, RIGHT_HAND})
+        {
+            const int first = hand == LEFT_HAND ? 15 : 22;
+            const double side = hand == LEFT_HAND ? 1 : -1;
+            const DQ p_desired = 0.30*i_ + side*(0.20 + 0.08*std::cos(1.8*t))*j_ + (0.16 + 0.08*std::sin(1.8*t))*k_;
+
+            DQ_SerialManipulatorDH& arm = limbs_.at(hand);
+            const VectorXd q_arm = q.segment(first, 7);
+            const DQ x = arm.fkm(q_arm);
+            const MatrixXd J = arm.translation_jacobian(arm.pose_jacobian(q_arm), x).bottomRows(3);
+            VectorXd q_dot = damped_solution(J, 6.0*(p_desired - x.translation()).vec3(), 0.05);
+            // The arm has more joints than needed for a position: the rest stay near the initial configuration
+            const VectorXd to_home = 1.0*(q_home_.segment(first, 7) - q_arm);
+            q_dot += to_home - damped_solution(J, J*to_home, 0.05);
+            q_target_.segment(first, 7) += SAMPLING_TIME*start*q_dot.cwiseMax(-2.0).cwiseMin(2.0);
+
+            mi_.set_reference_frame_pose(robot_.end_effector_sites.at(hand), x_torso*x);
+        }
+
+        // The motors: torque = kp*(q_target - q) - kd*q_dot, limited as in the model
+        VectorXd kp = VectorXd::Constant(29, 100.0), kd = VectorXd::Constant(29, 3.0);
+        kp.head(15).setConstant(500.0);  // the legs and the waist
+        kd.head(15).setConstant(8.0);
+        const VectorXd zero = VectorXd::Zero(29);
+        mi_.set_joint_motor_commands(robot_.joint_names, q_target_, zero, zero, kp, kd);
+    }
+
+private:
+    // In end_effector_sites and in kinematics()
+    static constexpr int LEFT_HAND = 2, RIGHT_HAND = 3;
+    // In joint_names (from the first joint of each leg)
+    static constexpr int HIP_PITCH = 0, KNEE = 3, ANKLE_PITCH = 4, WAIST_YAW = 12;
+
+    DQ_MujocoInterface& mi_;
+    DQ_MujocoRobotDescription robot_;
+    std::string torso_;
+    std::vector<DQ_SerialManipulatorDH> limbs_;
+    VectorXd q_home_;
+    VectorXd q_target_;
+};
+
+
+int main()
+{
+    std::signal(SIGINT, sig_int_handler);
+
+    //--------------------------------------------------------------------------------------------
+    // Build the scene
+    //--------------------------------------------------------------------------------------------
+    DQ_MujocoSceneBuilder scene("demo");
+    scene.add_floor();
+    scene.add_light("sun", 4*k_, DQ(0, -0.3, 0.2, -1), true);
+
+    const DQ x_arm1 = pose(DQ(1), -1.0*j_ + 0.2*k_), x_arm2 = pose(DQ(1), 1.0*j_ + 0.2*k_);
+    scene.add_box("pedestal1", pose(DQ(1), -1.0*j_ + 0.1*k_), {0.15, 0.15, 0.1}, BODY::FIXED, {0.35, 0.35, 0.4, 1});
+    scene.add_box("pedestal2", pose(DQ(1),  1.0*j_ + 0.1*k_), {0.15, 0.15, 0.1}, BODY::FIXED, {0.35, 0.35, 0.4, 1});
+
+    const double radius1 = 1.8, radius2 = 2.4;  // of the circles of the quadrupeds
+    const auto humanoid = scene.add_robot(GenericHumanoidRobot::description(), "humanoid_");
+    const auto arm1 = scene.add_robot(GenericManipulatorRobot::description(), "arm1_", x_arm1);
+    const auto arm2 = scene.add_robot(GenericManipulatorRobot::description(), "arm2_", x_arm2);
+    const auto dog1 = scene.add_robot(GenericQuadrupedRobot::description(), "dog1_",
+                                      pose(rotation(M_PI/2, k_), radius1*i_));
+    const auto dog2 = scene.add_robot(GenericQuadrupedRobot::description(), "dog2_",
+                                      pose(rotation(-M_PI/2, k_), radius2*i_));
+
+    DQ_MujocoInterface mi;
+    mi.set_gui_enabled(DQ_MujocoInterface::is_gui_available());  // the GUI, if the library has it
+    mi.load_model(scene.build());
+    mi.reset_simulation("home");  // every robot at its home configuration, where it was placed
+    mi.set_site_frame_view(false);
+
+    //--------------------------------------------------------------------------------------------
+    // The controllers, which also draw the frames, the paths and the trails
+    //--------------------------------------------------------------------------------------------
+    Humanoid humanoid_control(mi, humanoid, "humanoid_");
+    Manipulator circle(mi, arm1, "circle", x_arm1, [](const double& a) {
+        return 0.55*i_ + 0.2*cos(a)*j_ + (0.5 + 0.2*sin(a))*k_;
+    }, {0.2, 0.8, 1.0, 1.0});
+    Manipulator eight(mi, arm2, "eight", x_arm2, [](const double& a) {
+        return 0.55*i_ + 0.25*sin(a)*j_ + (0.5 + 0.15*sin(2*a))*k_;
+    }, {0.2, 0.8, 1.0, 1.0});
+    Quadruped dog1_control(mi, dog1, radius1, 1, {0.3, 0.9, 0.3, 0.8});
+    Quadruped dog2_control(mi, dog2, radius2, -1, {0.9, 0.4, 0.9, 0.8});
+
+    //--------------------------------------------------------------------------------------------
+    // Run it in real time
+    //--------------------------------------------------------------------------------------------
+    mi.start_simulation();
+    double next_print_time = 0.0;
+    Clock clock(SAMPLING_TIME);
+    clock.init();
+    while (!mi.should_close_window() && !kill_this_process)
+    {
+        const double t = mi.get_simulation_time();
+        humanoid_control.update(t);
+        circle.update(t);
+        eight.update(t);
+        dog1_control.update(t);
+        dog2_control.update(t);
+
+        if (t >= next_print_time)
+        {
+            std::cout << "t = " << t << "  stability margin of the humanoid: "
+                      << mi.get_stability_margin(humanoid.floating_base) << " m  (real-time factor "
+                      << mi.get_real_time_factor() << ")" << std::endl;
+            next_print_time += 1.0;
+        }
+        clock.update_and_sleep();
+    }
+    mi.stop_simulation();
+    return 0;
+}
