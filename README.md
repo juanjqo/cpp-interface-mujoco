@@ -2,7 +2,7 @@
 
 # cpp-interface-mujoco
 
-[![CI](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml)[![Docs](https://img.shields.io/badge/docs-GitHub_Pages-green)](https://juanjqo.github.io/cpp-interface-mujoco/)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Static Badge](https://img.shields.io/badge/MuJoCo-3.16-orange)
+[![CI](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml)[![Docs](https://img.shields.io/badge/docs-GitHub_Pages-green)](https://juanjqo.github.io/cpp-interface-mujoco/)![Version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fcpp-interface-mujoco%2Fmain%2FCMakeLists.txt&search=%5Cn%5Cs%2BVERSION%20%28%5B0-9.%5D%2B%29&replace=%241&label=version&color=blue)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Static Badge](https://img.shields.io/badge/MuJoCo-3.16-orange)
 
 
 ![The demo example in the viewer, with the GUI: a humanoid, two manipulators, two quadrupeds and a mobile manipulator, with their trails, and a floating window with the camera of the hand of the mobile manipulator](docs/images/demo.gif)
