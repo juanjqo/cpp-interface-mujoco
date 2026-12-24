@@ -50,6 +50,9 @@ public:
     // later with one of these names is a new one: edit_scene() does not give it the old state.
     std::map<mjtObj, std::set<std::string>> removed_;
 
+    // The bodies whose name was changed, by their new name: edit_scene() gives them their state
+    std::map<std::string, std::string> renamed_bodies_;
+
     // The sites moved with attach_site(): edit_scene() does not give them the pose set with set_site_pose()
     std::set<std::string> attached_sites_;
 
@@ -74,6 +77,9 @@ public:
                   const Eigen::Vector4d& rgba, const std::string& parent_body);
     void attach_site(const std::string& name, const DQ_robotics::DQ& pose, const std::string& parent_body);
     // A copy of a site, on another body, takes its place
+    // Copies the shape of a site, except its name and its pose
+    static void copy_site(const mjsSite* from, mjsSite* to);
+    static void copy_camera(const mjsCamera* from, mjsCamera* to);
     void move_site(mjsElement* element, const std::string& name, const DQ_robotics::DQ& pose, mjsBody* parent);
     // The ends of the names of the sensors that the builder adds to a site
     static constexpr const char* sensor_suffixes_[] = {"_orientation", "_angular_velocity", "_linear_acceleration",
@@ -86,6 +92,39 @@ public:
     void rename_camera(const std::string& name, const std::string& new_name);
     // Changes the name of a site, and of its sensors that are named after it
     void rename_site(const std::string& name, const std::string& new_name);
+
+    // Changes the name of a body, and of its geometry if it has the same one
+    void rename_body(const std::string& name, const std::string& new_name);
+
+    // Adds a copy of a site or a camera, on the same body, or of a body of the world with everything on it (e.g., an object
+    // or a robot), with their sensors, actuators, ... Returns its name: box_2 for a copy of box, box_3 for the next one.
+    std::string duplicate(const mjtObj& type, const std::string& name, const DQ_robotics::DQ& pose);
+    // The geometry of an object: a body with only one, fixed, free or kinematic, without others on it. Otherwise nullptr.
+    mjsGeom* object_geom(const std::string& name) const;
+    struct ObjectEdit
+    {
+        bool new_shape = false, new_color = false, new_mass = false, new_friction = false, new_collisions = false,
+             new_body = false;
+        mjtGeom shape = mjGEOM_SPHERE;
+        double size[3] = {0, 0, 0};
+        double geom_pos[3] = {0, 0, 0}, geom_quat[4] = {1, 0, 0, 0};  // where the geometry is now
+        float rgba[4] = {0, 0, 0, 1};
+        double mass = 0;  // its mass now, or the new one: a new shape keeps the mass
+        double friction = 0;
+        bool collides = true;
+        BODY body = BODY::FIXED;
+        DQ_robotics::DQ pose{1};  // of the body, if it changes to other type
+    };
+    void edit_object(const std::string& name, const ObjectEdit& edit);
+    // What edit_object() changes, except the type of body, to undo it
+    struct ObjectValues
+    {
+        mjsGeom geom;
+        mjsBody body;
+    };
+    ObjectValues object_values(const std::string& name) const;
+    void set_object_values(const std::string& name, const ObjectValues& values);
+    static void set_inertia(const mjsBody& from, mjsBody* to);
 
     // Adds the site of a sensor to the body parent_body (or the world), checking that its name, and
     // the names of its sensors (name + each suffix), are free

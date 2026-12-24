@@ -284,7 +284,7 @@ public:
      */
     struct SceneEdit
     {
-        enum class Action { ADD, REMOVE, RENAME, SET_PARENT };
+        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
         mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, or mjOBJ_BODY: an object with physics
@@ -297,7 +297,14 @@ public:
         float rgba[4] = {0, 0, 0, 1};
         mjtNum pos[3] = {0, 0, 0};  // in the frame of the parent
         mjtNum quat[4] = {1, 0, 0, 0};
-        bool has_pose = false;      // SET_PARENT: pos and quat are its new pose, instead of where it is in the world
+        bool has_pose = false;      // SET_PARENT, DUPLICATE, EDIT: pos and quat are its new pose, instead of the usual one
+        // EDIT: what changes of an object with physics, and also its shape, size and rgba. mass is always its mass.
+        bool new_shape = false, new_color = false, new_mass = false, new_friction = false, new_collisions = false,
+             new_body = false;
+        double mass = 0;
+        double friction = 0;
+        bool collides = true;
+        Movable body = Movable::FIXED;
     };
 
     /**
@@ -394,6 +401,7 @@ public:
     void select_object(const mjModel* m, const mjtObj& type, const int& id);
     // An edit asked in the GUI was applied, to the object with that name: it is selected
     void scene_edited(const SceneEdit& edit, const std::string& name, const mjModel* m);
+    void scene_edit_failed();
     void clear_profiler();  // another model was loaded
     void clear_plots();
     // The samples of the plots since the last frame, and the names of those of the program
@@ -496,8 +504,16 @@ private:
     std::set<std::pair<int, std::string>> added_;  // the sites and the bodies added in the GUI
     SiteInput site_;
     bool site_in_body_ = true;     // its Pose fields are relative to its body, instead of the world
-    char site_name_[128] = "";     // while it is edited
-    std::string site_name_of_;     // the site of site_name_
+    char edited_name_[128] = "";     // while it is edited
+    std::pair<int, std::string> edited_name_of_{0, ""};  // the type and the name of its object
+    // The properties of an object with physics while they are edited. The scene is changed when the mouse is released.
+    struct ObjectDraft
+    {
+        SceneEdit edit;
+        bool changed = false;  // since the last request
+        bool sent = false;     // the main thread is changing the scene
+    };
+    ObjectDraft draft_;
     bool reveal_selection_ = false;     // open the tree of the Scene panel at the selection
     bool reveal_after_search_ = false;  // it was selected in the results of a search
     bool click_in_view_ = false;     // the left button was pressed in the 3D view
@@ -644,12 +660,18 @@ private:
     // The Pose fields. Returns whether new_pos and new_quat have a new pose
     bool _pose_fields(const int& type, const int& id, const mjtNum pos[3], const mjtNum quat[4], const bool& editable,
                       mjtNum new_pos[3], mjtNum new_quat[4]);
+    // The field to rename an object, on the body with name body_name
+    void _name_field(const int& type, const char* name, const char* body_name);
+    void _object_section(const mjModel* m, const int& body);
+    void _finish_object_edit();
     void _request_edit(const SceneEdit& edit);
     void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);
     void _add_sensor_menu(const Frame& frame, const int& body);
     void _add_object_menu(const mjvCamera& cam);
     bool _was_added(const mjModel* m, const int& type, const int& id) const;
     void _remove_selection(const mjModel* m);
+    static bool _can_duplicate(const mjModel* m, const int& type, const int& id);
+    void _duplicate_selection(const mjModel* m);
     void _object_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _joints_panel(const Frame& frame);
     void _sensors_panel(const Frame& frame);

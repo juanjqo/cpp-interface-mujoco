@@ -602,6 +602,19 @@ bool scalar_row(const char* label, double* value, const float& speed, const char
     return changed;
 }
 
+// How many numbers give the size of a shape
+int shape_sizes(const int& type)
+{
+    return type == mjGEOM_SPHERE ? 1 : type == mjGEOM_CAPSULE || type == mjGEOM_CYLINDER ? 2 : 3;
+}
+
+// Whether a body is an object: with one geometry, not moved by joints, and without others on it
+bool is_object(const mjModel* m, const int& b)
+{
+    const bool has_children = b + 1 < m->nbody && m->body_parentid[b + 1] == b;  // the bodies are in depth-first order
+    return b > 0 && m->body_geomnum[b] == 1 && !has_children && (m->body_jntnum[b] == 0 || has_free_joint(m, b));
+}
+
 /**
  * @brief status_dot draws a filled circle aligned with the current line of text.
  */
@@ -1134,6 +1147,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _plots_panel(frame);
     _about_window();
     _file_windows(frame);
+    _finish_object_edit();
     wants_mouse_ = io.WantCaptureMouse;
 
     // The 3D view is drawn in the free (central) area of the dock space
@@ -1276,8 +1290,15 @@ void MujocoGui::select_object(const mjModel* m, const mjtObj& type, const int& i
     has_selection_ = selected_body_ > 0;
 }
 
+void MujocoGui::scene_edit_failed()
+{
+    draft_ = ObjectDraft();
+}
+
 void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, const mjModel* m)
 {
+    if (!draft_.changed)
+        draft_ = ObjectDraft();
     if (edit.action == SceneEdit::Action::REMOVE || edit.action == SceneEdit::Action::RENAME)
         added_.erase({edit.type, edit.name});
     if (edit.action == SceneEdit::Action::REMOVE)
@@ -1361,6 +1382,10 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
     if (!is_body && object_.type != mjOBJ_GEOM)
         return;  // a site has a mark over it (_object_overlay()), and its own color
     const ImVec4 highlight = color(SELECTION);
+    // The object whose properties are being edited, as it will be
+    const char* name = is_body ? mj_id2name(m, mjOBJ_BODY, root) : nullptr;
+    const int edited = name && (draft_.changed || draft_.sent) && draft_.edit.name == name && is_object(m, root)
+                       ? m->body_geomadr[root] : -1;
     for (int i = 0; i < scn.ngeom; i++)
     {
         mjvGeom& geom = scn.geoms[i];
@@ -1377,6 +1402,23 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
         }
         else if (geom.objtype != object_.type || geom.objid != object_.id || geom.category == mjCAT_DECOR)
             continue;
+        if (is_body && geom.objid == edited)
+        {
+            const SceneEdit& edit = draft_.edit;
+            if (edit.new_shape)
+            {
+                const bool is_round = shape_sizes(edit.shape) < 3;
+                geom.type = edit.shape;
+                geom.size[0] = static_cast<float>(edit.size[0]);
+                geom.size[1] = static_cast<float>(edit.size[is_round ? 0 : 1]);
+                geom.size[2] = static_cast<float>(edit.size[edit.shape == mjGEOM_SPHERE ? 0 : is_round ? 1 : 2]);
+            }
+            if (edit.new_color)
+            {
+                std::copy(edit.rgba, edit.rgba + 4, geom.rgba);
+                continue;  // with its color, not that of the selection
+            }
+        }
         // Mostly the selection color, so that the hue does not mix with that of the geom (blue and
         // amber would make gray), with some of the geom's color to keep its shading and texture
         geom.emission += 0.2f;
@@ -1644,6 +1686,8 @@ void MujocoGui::_shortcuts(const Frame& frame)
             _request({.history = ImGui::GetIO().KeyShift ? 1 : -1});
         if (ImGui::IsKeyPressed(ImGuiKey_Y, true))
             _request({.history = 1});
+        if (ImGui::IsKeyPressed(ImGuiKey_D, false))
+            _duplicate_selection(frame.m);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
     {
@@ -2041,6 +2085,9 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::Separator();
         const bool added = object_.id >= 0 ? _was_added(m, object_.type, object_.id)
                                            : _was_added(m, mjOBJ_BODY, selected_body_);
+        if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, object_.id >= 0 ? _can_duplicate(m, object_.type, object_.id)
+                                                                          : _can_duplicate(m, mjOBJ_BODY, selected_body_)))
+            _duplicate_selection(m);
         if (ImGui::MenuItem("Delete", "Del", false, added))
             _remove_selection(m);
         if (!added && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -2492,6 +2539,26 @@ void MujocoGui::_remove_selection(const mjModel* m)
     _request_edit(edit);
 }
 
+bool MujocoGui::_can_duplicate(const mjModel* m, const int& type, const int& id)
+{
+    if (id < 0 || id >= object_count(m, type) || !mj_id2name(m, type, id))
+        return false;
+    return type == mjOBJ_SITE || type == mjOBJ_CAMERA || (type == mjOBJ_BODY && id > 0 && m->body_parentid[id] == 0);
+}
+
+void MujocoGui::_duplicate_selection(const mjModel* m)
+{
+    const int type = object_.id >= 0 ? object_.type : static_cast<int>(mjOBJ_BODY);
+    const int id = object_.id >= 0 ? object_.id : selected_body_;
+    if (!_can_duplicate(m, type, id))
+        return;
+    SceneEdit edit;
+    edit.action = SceneEdit::Action::DUPLICATE;
+    edit.type = static_cast<mjtObj>(type);
+    edit.name = mj_id2name(m, type, id);
+    _request_edit(edit);
+}
+
 /**
  * @brief _add_site_menu adds a site to a body, at its origin, or to the world, where the camera looks.
  */
@@ -2731,6 +2798,11 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
             _add_plot(m, PlotSource::Kind::SENSOR, id);
         if (camera && ImGui::MenuItem("Show its images"))
             show_camera_window(camera, true);
+        if (_can_duplicate(m, type, id) && ImGui::MenuItem("Duplicate", "Ctrl+D"))
+        {
+            _select(m, type, id);
+            _duplicate_selection(m);
+        }
         if (added && ImGui::MenuItem("Delete", "Del"))
         {
             _select(m, type, id);
@@ -2955,6 +3027,10 @@ void MujocoGui::_properties_panel(const Frame& frame)
         if (ImGui::CollapsingHeader("Pose", ImGuiTreeNodeFlags_DefaultOpen))
             _pose_section(frame, b);
 
+        if ((_was_added(m, mjOBJ_BODY, b) || _can_duplicate(m, mjOBJ_BODY, b))
+            && ImGui::CollapsingHeader("Object", ImGuiTreeNodeFlags_DefaultOpen))
+            _object_section(m, b);
+
         for (const Harness& harness : frame.harnesses)
             if (harness.body == b && ImGui::CollapsingHeader("Harness", ImGuiTreeNodeFlags_DefaultOpen))
                 _harness_section(harness);
@@ -3170,6 +3246,151 @@ void MujocoGui::_object_properties(const Frame& frame)
 }
 
 /**
+ * @brief _name_field shows the name of an object, and asks to rename it when the user types another one.
+ */
+void MujocoGui::_name_field(const int& type, const char* name, const char* body_name)
+{
+    if (edited_name_of_ != std::pair<int, std::string>(type, name))
+    {
+        edited_name_of_ = {type, name};
+        std::snprintf(edited_name_, sizeof(edited_name_), "%s", name);
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Name");
+    ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputText("##name", edited_name_, sizeof(edited_name_));
+    if (!ImGui::IsItemDeactivatedAfterEdit())
+        return;
+    if (edited_name_[0] && edited_name_of_.second != edited_name_)
+    {
+        SceneEdit edit;
+        edit.action = SceneEdit::Action::RENAME;
+        edit.type = static_cast<mjtObj>(type);
+        edit.name = name;
+        edit.new_name = edited_name_;
+        edit.parent = body_name;
+        _request_edit(edit);
+    }
+    edited_name_of_ = {0, ""};  // it shows the name that the object has then
+}
+
+/**
+ * @brief _object_section edits an object with physics: a body with one geometry, which is fixed, free or kinematic.
+ */
+void MujocoGui::_object_section(const mjModel* m, const int& b)
+{
+    const char* name = mj_id2name(m, mjOBJ_BODY, b);
+    const bool added = _was_added(m, mjOBJ_BODY, b);
+    if (added)
+        _name_field(mjOBJ_BODY, name, name);
+    if (added && is_object(m, b))
+    {
+        const int g = m->body_geomadr[b];
+        const bool in_world = m->body_parentid[b] == 0;
+        SceneEdit now;
+        now.action = SceneEdit::Action::EDIT;
+        now.type = mjOBJ_BODY;
+        now.name = name;
+        now.shape = static_cast<mjtGeom>(m->geom_type[g]);
+        mju_copy3(now.size, m->geom_size + 3 * g);
+        // The color of its material, unless it has its own one, as MuJoCo draws it
+        const float* rgba = m->geom_rgba + 4 * g;
+        const bool default_color = rgba[0] == 0.5f && rgba[1] == 0.5f && rgba[2] == 0.5f && rgba[3] == 1.0f;
+        if (default_color && m->geom_matid[g] >= 0)
+            rgba = m->mat_rgba + 4 * m->geom_matid[g];
+        std::copy(rgba, rgba + 4, now.rgba);
+        now.mass = m->body_mass[b];
+        now.friction = m->geom_friction[3 * g];
+        now.collides = m->geom_contype[g] || m->geom_conaffinity[g];
+        now.body = has_free_joint(m, b) ? Movable::FREE : m->body_mocapid[b] >= 0 ? Movable::KINEMATIC : Movable::FIXED;
+        const bool editing = (draft_.changed || draft_.sent) && draft_.edit.name == name;
+        SceneEdit edit = editing ? draft_.edit : now;
+
+        auto label = [](const char* text) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(text);
+            ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+        };
+        bool changed = false;
+        auto keep = [&changed](const bool& new_value, bool& flag) {
+            flag |= new_value;
+            changed |= new_value;
+        };
+        const bool is_static = now.shape == mjGEOM_PLANE || now.shape == mjGEOM_HFIELD;  // MuJoCo does not move them
+        if (in_world && !is_static)
+        {
+            const Movable bodies[] = {Movable::FIXED, Movable::FREE, Movable::KINEMATIC};
+            int body = static_cast<int>(std::find(bodies, bodies + 3, edit.body) - bodies);
+            label("Type");
+            keep(ImGui::Combo("##type", &body, "Fixed\0Free\0Kinematic\0"), edit.new_body);
+            ImGui::SetItemTooltip("Free: moved by the physics. Kinematic: it moves and pushes, but nothing moves it");
+            edit.body = bodies[body];
+            if (edit.body == Movable::FREE && !(edit.mass > 0))
+                edit.mass = 1;
+        }
+        const int types[] = {mjGEOM_BOX, mjGEOM_SPHERE, mjGEOM_CYLINDER, mjGEOM_CAPSULE, mjGEOM_ELLIPSOID};
+        int shape = static_cast<int>(std::find(types, types + 5, edit.shape) - types);
+        if (shape < 5)
+        {
+            label("Shape");
+            const int old_sizes = shape_sizes(edit.shape);
+            keep(ImGui::Combo("##shape", &shape, "Box\0Sphere\0Cylinder\0Capsule\0Ellipsoid\0"), edit.new_shape);
+            edit.shape = static_cast<mjtGeom>(types[shape]);
+            const int sizes = shape_sizes(edit.shape);
+            for (int k = old_sizes; k < sizes; k++)  // the sizes that the shape before did not have
+                edit.size[k] = edit.size[0];
+            const char* const round_labels[] = {"Radius", "Half length", ""};
+            const char* const labels[] = {"Half size X", "Half size Y", "Half size Z"};
+            for (int k = 0; k < sizes; k++)
+            {
+                keep(scalar_row(sizes < 3 ? round_labels[k] : labels[k], &edit.size[k], 0.0005f, "%.4f m"), edit.new_shape);
+                edit.size[k] = std::max(edit.size[k], 1e-4);
+            }
+        }
+        label("Color");
+        keep(ImGui::ColorEdit4("##color", edit.rgba, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf),
+             edit.new_color);
+        if (edit.body == Movable::FREE || !in_world)
+        {
+            keep(scalar_row("Mass", &edit.mass, 0.005f, "%.4g kg"), edit.new_mass);
+            edit.mass = std::max(edit.mass, 1e-6);
+        }
+        label("Collides");
+        keep(ImGui::Checkbox("##collides", &edit.collides), edit.new_collisions);
+        if (edit.collides)
+        {
+            keep(scalar_row("Friction", &edit.friction, 0.005f, "%.3f"), edit.new_friction);
+            ImGui::SetItemTooltip("Sliding. A contact uses the largest one of the two objects");
+        }
+        if (changed)
+        {
+            draft_.edit = edit;
+            draft_.changed = true;
+            draft_.sent = false;
+        }
+    }
+    if (_can_duplicate(m, mjOBJ_BODY, b) && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))
+        _duplicate_selection(m);
+    if (added && ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+        _remove_selection(m);
+}
+
+/**
+ * @brief _finish_object_edit asks for the change of the object when the user releases the mouse, since it recompiles the
+ *        scene. Until then, highlight_selection() shows it.
+ */
+void MujocoGui::_finish_object_edit()
+{
+    if (!draft_.changed || ImGui::IsAnyItemActive())
+        return;
+    _request_edit(draft_.edit);
+    draft_.changed = false;
+    draft_.sent = true;
+}
+
+/**
  * @brief _site_properties edits a site or a camera: its pose, and its shape or its field of view, and also its name and its
  *        body if it was added in the GUI.
  */
@@ -3194,29 +3415,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
 
     const bool added = _was_added(m, type, i) && body_name;
     if (added)
-    {
-        if (site_name_of_ != name)
-        {
-            site_name_of_ = name;
-            std::snprintf(site_name_, sizeof(site_name_), "%s", name);
-        }
-        label("Name");
-        ImGui::InputText("##name", site_name_, sizeof(site_name_));
-        if (ImGui::IsItemDeactivatedAfterEdit())
-        {
-            if (site_name_[0] && site_name_of_ != site_name_)
-            {
-                SceneEdit edit;
-                edit.action = SceneEdit::Action::RENAME;
-                edit.type = static_cast<mjtObj>(type);
-                edit.name = name;
-                edit.new_name = site_name_;
-                edit.parent = body_name;
-                _request_edit(edit);
-            }
-            site_name_of_.clear();  // it shows the name that the site has then
-        }
-    }
+        _name_field(type, name, body_name);
     label("On");
     if (!added)
     {
@@ -3326,9 +3525,11 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
             if (ImGui::Checkbox("Show its images", &open))
                 show_camera_window(name, open);
         }
+        ImGui::Spacing();
+        if (name && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))
+            _duplicate_selection(m);
         if (added)
         {
-            ImGui::Spacing();
             if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
                 _remove_selection(m);
         }
@@ -3387,12 +3588,9 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
         label("Type");
         bool changed = ImGui::Combo("##shape", &shape, "Sphere\0Capsule\0Cylinder\0Ellipsoid\0Box\0");
         const int type = types[shape];
-        auto sizes_of = [](const int& t) {
-            return t == mjGEOM_SPHERE ? 1 : t == mjGEOM_CAPSULE || t == mjGEOM_CYLINDER ? 2 : 3;
-        };
-        const int sizes = sizes_of(type);
+        const int sizes = shape_sizes(type);
         // The sizes that the shape before did not have
-        for (int k = sizes_of(m->site_type[i]); k < sizes; k++)
+        for (int k = shape_sizes(m->site_type[i]); k < sizes; k++)
             size[k] = sizes == 2 ? 2 * size[0] : size[0];
         const char* const round_labels[] = {"Radius", "Half length", ""};
         const char* const labels[] = {"Half size X", "Half size Y", "Half size Z"};
@@ -3413,9 +3611,11 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
             std::copy(rgba, rgba + 4, input.rgba);
         }
     }
+    ImGui::Spacing();
+    if (name && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))
+        _duplicate_selection(m);
     if (added)
     {
-        ImGui::Spacing();
         if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
             _remove_selection(m);
     }

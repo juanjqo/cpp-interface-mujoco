@@ -43,8 +43,8 @@ The programs that use it can be in C++17.
   mouse (Ctrl + drag, MuJoCo's perturbation), or place them with a gizmo, and turn the camera with a navigation gizmo
   that shows the axes of the world. Floating windows show what the cameras of the model see, and
   bodies and sites can leave trails. Built with [Dear ImGui](https://github.com/ocornut/imgui)
-- Editor of models, `mujoco_editor`: open an MJCF file, add sites, sensors, cameras and objects in the window, place
-  them and save it. A program can also save its scene, with `save_model()`
+- Editor of models, `mujoco_editor`: open an MJCF file, add sites, sensors, cameras and objects in the window, copy
+  them, place them and save it. A program can also save its scene, with `save_model()`
 - Plots of the joints, the sensors and the signals of your program (e.g., the error of a controller), while the
   simulation runs
 - Screenshots and videos (MP4 or GIF) of the window, from the program or from the GUI
@@ -406,8 +406,15 @@ sphere, a capsule, a cylinder, an ellipsoid, a box or a plane (a thin box) that 
 collisions, so the robot moves as before. It is useful, e.g., to mark a link with the primitives of a constraint. Place
 it with the gizmo, or with exact values in the Properties panel, relative to the world or to its body, and change its
 name, size and color there. To move it to another body, drop it on that body (or on the joint that moves it) in the
-Scene panel: it stays where it is in the world. The program reads its pose with `get_site_pose()`. The menu also adds
-free **objects with physics**.
+Scene panel: it stays where it is in the world. The program reads its pose with `get_site_pose()`.
+
+The menu also adds **objects with physics**: a box, a sphere, a cylinder or a capsule. In the Properties panel, change their
+name, shape, size, color, mass and friction, whether they collide, and their type: free, fixed or kinematic (it moves and
+pushes the others, but nothing moves it). The mass stays the same when the size changes.
+
+**Duplicate** (Ctrl+D, or a right click in the Scene panel) copies the selected site or camera, or a body of the world with
+everything on it: an object, or a whole robot with its joints, actuators and sensors, in the posture that it has now. The
+copy is placed beside the original one, and the names of what it has end in a number: `box_2`, `joint1_2`, ...
 
 **Add > Sensor** adds an IMU, a force/torque sensor, a touch sensor, a rangefinder or a camera, as the
 [scene builder](#sensors) does, and they are placed and moved to another body in the same way. The Properties panel shows
@@ -415,13 +422,13 @@ what a sensor measures (right click: plot it). A camera added in the world sees 
 view** does the same later, and its field of view can be changed. The program reads them by their names, e.g., with
 `get_wrench()` or `start_camera()`.
 
-What was added in the window can be deleted (Del), and its sites, sensors and cameras renamed and moved to another body,
-but not what the program or the model has, since the program can be using it. Each of these changes recompiles the scene as
+What was added in the window can be deleted (Del) and changed, but not what the program or the model has, since the program
+can be using it. Each of these changes recompiles the scene as
 `edit_scene()` does, so with large meshes the simulation stops for some tenths of a second. They are lost when the
 program ends, unless they are saved in a file (see [Editor](#editor)).
 
 **Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z or Ctrl+Y), in the Edit menu, are for the changes of the scene made in the
-window: what was added, deleted, renamed or moved to another body, and the new poses and shapes. The simulation goes on, and
+window: what was added, duplicated, deleted, renamed or moved to another body, and the new poses and properties. The simulation goes on, and
 what was deleted comes back as it was. They do not undo the motion of the simulation, nor the joints and the free bodies
 that were moved by hand after it started. When the program changes the scene (`edit_scene()`), the previous changes can
 no longer be undone.
@@ -461,8 +468,9 @@ The simulation is paused, so the model is edited as it starts. Add what you need
 gizmo or in the Properties panel, and save it with **File > Save** (Ctrl+S). The first time, it asks for the name of a new
 file, so that the original is not replaced by accident. Play the simulation to try the model, and reset it to go on.
 
-In the editor, the sites and cameras of the model can also be renamed, moved to another body and deleted, and the bodies
-of the world (e.g., an object or a whole robot) deleted. The **File** menu can also open another model or make a
+In the editor, the sites and cameras of the model can also be changed, moved to another body and deleted, and the bodies of
+the world (e.g., an object or a whole robot) renamed and deleted. The shape, the mass, etc. can be changed only in objects with
+one geometry, without joints other than a free one. The **File** menu can also open another model or make a
 new scene, and the window asks before it loses changes that are not saved.
 
 Your own programs with the GUI have **File > Save** too, e.g., to place a site by hand while the robot moves, and keep it.

@@ -508,9 +508,15 @@ void DQ_MujocoSceneBuilder::Impl::move_site(mjsElement* element, const std::stri
 {
     const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::attach_site";
     // MuJoCo cannot move a site to another body: a copy takes its place, and its name, by which its sensors find it
-    const mjsSite* old = mjs_asSite(element);
     mjsSite* site = mjs_addSite(parent, mjs_getSpecDefault(spec_));
     set_pose(site->pos, site->quat, pose, function_name);
+    copy_site(mjs_asSite(element), site);
+    mjs_delete(spec_, element);
+    mjs_setName(site->element, name.c_str());
+}
+
+void DQ_MujocoSceneBuilder::Impl::copy_site(const mjsSite* old, mjsSite* site)
+{
     site->type = old->type;
     std::copy(old->size, old->size + 3, site->size);
     if (std::isfinite(old->fromto[0]))
@@ -530,8 +536,6 @@ void DQ_MujocoSceneBuilder::Impl::move_site(mjsElement* element, const std::stri
     int size = 0;
     if (const double* userdata = mjs_getDouble(old->userdata, &size); userdata && size > 0)
         mjs_setDouble(site->userdata, userdata, size);
-    mjs_delete(spec_, element);
-    mjs_setName(site->element, name.c_str());
 }
 
 void DQ_MujocoSceneBuilder::Impl::attach_camera(const std::string& name, const DQ& pose, const std::string& parent_body)
@@ -543,9 +547,15 @@ void DQ_MujocoSceneBuilder::Impl::attach_camera(const std::string& name, const D
     if (!is_unit(pose))
         throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
     // As in move_site(), a copy takes its place
-    const mjsCamera* old = mjs_asCamera(element);
     mjsCamera* camera = mjs_addCamera(body_or_world(parent_body, function_name), mjs_getSpecDefault(spec_));
     set_pose(camera->pos, camera->quat, pose, function_name);
+    copy_camera(mjs_asCamera(element), camera);
+    mjs_delete(spec_, element);
+    mjs_setName(camera->element, name.c_str());
+}
+
+void DQ_MujocoSceneBuilder::Impl::copy_camera(const mjsCamera* old, mjsCamera* camera)
+{
     camera->mode = old->mode;
     mjs_setString(camera->targetbody, mjs_getString(old->targetbody));
     camera->proj = old->proj;
@@ -562,8 +572,368 @@ void DQ_MujocoSceneBuilder::Impl::attach_camera(const std::string& name, const D
     int size = 0;
     if (const double* userdata = mjs_getDouble(old->userdata, &size); userdata && size > 0)
         mjs_setDouble(camera->userdata, userdata, size);
-    mjs_delete(spec_, element);
-    mjs_setName(camera->element, name.c_str());
+}
+
+void DQ_MujocoSceneBuilder::Impl::rename_body(const std::string& name, const std::string& new_name)
+{
+    if (name == new_name)
+        return;
+    check_name_is_free(mjOBJ_BODY, new_name);
+    mjsBody* body = name == "world" ? nullptr : mjs_findBody(spec_, name.c_str());
+    if (!body)
+        throw std::invalid_argument("There is no body \"" + name + "\" in the scene.");
+    mjs_setName(body->element, new_name.c_str());
+
+    // What refers to the body by its name
+    auto rename = [&](mjString* text) {
+        if (text && mjs_getString(text) == name)
+            mjs_setString(text, new_name.c_str());
+    };
+    auto is_body = [](const mjtObj& type) { return type == mjOBJ_BODY || type == mjOBJ_XBODY; };
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_SENSOR); e; e = mjs_nextElement(spec_, e))
+    {
+        mjsSensor* sensor = mjs_asSensor(e);
+        if (is_body(sensor->objtype))
+            rename(sensor->objname);
+        if (is_body(sensor->reftype))
+            rename(sensor->refname);
+    }
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_EQUALITY); e; e = mjs_nextElement(spec_, e))
+        if (mjsEquality* equality = mjs_asEquality(e); equality->objtype == mjOBJ_BODY)
+        {
+            rename(equality->name1);
+            rename(equality->name2);
+        }
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_ACTUATOR); e; e = mjs_nextElement(spec_, e))
+        if (mjsActuator* actuator = mjs_asActuator(e); actuator->trntype == mjTRN_BODY)
+            rename(actuator->target);
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_CAMERA); e; e = mjs_nextElement(spec_, e))
+        rename(mjs_asCamera(e)->targetbody);
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_LIGHT); e; e = mjs_nextElement(spec_, e))
+        rename(mjs_asLight(e)->targetbody);
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_EXCLUDE); e; e = mjs_nextElement(spec_, e))
+    {
+        rename(mjs_asExclude(e)->bodyname1);
+        rename(mjs_asExclude(e)->bodyname2);
+    }
+
+    // The builder gives the name of an object also to its geometry. MuJoCo cannot change the geometries of a tendon: they
+    // keep their name.
+    auto is_in_tendon = [this](const mjsElement* geom) {
+        for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_TENDON); e; e = mjs_nextElement(spec_, e))
+        {
+            const mjsTendon* tendon = mjs_asTendon(e);
+            for (int k = 0; k < mjs_getWrapNum(tendon); k++)
+                if (const mjsWrap* wrap = mjs_getWrap(tendon, k);
+                    (wrap->type == mjWRAP_SPHERE || wrap->type == mjWRAP_CYLINDER) && mjs_getWrapTarget(wrap) == geom)
+                    return true;
+        }
+        return false;
+    };
+    if (mjsElement* geom = mjs_findElement(spec_, mjOBJ_GEOM, name.c_str());
+        geom && mjs_getParent(geom) == body && !mjs_findElement(spec_, mjOBJ_GEOM, new_name.c_str()) && !is_in_tendon(geom))
+    {
+        mjs_setName(geom, new_name.c_str());
+        for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_PAIR); e; e = mjs_nextElement(spec_, e))
+        {
+            rename(mjs_asPair(e)->geomname1);
+            rename(mjs_asPair(e)->geomname2);
+        }
+        for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_SENSOR); e; e = mjs_nextElement(spec_, e))
+        {
+            mjsSensor* sensor = mjs_asSensor(e);
+            if (sensor->objtype == mjOBJ_GEOM)
+                rename(sensor->objname);
+            if (sensor->reftype == mjOBJ_GEOM)
+                rename(sensor->refname);
+        }
+    }
+
+    if (auto home = home_free_pose_.extract(name))
+    {
+        home.key() = new_name;
+        home_free_pose_.insert(std::move(home));
+    }
+    const auto old = renamed_bodies_.extract(name);
+    renamed_bodies_[new_name] = old ? old.mapped() : name;
+}
+
+std::string DQ_MujocoSceneBuilder::Impl::duplicate(const mjtObj& type, const std::string& name, const DQ& pose)
+{
+    const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::duplicate";
+    mjsElement* element = name == "world" ? nullptr : mjs_findElement(spec_, type, name.c_str());
+    if (!element)
+        throw std::invalid_argument(function_name + ". There is no \"" + name + "\" in the scene.");
+    if (!is_unit(pose))
+        throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
+
+    // The number of the copy goes after the name, or replaces the one that it has
+    std::string base = name;
+    if (const std::size_t end = base.find_last_not_of("0123456789");
+        end != std::string::npos && end > 0 && end + 1 < base.size() && base[end] == '_')
+        base.resize(end);
+    std::string copy_name, suffix;
+    auto exists = [this](const mjtObj& t, const std::string& n) { return mjs_findElement(spec_, t, n.c_str()) != nullptr; };
+
+    if (type != mjOBJ_BODY)
+    {
+        std::vector<mjsElement*> sensors;
+        for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_SENSOR); type == mjOBJ_SITE && e; e = mjs_nextElement(spec_, e))
+            if (const mjsSensor* sensor = mjs_asSensor(e);
+                sensor->objtype == mjOBJ_SITE && mjs_getString(sensor->objname) == name)
+                sensors.push_back(e);
+        // Those named after the site are named after the copy
+        auto sensor_name = [&](mjsElement* e) -> std::string {
+            const std::string old = mjs_getString(mjs_getName(e));
+            if (old.empty())
+                return old;
+            return old.rfind(name + "_", 0) == 0 ? copy_name + old.substr(name.size()) : old + suffix;
+        };
+        auto is_used = [&]() {
+            if (exists(type, copy_name) || (own_body(name) && exists(mjOBJ_BODY, copy_name)))
+                return true;
+            return std::any_of(sensors.begin(), sensors.end(), [&](mjsElement* e) {
+                const std::string n = sensor_name(e);
+                return !n.empty() && exists(mjOBJ_SENSOR, n);
+            });
+        };
+        int k = 2;
+        do
+        {
+            suffix = "_" + std::to_string(k++);
+            copy_name = base + suffix;
+        } while (is_used());
+
+        mjsBody* parent = mjs_getParent(element);
+        if (type == mjOBJ_CAMERA)
+        {
+            mjsCamera* camera = mjs_addCamera(parent, mjs_getSpecDefault(spec_));
+            set_pose(camera->pos, camera->quat, pose, function_name);
+            copy_camera(mjs_asCamera(element), camera);
+            mjs_setName(camera->element, copy_name.c_str());
+            return copy_name;
+        }
+        DQ site_pose = pose;
+        if (mjsBody* old_body = own_body(name))
+        {
+            // On a body of its own too, which has the pose
+            parent = mjs_addBody(world(), nullptr);
+            mjs_setName(parent->element, copy_name.c_str());
+            const DQ body_pose = [&] {
+                const DQ r = normalize(DQ(old_body->quat[0], old_body->quat[1], old_body->quat[2], old_body->quat[3]));
+                return r + 0.5*E_*DQ(0, old_body->pos[0], old_body->pos[1], old_body->pos[2])*r;
+            }();
+            set_pose(parent->pos, parent->quat, normalize(body_pose*pose), function_name);
+            site_pose = DQ(1);
+        }
+        mjsSite* site = mjs_addSite(parent, mjs_getSpecDefault(spec_));
+        set_pose(site->pos, site->quat, site_pose, function_name);
+        copy_site(mjs_asSite(element), site);
+        mjs_setName(site->element, copy_name.c_str());
+        for (mjsElement* e : sensors)
+        {
+            const mjsSensor* old = mjs_asSensor(e);
+            mjsSensor* sensor = add_site_sensor(sensor_name(e), old->type, copy_name);
+            sensor->reftype = old->reftype;
+            mjs_setString(sensor->refname, mjs_getString(old->refname));
+            std::copy(old->intprm, old->intprm + mjNSENS, sensor->intprm);
+            sensor->datatype = old->datatype;
+            sensor->needstage = old->needstage;
+            sensor->dim = old->dim;
+            sensor->cutoff = old->cutoff;
+            sensor->noise = old->noise;
+            sensor->nsample = old->nsample;
+            sensor->interp = old->interp;
+            sensor->delay = old->delay;
+            std::copy(old->interval, old->interval + 2, sensor->interval);
+        }
+        return copy_name;
+    }
+
+    mjsBody* body = mjs_asBody(element);
+    if (mjs_getParent(element) != world())
+        throw std::invalid_argument(function_name + ". Only the bodies of the world can be copied.");
+    // Everything on the body gets the same suffix, with which no name can be used
+    const std::vector<mjtObj> types = {mjOBJ_BODY, mjOBJ_GEOM, mjOBJ_JOINT, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT};
+    std::map<mjtObj, std::set<std::string>> names;
+    names[mjOBJ_BODY].insert(name);
+    for (const mjtObj& t : types)
+        for (mjsElement* e = mjs_firstChild(body, t, 1); e; e = mjs_nextChild(body, e, 1))
+            names[t].insert(mjs_getString(mjs_getName(e)));
+    // What can refer to them. Those that do not are not copied, so this can skip a number that was free.
+    for (const mjtObj& t : {mjOBJ_SENSOR, mjOBJ_ACTUATOR, mjOBJ_TENDON, mjOBJ_EQUALITY, mjOBJ_PAIR, mjOBJ_EXCLUDE, mjOBJ_KEY})
+        for (mjsElement* e = mjs_firstElement(spec_, t); e; e = mjs_nextElement(spec_, e))
+        {
+            std::string object;
+            if (t == mjOBJ_SENSOR)
+                object = mjs_getString(mjs_asSensor(e)->objname);
+            else if (t == mjOBJ_ACTUATOR)
+                object = mjs_getString(mjs_asActuator(e)->target);
+            if (object.empty() || std::any_of(types.begin(), types.end(), [&](const mjtObj& o) { return names[o].count(object); }))
+                names[t].insert(mjs_getString(mjs_getName(e)));
+        }
+    auto is_used = [&]() {
+        if (exists(mjOBJ_BODY, copy_name) || exists(mjOBJ_GEOM, copy_name) || exists(mjOBJ_SITE, copy_name))
+            return true;
+        for (const auto& [t, all] : names)
+            for (const std::string& n : all)
+                if (t != mjOBJ_KEY && !n.empty() && exists(t, n + suffix))
+                    return true;
+        return false;
+    };
+    int k = 2;
+    do
+    {
+        suffix = "_" + std::to_string(k++);
+        copy_name = base + suffix;
+    } while (is_used());
+
+    std::set<std::string> old_actuators;
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_ACTUATOR); e; e = mjs_nextElement(spec_, e))
+        old_actuators.insert(mjs_getString(mjs_getName(e)));
+    std::set<std::string> old_keyframes;
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY); e; e = mjs_nextElement(spec_, e))
+        old_keyframes.insert(mjs_getString(mjs_getName(e)));
+
+    mjsFrame* frame = mjs_addFrame(world(), nullptr);  // at the origin
+    mjs_setDeepCopy(spec_, 1);
+    mjsElement* copy = mjs_attach(frame->element, element, "", suffix.c_str());
+    mjs_setDeepCopy(spec_, 0);
+    if (!copy)
+        throw std::runtime_error(function_name + ". Failed to copy \"" + name + "\": " + mjs_getError(spec_));
+    mjsBody* new_body = mjs_asBody(copy);
+    set_pose(new_body->pos, new_body->quat, pose, function_name);
+    new_body->alt.type = mjORIENTATION_QUAT;
+
+    // It starts at the same home configuration. The keyframes of the scene keep it at its initial one.
+    for (const std::string& joint : names[mjOBJ_JOINT])
+        if (const auto it = home_qpos_.find(joint); it != home_qpos_.end())
+        {
+            const std::vector<double> values = it->second;
+            home_qpos_[joint + suffix] = values;
+        }
+    for (const std::string& actuator : old_actuators)
+        if (const auto it = home_ctrl_.find(actuator);
+            it != home_ctrl_.end() && !old_actuators.count(actuator + suffix) && exists(mjOBJ_ACTUATOR, actuator + suffix))
+        {
+            const double value = it->second;
+            home_ctrl_[actuator + suffix] = value;
+        }
+    // MuJoCo copies the keyframes too
+    for (const std::string& keyframe : old_keyframes)
+        if (!old_keyframes.count(keyframe + suffix))
+            dropped_keyframes_.push_back(keyframe + suffix);
+    if (copy_name != name + suffix)
+    {
+        rename_body(name + suffix, copy_name);
+        renamed_bodies_.erase(copy_name);  // it is new
+    }
+    return copy_name;
+}
+
+mjsGeom* DQ_MujocoSceneBuilder::Impl::object_geom(const std::string& name) const
+{
+    mjsBody* body = name.empty() || name == "world" ? nullptr : mjs_findBody(spec_, name.c_str());
+    if (!body)
+        throw std::invalid_argument("There is no body \"" + name + "\" in the scene.");
+    mjsElement* geom = mjs_firstChild(body, mjOBJ_GEOM, 0);
+    if (!geom || mjs_nextChild(body, geom, 0) || mjs_firstChild(body, mjOBJ_BODY, 0))
+        return nullptr;
+    if (mjsElement* joint = mjs_firstChild(body, mjOBJ_JOINT, 0); joint && mjs_asJoint(joint)->type != mjJNT_FREE)
+        return nullptr;
+    return mjs_asGeom(geom);
+}
+
+void DQ_MujocoSceneBuilder::Impl::edit_object(const std::string& name, const ObjectEdit& edit)
+{
+    const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::edit_object";
+    mjsGeom* geom = object_geom(name);
+    if (!geom)
+        throw std::invalid_argument(function_name + ". \"" + name + "\" is not an object with only one geometry.");
+    mjsBody* body = mjs_findBody(spec_, name.c_str());
+    if (edit.new_shape)
+    {
+        const int sizes = edit.shape == mjGEOM_SPHERE ? 1 : edit.shape == mjGEOM_CAPSULE || edit.shape == mjGEOM_CYLINDER ? 2 : 3;
+        for (int k = 0; k < sizes; k++)
+            if (!(edit.size[k] > 0))
+                throw std::invalid_argument(function_name + ". The size must be positive.");
+        geom->type = edit.shape;
+        std::copy(edit.size, edit.size + 3, geom->size);
+        // Its ends (fromto), if it had them, are now its pose and its size
+        geom->fromto[0] = std::numeric_limits<double>::quiet_NaN();
+        std::copy(edit.geom_pos, edit.geom_pos + 3, geom->pos);
+        std::copy(edit.geom_quat, edit.geom_quat + 4, geom->quat);
+        geom->alt.type = mjORIENTATION_QUAT;
+    }
+    if (edit.new_color)
+        std::copy(edit.rgba, edit.rgba + 4, geom->rgba);
+    if (edit.new_friction)
+        geom->friction[0] = edit.friction;
+    if (edit.new_collisions)
+        geom->contype = geom->conaffinity = edit.collides ? 1 : 0;
+    if (edit.new_body)
+    {
+        if (mjs_getParent(body->element) != world())
+            throw std::invalid_argument(function_name + ". An object on a body must be FIXED.");
+        if (mjsElement* joint = mjs_firstChild(body, mjOBJ_JOINT, 0))
+            mjs_delete(spec_, joint);
+        body->mocap = edit.body == BODY::KINEMATIC;
+        if (edit.body == BODY::FREE)
+            mjs_addFreeJoint(body);
+        else
+            home_free_pose_.erase(name);
+        set_pose(body->pos, body->quat, edit.pose, function_name);
+        body->alt.type = mjORIENTATION_QUAT;
+    }
+    if (edit.new_mass || edit.new_shape || (edit.new_body && edit.body == BODY::FREE))
+    {
+        // The mass is that of the geometry, and MuJoCo computes the inertia with its shape
+        if (!(edit.mass >= 0) || (edit.body == BODY::FREE && !(edit.mass > 0)))
+            throw std::invalid_argument(function_name + ". The mass must be positive.");
+        geom->mass = edit.mass;
+        mjsBody automatic;
+        mjs_defaultBody(&automatic);
+        set_inertia(automatic, body);
+    }
+}
+
+void DQ_MujocoSceneBuilder::Impl::set_inertia(const mjsBody& from, mjsBody* to)
+{
+    to->mass = from.mass;
+    std::copy(from.ipos, from.ipos + 3, to->ipos);
+    std::copy(from.iquat, from.iquat + 4, to->iquat);
+    std::copy(from.inertia, from.inertia + 3, to->inertia);
+    to->ialt = from.ialt;
+    std::copy(from.fullinertia, from.fullinertia + 6, to->fullinertia);
+    to->explicitinertial = from.explicitinertial;
+}
+
+DQ_MujocoSceneBuilder::Impl::ObjectValues DQ_MujocoSceneBuilder::Impl::object_values(const std::string& name) const
+{
+    const mjsGeom* geom = object_geom(name);
+    if (!geom)
+        throw std::invalid_argument("\"" + name + "\" is not an object with only one geometry.");
+    return {*geom, *mjs_findBody(spec_, name.c_str())};
+}
+
+void DQ_MujocoSceneBuilder::Impl::set_object_values(const std::string& name, const ObjectValues& values)
+{
+    mjsGeom* geom = object_geom(name);
+    if (!geom)
+        throw std::invalid_argument("\"" + name + "\" is not an object with only one geometry.");
+    // What edit_object() does not change stays, and also what belongs to this geometry (the texts)
+    geom->type = values.geom.type;
+    std::copy(values.geom.pos, values.geom.pos + 3, geom->pos);
+    std::copy(values.geom.quat, values.geom.quat + 4, geom->quat);
+    geom->alt = values.geom.alt;
+    std::copy(values.geom.fromto, values.geom.fromto + 6, geom->fromto);
+    std::copy(values.geom.size, values.geom.size + 3, geom->size);
+    geom->contype = values.geom.contype;
+    geom->conaffinity = values.geom.conaffinity;
+    std::copy(values.geom.friction, values.geom.friction + 3, geom->friction);
+    geom->mass = values.geom.mass;
+    std::copy(values.geom.rgba, values.geom.rgba + 4, geom->rgba);
+    set_inertia(values.body, mjs_findBody(spec_, name.c_str()));
 }
 
 void DQ_MujocoSceneBuilder::Impl::rename_camera(const std::string& name, const std::string& new_name)

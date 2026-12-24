@@ -481,6 +481,7 @@ public:
         bool is_value = false;
         ValueChange value;                   // is_value
         MujocoGui::SceneEdit undo, redo;     // otherwise. undo is not used if there is a scene
+        std::shared_ptr<DQ_MujocoSceneBuilder::Impl::ObjectValues> object;  // before a change of its properties
         SpecPtr scene;                       // before the change
         double scene_size = 0;               // bytes, about
         NamedState state;                    // before the change, for what it deleted
@@ -1399,7 +1400,8 @@ public:
         // New elements start at their home configuration (new objects are already at their pose)
         const int home = mj_name2id(m_, mjOBJ_KEY, DQ_MujocoSceneBuilder::Impl::home_keyframe_name_);
         auto is_new_name = [&scene](const mjtObj& type, const std::set<std::string>& old_names, const char* name) {
-            return !old_names.count(name) || scene.was_removed(type, name);
+            const bool renamed = type == mjOBJ_BODY && scene.renamed_bodies_.count(name);
+            return (!old_names.count(name) && !renamed) || scene.was_removed(type, name);
         };
         if (home >= 0 && !restored)
         {
@@ -1444,6 +1446,12 @@ public:
                 mjr_makeContext(m_, &con_, mjFONTSCALE_150);
                 std::copy(flags.begin(), flags.end(), scn_.flags);
             }
+            for (const auto& [new_name, old_name] : scene.renamed_bodies_)
+                if (camera_tracking_body_ == old_name)
+                {
+                    camera_tracking_body_ = new_name;
+                    break;
+                }
             const int body_id = camera_tracking_body_.empty()
                                 ? -1 : mj_name2id(m_, mjOBJ_BODY, camera_tracking_body_.c_str());
             if (cam_.type == mjCAMERA_TRACKING)
@@ -3229,6 +3237,8 @@ public:
             {
                 std::cerr << "DQ_MujocoInterface: " << e.what() << std::endl;
                 gui_->show_message("The scene was not changed", e.what(), true);
+                std::lock_guard<std::mutex> lock(viewer_mutex_);
+                gui_->scene_edit_failed();
             }
         }
     }
@@ -3300,6 +3310,82 @@ public:
             }, &previous);
             break;
         }
+        case Action::DUPLICATE:
+        {
+            const DQ pose = edit.has_pose ? pose_from_mujoco(edit.pos, edit.quat) : _pose_of_copy(edit.type, name);
+            entry.redo.has_pose = true;
+            const VectorXd p = translation(pose).vec3(), q = rotation(pose).vec4();
+            mju_copy3(entry.redo.pos, p.data());
+            mju_copy4(entry.redo.quat, q.data());
+            entry.label = "duplicate " + name;
+            std::set<std::string> old_actuators;
+            for (int a = 0; a < m_->nu; a++)
+                if (const char* actuator = mj_id2name(m_, mjOBJ_ACTUATOR, a))
+                    old_actuators.insert(actuator);
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) { name = scene.impl_->duplicate(edit.type, edit.name, pose); });
+            if (edit.type == mjOBJ_BODY)
+                _copy_joint_positions(name, old_actuators);
+            entry.undo.action = Action::REMOVE;
+            entry.undo.name = name;
+            break;
+        }
+        case Action::EDIT:
+        {
+            entry.label = "change " + name;
+            DQ_MujocoSceneBuilder::Impl::ObjectEdit object;
+            object.new_shape = edit.new_shape;
+            object.new_color = edit.new_color;
+            object.new_mass = edit.new_mass;
+            object.new_friction = edit.new_friction;
+            object.new_collisions = edit.new_collisions;
+            object.new_body = edit.new_body;
+            object.shape = edit.shape;
+            std::copy(edit.size, edit.size + 3, object.size);
+            std::copy(edit.rgba, edit.rgba + 4, object.rgba);
+            object.mass = edit.mass;
+            object.friction = edit.friction;
+            object.collides = edit.collides;
+            object.body = edit.body == MujocoGui::Movable::FREE        ? DQ_MujocoSceneBuilder::BODY::FREE
+                          : edit.body == MujocoGui::Movable::KINEMATIC ? DQ_MujocoSceneBuilder::BODY::KINEMATIC
+                                                                       : DQ_MujocoSceneBuilder::BODY::FIXED;
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                const int body = mj_name2id(m_, mjOBJ_BODY, name.c_str());
+                if (body < 0 || m_->body_geomnum[body] != 1)
+                    throw std::runtime_error("There is no object \"" + name + "\" in the scene.");
+                const int geom = m_->body_geomadr[body];
+                mju_copy3(object.geom_pos, m_->geom_pos + 3 * geom);
+                mju_copy4(object.geom_quat, m_->geom_quat + 4 * geom);
+                // An object with another type of body stays where it is now
+                object.pose = edit.has_pose ? pose_from_mujoco(edit.pos, edit.quat)
+                                            : pose_from_mujoco(d_->xpos + 3 * body, d_->xquat + 4 * body);
+                if (edit.new_body)
+                    entry.state = _named_state(m_, d_);
+            }
+            const VectorXd p = translation(object.pose).vec3(), q = rotation(object.pose).vec4();
+            mju_copy3(entry.redo.pos, p.data());
+            mju_copy4(entry.redo.quat, q.data());
+            entry.redo.has_pose = true;
+            // MuJoCo does not adapt the keyframes to a joint that is added or removed
+            const std::vector<std::pair<std::string, NamedState>> keyframes =
+                edit.new_body ? _named_keyframes() : std::vector<std::pair<std::string, NamedState>>();
+            auto values = std::make_shared<DQ_MujocoSceneBuilder::Impl::ObjectValues>();
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                *values = scene.impl_->object_values(name);
+                scene.impl_->edit_object(name, object);
+                for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY); edit.new_body && e; e = mjs_nextElement(spec_, e))
+                {
+                    const mjsKey* key = mjs_asKey(e);
+                    for (mjDoubleVec* part : {key->qpos, key->qvel, key->mpos, key->mquat})
+                        mjs_setDouble(part, nullptr, 0);
+                }
+            }, edit.new_body ? &previous : nullptr);
+            if (edit.new_body)
+                _set_named_keyframes(keyframes);
+            else
+                entry.object = values;
+            break;
+        }
         case Action::SET_PARENT:
         {
             // It stays where it is now in the world, unless the edit has its pose
@@ -3333,6 +3419,21 @@ public:
         {
             entry.label = "rename " + name;
             std::swap(entry.undo.name, entry.undo.new_name);
+            if (edit.type == mjOBJ_BODY)
+            {
+                _rename_gui_trail(name, edit.new_name, TRAIL_SOURCE::BODY);
+                try
+                {
+                    _edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.impl_->rename_body(name, edit.new_name); });
+                }
+                catch (...)
+                {
+                    _rename_gui_trail(edit.new_name, name, TRAIL_SOURCE::BODY);
+                    throw;
+                }
+                name = edit.new_name;
+                break;
+            }
             if (edit.type == mjOBJ_CAMERA)
             {
                 _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
@@ -3455,6 +3556,14 @@ public:
                     _set_values(entry.value, undo);
                 else if (undo && entry.scene)
                     _restore_scene(entry);
+                else if (undo && entry.object)
+                {
+                    _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                        scene.impl_->set_object_values(entry.undo.name, *entry.object);
+                    });
+                    std::lock_guard<std::mutex> lock(viewer_mutex_);
+                    gui_->scene_edited(entry.undo, entry.undo.name, m_);
+                }
                 else
                 {
                     HistoryEntry done = _run_scene_edit(undo ? entry.undo : entry.redo);
@@ -3542,6 +3651,129 @@ public:
         gui_->scene_edited(edit, edit.name, m_);
     }
 
+    /**
+     * @brief _pose_of_copy where to put a copy of a body of the world, or of a site or a camera (in the frame of its body):
+     *        beside it, except the cameras, which have no size.
+     */
+    DQ _pose_of_copy(const mjtObj& type, const std::string& name)
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        const int id = mj_name2id(m_, type, name.c_str());
+        if (id < 0)
+            throw std::runtime_error("There is no \"" + name + "\" in the scene.");
+        mjtNum pos[3];
+        if (type == mjOBJ_CAMERA)
+            return pose_from_mujoco(m_->cam_pos + 3 * id, m_->cam_quat + 4 * id);
+        if (type == mjOBJ_SITE)
+        {
+            mju_copy3(pos, m_->site_pos + 3 * id);
+            const mjtNum* size = m_->site_size + 3 * id;
+            pos[0] += 2.2 * (m_->site_type[id] == mjGEOM_SPHERE || m_->site_type[id] == mjGEOM_CAPSULE
+                             || m_->site_type[id] == mjGEOM_CYLINDER ? size[0] : std::max({size[0], size[1], size[2]}));
+            return pose_from_mujoco(pos, m_->site_quat + 4 * id);
+        }
+        // As far as what is on the body needs along x
+        double low = d_->xpos[3 * id], high = low;
+        for (int g = 0; g < m_->ngeom; g++)
+            if (m_->body_rootid[m_->geom_bodyid[g]] == id && m_->geom_rbound[g] > 0)
+            {
+                low = std::min(low, d_->geom_xpos[3 * g] - m_->geom_rbound[g]);
+                high = std::max(high, d_->geom_xpos[3 * g] + m_->geom_rbound[g]);
+            }
+        mju_copy3(pos, d_->xpos + 3 * id);
+        pos[0] += std::max(0.05, 1.1 * (high - low));
+        return pose_from_mujoco(pos, d_->xquat + 4 * id);
+    }
+
+    /**
+     * @brief _copy_joint_positions gives the copy of a body (e.g., a robot) the joint positions and the targets that the
+     *        original one has now, instead of the initial ones.
+     * @param copy The name of the copy. What is on it has the same suffix.
+     * @param old_actuators The names of the actuators before it was copied.
+     */
+    void _copy_joint_positions(const std::string& copy, const std::set<std::string>& old_actuators)
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        const std::string suffix = copy.substr(copy.rfind('_'));
+        auto original = [&](const mjtObj& type, const int& id) {
+            const char* name = mj_id2name(m_, type, id);
+            const std::string text = name ? name : "";
+            if (text.size() <= suffix.size() || text.compare(text.size() - suffix.size(), suffix.size(), suffix) != 0)
+                return -1;
+            return mj_name2id(m_, type, text.substr(0, text.size() - suffix.size()).c_str());
+        };
+        const int body = mj_name2id(m_, mjOBJ_BODY, copy.c_str());
+        for (int j = 0; j < m_->njnt; j++)
+        {
+            const int from = original(mjOBJ_JOINT, j);
+            if (m_->body_rootid[m_->jnt_bodyid[j]] != body || from < 0 || m_->jnt_type[j] == mjJNT_FREE
+                || m_->jnt_type[j] != m_->jnt_type[from])
+                continue;
+            mju_copy(d_->qpos + m_->jnt_qposadr[j], d_->qpos + m_->jnt_qposadr[from], m_->jnt_type[j] == mjJNT_BALL ? 4 : 1);
+        }
+        for (int a = 0; a < m_->nu; a++)
+        {
+            const int from = original(mjOBJ_ACTUATOR, a);
+            if (from < 0 || old_actuators.count(mj_id2name(m_, mjOBJ_ACTUATOR, a)))
+                continue;
+            d_->ctrl[a] = d_->ctrl[from];
+            if (m_->actuator_actnum[a] > 0 && m_->actuator_actnum[a] == m_->actuator_actnum[from])
+                mju_copy(d_->act + m_->actuator_actadr[a], d_->act + m_->actuator_actadr[from], m_->actuator_actnum[a]);
+        }
+        mj_forward(m_, d_);
+        if (simulation_running_)
+            _publish_state();
+    }
+
+    /**
+     * @brief _named_keyframes the keyframes of the model (their names and values), to keep them when a joint is added or
+     *        removed, with _set_named_keyframes().
+     */
+    std::vector<std::pair<std::string, NamedState>> _named_keyframes()
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        const std::unique_ptr<mjData, decltype(&mj_deleteData)> data(mj_makeData(m_), &mj_deleteData);
+        std::vector<std::pair<std::string, NamedState>> keyframes;
+        for (int k = 0; k < m_->nkey; k++)
+        {
+            const char* name = mj_id2name(m_, mjOBJ_KEY, k);
+            mj_resetDataKeyframe(m_, data.get(), k);
+            keyframes.emplace_back(name ? name : "", _named_state(m_, data.get()));
+        }
+        return keyframes;
+    }
+
+    void _set_named_keyframes(const std::vector<std::pair<std::string, NamedState>>& keyframes)
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        const std::unique_ptr<mjData, decltype(&mj_deleteData)> data(mj_makeData(m_), &mj_deleteData);
+        std::size_t unnamed = 0;  // these are found by their order
+        mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY);
+        for (int k = 0; k < m_->nkey && e; k++, e = mjs_nextElement(spec_, e))
+        {
+            const char* id_name = mj_id2name(m_, mjOBJ_KEY, k);
+            const std::string name = id_name ? id_name : "";
+            std::size_t i = name.empty() ? unnamed : 0;
+            while (i < keyframes.size() && keyframes[i].first != name)
+                i++;
+            if (name.empty())
+                unnamed = i + 1;
+            if (i >= keyframes.size())
+                continue;
+            mj_resetDataKeyframe(m_, data.get(), k);
+            _set_named_state(m_, data.get(), keyframes[i].second);
+            const mjsKey* key = mjs_asKey(e);
+            auto set = [&](mjDoubleVec* part, mjtNum* values, const mjtNum* from, const int& size) {
+                mju_copy(values + k * size, from, size);
+                mjs_setDouble(part, from, size);
+            };
+            set(key->qpos, m_->key_qpos, data->qpos, m_->nq);
+            set(key->qvel, m_->key_qvel, data->qvel, m_->nv);
+            set(key->mpos, m_->key_mpos, data->mocap_pos, 3 * m_->nmocap);
+            set(key->mquat, m_->key_mquat, data->mocap_quat, 4 * m_->nmocap);
+        }
+    }
+
     // The pose of a site or a camera in the frame of a body, now
     DQ _pose_in(const mjtObj& type, const std::string& name, const std::string& body_name)
     {
@@ -3559,12 +3791,13 @@ public:
         return pose_from_mujoco(local_pos, local_quat);
     }
 
-    void _rename_gui_trail(const std::string& name, const std::string& new_name)
+    void _rename_gui_trail(const std::string& name, const std::string& new_name,
+                           const TRAIL_SOURCE& source = TRAIL_SOURCE::SITE)
     {
         std::lock_guard<std::mutex> lock(trajectories_mutex_);
-        if (gui_trails_.count({TRAIL_SOURCE::SITE, new_name}))
+        if (gui_trails_.count({source, new_name}))
             return;
-        auto trail = gui_trails_.extract({TRAIL_SOURCE::SITE, name});
+        auto trail = gui_trails_.extract({source, name});
         if (trail.empty())
             return;
         trail.key().second = new_name;
