@@ -391,8 +391,8 @@ once. The force is only applied while dragging.
 The **gizmo**, as in Omniverse, moves (W) and rotates (E) the selected body with handles, in the world or body axes
 (toolbar in the top-left corner of the 3D view; Q hides it). It moves free bodies (objects, floating bases),
 kinematic bodies, and fixed bodies attached to the world, such as the base of a fixed robot, which moves the whole
-robot, and sites; bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
-simulation runs (free bodies are released with zero velocity). Fixed bodies and sites keep their new pose, also in `edit_scene()`;
+robot, and sites and cameras; bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
+simulation runs (free bodies are released with zero velocity). Fixed bodies, sites and cameras keep their new pose, also in `edit_scene()`;
 `reset_simulation()` puts free and kinematic bodies back. The **navigation gizmo**, in the top-right corner, shows the
 axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or drag the gizmo to turn the camera.
 
@@ -402,9 +402,16 @@ collisions, so the robot moves as before. It is useful, e.g., to mark a link wit
 it with the gizmo, or with exact values in the Properties panel, relative to the world or to its body, and change its
 name, size and color there. To move it to another body, drop it on that body (or on the joint that moves it) in the
 Scene panel: it stays where it is in the world. The program reads its pose with `get_site_pose()`. The menu also adds
-free **objects with physics**. What was added in the window can be deleted (Del), and its sites renamed
-and moved to another body, but not what the program or the model has, since the program can be using it. Each of these
-changes recompiles the scene as
+free **objects with physics**.
+
+**Add > Sensor** adds an IMU, a force/torque sensor, a touch sensor, a rangefinder or a camera, as the
+[scene builder](#sensors) does, and they are placed and moved to another body in the same way. The Properties panel shows
+what a sensor measures (right click: plot it). A camera added in the world sees what the 3D view shows; **Align with the
+view** does the same later, and its field of view can be changed. The program reads them by their names, e.g., with
+`get_wrench()` or `start_camera()`.
+
+What was added in the window can be deleted (Del), and its sites, sensors and cameras renamed and moved to another body,
+but not what the program or the model has, since the program can be using it. Each of these changes recompiles the scene as
 `edit_scene()` does, so with large meshes the simulation stops for some tenths of a second. They are not saved in a file:
 they are lost when the program ends.
 
@@ -1151,7 +1158,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
 | `add_site(name, x, size, rgba, parent)` | A site (a frame without physics), on a body (or in the world), shown as a sphere |
 | `add_site(name, x, shape, size, rgba, parent)` | A site shown as a capsule, a cylinder, an ellipsoid or a box |
-| `attach_site(name, x, parent)` | Move a site, with its sensors, to another body |
+| `attach_site(name, x, parent)` / `attach_camera(name, x, parent)` | Move a site, with its sensors, or a camera to another body |
 | `add_imu(name, x, parent)` / `add_rangefinder(name, x, parent)` | An IMU / a rangefinder (along its z axis), on a body (or in the world) |
 | `add_force_torque_sensor(name, x, body)` | A force/torque sensor on a body, which measures the wrench from its parent body |
 | `add_camera(name, x, parent, fovy, width, height)` | A camera on a body (or in the world), looking along the -z axis of its pose |

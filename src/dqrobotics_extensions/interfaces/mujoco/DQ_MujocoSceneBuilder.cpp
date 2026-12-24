@@ -469,7 +469,44 @@ void DQ_MujocoSceneBuilder::Impl::attach_site(const std::string& name, const DQ&
     if (!is_unit(pose))
         throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
     mjsBody* parent = body_or_world(parent_body, function_name);
+    if (parent == world() && (has_sensor(name, mjSENS_FORCE) || has_sensor(name, mjSENS_TORQUE)))
+        throw std::invalid_argument(function_name + ". A force/torque sensor must be on a body other than the world.");
+    attached_sites_.insert(name);
+    if (mjsBody* old_body = own_body(name))
+    {
+        if (parent == world() || parent == old_body)
+        {
+            // It stays on its own body, which moves instead
+            mjsSite* site = mjs_asSite(element);
+            if (parent == world())
+            {
+                set_pose(old_body->pos, old_body->quat, pose, function_name);
+                old_body->alt.type = mjORIENTATION_QUAT;
+            }
+            set_pose(site->pos, site->quat, parent == world() ? DQ(1) : pose, function_name);
+            site->alt.type = mjORIENTATION_QUAT;
+            return;
+        }
+    }
+    const bool leaves_own_body = own_body(name) != nullptr;
+    if (parent == world() && has_sensor(name, mjSENS_RANGEFINDER))
+    {
+        // As in add_rangefinder(): on a body of its own, it sees the floor
+        check_name_is_free(mjOBJ_BODY, name);
+        mjsBody* body = mjs_addBody(world(), nullptr);
+        mjs_setName(body->element, name.c_str());
+        set_pose(body->pos, body->quat, pose, function_name);
+        move_site(element, name, DQ(1), body);
+        return;
+    }
+    move_site(element, name, pose, parent);
+    if (leaves_own_body)
+        remove(mjOBJ_BODY, name);
+}
 
+void DQ_MujocoSceneBuilder::Impl::move_site(mjsElement* element, const std::string& name, const DQ& pose, mjsBody* parent)
+{
+    const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::attach_site";
     // MuJoCo cannot move a site to another body: a copy takes its place, and its name, by which its sensors find it
     const mjsSite* old = mjs_asSite(element);
     mjsSite* site = mjs_addSite(parent, mjs_getSpecDefault(spec_));
@@ -497,6 +534,49 @@ void DQ_MujocoSceneBuilder::Impl::attach_site(const std::string& name, const DQ&
     mjs_setName(site->element, name.c_str());
 }
 
+void DQ_MujocoSceneBuilder::Impl::attach_camera(const std::string& name, const DQ& pose, const std::string& parent_body)
+{
+    const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::attach_camera";
+    mjsElement* element = mjs_findElement(spec_, mjOBJ_CAMERA, name.c_str());
+    if (!element)
+        throw std::invalid_argument(function_name + ". There is no camera \"" + name + "\" in the scene.");
+    if (!is_unit(pose))
+        throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
+    // As in move_site(), a copy takes its place
+    const mjsCamera* old = mjs_asCamera(element);
+    mjsCamera* camera = mjs_addCamera(body_or_world(parent_body, function_name), mjs_getSpecDefault(spec_));
+    set_pose(camera->pos, camera->quat, pose, function_name);
+    camera->mode = old->mode;
+    mjs_setString(camera->targetbody, mjs_getString(old->targetbody));
+    camera->proj = old->proj;
+    std::copy(old->resolution, old->resolution + 2, camera->resolution);
+    camera->output = old->output;
+    camera->fovy = old->fovy;
+    camera->ipd = old->ipd;
+    std::copy(old->intrinsic, old->intrinsic + 4, camera->intrinsic);
+    std::copy(old->sensor_size, old->sensor_size + 2, camera->sensor_size);
+    std::copy(old->focal_length, old->focal_length + 2, camera->focal_length);
+    std::copy(old->focal_pixel, old->focal_pixel + 2, camera->focal_pixel);
+    std::copy(old->principal_length, old->principal_length + 2, camera->principal_length);
+    std::copy(old->principal_pixel, old->principal_pixel + 2, camera->principal_pixel);
+    int size = 0;
+    if (const double* userdata = mjs_getDouble(old->userdata, &size); userdata && size > 0)
+        mjs_setDouble(camera->userdata, userdata, size);
+    mjs_delete(spec_, element);
+    mjs_setName(camera->element, name.c_str());
+}
+
+void DQ_MujocoSceneBuilder::Impl::rename_camera(const std::string& name, const std::string& new_name)
+{
+    if (name == new_name)
+        return;
+    check_name_is_free(mjOBJ_CAMERA, new_name);
+    mjsElement* element = mjs_findElement(spec_, mjOBJ_CAMERA, name.c_str());
+    if (!element)
+        throw std::invalid_argument("There is no camera \"" + name + "\" in the scene.");
+    mjs_setName(element, new_name.c_str());
+}
+
 void DQ_MujocoSceneBuilder::Impl::rename_site(const std::string& name, const std::string& new_name)
 {
     if (name == new_name)
@@ -505,12 +585,26 @@ void DQ_MujocoSceneBuilder::Impl::rename_site(const std::string& name, const std
     mjsElement* element = mjs_findElement(spec_, mjOBJ_SITE, name.c_str());
     if (!element)
         throw std::invalid_argument("There is no site \"" + name + "\" in the scene.");
+    if (mjsBody* body = own_body(name))
+    {
+        check_name_is_free(mjOBJ_BODY, new_name);
+        mjs_setName(body->element, new_name.c_str());
+    }
     mjs_setName(element, new_name.c_str());
     for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_SENSOR); e; e = mjs_nextElement(spec_, e))
     {
         mjsSensor* sensor = mjs_asSensor(e);
         if (sensor->objtype == mjOBJ_SITE && mjs_getString(sensor->objname) == name)
+        {
             mjs_setString(sensor->objname, new_name.c_str());
+            for (const char* suffix : sensor_suffixes_)
+                if (mjs_getString(mjs_getName(e)) == name + suffix)
+                {
+                    check_name_is_free(mjOBJ_SENSOR, new_name + suffix);
+                    mjs_setName(e, (new_name + suffix).c_str());
+                    break;
+                }
+        }
         if (sensor->reftype == mjOBJ_SITE && mjs_getString(sensor->refname) == name)
             mjs_setString(sensor->refname, new_name.c_str());
     }
@@ -920,6 +1014,14 @@ void DQ_MujocoSceneBuilder::Impl::remove(const std::string& name)
     if (name.empty() || name == "world")
         throw std::invalid_argument("Bad call in DQ_MujocoSceneBuilder::remove. Invalid name \"" + name + "\".");
     for (const mjtObj& type : {mjOBJ_BODY, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_GEOM, mjOBJ_EQUALITY})
+        if (remove(type, name))
+            return;
+    throw std::invalid_argument("Bad call in DQ_MujocoSceneBuilder::remove. There is no object, site, "
+                                "light or weld \"" + name + "\" in the scene.");
+}
+
+bool DQ_MujocoSceneBuilder::Impl::remove(const mjtObj& type, const std::string& name)
+{
     {
         if (mjsElement* element = mjs_findElement(spec_, type, name.c_str()))
         {
@@ -974,11 +1076,43 @@ void DQ_MujocoSceneBuilder::Impl::remove(const std::string& name)
                         home_ctrl_.erase(old_name);
                 }
             }
-            return;
+            return true;
         }
     }
-    throw std::invalid_argument("Bad call in DQ_MujocoSceneBuilder::remove. There is no object, site, "
-                                "light or weld \"" + name + "\" in the scene.");
+    return false;
+}
+
+void DQ_MujocoSceneBuilder::Impl::remove_site(const std::string& name)
+{
+    if (own_body(name))
+        remove(mjOBJ_BODY, name);
+    else if (!remove(mjOBJ_SITE, name))
+        throw std::invalid_argument("There is no site \"" + name + "\" in the scene.");
+}
+
+bool DQ_MujocoSceneBuilder::Impl::has_sensor(const std::string& site, const mjtSensor& type) const
+{
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_SENSOR); e; e = mjs_nextElement(spec_, e))
+    {
+        const mjsSensor* sensor = mjs_asSensor(e);
+        if (sensor->type == type && sensor->objtype == mjOBJ_SITE && mjs_getString(sensor->objname) == site)
+            return true;
+    }
+    return false;
+}
+
+mjsBody* DQ_MujocoSceneBuilder::Impl::own_body(const std::string& site) const
+{
+    mjsBody* body = mjs_findBody(spec_, site.c_str());
+    mjsElement* element = mjs_findElement(spec_, mjOBJ_SITE, site.c_str());
+    if (!body || !element || mjs_getParent(element) != body || mjs_getParent(body->element) != world()
+        || !has_sensor(site, mjSENS_RANGEFINDER))
+        return nullptr;
+    // It has nothing else
+    for (const mjtObj& type : {mjOBJ_BODY, mjOBJ_GEOM, mjOBJ_JOINT, mjOBJ_CAMERA, mjOBJ_LIGHT})
+        if (mjs_firstChild(body, type, 0))
+            return nullptr;
+    return mjs_nextChild(body, element, 0) || mjs_firstChild(body, mjOBJ_SITE, 0) != element ? nullptr : body;
 }
 
 bool DQ_MujocoSceneBuilder::Impl::was_removed(const mjtObj& type, const std::string& name) const
@@ -1659,6 +1793,18 @@ void DQ_MujocoSceneBuilder::add_camera(const std::string& name, const DQ& pose, 
     camera->fovy = fovy;
     camera->resolution[0] = width;
     camera->resolution[1] = height;
+}
+
+/**
+ * @brief Move a camera to another body, which carries it from then on. It keeps its name and its images.
+ * @param name Name of the camera.
+ * @param pose Its new pose, in the frame of parent_body (in the world if it is empty), as in add_camera().
+ * @param parent_body The new body.
+ * @throws std::invalid_argument If there is no such camera or body, or the pose is not a unit dual quaternion
+ */
+void DQ_MujocoSceneBuilder::attach_camera(const std::string& name, const DQ& pose, const std::string& parent_body)
+{
+    impl_->attach_camera(name, pose, parent_body);
 }
 
 /**

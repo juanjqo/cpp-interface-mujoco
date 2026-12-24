@@ -450,7 +450,8 @@ public:
     };
     GizmoHold gizmo_hold_;
     std::vector<std::string> gizmo_moved_fixed_bodies_;
-    std::map<std::string, bool> gui_changed_sites_;  // the same with the sites (true: also their shape)
+    // The same with the sites and the cameras: their type and name (true: also their shape or field of view)
+    std::map<std::pair<mjtObj, std::string>, bool> gui_changed_sites_;
     // The joint dragged with its slider (Joints panel), held at its position before each step
     struct JointHold
     {
@@ -1039,17 +1040,13 @@ public:
         const std::set<std::string> old_joints = names_of(mjOBJ_JOINT, m_->njnt);
         const std::set<std::string> old_bodies = names_of(mjOBJ_BODY, m_->nbody);
         const std::set<std::string> old_actuators = names_of(mjOBJ_ACTUATOR, m_->nu);
-        struct SitePose { std::vector<mjtNum> pos, quat; mjtByte sameframe; std::string body; };
+        struct SitePose { std::vector<mjtNum> pos, quat; mjtByte sameframe; };
         std::map<std::string, SitePose> site_poses;
-        auto site_body = [this](const int& site) -> std::string {
-            const char* name = mj_id2name(m_, mjOBJ_BODY, m_->site_bodyid[site]);
-            return name ? name : "";
-        };
         for (int i = 0; i < m_->nsite; i++)
             if (const char* name = mj_id2name(m_, mjOBJ_SITE, i))
                 site_poses[name] = {{m_->site_pos + 3 * i, m_->site_pos + 3 * i + 3},
                                     {m_->site_quat + 4 * i, m_->site_quat + 4 * i + 4},
-                                    m_->site_sameframe[i], site_body(i)};
+                                    m_->site_sameframe[i]};
         // The relative poses of the welds, set with set_weld_enabled(). MuJoCo keeps which ones are enabled.
         std::map<std::string, std::vector<mjtNum>> weld_data;
         for (int i = 0; i < m_->neq; i++)
@@ -1218,7 +1215,7 @@ public:
         {
             const char* name = mj_id2name(m_, mjOBJ_SITE, i);
             auto it = name ? site_poses.find(name) : site_poses.end();
-            if (it == site_poses.end() || scene.was_removed(mjOBJ_SITE, name) || it->second.body != site_body(i))
+            if (it == site_poses.end() || scene.was_removed(mjOBJ_SITE, name) || scene.attached_sites_.count(name))
                 continue;  // a new site, or one with a new pose (attach_site())
             std::copy(it->second.pos.begin(), it->second.pos.end(), m_->site_pos + 3 * i);
             std::copy(it->second.quat.begin(), it->second.quat.end(), m_->site_quat + 4 * i);
@@ -2258,19 +2255,29 @@ public:
     }
 
     /**
-     * @brief _site moves a site, or changes its shape, as asked in the GUI. As with the fixed bodies, reset() does not
+     * @brief _site moves a site or a camera, or changes its shape or field of view, as asked in the GUI. As with the fixed bodies, reset() does not
      *        put it back. Viewer thread, with viewer_mutex_ held.
      */
     void _site(const MujocoGui::SiteInput& input)
     {
-        const int i = input.site;
-        if ((!input.moved && !input.new_shape) || i < 0 || i >= m_->nsite)
+        const bool is_site = input.type == mjOBJ_SITE;
+        const int i = input.id;
+        if ((!input.moved && !input.new_shape) || i < 0 || i >= (is_site ? m_->nsite : m_->ncam))
             return;
         std::lock_guard<std::mutex> lock(physics_mutex_);
-        const char* name = mj_id2name(m_, mjOBJ_SITE, i);
+        const char* name = mj_id2name(m_, input.type, i);
         if (!name)
             return;
-        if (input.moved)
+        if (input.moved && !is_site)
+        {
+            const int body = m_->cam_bodyid[i];
+            mjtNum quat[4];
+            mju_copy3(m_->cam_pos + 3 * i, input.pos);
+            mju_copy4(m_->cam_quat + 4 * i, input.quat);
+            mju_mulPose(d_->cam_xpos + 3 * i, quat, d_->xpos + 3 * body, d_->xquat + 4 * body, input.pos, input.quat);
+            mju_quat2Mat(d_->cam_xmat + 9 * i, quat);
+        }
+        else if (input.moved)
         {
             // As _set_site_pose(), with the pose in the frame of its body
             mju_copy3(m_->site_pos + 3 * i, input.pos);
@@ -2284,13 +2291,15 @@ public:
             mju_mulPose(d_->site_xpos + 3 * i, quat, d_->xpos + 3 * body, d_->xquat + 4 * body, input.pos, input.quat);
             mju_quat2Mat(d_->site_xmat + 9 * i, quat);
         }
-        if (input.new_shape)
+        if (input.new_shape && !is_site)
+            m_->cam_fovy[i] = input.fovy;
+        else if (input.new_shape)
         {
             m_->site_type[i] = input.shape;
             mju_copy3(m_->site_size + 3 * i, input.size);
             std::copy(input.rgba, input.rgba + 4, m_->site_rgba + 4 * i);
         }
-        gui_changed_sites_[name] |= input.new_shape;
+        gui_changed_sites_[{input.type, name}] |= input.new_shape;
         if (simulation_running_)
             _publish_state();
         else
@@ -2527,7 +2536,7 @@ public:
     }
 
     /**
-     * @brief _keep_gui_changes writes the fixed bodies and the sites moved in the GUI (and the shapes of the sites) in
+     * @brief _keep_gui_changes writes the fixed bodies, the sites and the cameras changed in the GUI in
      *        the specification, so that edit_scene() (which compiles it) keeps them. Main thread only (it owns the
      *        specification).
      */
@@ -2536,8 +2545,9 @@ public:
         struct Change
         {
             std::string name;
-            bool is_site = false, new_shape = false;
-            mjtNum pos[3], quat[4], size[3];
+            mjtObj type = mjOBJ_BODY;
+            bool new_shape = false;
+            mjtNum pos[3], quat[4], size[3], fovy = 0;
             int shape = 0;
             float rgba[4];
         };
@@ -2552,34 +2562,53 @@ public:
                     mju_copy3(change.pos, m_->body_pos + 3 * body);
                     mju_copy4(change.quat, m_->body_quat + 4 * body);
                 }
-            for (const auto& [name, new_shape] : gui_changed_sites_)
-                if (const int site = mj_name2id(m_, mjOBJ_SITE, name.c_str()); site >= 0)
+            for (const auto& [object, new_shape] : gui_changed_sites_)
+            {
+                const auto& [type, name] = object;
+                const int id = mj_name2id(m_, type, name.c_str());
+                if (id < 0)
+                    continue;
+                const bool is_site = type == mjOBJ_SITE;
+                Change& change = changes.emplace_back();
+                change.name = name;
+                change.type = type;
+                change.new_shape = new_shape;
+                mju_copy3(change.pos, (is_site ? m_->site_pos : m_->cam_pos) + 3 * id);
+                mju_copy4(change.quat, (is_site ? m_->site_quat : m_->cam_quat) + 4 * id);
+                if (!is_site)
                 {
-                    Change& change = changes.emplace_back();
-                    change.name = name;
-                    change.is_site = true;
-                    change.new_shape = new_shape;
-                    mju_copy3(change.pos, m_->site_pos + 3 * site);
-                    mju_copy4(change.quat, m_->site_quat + 4 * site);
-                    mju_copy3(change.size, m_->site_size + 3 * site);
-                    change.shape = m_->site_type[site];
-                    std::copy(m_->site_rgba + 4 * site, m_->site_rgba + 4 * site + 4, change.rgba);
+                    change.fovy = m_->cam_fovy[id];
+                    continue;
                 }
+                mju_copy3(change.size, m_->site_size + 3 * id);
+                change.shape = m_->site_type[id];
+                std::copy(m_->site_rgba + 4 * id, m_->site_rgba + 4 * id + 4, change.rgba);
+            }
             gizmo_moved_fixed_bodies_.clear();
             gui_changed_sites_.clear();
         }
         for (Change& change : changes)
         {
-            mjsElement* element = mjs_findElement(spec_, change.is_site ? mjOBJ_SITE : mjOBJ_BODY, change.name.c_str());
+            mjsElement* element = mjs_findElement(spec_, change.type, change.name.c_str());
             if (!element || !_to_spec_frame(element, change.name, change.pos, change.quat))
                 continue;
-            mjsBody* body = change.is_site ? nullptr : mjs_asBody(element);
-            mjsSite* site = change.is_site ? mjs_asSite(element) : nullptr;
-            mju_copy3(site ? site->pos : body->pos, change.pos);
-            mju_copy4(site ? site->quat : body->quat, change.quat);
-            (site ? site->alt : body->alt).type = mjORIENTATION_QUAT;
-            if (!site)
+            auto set_pose = [&change](auto* object) {
+                mju_copy3(object->pos, change.pos);
+                mju_copy4(object->quat, change.quat);
+                object->alt.type = mjORIENTATION_QUAT;
+            };
+            if (change.type == mjOBJ_BODY)
+                set_pose(mjs_asBody(element));
+            if (change.type == mjOBJ_CAMERA)
+            {
+                set_pose(mjs_asCamera(element));
+                if (change.new_shape)
+                    mjs_asCamera(element)->fovy = change.fovy;
+            }
+            if (change.type != mjOBJ_SITE)
                 continue;
+            mjsSite* site = mjs_asSite(element);
+            set_pose(site);
             // Its ends (fromto), if it had them, are now its pose and its size
             if (change.new_shape || std::isfinite(site->fromto[0]))
             {
@@ -2744,6 +2773,7 @@ public:
     void _run_scene_edits()
     {
         using Action = MujocoGui::SceneEdit::Action;
+        using Sensor = MujocoGui::SceneEdit::Sensor;
         for (const MujocoGui::SceneEdit& edit : gui_->take_scene_edits())
         {
             std::string name = edit.name;
@@ -2753,17 +2783,33 @@ public:
                 {
                 case Action::ADD:
                 {
-                    // The first free name: sphere, sphere_2, ...
+                    // The first free name: sphere, sphere_2, ... Its sensors, and the body of a rangefinder of the
+                    // world, are named after it
                     auto is_used = [&]() {
-                        return mj_name2id(m_, edit.type, name.c_str()) >= 0
-                               || (edit.type == mjOBJ_BODY && mj_name2id(m_, mjOBJ_GEOM, name.c_str()) >= 0);
+                        for (const mjtObj& type : {mjOBJ_SITE, mjOBJ_BODY, mjOBJ_GEOM, mjOBJ_CAMERA})
+                            if (mj_name2id(m_, type, name.c_str()) >= 0)
+                                return true;
+                        for (const char* suffix : DQ_MujocoSceneBuilder::Impl::sensor_suffixes_)
+                            if (edit.sensor != Sensor::NONE && mj_name2id(m_, mjOBJ_SENSOR, (name + suffix).c_str()) >= 0)
+                                return true;
+                        return false;
                     };
                     for (int k = 2; is_used(); k++)
                         name = edit.name + "_" + std::to_string(k);
                     const Vector4d rgba(edit.rgba[0], edit.rgba[1], edit.rgba[2], edit.rgba[3]);
                     const DQ pose = pose_from_mujoco(edit.pos, edit.quat);
                     _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
-                        if (edit.type == mjOBJ_SITE)
+                        if (edit.type == mjOBJ_CAMERA)
+                            scene.add_camera(name, pose, edit.parent);
+                        else if (edit.sensor == Sensor::IMU)
+                            scene.add_imu(name, pose, edit.parent);
+                        else if (edit.sensor == Sensor::FORCE_TORQUE)
+                            scene.add_force_torque_sensor(name, pose, edit.parent);
+                        else if (edit.sensor == Sensor::TOUCH)
+                            scene.add_touch_sensor(name, pose, Vector3d(edit.size[0], edit.size[1], edit.size[2]), edit.parent);
+                        else if (edit.sensor == Sensor::RANGEFINDER)
+                            scene.add_rangefinder(name, pose, edit.parent == "world" ? "" : edit.parent);
+                        else if (edit.type == mjOBJ_SITE)
                             scene.impl_->add_site(name, pose, edit.shape, edit.size, rgba, edit.parent);
                         else
                             scene.impl_->add_primitive(name, pose, edit.shape, edit.size, DQ_MujocoSceneBuilder::BODY::FREE,
@@ -2772,18 +2818,36 @@ public:
                     break;
                 }
                 case Action::REMOVE:
-                    _edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.remove(name); });
+                    _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                        if (edit.type == mjOBJ_SITE)
+                            scene.impl_->remove_site(name);
+                        else
+                            scene.impl_->remove(edit.type, name);
+                    });
                     break;
                 case Action::SET_PARENT:
                 {
                     // It stays where it is now in the world
-                    const DQ pose = _site_pose_in(name, edit.parent);
-                    _edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.attach_site(name, pose, edit.parent); });
+                    const DQ pose = _pose_in(edit.type, name, edit.parent);
+                    _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                        if (edit.type == mjOBJ_CAMERA)
+                            scene.attach_camera(name, pose, edit.parent);
+                        else
+                            scene.attach_site(name, pose, edit.parent);
+                    });
                     break;
                 }
                 case Action::RENAME:
                 {
-                    const DQ pose = _site_pose_in(name, edit.parent);
+                    const DQ pose = _pose_in(edit.type, name, edit.parent);
+                    if (edit.type == mjOBJ_CAMERA)
+                    {
+                        _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                            scene.impl_->rename_camera(name, edit.new_name);
+                        });
+                        name = edit.new_name;
+                        break;
+                    }
                     _rename_gui_trail(name, edit.new_name);
                     try
                     {
@@ -2812,18 +2876,19 @@ public:
         }
     }
 
-    // The pose of a site in the frame of a body, now
-    DQ _site_pose_in(const std::string& site_name, const std::string& body_name)
+    // The pose of a site or a camera in the frame of a body, now
+    DQ _pose_in(const mjtObj& type, const std::string& name, const std::string& body_name)
     {
         std::lock_guard<std::mutex> lock(physics_mutex_);
-        const int site = mj_name2id(m_, mjOBJ_SITE, site_name.c_str());
+        const int id = mj_name2id(m_, type, name.c_str());
         const int body = mj_name2id(m_, mjOBJ_BODY, body_name.c_str());
-        if (site < 0 || body < 0)
-            throw std::runtime_error("There is no site \"" + site_name + "\" or no body \"" + body_name + "\".");
+        if (id < 0 || body < 0)
+            throw std::runtime_error("There is no \"" + name + "\" or no body \"" + body_name + "\" in the scene.");
+        const bool is_site = type == mjOBJ_SITE;
         mjtNum quat[4], inverse_pos[3], inverse_quat[4], local_pos[3], local_quat[4];
-        mju_mat2Quat(quat, d_->site_xmat + 9 * site);
+        mju_mat2Quat(quat, (is_site ? d_->site_xmat : d_->cam_xmat) + 9 * id);
         mju_negPose(inverse_pos, inverse_quat, d_->xpos + 3 * body, d_->xquat + 4 * body);
-        mju_mulPose(local_pos, local_quat, inverse_pos, inverse_quat, d_->site_xpos + 3 * site, quat);
+        mju_mulPose(local_pos, local_quat, inverse_pos, inverse_quat, (is_site ? d_->site_xpos : d_->cam_xpos) + 3 * id, quat);
         mju_normalize4(local_quat);
         return pose_from_mujoco(local_pos, local_quat);
     }

@@ -49,6 +49,9 @@ public:
     // later with one of these names is a new one: edit_scene() does not give it the old state.
     std::map<mjtObj, std::set<std::string>> removed_;
 
+    // The sites moved with attach_site(): edit_scene() does not give them the pose set with set_site_pose()
+    std::set<std::string> attached_sites_;
+
     static constexpr const char* home_keyframe_name_ = "home";
 
     // A new, empty scene
@@ -69,7 +72,18 @@ public:
     void add_site(const std::string& name, const DQ_robotics::DQ& pose, const mjtGeom& type, const double size[3],
                   const Eigen::Vector4d& rgba, const std::string& parent_body);
     void attach_site(const std::string& name, const DQ_robotics::DQ& pose, const std::string& parent_body);
-    // Changes the name of a site, also in its sensors
+    // A copy of a site, on another body, takes its place
+    void move_site(mjsElement* element, const std::string& name, const DQ_robotics::DQ& pose, mjsBody* parent);
+    // The ends of the names of the sensors that the builder adds to a site
+    static constexpr const char* sensor_suffixes_[] = {"_orientation", "_angular_velocity", "_linear_acceleration",
+                                                       "_force", "_torque", "_touch", "_range"};
+    // Whether a site has a sensor of that type
+    bool has_sensor(const std::string& site, const mjtSensor& type) const;
+    // The body that add_rangefinder() gave to a site in the world, or nullptr
+    mjsBody* own_body(const std::string& site) const;
+    void attach_camera(const std::string& name, const DQ_robotics::DQ& pose, const std::string& parent_body);
+    void rename_camera(const std::string& name, const std::string& new_name);
+    // Changes the name of a site, and of its sensors that are named after it
     void rename_site(const std::string& name, const std::string& new_name);
 
     // Adds the site of a sensor to the body parent_body (or the world), checking that its name, and
@@ -98,6 +112,10 @@ public:
                                           const std::string& prefix, const DQ_robotics::DQ& pose,
                                           const std::string& parent_body, const std::string& function_name);
     void remove(const std::string& name);
+    // The same, only for an element of that type (a site and a body can have the same name)
+    bool remove(const mjtObj& type, const std::string& name);
+    // Removes a site, and the body that add_rangefinder() gave it in the world
+    void remove_site(const std::string& name);
     // True if an element with that name was removed (another one may have that name now)
     bool was_removed(const mjtObj& type, const std::string& name) const;
 

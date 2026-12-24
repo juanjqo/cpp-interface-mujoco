@@ -188,6 +188,8 @@ public:
                     const double& fovy = 45.0,
                     const int& width = 640,
                     const int& height = 480);
+    // Moves a camera to another body (the world if it is empty)
+    void attach_camera(const std::string& name, const DQ_robotics::DQ& pose, const std::string& parent_body = "");
     // The pose of a camera at position (a pure quaternion) that looks at target, with the top of the
     // image towards up as much as possible
     static DQ_robotics::DQ look_at(const DQ_robotics::DQ& position, const DQ_robotics::DQ& target,

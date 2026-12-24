@@ -2933,6 +2933,53 @@ static void sites_on_bodies()
     CHECK(pose_error(mi.get_site_pose("sphere"), mi.get_body_pose("arm_link6")*x_site) < 1e-9);
 }
 
+static void sensors_on_other_bodies()
+{
+    // A camera or a sensor moved to another body is the same as one added there
+    const DQ x_1 = 1 + 0.5*E_*(0.05*i_ + 0.1*k_);
+    const DQ x_2 = i_*(1 + 0.5*E_*(0.2*j_));
+    using Edit = std::function<void(DQ_MujocoSceneBuilder&)>;
+    auto xml = [](const Edit& edit) {
+        DQ_MujocoSceneBuilder builder;
+        builder.add_robot(GenericManipulatorRobot::description(), "arm_");
+        edit(builder);
+        std::string text = builder.build().xml;
+        // A moved element names the default class, which is the one it would have without a name
+        const std::string default_class = " class=\"main\"";
+        for (size_t at; (at = text.find(default_class)) != std::string::npos;)
+            text.erase(at, default_class.size());
+        return text;
+    };
+    CHECK(xml([&](auto& b) { b.add_camera("eye", x_1, "arm_link3", 60, 320, 200); b.attach_camera("eye", x_2, "arm_link6"); })
+          == xml([&](auto& b) { b.add_camera("eye", x_2, "arm_link6", 60, 320, 200); }));
+    CHECK(xml([&](auto& b) { b.add_camera("eye", x_1, "arm_link3", 60, 320, 200); b.attach_camera("eye", x_2); })
+          == xml([&](auto& b) { b.add_camera("eye", x_2, "", 60, 320, 200); }));
+    // A rangefinder has its own body in the world: it leaves it, moves with it, and gets it back
+    CHECK(xml([&](auto& b) { b.add_rangefinder("range", x_1); b.attach_site("range", x_2, "arm_link6"); })
+          == xml([&](auto& b) { b.add_rangefinder("range", x_2, "arm_link6"); }));
+    CHECK(xml([&](auto& b) { b.add_rangefinder("range", x_1); b.attach_site("range", x_2); })
+          == xml([&](auto& b) { b.add_rangefinder("range", x_2); }));
+    CHECK(xml([&](auto& b) { b.add_rangefinder("range", x_1, "arm_link6"); b.attach_site("range", x_2); })
+          == xml([&](auto& b) { b.add_rangefinder("range", x_2); }));
+
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    builder.add_robot(GenericManipulatorRobot::description(), "arm_");
+    builder.add_camera("eye", x_1, "arm_link3");
+    builder.add_force_torque_sensor("wrist", DQ(1), "arm_link6");
+    builder.add_rangefinder("range", x_1, "arm_link6");
+    CHECK_THROWS(std::invalid_argument, builder.attach_camera("no_camera", x_1));
+    CHECK_THROWS(std::invalid_argument, builder.attach_camera("eye", x_1, "no_body"));
+    CHECK_THROWS(std::invalid_argument, builder.attach_camera("eye", 2*x_1, "arm_link6"));
+    CHECK_THROWS(std::invalid_argument, builder.attach_site("wrist", x_1));  // the world has no parent
+    // On the world, 0.7 m above the floor and looking down
+    builder.attach_site("range", i_ + 0.5*E_*(1.0*i_ + 0.7*k_)*i_);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    CHECK(std::abs(mi.get_range("range") - 0.7) < 1e-6);
+    CHECK(error_of(mi.get_wrench("wrist")) > 1);  // it still measures
+}
+
 static void remove_and_add_again()
 {
     // The assets of a removed robot (also those shared by its geoms) and of the floor go with it, so
@@ -4926,6 +4973,7 @@ int main(int argc, char** argv)
         {"scene_builder_sensors", scene_builder_sensors},
         {"edit_scene_sensors_while_running", edit_scene_sensors_while_running},
         {"sites_on_bodies", sites_on_bodies},
+        {"sensors_on_other_bodies", sensors_on_other_bodies},
         {"scene_builder_robot_with_meshes", scene_builder_robot_with_meshes},
         {"scene_builder_robot_from_file", scene_builder_robot_from_file},
         {"scene_builder_robot_from_file_with_several", scene_builder_robot_from_file_with_several},

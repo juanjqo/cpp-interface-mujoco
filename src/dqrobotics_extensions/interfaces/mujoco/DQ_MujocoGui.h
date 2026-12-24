@@ -77,7 +77,8 @@ public:
         double time = 0;
         std::vector<mjtNum> qpos, qvel, xpos, xquat, sensordata;
         std::vector<mjtNum> joint_anchor, joint_axis, site_pos, site_mat, camera_pos, camera_mat, light_pos, light_dir;
-        std::vector<mjtNum> site_local_pos, site_local_quat;  // in the frames of their bodies
+        // In the frames of their bodies
+        std::vector<mjtNum> site_local_pos, site_local_quat, camera_local_pos, camera_local_quat;
         int contacts = 0;
         int constraints = 0;        // the scalar ones (mjData.nefc)
         int solver_iterations = 0;  // of the constraint island with the most iterations
@@ -238,18 +239,20 @@ public:
 
     /**
      * @brief The pose (in the frame of its body) and the shape given to a site in the last frame, with the gizmo or in
-     *        the Properties panel.
+     *        the Properties panel. Or those of a camera, whose shape is its field of view.
      */
     struct SiteInput
     {
         bool moved = false;
         bool new_shape = false;
-        int site = -1;
+        mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA
+        int id = -1;
         mjtNum pos[3] = {0, 0, 0};
         mjtNum quat[4] = {1, 0, 0, 0};
         int shape = mjGEOM_SPHERE;
         mjtNum size[3] = {0, 0, 0};
         float rgba[4] = {0, 0, 0, 1};
+        mjtNum fovy = 45;  // degrees
     };
 
     /**
@@ -259,8 +262,10 @@ public:
     struct SceneEdit
     {
         enum class Action { ADD, REMOVE, RENAME, SET_PARENT };
+        enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
-        mjtObj type = mjOBJ_SITE;  // or mjOBJ_BODY: an object with physics
+        mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, or mjOBJ_BODY: an object with physics
+        Sensor sensor = Sensor::NONE;  // of the added site
         std::string name;          // ADD: the wanted one, which gets a number if it is used
         std::string new_name;      // RENAME
         std::string parent;        // the body of the site (ADD, RENAME), or its new one (SET_PARENT)
@@ -564,12 +569,14 @@ private:
     void _update_object(const mjModel* m);
     void _properties_panel(const Frame& frame);
     void _object_properties(const Frame& frame);
-    void _site_properties(const Frame& frame, const int& i);
+    // Those of a site or a camera, which can be moved
+    void _site_properties(const Frame& frame, const int& type, const int& i);
     // The Pose fields. Returns whether new_pos and new_quat have a new pose
     bool _pose_fields(const int& type, const int& id, const mjtNum pos[3], const mjtNum quat[4], const bool& editable,
                       mjtNum new_pos[3], mjtNum new_quat[4]);
     void _request_edit(const SceneEdit& edit);
     void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);
+    void _add_sensor_menu(const Frame& frame, const int& body);
     void _add_object_menu(const mjvCamera& cam);
     bool _was_added(const mjModel* m, const int& type, const int& id) const;
     void _remove_selection(const mjModel* m);

@@ -646,6 +646,8 @@ void MujocoGui::State::copy(const mjModel* m, const mjData* d)
     site_mat.assign(d->site_xmat, d->site_xmat + 9 * m->nsite);
     site_local_pos.assign(m->site_pos, m->site_pos + 3 * m->nsite);
     site_local_quat.assign(m->site_quat, m->site_quat + 4 * m->nsite);
+    camera_local_pos.assign(m->cam_pos, m->cam_pos + 3 * m->ncam);
+    camera_local_quat.assign(m->cam_quat, m->cam_quat + 4 * m->ncam);
     camera_pos.assign(d->cam_xpos, d->cam_xpos + 3 * m->ncam);
     camera_mat.assign(d->cam_xmat, d->cam_xmat + 9 * m->ncam);
     light_pos.assign(d->light_xpos, d->light_xpos + 3 * m->nlight);
@@ -1229,6 +1231,12 @@ void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, con
         added_.erase({edit.type, edit.name});
     if (edit.action == SceneEdit::Action::REMOVE)
         return;
+    if (const auto window = camera_windows_.find(edit.name);
+        edit.action == SceneEdit::Action::RENAME && edit.type == mjOBJ_CAMERA && window != camera_windows_.end() && window->second.open)
+    {
+        show_camera_window(edit.name, false);
+        show_camera_window(name, true);
+    }
     added_.insert({edit.type, name});
     const int id = mj_name2id(m, edit.type, name.c_str());
     if (id < 0)
@@ -1393,17 +1401,23 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
         gizmo_hovered_ = ImGuizmo::IsOver() || dragging;
         ImGuizmo::PopID();
     }
-    // Or that of the selected site
+    // Or that of the selected site or camera
     const int i = object_.id;
-    if (tool_ != Tool::SELECT && object_.type == mjOBJ_SITE && !object_.name.empty()
-        && 3 * i + 2 < static_cast<int>(frame.state.site_pos.size()))
+    const bool is_camera = object_.type == mjOBJ_CAMERA;
+    const std::vector<mjtNum>& positions = is_camera ? frame.state.camera_pos : frame.state.site_pos;
+    const std::vector<mjtNum>& rotations = is_camera ? frame.state.camera_mat : frame.state.site_mat;
+    // Not through the camera itself, nor with one that moves by itself to look at a body
+    const bool can_move = object_.type == mjOBJ_SITE
+                          || (is_camera && m->cam_mode[i] == mjCAMLIGHT_FIXED
+                              && !(frame.cam.type == mjCAMERA_FIXED && frame.cam.fixedcamid == i));
+    if (tool_ != Tool::SELECT && can_move && !object_.name.empty() && 3 * i + 2 < static_cast<int>(positions.size()))
     {
-        const int body = m->site_bodyid[i];
+        const int body = object_body(m, object_.type, i);
         mjtNum pos[3], quat[4], inverse_pos[3], inverse_quat[4];
-        mju_mat2Quat(quat, frame.state.site_mat.data() + 9 * i);
+        mju_mat2Quat(quat, rotations.data() + 9 * i);
         float matrix[16];
-        pose_to_matrix(frame.state.site_pos.data() + 3 * i, quat, matrix);
-        ImGuizmo::PushID(m->nbody + i);
+        pose_to_matrix(positions.data() + 3 * i, quat, matrix);
+        ImGuizmo::PushID(m->nbody + i + (is_camera ? m->nsite : 0));
         if (ImGuizmo::Manipulate(view, projection, tool_ == Tool::MOVE ? ImGuizmo::TRANSLATE : ImGuizmo::ROTATE,
                                  gizmo_local_ ? ImGuizmo::LOCAL : ImGuizmo::WORLD, matrix))
         {
@@ -1412,7 +1426,8 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
             mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, pos, quat);
             mju_normalize4(site_.quat);
             site_.moved = true;
-            site_.site = i;
+            site_.type = static_cast<mjtObj>(object_.type);
+            site_.id = i;
         }
         gizmo_hovered_ = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
         ImGuizmo::PopID();
@@ -1640,6 +1655,11 @@ void MujocoGui::_menu_bar(const Frame& frame)
             _add_site_menu(m, frame.cam, body);
             ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu("Sensor"))
+        {
+            _add_sensor_menu(frame, body);
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Object (with physics)"))
         {
             _add_object_menu(frame.cam);
@@ -1651,7 +1671,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (ImGui::MenuItem("Delete", "Del", false, added))
             _remove_selection(m);
         if (!added && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("For the sites and the objects added here");
+            ImGui::SetTooltip("For what was added here");
         ImGui::EndMenu();
     }
 
@@ -2002,6 +2022,35 @@ void draw_object_icon(const mjModel* m, const int& type, const int& id, const Im
 }
 }  // namespace
 
+namespace
+{
+/**
+ * @brief view_pose gives the pose of a camera of the model that sees the same as the 3D view: it looks along its -z axis.
+ */
+void view_pose(const mjvScene& scn, mjtNum pos[3], mjtNum quat[4])
+{
+    const mjvGLCamera cam = mjv_averageCamera(scn.camera, scn.camera + 1);
+    mjtNum x[3], y[3], z[3], mat[9];
+    for (int k = 0; k < 3; k++)
+    {
+        pos[k] = cam.pos[k];
+        y[k] = cam.up[k];
+        z[k] = -cam.forward[k];
+    }
+    mju_normalize3(z);
+    mju_cross(x, y, z);
+    mju_normalize3(x);
+    mju_cross(y, z, x);
+    for (int k = 0; k < 3; k++)
+    {
+        mat[3 * k] = x[k];
+        mat[3 * k + 1] = y[k];
+        mat[3 * k + 2] = z[k];
+    }
+    mju_mat2Quat(quat, mat);
+}
+}  // namespace
+
 bool MujocoGui::_was_added(const mjModel* m, const int& type, const int& id) const
 {
     const char* name = id >= 0 && id < object_count(m, type) ? mj_id2name(m, type, id) : nullptr;
@@ -2055,6 +2104,61 @@ void MujocoGui::_add_site_menu(const mjModel* m, const mjvCamera& cam, const int
                 mju_copy3(edit.pos, cam.lookat);
             _request_edit(edit);
         }
+}
+
+/**
+ * @brief _add_sensor_menu adds a sensor, which is a site, or a camera, as _add_site_menu() does.
+ */
+void MujocoGui::_add_sensor_menu(const Frame& frame, const int& body)
+{
+    const mjModel* m = frame.m;
+    using Sensor = SceneEdit::Sensor;
+    const char* name = mj_id2name(m, mjOBJ_BODY, body);
+    ImGui::TextDisabled("On %s", body_label(m, body).c_str());
+    if (!name)
+    {
+        ImGui::TextDisabled("(the body has no name in the model)");
+        return;
+    }
+    const struct { const char *label, *name, *help; Sensor sensor; } sensors[] = {
+        {"IMU", "imu", "Orientation, angular velocity and linear acceleration of the body", Sensor::IMU},
+        {"Force/torque", "wrench", "Force and torque that the parent of the body exerts on it", Sensor::FORCE_TORQUE},
+        {"Touch", "touch", "Normal force of the contacts of the body inside a box", Sensor::TOUCH},
+        {"Rangefinder", "range", "Distance to the first object along its z axis", Sensor::RANGEFINDER}};
+    for (const auto& s : sensors)
+    {
+        const bool valid = s.sensor != Sensor::FORCE_TORQUE || body > 0;
+        if (ImGui::MenuItem(s.label, nullptr, false, valid))
+        {
+            SceneEdit edit;
+            edit.sensor = s.sensor;
+            edit.name = s.name;
+            edit.parent = name;
+            std::fill(edit.size, edit.size + 3, 0.05);  // of the box of the touch sensor
+            if (body == 0)
+                mju_copy3(edit.pos, frame.cam.lookat);
+            _request_edit(edit);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", valid ? s.help : "It measures between a body and its parent: the world has none");
+    }
+    if (ImGui::MenuItem("Camera"))
+    {
+        SceneEdit edit;
+        edit.type = mjOBJ_CAMERA;
+        edit.name = "camera";
+        edit.parent = name;
+        if (body == 0)
+            view_pose(frame.scn, edit.pos, edit.quat);
+        else
+        {
+            // Along the x axis of the body, with its z axis up
+            const mjtNum mat[9] = {0, 0, -1, -1, 0, 0, 0, 1, 0};
+            mju_mat2Quat(edit.quat, mat);
+        }
+        _request_edit(edit);
+    }
+    ImGui::SetItemTooltip("%s", body == 0 ? "It sees what the 3D view shows now" : "It looks along the x axis of the body");
 }
 
 /**
@@ -2160,11 +2264,11 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     }
     draw_object_icon(m, type, id, corner + ImVec2(ImGui::GetTreeNodeToLabelSpacing(),
                                                   0.5f * (ImGui::GetTextLineHeight() - icon)), icon);
-    // A site added in the GUI can be dropped on a body, or on the joint that moves it
+    // A site or a camera added in the GUI can be dropped on a body, or on the joint that moves it
     const bool added = _was_added(m, type, id);
-    if (added && type == mjOBJ_SITE && ImGui::BeginDragDropSource())
+    if (added && type != mjOBJ_BODY && ImGui::BeginDragDropSource())
     {
-        ImGui::SetDragDropPayload("DQ_SITE", label.c_str(), label.size() + 1);
+        ImGui::SetDragDropPayload(type == mjOBJ_CAMERA ? "DQ_CAMERA" : "DQ_SITE", label.c_str(), label.size() + 1);
         ImGui::Text("Move %s to a body or a joint", label.c_str());
         ImGui::EndDragDropSource();
     }
@@ -2172,14 +2276,16 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     const char* body_name = body >= 0 ? mj_id2name(m, mjOBJ_BODY, body) : nullptr;
     if (body_name && ImGui::BeginDragDropTarget())
     {
-        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("DQ_SITE"))
-        {
-            SceneEdit edit;
-            edit.action = SceneEdit::Action::SET_PARENT;
-            edit.name = static_cast<const char*>(payload->Data);
-            edit.parent = body_name;
-            _request_edit(edit);
-        }
+        for (const auto& [id, dropped_type] : {std::make_pair("DQ_SITE", mjOBJ_SITE), std::make_pair("DQ_CAMERA", mjOBJ_CAMERA)})
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(id))
+            {
+                SceneEdit edit;
+                edit.action = SceneEdit::Action::SET_PARENT;
+                edit.type = dropped_type;
+                edit.name = static_cast<const char*>(payload->Data);
+                edit.parent = body_name;
+                _request_edit(edit);
+            }
         ImGui::EndDragDropTarget();
     }
 
@@ -2190,6 +2296,11 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
         if (body_name && ImGui::BeginMenu("Add a site"))
         {
             _add_site_menu(m, frame.cam, body);
+            ImGui::EndMenu();
+        }
+        if (body_name && ImGui::BeginMenu("Add a sensor"))
+        {
+            _add_sensor_menu(frame, body);
             ImGui::EndMenu();
         }
         if (type == mjOBJ_JOINT && plots)
@@ -2547,29 +2658,6 @@ void MujocoGui::_object_properties(const Frame& frame)
             reveal_selection_ = true;
         }
     };
-    auto pose_rows = [&](const char* title, const mjtNum pos[3], const mjtNum quat[4]) {
-        ImGui::SeparatorText(title);
-        if (ImGui::BeginTable(title, 2, ImGuiTableFlags_SizingStretchProp))
-        {
-            const double sign = quat[0] < 0 ? -1 : 1;
-            row("Position (m)", "%.4f  %.4f  %.4f", pos[0], pos[1], pos[2]);
-            row("Quaternion", "%.4f  %.4f  %.4f  %.4f", sign * quat[0], sign * quat[1], sign * quat[2], sign * quat[3]);
-            ImGui::EndTable();
-        }
-    };
-    // The pose in the world, and that in the frame of the body
-    auto poses = [&](const std::vector<mjtNum>& pos, const std::vector<mjtNum>& mat, const int& body) {
-        if (3 * i + 2 >= static_cast<int>(pos.size()) || 4 * body + 3 >= static_cast<int>(s.xquat.size()))
-            return;
-        mjtNum quat[4], body_pos[3], body_quat[4], local_pos[3], local_quat[4];
-        mju_mat2Quat(quat, mat.data() + 9 * i);
-        mju_negPose(body_pos, body_quat, s.xpos.data() + 3 * body, s.xquat.data() + 4 * body);
-        mju_mulPose(local_pos, local_quat, body_pos, body_quat, pos.data() + 3 * i, quat);
-        pose_rows("Pose in the world", pos.data() + 3 * i, quat);
-        if (body > 0)
-            pose_rows(("Pose in " + body_label(m, body)).c_str(), local_pos, local_quat);
-    };
-
     const ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp;
     if (type == mjOBJ_JOINT)
     {
@@ -2612,27 +2700,10 @@ void MujocoGui::_object_properties(const Frame& frame)
     }
     else if (type == mjOBJ_SITE)
     {
-        _site_properties(frame, i);
+        _site_properties(frame, type, i);
     }
     else if (type == mjOBJ_CAMERA)
-    {
-        const int body = m->cam_bodyid[i];
-        if (ImGui::BeginTable("##camera", 2, flags))
-        {
-            body_row("On", body);
-            row("Field of view", "%.4g degrees", m->cam_fovy[i]);
-            row("Resolution", "%d x %d", m->cam_resolution[2 * i], m->cam_resolution[2 * i + 1]);
-            ImGui::EndTable();
-        }
-        if (const char* name = mj_id2name(m, mjOBJ_CAMERA, i))
-        {
-            const auto window = camera_windows_.find(name);
-            bool open = window != camera_windows_.end() && window->second.open;
-            if (ImGui::Checkbox("Show its images", &open))
-                show_camera_window(name, open);
-        }
-        poses(s.camera_pos, s.camera_mat, body);
-    }
+        _site_properties(frame, type, i);
     else if (type == mjOBJ_LIGHT)
     {
         if (ImGui::BeginTable("##light", 2, flags))
@@ -2677,16 +2748,20 @@ void MujocoGui::_object_properties(const Frame& frame)
 }
 
 /**
- * @brief _site_properties edits a site: its pose and its shape, and also its name and its body if it was added in the GUI.
+ * @brief _site_properties edits a site or a camera: its pose, and its shape or its field of view, and also its name and its
+ *        body if it was added in the GUI.
  */
-void MujocoGui::_site_properties(const Frame& frame, const int& i)
+void MujocoGui::_site_properties(const Frame& frame, const int& type, const int& i)
 {
     const mjModel* m = frame.m;
     const State& s = frame.state;
-    const int body = m->site_bodyid[i];
-    const char* name = mj_id2name(m, mjOBJ_SITE, i);
+    const bool is_site = type == mjOBJ_SITE;
+    const int body = object_body(m, type, i);
+    const char* name = mj_id2name(m, type, i);
+    const std::vector<mjtNum>& positions = is_site ? s.site_pos : s.camera_pos;
+    const std::vector<mjtNum>& rotations = is_site ? s.site_mat : s.camera_mat;
     const char* body_name = mj_id2name(m, mjOBJ_BODY, body);
-    if (3 * i + 2 >= static_cast<int>(s.site_pos.size()))
+    if (3 * i + 2 >= static_cast<int>(positions.size()))
         return;
     auto label = [](const char* text) {
         ImGui::AlignTextToFramePadding();
@@ -2695,7 +2770,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& i)
         ImGui::SetNextItemWidth(-FLT_MIN);
     };
 
-    const bool added = _was_added(m, mjOBJ_SITE, i) && body_name;
+    const bool added = _was_added(m, type, i) && body_name;
     if (added)
     {
         if (site_name_of_ != name)
@@ -2711,6 +2786,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& i)
             {
                 SceneEdit edit;
                 edit.action = SceneEdit::Action::RENAME;
+                edit.type = static_cast<mjtObj>(type);
                 edit.name = name;
                 edit.new_name = site_name_;
                 edit.parent = body_name;
@@ -2737,6 +2813,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& i)
             {
                 SceneEdit edit;
                 edit.action = SceneEdit::Action::SET_PARENT;
+                edit.type = static_cast<mjtObj>(type);
                 edit.name = name;
                 edit.parent = other;
                 _request_edit(edit);
@@ -2747,7 +2824,8 @@ void MujocoGui::_site_properties(const Frame& frame, const int& i)
     if (added)
         ImGui::SetItemTooltip("The body that carries it. It can also be dropped on a body or a joint of the Scene panel");
 
-    // The pose, in the world or in the frame of the body
+    // The pose, in the world or in the frame of the body. Some cameras move by themselves to look at a body
+    const bool can_move = name && (is_site || m->cam_mode[i] == mjCAMLIGHT_FIXED);
     ImGui::SeparatorText("Pose");
     label("Relative to");
     int in_body = site_in_body_ && body > 0 ? 1 : 0;
@@ -2761,20 +2839,21 @@ void MujocoGui::_site_properties(const Frame& frame, const int& i)
     ImGui::EndDisabled();
     const mjtNum *body_pos = s.xpos.data() + 3 * body, *body_quat = s.xquat.data() + 4 * body;
     mjtNum pos[3], quat[4], inverse_pos[3], inverse_quat[4], new_pos[3], new_quat[4];
-    mju_copy3(pos, s.site_pos.data() + 3 * i);
-    mju_mat2Quat(quat, s.site_mat.data() + 9 * i);
+    mju_copy3(pos, positions.data() + 3 * i);
+    mju_mat2Quat(quat, rotations.data() + 9 * i);
     mju_negPose(inverse_pos, inverse_quat, body_pos, body_quat);
     if (in_body)
     {
-        mju_copy3(pos, s.site_local_pos.data() + 3 * i);
-        mju_copy4(quat, s.site_local_quat.data() + 4 * i);
+        mju_copy3(pos, (is_site ? s.site_local_pos : s.camera_local_pos).data() + 3 * i);
+        mju_copy4(quat, (is_site ? s.site_local_quat : s.camera_local_quat).data() + 4 * i);
     }
     if (quat[0] < 0)
         mju_scl(quat, quat, -1, 4);
-    if (_pose_fields(mjOBJ_SITE, i, pos, quat, name != nullptr, new_pos, new_quat))
+    if (_pose_fields(type, i, pos, quat, can_move, new_pos, new_quat))
     {
         site_.moved = true;
-        site_.site = i;
+        site_.type = static_cast<mjtObj>(type);
+        site_.id = i;
         if (in_body)
         {
             mju_copy3(site_.pos, new_pos);
@@ -2782,6 +2861,95 @@ void MujocoGui::_site_properties(const Frame& frame, const int& i)
         }
         else
             mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, new_pos, new_quat);
+    }
+
+    if (!is_site)
+    {
+        if (can_move)
+        {
+            // Not to the view of a camera
+            ImGui::BeginDisabled(frame.cam.type == mjCAMERA_FIXED);
+            if (ImGui::Button("Align with the view", ImVec2(-FLT_MIN, 0)))
+            {
+                view_pose(frame.scn, pos, quat);
+                mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, pos, quat);
+                site_.moved = true;
+                site_.type = mjOBJ_CAMERA;
+                site_.id = i;
+            }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("It will see what the 3D view shows now");
+        }
+        ImGui::SeparatorText("Image");
+        ImGui::Text("%d x %d pixels", m->cam_resolution[2 * i], m->cam_resolution[2 * i + 1]);
+        // Some models give the size of the sensor and the focal length instead
+        if (name && m->cam_projection[i] == mjPROJ_PERSPECTIVE && m->cam_sensorsize[2 * i + 1] == 0)
+        {
+            label("Field of view");
+            double fovy = m->cam_fovy[i];
+            const double low = 1, high = 170;
+            if (ImGui::SliderScalar("##fovy", ImGuiDataType_Double, &fovy, &low, &high, "%.1f\u00b0", ImGuiSliderFlags_AlwaysClamp))
+            {
+                site_.new_shape = true;
+                site_.type = mjOBJ_CAMERA;
+                site_.id = i;
+                site_.fovy = fovy;
+            }
+            ImGui::SetItemTooltip("Vertical");
+        }
+        if (name)
+        {
+            const auto window = camera_windows_.find(name);
+            bool open = window != camera_windows_.end() && window->second.open;
+            if (ImGui::Checkbox("Show its images", &open))
+                show_camera_window(name, open);
+        }
+        if (added)
+        {
+            ImGui::Spacing();
+            if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+                _remove_selection(m);
+        }
+        return;
+    }
+
+    // What its sensors measure
+    bool has_sensors = false;
+    for (int k = 0; k < m->nsensor; k++)
+    {
+        if (m->sensor_objtype[k] != mjOBJ_SITE || m->sensor_objid[k] != i
+            || m->sensor_adr[k] + m->sensor_dim[k] > static_cast<int>(s.sensordata.size()))
+            continue;
+        if (!has_sensors)
+            ImGui::SeparatorText("Sensors");
+        has_sensors = true;
+        ImGui::PushID(k);
+        // Named after the site: the end of the name is enough
+        std::string sensor = object_label(m, mjOBJ_SENSOR, k, "sensor");
+        if (name && sensor.rfind(std::string(name) + "_", 0) == 0)
+            sensor = sensor.substr(std::strlen(name) + 1);
+        std::replace(sensor.begin(), sensor.end(), '_', ' ');
+        sensor[0] = static_cast<char>(std::toupper(sensor[0]));
+        std::string values;
+        for (int d = 0; d < m->sensor_dim[k]; d++)
+        {
+            char value[32];
+            std::snprintf(value, sizeof(value), "%s%.3f", d > 0 ? "  " : "", s.sensordata[m->sensor_adr[k] + d]);
+            values += value;
+        }
+        if (m->sensor_type[k] == mjSENS_RANGEFINDER && m->sensor_dim[k] == 1 && s.sensordata[m->sensor_adr[k]] < 0)
+            values = "nothing in sight";
+        ImGui::TextDisabled("%s", sensor.c_str());
+        ImGui::SameLine(ImGui::GetFontSize() * 10.0f);
+        ImGui::TextUnformatted(values.c_str());
+        if (ImGui::BeginPopupContextItem("##plot"))
+        {
+            if (ImGui::MenuItem("Plot"))
+                _add_plot(m, PlotSource::Kind::SENSOR, k);
+            ImGui::EndPopup();
+        }
+        ImGui::SetItemTooltip("Right click: plot it");
+        ImGui::PopID();
     }
 
     ImGui::SeparatorText("Shape");
@@ -2816,7 +2984,8 @@ void MujocoGui::_site_properties(const Frame& frame, const int& i)
         if (changed)
         {
             input.new_shape = true;
-            input.site = i;
+            input.type = mjOBJ_SITE;
+            input.id = i;
             input.shape = type;
             mju_copy3(input.size, size);
             std::copy(rgba, rgba + 4, input.rgba);
@@ -2842,7 +3011,7 @@ void MujocoGui::_object_overlay(const Frame& frame, const float view_rect[4], co
     const mjtNum* pos = nullptr;
     const mjtNum* mat = nullptr;  // its axes, or none
     const mjtNum* dir = nullptr;  // a single direction
-    if (object_.id < 0)
+    if (object_.id < 0 || (object_.type == mjOBJ_CAMERA && frame.cam.type == mjCAMERA_FIXED && frame.cam.fixedcamid == object_.id))
         return;
     if (object_.type == mjOBJ_SITE && 3 * i + 2 < s.site_pos.size())
         pos = s.site_pos.data() + 3 * i, mat = s.site_mat.data() + 9 * i;
@@ -3102,7 +3271,9 @@ bool MujocoGui::_pose_fields(const int& type, const int& id, const mjtNum p[3], 
     const bool is_new = type != transform_type_ || id != transform_body_;
     if (!transform_editing_ || is_new)
     {
-        mju_copy3(transform_pos_, p);
+        // Rounding errors would be shown as -0.0000
+        for (int k = 0; k < 3; k++)
+            transform_pos_[k] = std::abs(p[k]) < 1e-9 ? 0 : p[k];
         if (is_new || !same_orientation(q, transform_shown_quat_))
         {
             mju_copy4(transform_shown_quat_, q);
