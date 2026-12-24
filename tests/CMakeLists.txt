@@ -125,6 +125,8 @@ set(TESTS
     camera_in_window_mode
     cameras_after_replacing_assets
     scene_builder_robot_with_meshes
+    scene_builder_robot_from_file
+    scene_builder_robot_from_file_with_several
     edit_scene_robot_with_meshes
     remove_and_add_again
     version

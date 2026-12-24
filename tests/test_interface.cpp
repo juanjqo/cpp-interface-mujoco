@@ -2739,6 +2739,93 @@ static void scene_builder_robot_with_meshes()
     std::filesystem::remove_all(directory);
 }
 
+static void scene_builder_robot_from_file()
+{
+    // The same scene with a robot from a file (with an <include> file, a mesh and a texture) and from memory
+    const DQ r = cos(M_PI/4) + k_*sin(M_PI/4);  // 90 degrees about z
+    const DQ x = r + 0.5*E_*(-0.5*j_)*r;
+    DQ_MujocoSceneBuilder from_file;
+    const DQ_MujocoRobotDescription robot = from_file.add_robot_from_file("meshed_robot/meshed_robot.xml", "a_", x);
+    CHECK(robot.joint_names == (std::vector<std::string>{"a_shoulder", "a_elbow"}));
+    CHECK(robot.floating_base.empty() && robot.home_keyframe == "home");
+    CHECK(robot.gripper_joint_names.empty() && robot.end_effector_sites.empty() && robot.imu_site.empty());
+    DQ_MujocoSceneBuilder from_memory;
+    from_memory.add_robot(meshed_robot(), "a_", x);
+    CHECK(from_file.build().xml == from_memory.build().xml);
+    CHECK(from_file.build().assets == from_memory.build().assets);
+
+    // Also by its absolute path, and mounted on a body
+    from_file.add_box("table", 1 + 0.5*E_*(2.0*i_), {0.2, 0.2, 0.2});
+    from_file.add_robot_from_file(std::filesystem::absolute("meshed_robot/meshed_robot.xml").string(), "b_",
+                                  1 + 0.5*E_*(0.2*k_), "table");
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(from_file.build());
+    CHECK(vec8(mi.get_body_pose("b_base") - (1 + 0.5*E_*(2.0*i_ + 0.3*k_))).norm() < 1e-9);
+
+    // The errors, which leave the scene as it was
+    const std::string xml = from_file.build().xml;
+    CHECK_THROWS(std::runtime_error, from_file.add_robot_from_file("missing.xml", "c_"));
+    CHECK_THROWS(std::runtime_error, from_file.add_robot_from_file("malformed.xml", "c_"));
+    CHECK_THROWS(std::invalid_argument, from_file.add_robot_from_file("robot.urdf", "c_"));
+    CHECK_THROWS(std::invalid_argument, from_file.add_robot_from_file("meshed_robot/meshed_robot.xml", ""));
+    CHECK_THROWS(std::invalid_argument, from_file.add_robot_from_file("meshed_robot/meshed_robot.xml", "a_"));
+    CHECK_THROWS(std::invalid_argument, from_file.add_robot_from_file("meshed_robot/meshed_robot.xml", "c_", DQ(1),
+                                                                      "missing"));
+    CHECK_THROWS(std::invalid_argument, from_file.add_robot_from_file("meshed_robot/meshed_robot.xml", "c_", DQ(1),
+                                                                      "", "missing"));
+    CHECK(from_file.build().xml == xml);
+}
+
+static void scene_builder_robot_from_file_with_several()
+{
+    const std::string file = "two_robots/two_robots.xml";
+    DQ_MujocoSceneBuilder builder;
+    CHECK_THROWS(std::invalid_argument, builder.add_robot_from_file(file, "a_"));  // which one?
+    CHECK_THROWS(std::invalid_argument, builder.add_robot_from_file(file, "a_", DQ(1), "", "link"));  // not a root
+    const DQ_MujocoRobotDescription arm = builder.add_robot_from_file(file, "a_", DQ(1), "", "arm");
+    const DQ x = 1 + 0.5*E_*(3.0*j_);
+    const DQ_MujocoRobotDescription floating = builder.add_robot_from_file(file, "f_", x, "", "floating");
+    CHECK_THROWS(std::invalid_argument, builder.add_robot_from_file(file, "g_", x, "a_link", "floating"));  // mounted
+
+    // In the order of the actuators, each one once; without actuators, all of them
+    CHECK(arm.joint_names == (std::vector<std::string>{"a_roll", "a_lift"}));
+    CHECK(arm.floating_base.empty());
+    CHECK(floating.joint_names == std::vector<std::string>{"f_wheel"});
+    CHECK(floating.floating_base == "f_floating");
+
+    // Only them, with the mesh of the attached hand
+    const DQ_MujocoModel model = builder.build();
+    CHECK(model.assets.size() == 1);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(model);
+    CHECK(mi.get_floating_base_names() == std::vector<std::string>{"f_floating"});
+    CHECK_THROWS(std::runtime_error, mi.get_body_pose("a_crate"));
+
+    // At home as in the file, with the same masses, and held there by the commands of its unnamed actuators
+    DQ_MujocoInterface alone(HEADLESS);
+    alone.load_model(file);
+    mi.reset_simulation("home");
+    alone.reset_simulation("home");
+    CHECK(vec8(mi.get_base_pose("f_floating") - x*alone.get_base_pose("floating")).norm() < 1e-9);
+    CHECK_NEAR(mi.get_joint_positions({"f_wheel"})(0), 0.7);
+    CHECK(vec8(mi.get_site_pose("a_hand_grip") - alone.get_site_pose("hand_grip")).norm() < 1e-9);
+    const std::vector<std::string> joints = {"lift", "roll", "passive"};
+    const std::vector<std::string> a_joints = {"a_lift", "a_roll", "a_passive"};
+    CHECK((mi.get_joint_gravity_forces(a_joints) - alone.get_joint_gravity_forces(joints)).norm() < 1e-9);
+    mi.trigger_next_simulation_step();
+    alone.trigger_next_simulation_step();
+    CHECK((mi.get_joint_forces(a_joints) - alone.get_joint_forces(joints)).norm() < 1e-9);
+    CHECK(mi.get_joint_forces(a_joints).cwiseAbs().maxCoeff() < 1);  // they do not pull it to zero (25 N.m)
+
+    // And added to a running scene
+    mi.start_simulation();
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        scene.add_robot_from_file(file, "b_", 1 + 0.5*E_*(-2.0*j_), "", "arm");
+    });
+    mi.stop_simulation();
+    CHECK(std::abs(mi.get_joint_positions({"b_roll"})(0) - 0.2) < 0.05);  // it moved a bit
+}
+
 static void edit_scene_robot_with_meshes()
 {
     // Robots with files added to a running scene
@@ -4244,6 +4331,8 @@ int main(int argc, char** argv)
         {"scene_builder_sensors", scene_builder_sensors},
         {"edit_scene_sensors_while_running", edit_scene_sensors_while_running},
         {"scene_builder_robot_with_meshes", scene_builder_robot_with_meshes},
+        {"scene_builder_robot_from_file", scene_builder_robot_from_file},
+        {"scene_builder_robot_from_file_with_several", scene_builder_robot_from_file_with_several},
         {"edit_scene_robot_with_meshes", edit_scene_robot_with_meshes},
         {"remove_and_add_again", remove_and_add_again},
         {"version", version},

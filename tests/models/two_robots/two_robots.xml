@@ -1,0 +1,61 @@
+<mujoco model="two robots">
+  <!--
+    Two robots and an object in the same file, to test add_robot_from_file(): an arm with a hand from
+    another model (<attach>, with its own meshdir), actuators without a name, and collision geometries
+    without mass by their default class, and a floating robot without actuators or a keyframe of its own.
+  -->
+  <compiler angle="radian"/>
+
+  <default>
+    <default class="arm">
+      <geom density="500"/>
+      <default class="collision">
+        <geom type="box" mass="0" density="0" group="3"/>
+      </default>
+    </default>
+  </default>
+
+  <asset>
+    <model name="hand" file="hand/hand.xml"/>
+  </asset>
+
+  <worldbody>
+    <geom name="floor" type="plane" size="0 0 1"/>
+    <body name="arm" childclass="arm">
+      <geom type="cylinder" size="0.05 0.05"/>
+      <body name="link" pos="0 0 0.1">
+        <joint name="lift" axis="0 1 0" damping="1"/>
+        <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.02"/>
+        <geom class="collision" pos="0.15 0 0" size="0.15 0.03 0.03"/>
+        <body name="wrist" pos="0.3 0 0">
+          <joint name="roll" axis="1 0 0" damping="1"/>
+          <joint name="passive" axis="0 1 0" stiffness="1" damping="1"/>
+          <geom type="sphere" size="0.02"/>
+          <attach model="hand" body="palm" prefix="hand_"/>
+        </body>
+      </body>
+    </body>
+    <body name="floating" pos="1 0 1">
+      <freejoint/>
+      <geom type="box" size="0.1 0.1 0.05"/>
+      <body name="wheel" pos="0 0.12 0">
+        <joint name="wheel" axis="0 1 0"/>
+        <geom type="cylinder" size="0.05 0.01"/>
+      </body>
+    </body>
+    <body name="crate" pos="0 1 0.1">
+      <freejoint/>
+      <geom type="box" size="0.1 0.1 0.1"/>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <position joint="roll" kp="20"/>
+    <position joint="lift" kp="50" kv="5"/>
+    <velocity joint="lift" kv="0"/>
+  </actuator>
+
+  <keyframe>
+    <key name="home" qpos="-0.5 0.2 0.1  1 0 0.5 1 0 0 0 0.7  0 1 0.1 1 0 0 0" ctrl="0.2 -0.5 0"/>
+  </keyframe>
+</mujoco>

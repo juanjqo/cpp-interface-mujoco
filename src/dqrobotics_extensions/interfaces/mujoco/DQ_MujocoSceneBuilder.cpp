@@ -12,6 +12,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -231,7 +232,7 @@ std::string strip_path(const std::string& file)
 
 std::string join_path(const std::string& directory, const std::string& file)
 {
-    if (directory.empty())
+    if (directory.empty() || std::filesystem::path(file).is_absolute())
         return file;
     const char last = directory.back();
     return (last == '/' || last == '\\') ? directory + file : directory + "/" + file;
@@ -258,6 +259,33 @@ std::string scene_path(const std::string& original, const std::vector<unsigned c
     return "robot_assets/" + stem + "_" + hash_text + extension;
 }
 
+std::vector<unsigned char> read_file(const std::string& file, const std::string& function_name)
+{
+    std::ifstream stream(file, std::ios::binary);
+    std::vector<unsigned char> content{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    if (!stream || content.empty())
+        throw std::runtime_error(function_name + ". Failed to read the file \"" + file + "\".");
+    return content;
+}
+
+// The path of a file of an element of a robot, relative to the XML file, as MuJoCo resolves it
+std::string original_path(mjSpec* child, mjsElement* e, const std::string& file)
+{
+    // The model where the element was defined, which is another one, perhaps in another directory, if it was
+    // attached (<attach>)
+    const mjSpec* origin = mjs_getOriginSpec(e);
+    if (!origin)
+        origin = child;
+    const std::string directory = mjs_getString(e->elemtype == mjOBJ_TEXTURE ? origin->compiler.texturedir
+                                                                             : origin->compiler.meshdir);
+    const std::string path = join_path(directory, origin->strippath ? strip_path(file) : file);
+    const std::string child_directory = mjs_getString(child->modelfiledir);
+    std::string origin_directory = mjs_getString(origin->modelfiledir);
+    if (origin_directory.rfind(child_directory, 0) == 0)
+        origin_directory.erase(0, child_directory.size());
+    return join_path(origin_directory, path);
+}
+
 /**
  * @brief relocate_files points the files of a robot, parsed into child, to their paths in the
  *        scene (see scene_path()), since the scene, when saved, does not keep the directories of
@@ -269,16 +297,17 @@ std::map<std::string, const std::vector<unsigned char>*> relocate_files(mjSpec* 
                                                                         const std::string& function_name)
 {
     std::map<std::string, const std::vector<unsigned char>*> files;
+    std::set<mjSpec*> origins = {child};
     for (const mjtObj& type : file_types)
-    {
-        const std::string directory = mjs_getString(type == mjOBJ_TEXTURE ? child->compiler.texturedir
-                                                                          : child->compiler.meshdir);
         for (mjsElement* e = mjs_firstElement(child, type); e; e = mjs_nextElement(child, e))
+        {
+            if (mjSpec* origin = mjs_getOriginSpec(e))
+                origins.insert(origin);
             for (std::string* file : files_of(e))
             {
                 if (file->empty())
                     continue;
-                const std::string original = join_path(directory, child->strippath ? strip_path(*file) : *file);
+                const std::string original = original_path(child, e, *file);
                 const auto it = robot_model.assets.find(original);
                 if (it == robot_model.assets.end())
                     throw std::invalid_argument(function_name + ". The file \"" + original + "\" of the robot "
@@ -287,10 +316,13 @@ std::map<std::string, const std::vector<unsigned char>*> relocate_files(mjSpec* 
                 files[path] = &it->second;
                 *file = path;
             }
+        }
+    for (mjSpec* origin : origins)
+    {
+        mjs_setString(origin->compiler.meshdir, "");
+        mjs_setString(origin->compiler.texturedir, "");
+        mjs_setString(origin->modelfiledir, "");
     }
-    mjs_setString(child->compiler.meshdir, "");
-    mjs_setString(child->compiler.texturedir, "");
-    mjs_setString(child->modelfiledir, "");
     return files;
 }
 
@@ -309,6 +341,31 @@ struct ScopedVFS
                && mj_addBufferVFS(&vfs, name.c_str(), buffer, static_cast<int>(size)) == 0;
     }
 };
+
+// The model of a robot before it is attached, deleted with it
+struct ScopedModel
+{
+    mjSpec* spec = nullptr;
+    mjModel* model = nullptr;
+    ScopedModel() = default;
+    ~ScopedModel()
+    {
+        if (model) mj_deleteModel(model);
+        if (spec) mj_deleteSpec(spec);
+    }
+    ScopedModel(const ScopedModel&) = delete;
+    ScopedModel& operator=(const ScopedModel&) = delete;
+};
+
+// The bodies of a model attached to its world
+std::vector<int> root_bodies(const mjModel* model)
+{
+    std::vector<int> roots;
+    for (int b = 1; b < model->nbody; b++)
+        if (model->body_parentid[b] == 0)
+            roots.push_back(b);
+    return roots;
+}
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -463,10 +520,7 @@ void DQ_MujocoSceneBuilder::Impl::add_primitive(const std::string& name, const D
 std::string DQ_MujocoSceneBuilder::Impl::add_mesh_asset(const std::string& file, const double& scale,
                                                         const std::string& function_name)
 {
-    std::ifstream stream(file, std::ios::binary);
-    const std::vector<unsigned char> content{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
-    if (!stream || content.empty())
-        throw std::runtime_error(function_name + ". Failed to read the file \"" + file + "\".");
+    const std::vector<unsigned char> content = read_file(file, function_name);
 
     // The name of the mesh has the hash of the file and the scale, so the objects with the same ones share it
     const std::string path = scene_path(file, content);
@@ -523,6 +577,118 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot(const DQ_Mujoco
     const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::add_robot";
     if (robot.model.xml.empty())
         throw std::invalid_argument(function_name + ". The model of the robot is empty.");
+
+    // Parse the robot into its own specification (the attach moves its elements into the scene)
+    const std::string file_name = robot.model.name.empty() ? "robot.xml" : robot.model.name;
+    ScopedVFS vfs;
+    ScopedModel parsed;
+    if (!vfs.add(file_name, robot.model.xml.data(), robot.model.xml.size()))
+        throw std::runtime_error(function_name + ". Failed to read the model of the robot.");
+    for (const auto& [name, content] : robot.model.assets)
+        if (!vfs.add(name, content.data(), content.size()))
+            throw std::runtime_error(function_name + ". Failed to read the file \"" + name + "\" of the robot.");
+    char error[1000] = "";
+    parsed.spec = mj_parseXML(file_name.c_str(), &vfs.vfs, error, sizeof(error));
+    if (!parsed.spec)
+        throw std::runtime_error(function_name + ". Failed to parse the model of the robot: " + error);
+
+    // Compile the robot alone, to read its home keyframe by name
+    parsed.model = mj_compile(parsed.spec, &vfs.vfs);
+    if (!parsed.model)
+        throw std::runtime_error(function_name + ". Failed to compile the model of the robot: "
+                                 + mjs_getError(parsed.spec));
+    const std::vector<int> roots = root_bodies(parsed.model);
+    if (roots.size() != 1)
+        throw std::invalid_argument(function_name + ". The robot must have exactly one body attached to the "
+                                    "world, but it has " + std::to_string(roots.size()) + ".");
+    return place_robot(parsed.spec, parsed.model, roots.at(0), robot, prefix, pose, parent_body, function_name);
+}
+
+DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot_from_file(const std::string& file,
+                                                                           const std::string& prefix, const DQ& pose,
+                                                                           const std::string& parent_body,
+                                                                           const std::string& root_body)
+{
+    const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::add_robot_from_file";
+    const std::filesystem::path path(file);
+    // MuJoCo welds the base of a URDF robot to the world, so the base would be left out
+    if (path.extension() == ".urdf" || path.extension() == ".URDF")
+        throw std::invalid_argument(function_name + ". The file \"" + file + "\" is a URDF. Convert it to MJCF first.");
+
+    ScopedModel parsed;
+    char error[1000] = "";
+    parsed.spec = mj_parseXML(file.c_str(), nullptr, error, sizeof(error));
+    if (!parsed.spec)
+        throw std::runtime_error(function_name + ". Failed to parse the file \"" + file + "\": " + error);
+    parsed.model = mj_compile(parsed.spec, nullptr);
+    if (!parsed.model)
+        throw std::runtime_error(function_name + ". Failed to compile the file \"" + file + "\": "
+                                 + mjs_getError(parsed.spec));
+    const mjModel* model = parsed.model;
+
+    // The root body: the given one, or the only one attached to the world
+    const std::vector<int> roots = root_bodies(model);
+    int root_id = roots.size() == 1 && root_body.empty() ? roots.at(0) : -1;
+    std::string root_names;
+    for (const int& b : roots)
+    {
+        const std::string name = name_of(model, mjOBJ_BODY, b);
+        root_names += (root_names.empty() ? "\"" : ", \"") + name + "\"";
+        if (!root_body.empty() && name == root_body)
+            root_id = b;
+    }
+    if (roots.empty())
+        throw std::invalid_argument(function_name + ". The file \"" + file + "\" has no bodies.");
+    if (root_id < 0 && !root_body.empty())
+        throw std::invalid_argument(function_name + ". The file \"" + file + "\" has no body \"" + root_body
+                                    + "\" attached to its world. It has " + root_names + ".");
+    if (root_id < 0)
+        throw std::invalid_argument(function_name + ". The file \"" + file + "\" has more than one body attached to "
+                                    "its world: choose the robot with root_body, among " + root_names + ".");
+
+    // What the model tells about the robot
+    DQ_MujocoRobotDescription robot;
+    auto is_of_the_robot = [&](const int& joint) { return model->body_rootid[model->jnt_bodyid[joint]] == root_id; };
+    auto add_joint = [&](const int& joint) {
+        const std::string name = name_of(model, mjOBJ_JOINT, joint);
+        const bool single_dof = model->jnt_type[joint] == mjJNT_HINGE || model->jnt_type[joint] == mjJNT_SLIDE;
+        if (single_dof && !name.empty() && is_of_the_robot(joint)
+            && std::find(robot.joint_names.begin(), robot.joint_names.end(), name) == robot.joint_names.end())
+            robot.joint_names.push_back(name);
+    };
+    for (int a = 0; a < model->nu; a++)
+        if (model->actuator_trntype[a] == mjTRN_JOINT || model->actuator_trntype[a] == mjTRN_JOINTINPARENT)
+            add_joint(model->actuator_trnid[2*a]);
+    if (robot.joint_names.empty())  // e.g., a robot without actuators
+        for (int j = 0; j < model->njnt; j++)
+            add_joint(j);
+    for (int j = 0; j < model->njnt; j++)
+        if (model->jnt_type[j] == mjJNT_FREE && model->jnt_bodyid[j] == root_id)
+            robot.floating_base = name_of(model, mjOBJ_BODY, root_id);
+    if (mj_name2id(model, mjOBJ_KEY, home_keyframe_name_) >= 0)
+        robot.home_keyframe = home_keyframe_name_;
+
+    // Its files, by their path relative to the XML file
+    for (const mjtObj& type : file_types)
+        for (mjsElement* e = mjs_firstElement(parsed.spec, type); e; e = mjs_nextElement(parsed.spec, e))
+            for (const std::string* name : files_of(e))
+            {
+                if (name->empty())
+                    continue;
+                const std::string original = original_path(parsed.spec, e, *name);
+                if (!robot.model.assets.count(original))
+                    robot.model.assets[original] = read_file((path.parent_path() / original).string(), function_name);
+            }
+    return place_robot(parsed.spec, model, root_id, robot, prefix, pose, parent_body, function_name);
+}
+
+DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::place_robot(mjSpec* child, const mjModel* model,
+                                                                   const int& root_id,
+                                                                   const DQ_MujocoRobotDescription& robot,
+                                                                   const std::string& prefix, const DQ& pose,
+                                                                   const std::string& parent_body,
+                                                                   const std::string& function_name)
+{
     // MuJoCo names the default classes of an attached model after the prefix
     if (prefix.empty())
         throw std::invalid_argument(function_name + ". The prefix cannot be empty.");
@@ -530,37 +696,6 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot(const DQ_Mujoco
         throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
     mjsBody* parent = body_or_world(parent_body, function_name);
     const bool in_the_world = parent == world();
-
-    // Parse the robot into its own specification (the attach moves its elements into the scene)
-    const std::string file_name = robot.model.name.empty() ? "robot.xml" : robot.model.name;
-    ScopedVFS vfs;
-    struct Cleanup
-    {
-        mjSpec* spec = nullptr;
-        mjModel* model = nullptr;
-        ~Cleanup()
-        {
-            if (model) mj_deleteModel(model);
-            if (spec) mj_deleteSpec(spec);
-        }
-    } cleanup;
-    if (!vfs.add(file_name, robot.model.xml.data(), robot.model.xml.size()))
-        throw std::runtime_error(function_name + ". Failed to read the model of the robot.");
-    for (const auto& [name, content] : robot.model.assets)
-        if (!vfs.add(name, content.data(), content.size()))
-            throw std::runtime_error(function_name + ". Failed to read the file \"" + name + "\" of the robot.");
-    char error[1000] = "";
-    mjSpec* child = mj_parseXML(file_name.c_str(), &vfs.vfs, error, sizeof(error));
-    if (!child)
-        throw std::runtime_error(function_name + ". Failed to parse the model of the robot: " + error);
-    cleanup.spec = child;
-
-    // Compile the robot alone, to read its home keyframe by name
-    mjModel* model = mj_compile(child, &vfs.vfs);
-    if (!model)
-        throw std::runtime_error(function_name + ". Failed to compile the model of the robot: "
-                                 + mjs_getError(child));
-    cleanup.model = model;
     int keyframe_id = -1;
     if (!robot.home_keyframe.empty())
     {
@@ -571,27 +706,40 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot(const DQ_Mujoco
     }
 
     // The robot is attached by its root body (the robot's floor, lights, etc. are left out)
-    int root_id = -1;
-    int roots = 0;
-    for (int b = 1; b < model->nbody; b++)
-        if (model->body_parentid[b] == 0)
-        {
-            root_id = b;
-            roots++;
-        }
-    if (roots != 1)
-        throw std::invalid_argument(function_name + ". The robot must have exactly one body attached to the "
-                                    "world, but it has " + std::to_string(roots) + ".");
     const std::string root_name = name_of(model, mjOBJ_BODY, root_id);
     if (root_name.empty())
         throw std::invalid_argument(function_name + ". The root body of the robot must have a name.");
     // MuJoCo only allows free joints in bodies attached to the world
     if (!in_the_world)
         for (int j = 0; j < model->njnt; j++)
-            if (model->jnt_type[j] == mjJNT_FREE)
+            if (model->jnt_type[j] == mjJNT_FREE && model->body_rootid[model->jnt_bodyid[j]] == root_id)
                 throw std::invalid_argument(function_name + ". A robot with a floating base can only be "
                                             "added to the world, not to the body \"" + parent_body + "\".");
     check_name_is_free(mjOBJ_BODY, prefix + root_name);
+
+    // The "home" keyframe of the scene finds the joints and the actuators by their names. The ones without a
+    // name are named: an actuator, after its joint (e.g., "joint1"), and a joint, "joint" and its number
+    std::map<mjtObj, std::vector<std::string>> names;
+    for (const mjtObj& type : {mjOBJ_JOINT, mjOBJ_ACTUATOR})
+        for (mjsElement* e = mjs_firstElement(child, type); e; e = mjs_nextElement(child, e))
+        {
+            std::string name = mjs_getString(mjs_getName(e));
+            const int id = mjs_getId(e);
+            if (name.empty() && !(type == mjOBJ_JOINT && model->jnt_type[id] == mjJNT_FREE))
+            {
+                std::string base = (type == mjOBJ_JOINT ? "joint" : "actuator") + std::to_string(id);
+                if (type == mjOBJ_ACTUATOR && (model->actuator_trntype[id] == mjTRN_JOINT
+                                               || model->actuator_trntype[id] == mjTRN_JOINTINPARENT))
+                    if (const std::string& joint = names[mjOBJ_JOINT].at(model->actuator_trnid[2*id]); !joint.empty())
+                        base = joint;
+                name = base;
+                for (int k = 2; mjs_findElement(child, type, name.c_str()); k++)
+                    name = base + "_" + std::to_string(k);
+                mjs_setName(e, name.c_str());
+            }
+            names[type].resize(type == mjOBJ_JOINT ? model->njnt : model->nu);
+            names[type].at(id) = name;
+        }
 
     const std::map<std::string, const std::vector<unsigned char>*> files
         = relocate_files(child, robot.model, function_name);
@@ -650,6 +798,8 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot(const DQ_Mujoco
         const mjtNum* key_ctrl = model->key_ctrl + keyframe_id * model->nu;
         for (int j = 0; j < model->njnt; j++)
         {
+            if (model->body_rootid[model->jnt_bodyid[j]] != root_id)
+                continue;  // of another robot, or an object, of the same file
             const int adr = model->jnt_qposadr[j];
             if (model->jnt_type[j] == mjJNT_FREE)
             {
@@ -659,7 +809,7 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot(const DQ_Mujoco
             }
             else
             {
-                const std::string joint_name = name_of(model, mjOBJ_JOINT, j);
+                const std::string joint_name = names[mjOBJ_JOINT].at(j);
                 const int size = model->jnt_type[j] == mjJNT_BALL ? 4 : 1;
                 if (!joint_name.empty())
                     home_qpos_[prefix + joint_name] = std::vector<double>(key_qpos + adr, key_qpos + adr + size);
@@ -667,8 +817,8 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot(const DQ_Mujoco
         }
         for (int a = 0; a < model->nu; a++)
         {
-            const std::string actuator_name = name_of(model, mjOBJ_ACTUATOR, a);
-            if (!actuator_name.empty())
+            const std::string actuator_name = names[mjOBJ_ACTUATOR].at(a);
+            if (!actuator_name.empty() && mjs_findElement(spec_, mjOBJ_ACTUATOR, (prefix + actuator_name).c_str()))
                 home_ctrl_[prefix + actuator_name] = key_ctrl[a];
         }
     }
@@ -844,6 +994,9 @@ std::string DQ_MujocoSceneBuilder::Impl::to_xml() const
     } copy{mj_copySpec(spec_)};
     if (!copy.spec)
         throw std::runtime_error(function_name + ". Failed to copy the scene.");
+    // Write the inertia of every body: MuJoCo does not write a zero mass of a default class of geometries (e.g.,
+    // that of the collision geometries of many robots), so their bodies would be heavier in the XML
+    copy.spec->compiler.saveinertial = 1;
 
     ScopedVFS vfs;
     for (const auto& [name, content] : assets_)
@@ -1398,6 +1551,9 @@ DQ DQ_MujocoSceneBuilder::look_at(const DQ& position, const DQ& target, const DQ
  * the robots library. They are added to the scene under robot_assets/, once even if the robot is
  * added several times.
  *
+ * The actuators without a name are named after their joint, and the joints without a name, "joint" and
+ * their number, since the "home" keyframe of the scene finds them by their names.
+ *
  * @throws std::invalid_argument If the prefix is empty, there is no parent_body, the robot does not
  *         have exactly one body attached to its world, has a floating base and a parent_body, has
  *         no keyframe named home_keyframe, uses a file that is not in its assets, or if its names
@@ -1408,6 +1564,49 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::add_robot(const DQ_MujocoRobotD
                                                            const std::string& parent_body)
 {
     return impl_->add_robot(robot, prefix, pose, parent_body);
+}
+
+/**
+ * @brief Add a robot from an MJCF (XML) file, e.g., of MuJoCo Menagerie
+ * @param file Path of the file, which can include others. It is read now, with its meshes and textures,
+ *        which are stored in the scene as in add_robot().
+ * @param prefix Prefix added to every name of the robot, which cannot be empty (see add_robot()).
+ * @param pose Where the robot is placed (see add_robot()).
+ * @param parent_body The body that the robot is mounted on, or empty for the world (see add_robot()).
+ * @param root_body The body of the robot attached to the world of the file. Only needed if there are more
+ *        bodies attached to it, e.g., an object, or another robot.
+ * @return The description of the robot in the scene, with what the file tells, all with the prefix:
+ *         - joint_names: the hinge and slide joints with an actuator, in the order of the actuators (or all of
+ *           them, in the order of the file, if none has one). The joints of a gripper are among them.
+ *         - floating_base: the root body, if it has a free joint.
+ *         - home_keyframe: "home", the keyframe of the scene. It has the robot as in the "home" keyframe of
+ *           the file, or, if there is none, at its initial configuration.
+ *
+ *         gripper_joint_names, end_effector_sites and imu_site are empty.
+ *
+ * As in add_robot(), only the root body (and what hangs from it, its actuators, etc.) is added. What is
+ * directly in the world of the file (e.g., the floor, or the geometries of a base without a body) is not,
+ * nor the sensors and the contact pairs that use it, and the physics options are those of the scene.
+ *
+ * Example:
+ * @code
+ * const auto left  = scene.add_robot_from_file("universal_robots_ur5e/ur5e.xml", "left_", x_left);
+ * const auto right = scene.add_robot_from_file("universal_robots_ur5e/ur5e.xml", "right_", x_right);
+ * mi.load_model(scene.build());
+ * mi.reset_simulation("home");
+ * VectorXd q = mi.get_joint_positions(left.joint_names);
+ * @endcode
+ *
+ * @throws std::runtime_error If the file, or one that it uses, cannot be read or is not valid
+ * @throws std::invalid_argument If the file is a URDF, there are several bodies attached to its world and no
+ *         root_body, there is no root_body, or for the same reasons as add_robot()
+ */
+DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::add_robot_from_file(const std::string& file,
+                                                                     const std::string& prefix, const DQ& pose,
+                                                                     const std::string& parent_body,
+                                                                     const std::string& root_body)
+{
+    return impl_->add_robot_from_file(file, prefix, pose, parent_body, root_body);
 }
 
 /**

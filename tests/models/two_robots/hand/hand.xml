@@ -1,0 +1,12 @@
+<mujoco model="hand">
+  <compiler angle="radian" meshdir="geometry"/>
+  <asset>
+    <mesh name="link" file="link.obj"/>
+  </asset>
+  <worldbody>
+    <body name="palm" pos="0.05 0 0">
+      <geom type="mesh" mesh="link"/>
+      <site name="grip" pos="0.05 0 0"/>
+    </body>
+  </worldbody>
+</mujoco>

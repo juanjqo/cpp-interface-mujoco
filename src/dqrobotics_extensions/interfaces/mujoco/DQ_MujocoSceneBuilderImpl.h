@@ -82,6 +82,15 @@ public:
     DQ_MujocoRobotDescription add_robot(const DQ_MujocoRobotDescription& robot,
                                         const std::string& prefix, const DQ_robotics::DQ& pose,
                                         const std::string& parent_body);
+    DQ_MujocoRobotDescription add_robot_from_file(const std::string& file, const std::string& prefix,
+                                                  const DQ_robotics::DQ& pose, const std::string& parent_body,
+                                                  const std::string& root_body);
+    // The common part of the two above: attaches the body root_id of the robot, parsed into child and
+    // compiled into model, with the files in robot.model.assets
+    DQ_MujocoRobotDescription place_robot(mjSpec* child, const mjModel* model, const int& root_id,
+                                          const DQ_MujocoRobotDescription& robot,
+                                          const std::string& prefix, const DQ_robotics::DQ& pose,
+                                          const std::string& parent_body, const std::string& function_name);
     void remove(const std::string& name);
     // True if an element with that name was removed (another one may have that name now)
     bool was_removed(const mjtObj& type, const std::string& name) const;

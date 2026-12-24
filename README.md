@@ -48,8 +48,8 @@ The programs that use it can be in C++17.
   needed). Models of real robots (e.g., the Unitree B1 and Z1) are in
   [cpp-interface-mujoco-robots](https://github.com/juanjqo/cpp-interface-mujoco-robots), a package built on this one
 - Scene builder: build a scene in code (floor, planes, lights, boxes, spheres, cylinders, capsules, meshes, sites and
-  robots, posed with dual quaternions), put objects on robots or on other objects, set their friction, and edit the scene
-  while it runs: add or remove objects and robots without resetting the simulation
+  robots, also from MJCF files, posed with dual quaternions), put objects on robots or on other objects, set their
+  friction, and edit the scene while it runs: add or remove objects and robots without resetting the simulation
 - CMake package: `find_package(dqrobotics-interface-mujoco)`, the targets `dqrobotics_extensions::interface-mujoco`
   and `dqrobotics_extensions::interface-mujoco-generic-robots`, and `dq_mujoco_embed_model()` to embed models
 
@@ -713,6 +713,21 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 - **Robots** are added with a prefix (not empty) for all their names, so a robot can be added several times. `add_robot()`
   returns the description of the placed robot (prefixed names). Only the robot itself is added: the floor, lights and
   sky of its model are not, nor its unused materials and textures, and the physics options are those of the scene.
+- **Robots from files:** `add_robot_from_file()` adds a robot from an MJCF file, e.g., of
+  [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), with its meshes and textures:
+  ```cpp
+  auto left  = scene.add_robot_from_file("universal_robots_ur5e/ur5e.xml", "left_",  x_left);
+  auto right = scene.add_robot_from_file("universal_robots_ur5e/ur5e.xml", "right_", x_right);
+  // left.joint_names = {"left_shoulder_pan_joint", ...}, the joints with an actuator, in the order of the actuators
+  ```
+  - The description has what the file tells: the joints (those of a gripper among them), the floating base, and the "home"
+    keyframe, if the file has one. The kinematics for DQ Robotics is not in the file: create it as for any other robot.
+  - If more bodies are attached to the world of the file (e.g., an object, or another robot), choose the robot with the
+    last argument: `scene.add_robot_from_file("aloha/aloha.xml", "left_", x, "", "left/base_link")`.
+  - What is directly in the world of the file is not added, nor the sensors and the contact pairs that use it. Prefer the
+    file of the robot (`ur5e.xml`) to that of its scene (`scene.xml`).
+  - The physics options of the file are not used: MuJoCo prints a warning when they differ from those of the scene.
+  - URDF files are not accepted. Convert them to MJCF first.
 - **Mounting a robot on another one:** pass a body of the scene as the parent, e.g., an arm on the back of a
   quadruped. The pose is then relative to that body, which carries the robot:
   ```cpp
@@ -778,7 +793,7 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
 - **Robots with meshes and textures** (e.g., those of cpp-interface-mujoco-robots) must have their files in the
-  assets of their model. The scene keeps them, and those of `add_mesh()`, under `robot_assets/`, with the hash of their
+  assets of their model (`add_robot_from_file()` reads them). The scene keeps them, and those of `add_mesh()`, under `robot_assets/`, with the hash of their
   content in the name, so a file used several times is stored once. `build()` returns them in its `assets`: to save the
   scene, write the `xml` and each asset at its path, relative to the XML file.
 
@@ -1038,6 +1053,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `look_at(position, target, up)` | (static) The pose of a camera at `position` that looks at `target` |
 | `add_touch_sensor(name, x, half_sizes, parent)` | A touch sensor: the normal force of the contacts inside a box, on a body (or in the world) |
 | `add_robot(robot, prefix, x, parent)` | A robot (e.g., of the robots library), placed at `x` in the world, or mounted at `x` on the body `parent`; returns its description in the scene |
+| `add_robot_from_file(file, prefix, x, parent, root_body)` | A robot from an MJCF file, with its meshes and textures. `root_body` chooses it if the file has more bodies attached to its world |
 | `remove(name)` | Remove an object, site, sensor (by its site), camera, light, weld, the floor, or a robot (by its prefixed root body) |
 | `build()` | The scene as a `DQ_MujocoModel`, with a "home" keyframe |
 

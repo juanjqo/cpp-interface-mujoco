@@ -19,8 +19,8 @@ namespace DQ_robotics_extensions
 {
 
 /**
- * @brief Builds a MuJoCo scene in code: a floor, lights, primitive objects, sites and robots of the
- *        robots library, posed with unit dual quaternions.
+ * @brief Builds a MuJoCo scene in code: a floor, lights, primitive objects, sites and robots (of the
+ *        robots library, or from MJCF files), posed with unit dual quaternions.
  *
  * build() returns a DQ_MujocoModel, which DQ_MujocoInterface::load_model() loads. The same class
  * edits a loaded scene while it runs, with DQ_MujocoInterface::edit_scene().
@@ -169,6 +169,13 @@ public:
                                         const std::string& prefix,
                                         const DQ_robotics::DQ& pose = DQ_robotics::DQ(1),
                                         const std::string& parent_body = "");
+    // A robot from an MJCF file (e.g., of MuJoCo Menagerie), with its meshes and textures. The root_body is
+    // only needed if the file has more bodies attached to its world
+    DQ_MujocoRobotDescription add_robot_from_file(const std::string& file,
+                                                  const std::string& prefix,
+                                                  const DQ_robotics::DQ& pose = DQ_robotics::DQ(1),
+                                                  const std::string& parent_body = "",
+                                                  const std::string& root_body = "");
 
     // A weld between two bodies (or a body and the "world"), e.g., of a gripper and an object. It starts
     // disabled: DQ_MujocoInterface::set_weld_enabled() holds the bodies as they are, and releases them
