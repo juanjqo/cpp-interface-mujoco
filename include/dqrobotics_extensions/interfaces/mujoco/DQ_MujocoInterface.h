@@ -249,6 +249,8 @@ public:
                       const CAMERA_QUALITY& quality = CAMERA_QUALITY::FULL);
     void stop_camera(const std::string& cameraname);
     CameraImage get_camera_image(const std::string& cameraname) const;
+    // Shows the images of a camera in a floating window of the GUI (it does not need start_camera())
+    void set_camera_window(const std::string& cameraname, const bool& flag);
 
     // Reference frames: created at runtime and only drawn in the viewer (no XML, no physics)
     void add_reference_frame(const std::string& name,

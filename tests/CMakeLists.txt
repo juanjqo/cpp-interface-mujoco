@@ -116,6 +116,7 @@ set(TESTS
     version
     gui_api
     gui_in_window_mode
+    camera_windows
     shadows_and_reflections
     shadows_and_reflections_in_window_mode
 )

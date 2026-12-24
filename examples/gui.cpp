@@ -25,7 +25,7 @@ library, a quadruped (with the IMU of its model), a rangefinder, a camera, and a
     IMU of the quadruped and of the rangefinder.
   - Visualization panel: contact forces, joint axes, frames, labels, ...
   - Menu bar: pause, step and reset the simulation (or Space, Right and Backspace), and look
-    through the camera of the scene (Camera menu).
+    through the camera of the scene (Camera menu), or see its images in a window (View > Camera windows).
 
 The program keeps commanding the robots while the simulation is paused: the commands are applied
 when it runs again.

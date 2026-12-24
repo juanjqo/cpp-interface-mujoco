@@ -12,6 +12,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <chrono>
 #include <deque>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -22,10 +23,13 @@ struct ImGuiContext;
 namespace DQ_robotics_extensions
 {
 
+class CameraRenderer;
+
 /**
  * @brief MujocoGui draws the GUI of the viewer (Dear ImGui): docked panels around the 3D view
  *        (scene tree, properties of the selected body, joints, sensors, visualization options, profiler),
- *        a menu bar with the simulation controls, and a status bar.
+ *        a menu bar with the simulation controls, a status bar, and floating windows with the images of the
+ *        cameras.
  *
  * Threads (see DQ_MujocoInterface::Impl):
  * - The main thread records the window events (on_*(), from the GLFW callbacks), since GLFW
@@ -120,6 +124,7 @@ public:
         int window_width, window_height;            // screen coordinates (mouse, layout)
         int framebuffer_width, framebuffer_height;  // pixels (rendering)
         const std::vector<Harness>& harnesses;
+        const CameraRenderer* cameras;  // the images of the camera windows (nullptr: no camera was started)
     };
 
     /**
@@ -224,6 +229,9 @@ public:
     // Whether a body is selected: Ctrl + drag in the 3D view is then for the body, not the camera
     bool has_selection() const { return has_selection_; }
     Requests take_requests();
+    // The cameras whose windows are open (true: they show the depth), for the renderer of the cameras.
+    // False if they did not change since the last call.
+    bool take_camera_windows(std::map<std::string, bool>& windows);
 
     // Viewer thread, with the OpenGL context current and the viewer lock held
     /**
@@ -240,6 +248,9 @@ public:
     // The body ids changed (the scene was edited): new_id gives the new id of a body, or -1 if it is gone
     void update_body_ids(const std::function<int(const int&)>& new_id);
     void clear_profiler();  // another model was loaded
+    void show_camera_window(const std::string& camera, const bool& show);
+    void close_camera_windows();
+    void request_camera_windows();  // asks again for the images of the open windows
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
     const PerturbInput& perturb_input() const { return perturb_; }
     // The pose given to a body with the gizmo or the Pose fields of the Properties panel
@@ -334,6 +345,25 @@ private:
     ProfilerPoint profiler_next_;  // being filled
     std::chrono::steady_clock::time_point profiler_last_update_;
 
+    // The windows of the cameras, by the name of the camera
+    struct CameraWindow
+    {
+        bool open = false;
+        bool depth = false;           // it shows the depth, instead of the colors
+        bool placed_by_user = false;  // moved, resized or docked: otherwise, it stays in its corner of the 3D view
+        unsigned int texture = 0;     // of OpenGL (0: no image yet)
+        int width = 0, height = 0;    // of the image
+        std::uint64_t count = 0;      // of the image in the texture
+        bool texture_has_depth = false;
+        std::vector<float> distances;  // of the image, if it shows the depth
+        float nearest = 0, farthest = 0;  // the distances in white and in black
+    };
+    std::map<std::string, CameraWindow> camera_windows_;
+    bool camera_windows_moved_ = false;  // Reset layout: back to their corner
+    std::mutex camera_requests_mutex_;
+    std::map<std::string, bool> camera_requests_;  // see take_camera_windows()
+    bool camera_requests_changed_ = false;
+
     int logo_ = -1;  // the logo of the About window, in the texture of the fonts (-1: not there yet)
     bool reset_layout_ = true;
     char filter_[128] = "";
@@ -356,6 +386,10 @@ private:
     void _profiler_chart(const float& height);
     void _about_window();
     void _draw_logo(const float& size);
+    void _camera_windows(const Frame& frame, const float view_rect[4]);
+    void _camera_window(const Frame& frame, const std::string& name, CameraWindow& window, const float corner[2],
+                        const float default_size[2]);
+    void _update_camera_texture(CameraWindow& window, const CameraRenderer& cameras, const std::string& name);
     void _shortcuts(const Frame& frame);
     void _pose_section(const Frame& frame, const int& body);
     void _harness_section(const Harness& harness);

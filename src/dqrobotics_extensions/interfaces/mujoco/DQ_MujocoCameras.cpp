@@ -13,6 +13,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 #include <thread>
 #ifdef DQ_MUJOCO_HAS_EGL
@@ -238,7 +239,7 @@ void CameraRenderer::_make_scene(Camera& camera)
 {
     mjv_defaultScene(&camera.scene);
     mjv_makeScene(m_, &camera.scene, max_scene_geoms);
-    if (camera.quality == CAMERA_QUALITY::FAST)
+    if (camera.settings.quality == CAMERA_QUALITY::FAST)
     {
         camera.scene.flags[mjRND_SHADOW] = 0;
         camera.scene.flags[mjRND_REFLECTION] = 0;
@@ -253,35 +254,61 @@ void CameraRenderer::_make_scene(Camera& camera)
 // Cameras
 //--------------------------------------------------------------------------------------------------
 
-void CameraRenderer::start_camera(const std::string& name, const double& rate_hz, const bool& with_depth,
-                                  const CAMERA_QUALITY& quality)
+void CameraRenderer::resolution(const mjModel* m, const int& id, int& width, int& height)
 {
-    const int id = mj_name2id(m_, mjOBJ_CAMERA, name.c_str());
-    if (id < 0)
-        throw std::invalid_argument("There is no camera \"" + name + "\" in the model.");
-    if (!(rate_hz > 0) || rate_hz > max_rate_hz)
-        throw std::invalid_argument("The rate of a camera must be positive and at most "
-                                    + std::to_string(static_cast<int>(max_rate_hz)) + " Hz.");
+    width = m->cam_resolution[2*id];
+    height = m->cam_resolution[2*id + 1];
+    if (width <= 1 && height <= 1)  // MuJoCo's default resolution: no resolution given
+    {
+        width = 640;
+        height = 480;
+    }
+}
+
+/**
+ * @brief _update_camera starts, changes or stops a camera, as the program and the windows ask. The program
+ *        chooses the settings of a camera that both use, and the depth is read if one of them needs it.
+ */
+void CameraRenderer::_update_camera(const std::string& name)
+{
+    const auto program = program_cameras_.find(name);  // only the main thread changes these maps
+    const auto window = window_cameras_.find(name);
+    const bool for_program = program != program_cameras_.end();
+    const bool for_window = window != window_cameras_.end();
+    auto it = cameras_.find(name);
+    if (!for_program && !for_window)
+    {
+        if (it == cameras_.end())
+            return;
+        _stop_thread();
+        mjv_freeScene(&it->second.scene);
+        cameras_.erase(it);
+        {
+            std::lock_guard<std::mutex> lock(images_mutex_);
+            images_.erase(name);
+        }
+        _start_thread();  // if there are other cameras
+        return;
+    }
+
+    Settings settings = for_program ? program->second : window->second;
+    if (for_window && window->second.with_depth)
+        settings.with_depth = true;
+    if (it != cameras_.end() && it->second.settings == settings)
+        return;
 
     _stop_thread();
-    _create_context();
-    auto it = cameras_.find(name);
     if (it != cameras_.end())
         mjv_freeScene(&it->second.scene);
     Camera& camera = cameras_[name];
+    const int id = mj_name2id(m_, mjOBJ_CAMERA, name.c_str());
     camera.id = id;
-    camera.width = m_->cam_resolution[2*id];
-    camera.height = m_->cam_resolution[2*id + 1];
-    if (camera.width <= 1 && camera.height <= 1)  // MuJoCo's default resolution: no resolution given
-    {
-        camera.width = 640;
-        camera.height = 480;
-    }
-    camera.period = std::chrono::duration_cast<steady_clock::duration>(std::chrono::duration<double>(1.0/rate_hz));
-    camera.with_depth = with_depth;
-    camera.quality = quality;
+    camera.settings = settings;
+    resolution(m_, id, camera.width, camera.height);
+    camera.period = std::chrono::duration_cast<steady_clock::duration>(
+        std::chrono::duration<double>(1.0/settings.rate_hz));
     camera.rgb.assign(3*camera.width*camera.height, 0);
-    camera.depth.assign(with_depth ? camera.width*camera.height : 0, 0.0f);
+    camera.depth.assign(settings.with_depth ? camera.width*camera.height : 0, 0.0f);
     camera.next = steady_clock::now();
     _make_scene(camera);
     _make_gpu_resources(false);
@@ -292,29 +319,88 @@ void CameraRenderer::start_camera(const std::string& name, const double& rate_hz
     _start_thread();
 }
 
-void CameraRenderer::stop_camera(const std::string& name)
+void CameraRenderer::start_camera(const std::string& name, const double& rate_hz, const bool& with_depth,
+                                  const CAMERA_QUALITY& quality)
 {
-    auto it = cameras_.find(name);
-    if (it == cameras_.end())
-        throw std::invalid_argument("The camera \"" + name + "\" is not started.");
-    _stop_thread();
-    mjv_freeScene(&it->second.scene);
-    cameras_.erase(it);
+    if (mj_name2id(m_, mjOBJ_CAMERA, name.c_str()) < 0)
+        throw std::invalid_argument("There is no camera \"" + name + "\" in the model.");
+    if (!(rate_hz > 0) || rate_hz > max_rate_hz)
+        throw std::invalid_argument("The rate of a camera must be positive and at most "
+                                    + std::to_string(static_cast<int>(max_rate_hz)) + " Hz.");
+    _create_context();
+    const auto it = cameras_.find(name);
+    if (it != cameras_.end() && !program_cameras_.count(name))
     {
+        // It was rendered only for a window: it starts again, so that the program does not get those images
+        _stop_thread();
+        mjv_freeScene(&it->second.scene);
+        cameras_.erase(it);
         std::lock_guard<std::mutex> lock(images_mutex_);
         images_.erase(name);
     }
-    if (!cameras_.empty())
-        _start_thread();
+    {
+        std::lock_guard<std::mutex> lock(images_mutex_);
+        program_cameras_[name] = {rate_hz, with_depth, quality};
+    }
+    _update_camera(name);
+}
+
+void CameraRenderer::stop_camera(const std::string& name)
+{
+    if (!program_cameras_.count(name))
+        throw std::invalid_argument("The camera \"" + name + "\" is not started.");
+    {
+        std::lock_guard<std::mutex> lock(images_mutex_);
+        program_cameras_.erase(name);
+    }
+    _update_camera(name);  // it continues if a window shows it
+}
+
+void CameraRenderer::show_in_windows(const std::map<std::string, bool>& windows, const CAMERA_QUALITY& quality)
+{
+    constexpr double window_rate_hz = 30;
+    std::set<std::string> names;  // the cameras that a window shows, or did
+    std::map<std::string, Settings> cameras;
+    for (const auto& [name, settings] : window_cameras_)
+        names.insert(name);
+    for (const auto& [name, with_depth] : windows)
+    {
+        if (mj_name2id(m_, mjOBJ_CAMERA, name.c_str()) < 0)
+            continue;
+        names.insert(name);
+        cameras[name] = {window_rate_hz, with_depth, quality};
+    }
+    if (!cameras.empty())
+        _create_context();
+    {
+        std::lock_guard<std::mutex> lock(images_mutex_);
+        window_cameras_ = std::move(cameras);
+    }
+    for (const std::string& name : names)
+        _update_camera(name);
 }
 
 CameraRenderer::CameraImage CameraRenderer::get_image(const std::string& name) const
 {
     std::lock_guard<std::mutex> lock(images_mutex_);
-    auto it = images_.find(name);
-    if (it == images_.end())
+    const auto settings = program_cameras_.find(name);
+    const auto it = images_.find(name);
+    if (settings == program_cameras_.end() || it == images_.end())
         throw std::runtime_error("The camera \"" + name + "\" is not started (start_camera()).");
-    return it->second;
+    CameraImage image = it->second;
+    if (!settings->second.with_depth)
+        image.depth.clear();  // only read for a window
+    return image;
+}
+
+bool CameraRenderer::get_window_image(const std::string& name, const std::uint64_t& count, CameraImage& image) const
+{
+    std::lock_guard<std::mutex> lock(images_mutex_);
+    const auto it = images_.find(name);
+    if (it == images_.end() || it->second.count == 0 || it->second.count == count)
+        return false;
+    image = it->second;
+    return true;
 }
 
 void CameraRenderer::pause()
@@ -334,6 +420,8 @@ void CameraRenderer::model_changed(const bool& gpu_resources_changed)
             {
                 std::lock_guard<std::mutex> lock(images_mutex_);
                 images_.erase(it->first);
+                program_cameras_.erase(it->first);
+                window_cameras_.erase(it->first);
             }
             it = cameras_.erase(it);
             continue;
@@ -418,7 +506,7 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
     const mjrRect viewport = {0, 0, camera.width, camera.height};
     mjr_setBuffer(mjFB_OFFSCREEN, &gpu_);
     mjr_render(viewport, &camera.scene, &gpu_);
-    mjr_readPixels(camera.rgb.data(), camera.with_depth ? camera.depth.data() : nullptr, viewport, &gpu_);
+    mjr_readPixels(camera.rgb.data(), camera.settings.with_depth ? camera.depth.data() : nullptr, viewport, &gpu_);
 
     // OpenGL rows go from bottom to top; images from top to bottom. The depth buffer holds values in
     // [0, 1]; the distances along the optical axis follow from the near and far clipping planes.
@@ -430,7 +518,7 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
     image.rgb.resize(3*w*h);
     for (int row = 0; row < h; row++)
         std::memcpy(&image.rgb[3*w*row], &camera.rgb[3*w*(h - 1 - row)], 3*w);
-    if (camera.with_depth)
+    if (camera.settings.with_depth)
     {
         const double extent = m_->stat.extent;
         const double znear = m_->vis.map.znear*extent;

@@ -3207,6 +3207,75 @@ static void shadows_and_reflections_in_window_mode()
     CHECK(glfw_errors == 0);
 }
 
+static void camera_windows()
+{
+    DQ_MujocoSceneBuilder builder;
+    add_camera_test_objects(builder);
+    const DQ x_camera = DQ_MujocoSceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_);
+    builder.add_camera("cam", x_camera, "", 60, 160, 120);
+    builder.add_camera("cam2", x_camera, "", 60, 120, 160);
+    {
+        DQ_MujocoInterface mi(HEADLESS);
+        CHECK_THROWS(std::runtime_error, mi.set_camera_window("cam", true));  // no model
+        mi.load_model(builder.build());
+        CHECK_THROWS(std::invalid_argument, mi.set_camera_window("unknown", true));
+        mi.set_camera_window("cam", true);  // no window: no effect
+        CHECK_THROWS(std::runtime_error, mi.get_camera_image("cam"));
+    }
+    if (!DQ_MujocoInterface::is_gui_available())
+        return;
+
+    glfwSetErrorCallback(count_glfw_error);
+    DQ_MujocoInterface mi;
+    mi.set_gui_enabled(true);
+    mi.load_model(builder.build());
+    mi.start_simulation();
+    mi.set_camera_window("cam", true);
+    mi.set_camera_window("cam2", true);
+    show_for(mi, 0.3);
+    // A window does not start the camera for the program
+    CHECK_THROWS(std::runtime_error, mi.get_camera_image("cam"));
+    CHECK_THROWS(std::invalid_argument, mi.stop_camera("cam"));
+
+    // Both use it: the program gets its images, and the window can be closed and opened again
+    mi.start_camera("cam", 60.0, true);
+    check_test_image(wait_for_image(mi, "cam", 3));
+    for (const bool open : {false, true})
+    {
+        mi.set_camera_window("cam", open);
+        show_for(mi, 0.1);
+        check_test_image(wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2));
+    }
+    mi.stop_camera("cam");
+    show_for(mi, 0.1);
+    CHECK_THROWS(std::runtime_error, mi.get_camera_image("cam"));
+
+    // Without the GUI, and with it again
+    mi.set_gui_enabled(false);
+    show_for(mi, 0.1);
+    mi.set_gui_enabled(true);
+    show_for(mi, 0.1);
+
+    // Cameras removed while their windows are open, and added again
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("cam"); });
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        scene.add_camera("cam", x_camera, "", 60, 200, 120);
+        scene.add_floor();  // rebuilds the GPU context
+    });
+    show_for(mi, 0.2);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("cam2"); });
+    show_for(mi, 0.2);
+    CHECK_THROWS(std::invalid_argument, mi.set_camera_window("cam2", true));
+
+    // Another model closes the windows
+    mi.load_model("pendulum.xml");
+    show_for(mi, 0.1);
+    mi.load_model(builder.build());
+    mi.set_camera_window("cam", true);
+    show_for(mi, 0.2);
+    CHECK(glfw_errors == 0);
+}
+
 static void gui_in_window_mode()
 {
     if (!DQ_MujocoInterface::is_gui_available())
@@ -3354,6 +3423,7 @@ int main(int argc, char** argv)
         {"version", version},
         {"gui_api", gui_api},
         {"gui_in_window_mode", gui_in_window_mode},
+        {"camera_windows", camera_windows},
         {"shadows_and_reflections", shadows_and_reflections},
         {"shadows_and_reflections_in_window_mode", shadows_and_reflections_in_window_mode},
     };

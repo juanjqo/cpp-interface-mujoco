@@ -34,6 +34,9 @@ namespace DQ_robotics_extensions
  * The thread holds the physics lock only to copy the state into the scene of a camera (a few
  * microseconds); it renders and reads the pixels back without it, so it never delays the physics.
  *
+ * A camera is rendered for the program (start_camera()), for a window of the GUI (show_in_window()), or for
+ * both: they share the images, rendered with the settings of the program.
+ *
  * The context and the GPU resources are created in the calling (main) thread, so that errors are
  * reported at once; the thread is stopped while they change (start_camera(), stop_camera(), and
  * around a recompilation of the model), as the viewer is.
@@ -58,9 +61,17 @@ public:
     void start_camera(const std::string& name, const double& rate_hz, const bool& with_depth,
                       const CAMERA_QUALITY& quality);
     void stop_camera(const std::string& name);
+    // Renders the cameras of the windows of the GUI (true: with depth), and stops the others that the program
+    // did not start
+    void show_in_windows(const std::map<std::string, bool>& windows, const CAMERA_QUALITY& quality);
+
+    // The size of the images of a camera of the model
+    static void resolution(const mjModel* m, const int& id, int& width, int& height);
 
     // Any thread
-    CameraImage get_image(const std::string& name) const;
+    CameraImage get_image(const std::string& name) const;  // of a camera started by the program
+    // The latest image for a window, if its count is not the given one. False without a new image.
+    bool get_window_image(const std::string& name, const std::uint64_t& count, CameraImage& image) const;
 
     // Around a recompilation of the model (edit_scene()), main thread: pause() stops the thread;
     // model_changed() updates the cameras (by name: a camera that no longer exists is stopped), and
@@ -69,14 +80,21 @@ public:
     void model_changed(const bool& gpu_resources_changed);
 
 private:
+    // What the program or a window asks of a camera
+    struct Settings
+    {
+        double rate_hz = 30;
+        bool with_depth = false;
+        CAMERA_QUALITY quality = CAMERA_QUALITY::FULL;
+        bool operator==(const Settings&) const = default;
+    };
     struct Camera
     {
+        Settings settings;
         int id = -1;
         int width = 0;
         int height = 0;
         std::chrono::steady_clock::duration period{};
-        bool with_depth = false;
-        CAMERA_QUALITY quality = CAMERA_QUALITY::FULL;
         mjvScene scene;
         mjvCamera camera;
         std::chrono::steady_clock::time_point next;
@@ -101,9 +119,11 @@ private:
 
     std::map<std::string, Camera> cameras_;  // changed only while the thread is stopped
 
-    // Latest image of each camera
+    // Who uses each camera, and its latest image
+    std::map<std::string, Settings> program_cameras_;  // start_camera()
+    std::map<std::string, Settings> window_cameras_;   // show_in_windows()
     std::map<std::string, CameraImage> images_;
-    mutable std::mutex images_mutex_;
+    mutable std::mutex images_mutex_;  // of the three maps
 
     // Camera thread
     std::unique_ptr<marinholab::sas::core::ThreadManager> thread_;
@@ -121,6 +141,7 @@ private:
     void _with_context(F&& f);
     void _make_gpu_resources(const bool& rebuild);
     void _make_scene(Camera& camera);
+    void _update_camera(const std::string& name);
 
     void _start_thread();
     void _stop_thread();

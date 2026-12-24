@@ -19,7 +19,7 @@ Several robots of the robots library in the same scene, each one with its own co
   - two quadrupeds trot around them, in opposite directions
   - a mobile manipulator (an arm on a differential-drive base) drives at their side while its hand follows a figure of
     eight. A single controller moves the wheels and the arm (see the mobile_manipulator example). The long yellow line
-    is its distance sensor
+    is its distance sensor, and a floating window shows what the camera of its hand sees
 
 It also shows reference frames (the desired and the current poses), the desired paths (add_trajectory) and the
 trails of the hands, the end effectors, the quadrupeds and the mobile base (add_trail_trajectory).
@@ -466,12 +466,16 @@ int main()
                                              MobileManipulator::initial_base_pose(mobile_center));
     const auto mobile_arm = scene.add_robot(GenericManipulatorRobot::description(), "mobile_arm_",
                                             MobileManipulator::mount(), mobile_base.floating_base);
+    // A camera over the hand, which looks ahead (the z axis of the hand points forward and down)
+    scene.add_camera("hand_camera", DQ_MujocoSceneBuilder::look_at(-0.06*i_ + 0.03*k_, -0.36*i_ + 1.0*k_, -1.0*i_),
+                     "mobile_arm_link6", 70, 640, 480);
 
     DQ_MujocoInterface mi;
     mi.set_gui_enabled(DQ_MujocoInterface::is_gui_available());  // the GUI, if the library has it
     mi.load_model(scene.build());
     mi.reset_simulation("home");  // every robot at its home configuration, where it was placed
     mi.set_site_frame_view(false);
+    mi.set_camera_window("hand_camera", true);  // a floating window with its images
 
     //--------------------------------------------------------------------------------------------
     // The controllers, which also draw the frames, the paths and the trails

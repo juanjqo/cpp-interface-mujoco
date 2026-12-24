@@ -8,6 +8,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 #include "DQ_MujocoGui.h"
+#include "DQ_MujocoCameras.h"
 #include "DQ_MujocoLogo.h"
 #include "DQ_MujocoOpenUrl.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
@@ -663,6 +664,9 @@ MujocoGui::~MujocoGui()
     {
         std::lock_guard<std::mutex> lock(opengl_backend_mutex());
         ImGui_ImplOpenGL3_Shutdown();
+        for (const auto& [name, window] : camera_windows_)
+            if (window.texture)
+                glDeleteTextures(1, &window.texture);
     }
     ImGui::DestroyContext(context_);
 }
@@ -935,7 +939,9 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
         _dock_layout(dockspace_id);
         reset_layout_ = false;
     }
-    ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+    // A panel can be docked beside the 3D view, but not over it
+    ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(),
+                                 ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
 
     if (selected_body_ >= frame.m->nbody)
         selected_body_ = -1;  // the scene was edited
@@ -961,6 +967,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     const float overlay_rect[4] = {view_rect.Min.x, view_rect.Min.y, view_rect.Max.x, view_rect.Max.y};
     _viewport_overlay(frame, overlay_rect);
     _viewport_toolbar(overlay_rect);
+    _camera_windows(frame, overlay_rect);
     wants_mouse_ = io.WantCaptureMouse || gizmo_hovered_;
 
     // A click in the 3D view selects the body under the cursor. Only a click: a drag moves the
@@ -1367,6 +1374,19 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::MenuItem("Sensors", nullptr, &show_sensors_);
         ImGui::MenuItem("Visualization", nullptr, &show_visualization_);
         ImGui::MenuItem("Profiler", nullptr, &show_profiler_);
+        if (ImGui::BeginMenu("Camera windows", m->ncam > 0))
+        {
+            for (int i = 0; i < m->ncam; i++)
+            {
+                // The images are asked by name
+                const char* name = mj_id2name(m, mjOBJ_CAMERA, i);
+                const auto window = name ? camera_windows_.find(name) : camera_windows_.end();
+                const bool open = window != camera_windows_.end() && window->second.open;
+                if (ImGui::MenuItem(object_label(m, mjOBJ_CAMERA, i, "camera").c_str(), nullptr, open, name != nullptr))
+                    show_camera_window(name, !open);
+            }
+            ImGui::EndMenu();
+        }
         ImGui::Separator();
         ImGui::MenuItem("Navigation gizmo", nullptr, &show_navigation_);
         ImGui::Separator();
@@ -1374,6 +1394,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
         {
             show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = show_profiler_ = true;
             reset_layout_ = true;
+            camera_windows_moved_ = true;
         }
         ImGui::EndMenu();
     }
@@ -1643,6 +1664,17 @@ void MujocoGui::_properties_panel(const Frame& frame)
         for (const Harness& harness : frame.harnesses)
             if (harness.body == b && ImGui::CollapsingHeader("Harness", ImGuiTreeNodeFlags_DefaultOpen))
                 _harness_section(harness);
+
+        for (int i = 0; i < m->ncam; i++)
+        {
+            const char* name = mj_id2name(m, mjOBJ_CAMERA, i);
+            if (m->cam_bodyid[i] != b || !name)
+                continue;
+            const auto window = camera_windows_.find(name);
+            bool open = window != camera_windows_.end() && window->second.open;
+            if (ImGui::Checkbox((std::string("Camera window: ") + name).c_str(), &open))
+                show_camera_window(name, open);
+        }
 
         if (ImGui::CollapsingHeader("Body", ImGuiTreeNodeFlags_DefaultOpen))
         {
@@ -2454,6 +2486,284 @@ void MujocoGui::_about_window()
             library("ImGuizmo", "https://github.com/CedricGuillemet/ImGuizmo");
             library("ImOGuizmo", "https://github.com/fknfilewalker/imoguizmo");
             ImGui::EndTable();
+        }
+    }
+    ImGui::End();
+}
+
+
+//--------------------------------------------------------------------------------------------------
+// Camera windows
+//--------------------------------------------------------------------------------------------------
+
+namespace
+{
+/**
+ * @brief camera_resolution gives the size of the images of a camera, also before the first one.
+ */
+void camera_resolution(const mjModel* m, const std::string& name, int& width, int& height)
+{
+    CameraRenderer::resolution(m, mj_name2id(m, mjOBJ_CAMERA, name.c_str()), width, height);
+}
+
+/**
+ * @brief camera_window_bars returns the height of a camera window without the image: the title and the buttons.
+ */
+float camera_window_bars()
+{
+    return 2 * ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().ItemSpacing.y;
+}
+}  // namespace
+
+void MujocoGui::show_camera_window(const std::string& camera, const bool& show)
+{
+    camera_windows_[camera].open = show;
+}
+
+void MujocoGui::close_camera_windows()
+{
+    for (auto& [name, window] : camera_windows_)
+        window.open = false;
+    // The renderer of the next model has no cameras: a window with the same name must ask for its images again
+    std::lock_guard<std::mutex> lock(camera_requests_mutex_);
+    camera_requests_.clear();
+    camera_requests_changed_ = false;
+}
+
+void MujocoGui::request_camera_windows()
+{
+    std::lock_guard<std::mutex> lock(camera_requests_mutex_);
+    camera_requests_changed_ = true;
+}
+
+bool MujocoGui::take_camera_windows(std::map<std::string, bool>& windows)
+{
+    std::lock_guard<std::mutex> lock(camera_requests_mutex_);
+    if (!camera_requests_changed_)
+        return false;
+    camera_requests_changed_ = false;
+    windows = camera_requests_;
+    return true;
+}
+
+/**
+ * @brief _update_camera_texture copies the latest image of a camera, if it is new, to the texture of its window.
+ *        The depth is shown in gray, from the nearest point (white) to the farthest one (black).
+ */
+void MujocoGui::_update_camera_texture(CameraWindow& window, const CameraRenderer& cameras, const std::string& name)
+{
+    DQ_MujocoInterface::CameraImage image;
+    // The same image again if the window changes between colors and depth (e.g., of a slow camera)
+    const std::uint64_t shown = window.texture_has_depth == window.depth ? window.count : 0;
+    if (!cameras.get_window_image(name, shown, image) || (window.depth && image.depth.empty()))
+        return;
+    window.count = image.count;
+    window.texture_has_depth = window.depth;
+    if (window.depth)
+    {
+        // The range of the grays, without the farthest 2 % of the points
+        std::vector<float> samples;
+        for (std::size_t i = 0; i < image.depth.size(); i += 7)
+            samples.push_back(image.depth[i]);
+        const auto last = samples.begin() + static_cast<std::ptrdiff_t>(0.98 * (samples.size() - 1));
+        std::nth_element(samples.begin(), last, samples.end());
+        const float far_value = *last;
+        const float near_value = *std::min_element(samples.begin(), last + 1);
+        // It changes slowly, so that the image does not flicker
+        const float rate = window.distances.empty() ? 1.0f : 0.1f;
+        window.nearest += rate * (near_value - window.nearest);
+        window.farthest += rate * (far_value - window.farthest);
+        // In proportion to the inverse of the distance: otherwise, with the floor up to the horizon, everything
+        // near would be white
+        const float black = 1.0f / std::max(1e-6f, window.farthest);
+        const float range = std::max(1e-6f, 1.0f / std::max(1e-6f, window.nearest) - black);
+        for (std::size_t i = 0; i < image.depth.size(); i++)
+        {
+            const float gray = std::clamp((1.0f / std::max(1e-6f, image.depth[i]) - black) / range, 0.0f, 1.0f);
+            std::fill_n(image.rgb.begin() + 3 * i, 3, static_cast<std::uint8_t>(255 * gray));
+        }
+        window.distances = std::move(image.depth);
+    }
+    else
+        window.distances.clear();
+
+    GLint previous_texture, previous_alignment;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &previous_alignment);
+    if (!window.texture)
+        glGenTextures(1, &window.texture);
+    glBindTexture(GL_TEXTURE_2D, window.texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    if (window.width != image.width || window.height != image.height)
+    {
+        window.width = image.width;
+        window.height = image.height;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, image.width, image.height, 0, GL_RGB, GL_UNSIGNED_BYTE,
+                     image.rgb.data());
+    }
+    else
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, image.width, image.height, GL_RGB, GL_UNSIGNED_BYTE, image.rgb.data());
+    glPixelStorei(GL_UNPACK_ALIGNMENT, previous_alignment);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture));
+}
+
+/**
+ * @brief _camera_windows draws the windows of the cameras. They start in the bottom-right corner of the 3D view,
+ *        one beside the other (and in other rows, if they do not fit), and stay there until the user moves,
+ *        resizes or docks them.
+ */
+void MujocoGui::_camera_windows(const Frame& frame, const float view_rect[4])
+{
+    const float margin = 12 * content_scale_;
+    float corner[2] = {view_rect[2] - margin, view_rect[3] - margin};
+    const float default_width = std::clamp(0.4f * (view_rect[2] - view_rect[0]), 160 * content_scale_,
+                                           320 * content_scale_);
+    float top = corner[1];  // of the highest window
+    std::map<std::string, bool> open;
+    for (auto it = camera_windows_.begin(); it != camera_windows_.end();)
+    {
+        const std::string& name = it->first;
+        CameraWindow& window = it->second;
+        if (mj_name2id(frame.m, mjOBJ_CAMERA, name.c_str()) < 0)
+            window.open = false;  // removed from the scene
+        if (window.open)
+        {
+            if (camera_windows_moved_)
+                window.placed_by_user = false;
+            // The window keeps the proportions of the image, under the title and over the row of buttons. A
+            // window that the user moved leaves its place free: the others do not move.
+            int width, height;
+            camera_resolution(frame.m, name, width, height);
+            const float default_size[2] = {default_width, default_width * height / width + camera_window_bars()};
+            if (corner[0] - default_width < view_rect[0] && top < corner[1])
+            {
+                // No room beside the last one: another row, over it
+                corner[0] = view_rect[2] - margin;
+                corner[1] = top - margin;
+            }
+            _camera_window(frame, name, window, corner, default_size);
+            top = std::min(top, corner[1] - default_size[1]);
+            corner[0] -= default_size[0] + margin;
+        }
+        if (window.open)
+        {
+            open[name] = window.depth;
+            ++it;
+            continue;
+        }
+        if (window.texture)
+            glDeleteTextures(1, &window.texture);
+        it = camera_windows_.erase(it);
+    }
+    camera_windows_moved_ = false;
+
+    std::lock_guard<std::mutex> lock(camera_requests_mutex_);
+    if (open != camera_requests_)
+    {
+        camera_requests_ = std::move(open);
+        camera_requests_changed_ = true;
+    }
+}
+
+void MujocoGui::_camera_window(const Frame& frame, const std::string& name, CameraWindow& window,
+                               const float corner[2], const float default_size[2])
+{
+    if (frame.cameras)
+        _update_camera_texture(window, *frame.cameras, name);
+
+    int width, height;
+    camera_resolution(frame.m, name, width, height);
+    struct Shape { float aspect_ratio, bars, max_width; } shape{static_cast<float>(width) / height,
+                                                                camera_window_bars(), 0};
+    const ImVec2 space = ImGui::GetMainViewport()->WorkSize;  // the whole image is always visible
+    const float min_width = 160 * content_scale_;
+    shape.max_width = std::max(min_width, std::min(space.x, (space.y - shape.bars) * shape.aspect_ratio));
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(min_width, 0), ImVec2(FLT_MAX, FLT_MAX),
+        [](ImGuiSizeCallbackData* data) {
+            const Shape& s = *static_cast<const Shape*>(data->UserData);
+            const ImVec2 change(std::abs(data->DesiredSize.x - data->CurrentSize.x),
+                                std::abs(data->DesiredSize.y - data->CurrentSize.y));
+            if (change.y > change.x)  // dragged by the top or the bottom
+                data->DesiredSize.x = (data->DesiredSize.y - s.bars) * s.aspect_ratio;
+            data->DesiredSize.x = std::min(data->DesiredSize.x, s.max_width);
+            data->DesiredSize.y = data->DesiredSize.x / s.aspect_ratio + s.bars;
+        }, &shape);
+    if (!window.placed_by_user)
+    {
+        ImGui::SetNextWindowDockID(0, ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(default_size[0], default_size[1]));
+        ImGui::SetNextWindowPos(ImVec2(corner[0], corner[1]), ImGuiCond_Always, ImVec2(1, 1));
+    }
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    const bool visible = ImGui::Begin((name + "###camera " + name).c_str(), &window.open,
+                                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar
+                                      | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings
+                                      | ImGuiWindowFlags_NoFocusOnAppearing);
+    ImGui::PopStyleVar();
+    // The user docks, moves or resizes it (by a corner or a border)
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    ImGuiWindow* imgui_window = ImGui::GetCurrentWindow();
+    if (ImGui::IsWindowDocked() || (g.MovingWindow && g.MovingWindow->RootWindow == imgui_window->RootWindow))
+        window.placed_by_user = true;
+    for (int i = 0; i < 4; i++)
+        if (g.ActiveId && (g.ActiveId == ImGui::GetWindowResizeCornerID(imgui_window, i)
+                           || g.ActiveId == ImGui::GetWindowResizeBorderID(imgui_window, static_cast<ImGuiDir>(i))))
+            window.placed_by_user = true;
+    if (visible)
+    {
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        const ImVec2 space = ImGui::GetContentRegionAvail();
+        const float row = ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().ItemSpacing.y;
+        // The largest image that fits, centered (a docked window can have any proportions)
+        const float image_width = std::max(1.0f, std::min(space.x, (space.y - row) * shape.aspect_ratio));
+        const ImVec2 size(image_width, image_width / shape.aspect_ratio);
+        const ImVec2 position(start.x + 0.5f * (space.x - size.x),
+                              start.y + std::max(0.0f, 0.5f * (space.y - row - size.y)));
+        ImGui::SetCursorScreenPos(position);
+        if (window.texture)
+        {
+            ImGui::Image(static_cast<ImTextureID>(window.texture), size);
+            if (!window.distances.empty() && ImGui::IsItemHovered())
+            {
+                const ImVec2 mouse = ImGui::GetMousePos();
+                const int column = std::clamp(static_cast<int>((mouse.x - position.x) / size.x * window.width), 0,
+                                              window.width - 1);
+                const int line = std::clamp(static_cast<int>((mouse.y - position.y) / size.y * window.height), 0,
+                                            window.height - 1);
+                ImGui::SetTooltip("%.3f m", window.distances[window.width * line + column]);
+            }
+        }
+        else
+        {
+            ImGui::GetWindowDrawList()->AddRectFilled(position, position + size, IM_COL32(0, 0, 0, 255));
+            ImGui::Dummy(size);
+        }
+
+        ImGui::SetCursorScreenPos(ImVec2(start.x + ImGui::GetStyle().ItemSpacing.x,
+                                         start.y + space.y - row + ImGui::GetStyle().ItemSpacing.y));
+        if (ImGui::RadioButton("Color", !window.depth))
+            window.depth = false;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Depth", window.depth))
+            window.depth = true;
+        char text[64];
+        if (window.distances.empty())
+            std::snprintf(text, sizeof(text), "%d x %d", width, height);
+        else
+            std::snprintf(text, sizeof(text), "%.2f - %.2f m", window.nearest, window.farthest);
+        ImGui::SameLine();
+        if (ImGui::CalcTextSize(text).x < ImGui::GetContentRegionAvail().x)  // not in a small window
+        {
+            ImGui::TextDisabled("%s", text);
+            if (!window.distances.empty() && ImGui::IsItemHovered())
+                ImGui::SetTooltip("The distances in white and in black. Place the mouse over the image to see the\n"
+                                  "distance of a point, along the axis of the camera.");
         }
     }
     ImGui::End();

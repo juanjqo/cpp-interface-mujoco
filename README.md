@@ -37,7 +37,8 @@ The programs that use it can be in C++17.
   pose of the selected body, joints within their limits, sensors, visualization options, a profiler of the simulation
   steps, and play/pause/step/reset controls. Select bodies by clicking them, and push, drag or rotate them with the
   mouse (Ctrl + drag, MuJoCo's perturbation), or place them with a gizmo, and turn the camera with a navigation gizmo
-  that shows the axes of the world. Built with [Dear ImGui](https://github.com/ocornut/imgui)
+  that shows the axes of the world. Floating windows show what the cameras of the model see. Built with
+  [Dear ImGui](https://github.com/ocornut/imgui)
 - Simulation reset, to the initial configuration or to a keyframe of the model
 - Headless mode (no window) for automated tests, CI and batch experiments
 - Generic robots library: generic robot models embedded in the library, loaded by including a header (no model files
@@ -359,7 +360,8 @@ within their limits, and velocities), **Sensors**, and **Visualization** (shadow
 contact forces, frames, labels, groups, ...). The **Profiler** shows what takes the time of a simulation step
 (collisions, constraints, solver and the rest), the slowest step of the last 10 s, and the number of contacts,
 constraints and solver iterations. It measures the physics, not the program. The panels can be moved, docked elsewhere
-and closed (View menu). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
+and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
+[Cameras](#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About cpp-interface-mujoco), and
 the status bar shows the simulation time, the real-time factor, the time to compute a step and the timestep, and the
 frame rate (place the mouse over each one to see what it is).
@@ -488,6 +490,19 @@ DQ_MujocoInterface::CameraImage image = mi.get_camera_image("head");
 // image.count: images rendered so far (read the image again when it changes)
 mi.stop_camera("head");
 ```
+
+With the GUI, a floating window shows what a camera sees, as a vision sensor in CoppeliaSim:
+
+```cpp
+mi.set_gui_enabled(true);
+mi.load_model(scene.build());
+mi.set_camera_window("head", true);  // or in the GUI: View > Camera windows, or the Properties of the body
+```
+
+It shows the colors or the depth (white: near, black: far; place the mouse over a point to see its distance), and it can
+be moved, resized, docked in a panel and closed. It does not need `start_camera()`: the camera is rendered for the
+window while it is open, 30 times per second. If the program started the camera, the window shows the images of the
+program, and they are rendered only once.
 
 - **Layout:** the images have the layout of a ROS `sensor_msgs/Image` (encoding `rgb8`, and `32FC1` for the depth), so
   a ROS driver can publish them as they are, stamped with their simulation time, when their count changes.
@@ -884,6 +899,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `get_camera_names()` | Names of the cameras of the model |
 | `start_camera(name, rate, with_depth, quality)` / `stop_camera(name)` | Render a camera offscreen, at its rate (also in HEADLESS mode) / stop it |
 | `get_camera_image(name)` | The latest image: RGB (and depth), rows from top to bottom, with its simulation time and count |
+| `set_camera_window(name, flag)` | Show or hide a floating window of the GUI with the images of a camera (colors or depth) |
 | `get_wrench(site)` / `get_touch(site)` / `get_range(site)` | A force/torque sensor (`f + E_*tau`, in its frame), a touch sensor (N), a rangefinder (m, -1: nothing) |
 | `get_body_pose(name)` / `set_body_pose(name, x)` | Body pose as a unit dual quaternion / move a `KINEMATIC` body (a MuJoCo mocap body) |
 | `get_floating_base_names()` | Bodies with a free joint |

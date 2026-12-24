@@ -589,7 +589,7 @@ public:
         // stop the threads before anything they use is freed
         _stop_simulation();
         physics_thread_.reset();
-        cameras_.reset();
+        _delete_camera_renderer();
 
         // free visualization storage while the window (and its OpenGL context) still exists
         _free_visualization();
@@ -607,6 +607,28 @@ public:
         if (d_) mj_deleteData(d_);
         if (m_) mj_deleteModel(m_);
         if (spec_) mj_deleteSpec(spec_);
+    }
+
+    /**
+     * @brief _camera_renderer returns the renderer of the cameras, and creates it the first time. Main thread
+     *        only.
+     */
+    CameraRenderer& _camera_renderer()
+    {
+        if (!cameras_)
+        {
+            auto cameras = std::make_unique<CameraRenderer>(rendering_ == RENDERING::WINDOW, m_, d_, physics_mutex_);
+            std::lock_guard<std::mutex> lock(viewer_mutex_);  // the viewer reads the images of the camera windows
+            cameras_ = std::move(cameras);
+        }
+        return *cameras_;
+    }
+
+    void _delete_camera_renderer()
+    {
+        std::unique_ptr<CameraRenderer> cameras;
+        std::lock_guard<std::mutex> lock(viewer_mutex_);
+        cameras.swap(cameras_);
     }
 
     /**
@@ -744,7 +766,7 @@ public:
         // cameras of the previous model are stopped)
         _stop_simulation();
         physics_thread_.reset();  // its period depends on the timestep of the model
-        cameras_.reset();
+        _delete_camera_renderer();
         model_loaded_ = false;
         _free_visualization();
         _free_gravity_data();
@@ -773,6 +795,7 @@ public:
         {
             gui_->update_body_ids([](const int&) { return -1; });  // nothing is selected
             gui_->clear_profiler();
+            gui_->close_camera_windows();
         }
 #endif
         spec_ = spec;
@@ -1632,7 +1655,7 @@ public:
                 viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_, camera_tracking_body_,
                                              center_of_mass_projection_, support_polygon_view_, statistics,
                                              screen_width_.load(), screen_height_.load(),
-                                             viewport.width, viewport.height, gui_harnesses});
+                                             viewport.width, viewport.height, gui_harnesses, cameras_.get()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -2075,6 +2098,12 @@ public:
                 step_simulation();
             if (requests.reset)
                 reset(requests.reset_keyframe);
+            // The cameras of the windows that were opened or closed. If the program turned the shadows off
+            // (e.g., without a GPU), they are rendered in the fast way too.
+            std::map<std::string, bool> windows;
+            if (gui_enabled_ && gui_->take_camera_windows(windows) && (cameras_ || !windows.empty()))
+                _camera_renderer().show_in_windows(windows, shadows_enabled_ ? CAMERA_QUALITY::FULL
+                                                                             : CAMERA_QUALITY::FAST);
         }
         catch (const std::exception& e)
         {
@@ -4078,10 +4107,7 @@ void DQ_MujocoInterface::start_camera(const std::string& cameraname, const doubl
                                       const CAMERA_QUALITY& quality)
 {
     _check_model();
-    if (!impl_->cameras_)
-        impl_->cameras_ = std::make_unique<CameraRenderer>(impl_->rendering_ == RENDERING::WINDOW, impl_->m_,
-                                                           impl_->d_, impl_->physics_mutex_);
-    impl_->cameras_->start_camera(cameraname, rate_hz, with_depth, quality);
+    impl_->_camera_renderer().start_camera(cameraname, rate_hz, with_depth, quality);
 }
 
 /**
@@ -4111,6 +4137,35 @@ DQ_MujocoInterface::CameraImage DQ_MujocoInterface::get_camera_image(const std::
         throw std::runtime_error(error_msg_layout_ + "get_camera_image. The camera \"" + cameraname
                                  + "\" is not started (start_camera()).");
     return impl_->cameras_->get_image(cameraname);
+}
+
+/**
+ * @brief Show or hide the floating window of a camera in the GUI, with its images or its depth
+ * @param cameraname Name of a camera of the model (see get_camera_names()).
+ * @param flag true to open the window, false to close it.
+ *
+ * The user can also open and close it in the GUI (View > Camera windows). It needs no start_camera(): the
+ * camera is then rendered for the window, 30 times per second. If the program started the camera, the
+ * window shows the same images that get_camera_image() returns.
+ *
+ * Call it from the main thread, after set_gui_enabled(true) and load_model(), which closes the windows. It
+ * has no effect in HEADLESS mode, or without the GUI.
+ *
+ * @throws std::invalid_argument If there is no such camera
+ */
+void DQ_MujocoInterface::set_camera_window(const std::string& cameraname, const bool& flag)
+{
+    _check_model();
+    if (mj_name2id(impl_->m_, mjOBJ_CAMERA, cameraname.c_str()) < 0)
+        throw std::invalid_argument(error_msg_layout_ + "set_camera_window. There is no camera \"" + cameraname
+                                    + "\" in the model.");
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->show_camera_window(cameraname, flag);
+#else
+    static_cast<void>(flag);
+#endif
 }
 
 /**
@@ -4985,6 +5040,11 @@ void DQ_MujocoInterface::set_gui_enabled(const bool& flag)
     impl_->gui_enabled_ = flag;
     if (flag)
         impl_->_create_gui();
+    // The windows of the cameras are hidden and shown with the GUI
+    if (flag && impl_->gui_)
+        impl_->gui_->request_camera_windows();
+    else if (!flag && impl_->cameras_)
+        impl_->cameras_->show_in_windows({}, CAMERA_QUALITY::FULL);
 #else
     if (flag)
         throw std::runtime_error(error_msg_layout_ + "set_gui_enabled. This build of the library has no GUI "
@@ -5126,6 +5186,10 @@ void DQ_MujocoInterface::edit_scene(const std::function<void(DQ_MujocoSceneBuild
                                   << e.what() << std::endl;
                     }
                 }
+#ifdef DQ_MUJOCO_HAS_GUI
+                if (impl.gui_)  // a camera removed and added again is shown again
+                    impl.gui_->request_camera_windows();
+#endif
                 if (viewer)
                     impl._start_viewer();
                 if (physics)
