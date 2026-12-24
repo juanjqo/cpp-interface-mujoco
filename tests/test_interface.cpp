@@ -1940,6 +1940,225 @@ static void edit_scene_sensors_while_running()
 // A camera 1 m above the ground (at x = 0) that looks along x, 160x120 pixels, 60 degrees of vertical
 // field of view; a red box whose front face is 1.8 m away, in the middle of the image; and a green box
 // above it, in the upper part of the image. No floor: the background is the sky.
+// An arm, a crate in front of it (without touching it), and a weld between them
+static void add_grasp(DQ_MujocoSceneBuilder& builder)
+{
+    builder.add_floor();
+    builder.add_robot(GenericManipulatorRobot::description(), "arm_");
+    builder.add_box("crate", 1 + 0.5*E_*(0.8*i_ + 0.5*k_), {0.03, 0.03, 0.03}, BODY::FREE, {1, 0, 0, 1}, 0.3);
+    builder.add_weld("grasp", "arm_link6", "crate");
+}
+
+static std::vector<std::string> grasp_joints()
+{
+    std::vector<std::string> names = GenericManipulatorRobot::description().joint_names;
+    for (auto& name : names)
+        name = "arm_" + name;
+    return names;
+}
+
+// The pose of a body in the frame of another one
+static DQ relative_pose(const DQ_MujocoInterface& mi, const std::string& body, const std::string& other_body)
+{
+    return conj(mi.get_body_pose(body))*mi.get_body_pose(other_body);
+}
+
+static void weld_grasp_and_release()
+{
+    DQ_MujocoSceneBuilder builder;
+    add_grasp(builder);
+    builder.add_weld("pin", "world", "crate");
+    CHECK_THROWS(std::invalid_argument, builder.add_weld("grasp", "arm_link5", "crate"));  // name in use
+    CHECK_THROWS(std::invalid_argument, builder.add_weld("", "arm_link5", "crate"));
+    CHECK_THROWS(std::invalid_argument, builder.add_weld("w", "arm_link5", "unknown"));
+    CHECK_THROWS(std::invalid_argument, builder.add_weld("w", "", "crate"));
+    CHECK_THROWS(std::invalid_argument, builder.add_weld("w", "crate", "crate"));
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.reset_simulation("home");
+    CHECK((mi.get_weld_names() == std::vector<std::string>{"grasp", "pin"}));
+    CHECK(!mi.is_weld_enabled("grasp") && !mi.is_weld_enabled("pin"));
+    CHECK_THROWS(std::runtime_error, mi.set_weld_enabled("unknown", true));
+    CHECK_THROWS(std::runtime_error, mi.is_weld_enabled("unknown"));
+    auto steps = [&](const int& n) {
+        for (int i = 0; i < n; i++)
+            mi.trigger_next_simulation_step();
+    };
+    const std::vector<std::string> joints = grasp_joints();
+    const VectorXd q_home = mi.get_joint_positions(joints);
+
+    // The crate, while it falls, is held where it is
+    steps(50);
+    mi.set_weld_enabled("grasp", true);
+    CHECK(mi.is_weld_enabled("grasp"));
+    const DQ x = relative_pose(mi, "arm_link6", "crate");
+    mi.set_joint_target_positions(joints, q_home + vec({0.8, 0.2, -0.3, 0.5, 0.3, 1.0}));
+    double error = 0;
+    for (int i = 0; i < 1000; i++)
+    {
+        steps(1);
+        error = std::max(error, pose_error(relative_pose(mi, "arm_link6", "crate"), x));
+    }
+    CHECK(error < 0.01);
+    CHECK(mi.get_body_pose("crate").translation().q(3) > 0.2);
+    // Enabling it again does not change the pose that it keeps
+    mi.set_weld_enabled("grasp", true);
+    steps(500);
+    CHECK(pose_error(relative_pose(mi, "arm_link6", "crate"), x) < 0.002);
+
+    // It falls when it is released, and it can be held again, now in the world
+    mi.set_weld_enabled("grasp", false);
+    CHECK(!mi.is_weld_enabled("grasp"));
+    const double z = mi.get_base_pose("crate").translation().q(3);
+    steps(50);
+    CHECK(mi.get_base_pose("crate").translation().q(3) < z - 0.03);
+    mi.set_weld_enabled("pin", true);
+    const DQ x_pin = mi.get_base_pose("crate");
+    steps(1000);
+    CHECK(pose_error(mi.get_base_pose("crate"), x_pin) < 0.002);
+
+    // A reset disables them
+    mi.reset_simulation("home");
+    CHECK(!mi.is_weld_enabled("grasp") && !mi.is_weld_enabled("pin"));
+    steps(1000);
+    CHECK(std::abs(mi.get_base_pose("crate").translation().q(3) - 0.03) < 0.002);
+}
+
+static void weld_while_running()
+{
+    // A kinematic hand lifts a crate and leaves it, in real time
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    builder.add_box("hand", 1 + 0.5*E_*(0.2*k_), {0.05, 0.05, 0.01}, BODY::KINEMATIC);
+    builder.add_box("crate", 1 + 0.5*E_*(0.05*k_), {0.05, 0.05, 0.05}, BODY::FREE, {1, 0, 0, 1}, 1.0);
+    builder.add_weld("grasp", "hand", "crate");
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.start_simulation();
+    sleep_for(0.05);
+    mi.set_weld_enabled("grasp", true);
+    CHECK(mi.is_weld_enabled("grasp"));
+    for (int i = 1; i <= 100; i++)
+    {
+        mi.set_body_pose("hand", 1 + 0.5*E_*((0.2 + 0.005*i)*k_));
+        sleep_for(0.002);
+    }
+    sleep_for(0.3);
+    CHECK(std::abs(mi.get_base_pose("crate").translation().q(3) - 0.55) < 0.005);
+    mi.set_weld_enabled("grasp", false);
+    CHECK(!mi.is_weld_enabled("grasp"));
+    sleep_for(0.5);
+    CHECK(mi.get_base_pose("crate").translation().q(3) < 0.1);
+}
+
+static void weld_after_edits()
+{
+    DQ_MujocoSceneBuilder builder;
+    add_grasp(builder);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.reset_simulation("home");
+    auto steps = [&](const int& n) {
+        for (int i = 0; i < n; i++)
+            mi.trigger_next_simulation_step();
+    };
+    steps(50);
+    mi.set_weld_enabled("grasp", true);
+    const DQ x = relative_pose(mi, "arm_link6", "crate");
+    auto check_held = [&]() {
+        CHECK(mi.is_weld_enabled("grasp"));
+        steps(500);
+        CHECK(pose_error(relative_pose(mi, "arm_link6", "crate"), x) < 0.002);
+    };
+
+    // An edit keeps it, also after one that fails, and if its id changes
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.add_sphere("ball", 1 + 0.5*E_*(-1.0*i_ + 0.1*k_), 0.05, BODY::FREE);
+        scene.add_weld("other", "ball", "world");
+    });
+    CHECK(!mi.is_weld_enabled("other"));
+    check_held();
+    CHECK_THROWS(std::runtime_error, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.remove("grasp");
+        throw std::runtime_error("cancelled");
+    }));
+    check_held();
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_site("s", DQ(1)); });
+    check_held();
+
+    // One that is removed and added again is new
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.remove("grasp");
+        scene.add_weld("grasp", "arm_link6", "crate");
+    });
+    CHECK(!mi.is_weld_enabled("grasp"));
+    CHECK((mi.get_weld_names() == std::vector<std::string>{"other", "grasp"}));
+
+    // It goes with its body, and its name can be used again
+    mi.set_weld_enabled("grasp", true);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.remove("crate");
+        scene.add_weld("grasp", "arm_link6", "ball");
+    });
+    CHECK(!mi.is_weld_enabled("grasp"));
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("arm_base"); });
+    CHECK((mi.get_weld_names() == std::vector<std::string>{"other"}));
+}
+
+static void weld_of_a_model()
+{
+    // Welds of the XML, enabled from the start: one with a relative pose and an anchor, and one of sites, which
+    // brings its body from 10 cm away. Without gravity, since the weld with an anchor is soft
+    DQ_MujocoModel model;
+    model.name = "welds.xml";
+    model.xml = R"(<mujoco>
+      <option gravity="0 0 0"/>
+      <worldbody>
+        <site name="hook" pos="1 0 2"/>
+        <body name="a" pos="0 0 1"><freejoint/><geom size="0.05"/></body>
+        <body name="b" pos="0 0 1.5"><freejoint/><geom size="0.05"/></body>
+        <body name="c" pos="1 0 1.9"><freejoint/><geom size="0.05"/><site name="ring"/></body>
+      </worldbody>
+      <equality>
+        <weld name="pin" body1="world" body2="a" anchor="0.1 0 0.2" relpose="0.1 0 1.2 1 0 0 0"/>
+        <weld name="pair" body1="a" body2="b"/>
+        <weld name="hang" site1="hook" site2="ring"/>
+        <connect name="not_a_weld" body1="c" anchor="0 0 0" active="false"/>
+      </equality>
+    </mujoco>)";
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(model);
+    CHECK((mi.get_weld_names() == std::vector<std::string>{"pin", "pair", "hang"}));
+    CHECK_THROWS(std::runtime_error, mi.set_weld_enabled("not_a_weld", false));
+    auto check_at = [&](const DQ& x) {
+        for (int i = 0; i < 1000; i++)
+            mi.trigger_next_simulation_step();
+        CHECK(pose_error(mi.get_base_pose("a"), x) < 0.005);
+        CHECK(pose_error(mi.get_base_pose("b"), x*(1 + 0.5*E_*(0.5*k_))) < 0.005);
+        CHECK(error_of(mi.get_base_pose("c").translation() - (1.0*i_ + 2.0*k_)) < 0.005);
+    };
+    check_at(1 + 0.5*E_*(1.0*k_));
+
+    // Enabled again with "a" somewhere else, turned: its anchor is used too
+    mi.set_weld_enabled("pin", false);
+    mi.set_weld_enabled("pair", false);
+    const DQ x = test_pose();
+    mi.set_base_twist("a", DQ(0));
+    mi.set_base_twist("b", DQ(0));
+    mi.set_base_pose("a", x);
+    mi.set_base_pose("b", x*(1 + 0.5*E_*(0.5*k_)));
+    mi.set_weld_enabled("pin", true);
+    mi.set_weld_enabled("pair", true);
+    check_at(x);
+
+    // A reset puts it as in the model
+    mi.set_weld_enabled("pair", false);
+    mi.reset_simulation();
+    CHECK(mi.is_weld_enabled("pin") && mi.is_weld_enabled("pair"));
+    check_at(1 + 0.5*E_*(1.0*k_));
+}
+
 static void add_camera_test_objects(DQ_MujocoSceneBuilder& builder)
 {
     builder.add_box("red", 1 + 0.5*E_*(2.0*i_ + 1.0*k_), {0.2, 0.2, 0.2}, BODY::FIXED, {1, 0, 0, 1});
@@ -2405,6 +2624,161 @@ static void remove_and_add_again()
     }
 }
 
+// A directory for the files of a test, deleted with it
+struct TestDirectory
+{
+    const std::filesystem::path path;
+    explicit TestDirectory(const std::string& name) : path(std::filesystem::temp_directory_path() / name)
+    {
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directories(path);
+    }
+    ~TestDirectory() { std::filesystem::remove_all(path); }
+    std::string write(const std::string& name, const std::string& content) const
+    {
+        std::ofstream(path / name, std::ios::binary) << content;
+        return (path / name).string();
+    }
+};
+
+// A box from the origin to size, as an OBJ file (with a material, which is ignored) or a binary STL file
+static std::string box_file(const Vector3d& size, const bool& stl)
+{
+    const int faces[12][3] = {{0,2,1}, {1,2,3}, {4,5,6}, {5,7,6}, {0,1,4}, {1,5,4},
+                              {2,6,3}, {3,6,7}, {0,4,2}, {2,4,6}, {1,3,5}, {3,7,5}};
+    auto vertex = [&](const int& i) {
+        return std::array<float, 3>{static_cast<float>((i & 1)*size(0)), static_cast<float>(((i >> 1) & 1)*size(1)),
+                                    static_cast<float>(((i >> 2) & 1)*size(2))};
+    };
+    std::ostringstream out;
+    if (!stl)
+    {
+        out << "mtllib box.mtl\n";
+        for (int i = 0; i < 8; i++)
+            out << "v " << vertex(i)[0] << " " << vertex(i)[1] << " " << vertex(i)[2] << "\n";
+        out << "usemtl red\n";
+        for (const auto& f : faces)
+            out << "f " << f[0] + 1 << " " << f[1] + 1 << " " << f[2] + 1 << "\n";
+        return out.str();
+    }
+    out << std::string(80, ' ');
+    const std::uint32_t count = 12;
+    out.write(reinterpret_cast<const char*>(&count), 4);
+    for (const auto& f : faces)
+    {
+        const float normal[3] = {0, 0, 0};
+        out.write(reinterpret_cast<const char*>(normal), 12);
+        for (const int& i : f)
+            out.write(reinterpret_cast<const char*>(vertex(i).data()), 12);
+        out.write("\0\0", 2);
+    }
+    return out.str();
+}
+
+static void scene_builder_meshes()
+{
+    const TestDirectory directory("dq_mujoco_test_add_mesh");
+    const Vector4d gray(0.7, 0.7, 0.7, 1);
+    const std::string obj = directory.write("box.obj", box_file({100, 200, 50}, false));  // in millimeters
+    const std::string stl = directory.write("box.stl", box_file({0.1, 0.2, 0.05}, true));
+    std::filesystem::create_directories(directory.path / "other");
+    const std::string other = directory.write("other/box.stl", box_file({0.3, 0.3, 0.3}, true));  // the same name
+
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    const DQ r = cos(0.4) + k_*sin(0.4);
+    const DQ x_a = r + 0.5*E_*(0.5*i_ + 0.02*k_)*r;
+    builder.add_mesh("a", x_a, obj, BODY::FREE, gray, 0.4, 0.001);
+    builder.add_mesh("a2", 1 + 0.5*E_*(-1.0*i_ + 0.02*k_), obj, BODY::FREE, gray, 0.4, 0.001);
+    builder.add_mesh("b", 1 + 0.5*E_*(2.0*i_ + 0.02*k_), stl, BODY::FREE, gray, 0.4);
+    builder.add_mesh("c", 1 + 0.5*E_*(4.0*i_), other);
+    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                            1 + 0.5*E_*(2.0*j_));
+    const DQ x_tool = 1 + 0.5*E_*(0.05*k_);
+    builder.add_mesh("tool", x_tool, stl, BODY::FIXED, gray, 0.1, 0.5, "arm_link6");
+    CHECK(builder.build().assets.size() == 3);  // each file once
+
+    // Invalid calls, which change nothing
+    const std::string xml = builder.build().xml;
+    const std::string valid = directory.write("valid.obj", box_file({1, 1, 1}, false));
+    CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), (directory.path / "missing.stl").string()));
+    CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.path.string()));
+    CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.write("bad.stl", "this is not a mesh")));
+    CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.write("bad.txt", box_file({1, 1, 1}, false))));
+    CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.write("flat.obj", box_file({1, 1, 0}, false))));
+    CHECK_THROWS(std::invalid_argument, builder.add_mesh("d", DQ(1), valid, BODY::FIXED, gray, 1, 0.0));
+    CHECK_THROWS(std::invalid_argument, builder.add_mesh("a", DQ(1), valid));  // name in use
+    CHECK_THROWS(std::invalid_argument, builder.add_mesh("d", 2*DQ(1), valid));
+    CHECK_THROWS(std::invalid_argument, builder.add_mesh("d", DQ(1), valid, BODY::FREE, gray, 1, 1, "arm_link6"));
+    CHECK(builder.build().xml == xml);
+    CHECK(builder.build().assets.size() == 3);
+
+    // The files are not needed anymore
+    const DQ_MujocoModel model = builder.build();
+    std::filesystem::remove_all(directory.path);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(model);
+
+    // The pose is that of the frame of the file, not that of the center of the mesh
+    mi.reset_simulation("home");
+    CHECK_NEAR(pose_error(mi.get_base_pose("a"), x_a), 0.0);
+    const DQ center = 0.05*i_ + 0.1*j_ + 0.025*k_;
+    CHECK(error_of(mi.get_center_of_mass("a") - (x_a*(1 + 0.5*E_*center)).translation()) < 1e-6);
+    CHECK_NEAR(pose_error(mi.get_body_pose("tool"), mi.get_body_pose("arm_link6")*x_tool), 0.0);
+
+    // They fall 2 cm and rest on the floor, with the same size
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    for (const std::string name : {"a", "a2", "b"})
+        CHECK(std::abs(mi.get_base_pose(name).translation().q(3)) < 0.002);
+
+    // A file goes with the last object that uses it
+    builder.remove("a");
+    CHECK(builder.build().assets.size() == 3);
+    builder.remove("a2");
+    CHECK(builder.build().assets.size() == 2);
+}
+
+static void edit_scene_meshes()
+{
+    const TestDirectory directory("dq_mujoco_test_edit_mesh");
+    const std::string stl = directory.write("box.stl", box_file({0.1, 0.1, 0.1}, true));
+    auto add = [&](const std::string& name) {
+        return [&stl, name](DQ_MujocoSceneBuilder& scene) {
+            scene.add_mesh(name, 1 + 0.5*E_*(5.0*i_ + (name == "a" ? 0.0 : 1.0)*j_ + 1.0*k_), stl, BODY::FREE);
+        };
+    };
+
+    // While it runs, in a scene built in memory, one loaded from a file, and one with a meshdir
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    for (int i = 0; i < 3; i++)
+    {
+        DQ_MujocoInterface mi(HEADLESS);
+        if (i == 0)
+            mi.load_model(builder.build());
+        else if (i == 1)
+            mi.load_model("test_scene.xml");
+        else
+            mi.load_model("meshed_robot/meshed_robot.xml");
+        mi.start_simulation();
+        mi.edit_scene(add("a"));
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_collisions("a", false); });
+        CHECK_THROWS(std::runtime_error, mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+            add("b")(scene);
+            throw std::runtime_error("cancelled");
+        }));
+        CHECK_THROWS(std::runtime_error, mi.get_base_pose("b"));
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("a"); });
+        mi.edit_scene(add("a"));
+        mi.edit_scene(add("b"));  // shares the mesh
+        sleep_for(0.1);
+        for (const std::string name : {"a", "b"})
+            CHECK(mi.get_base_pose(name).translation().q(3) < 1.0);  // they fall
+        CHECK(mi.get_floating_base_names().size() >= 2);
+    }
+}
+
 static DQ_MujocoModel platform_scene()
 {
     // A kinematic platform at height 0.5, a ball above it, and a fixed wall
@@ -2499,6 +2873,205 @@ static void scene_builder_collisions()
 
     CHECK_THROWS(std::invalid_argument, builder.set_collisions("no_body", false));
     CHECK_THROWS(std::invalid_argument, builder.set_collisions("", false));
+}
+
+static void scene_builder_objects_on_bodies()
+{
+    // A bin made of a base and two walls, which moves as a single body with the mass of the three
+    const Vector4d gray(0.7, 0.7, 0.7, 1);
+    const DQ x_left = 1 + 0.5*E_*(0.1*j_ + 0.05*k_), x_right = 1 + 0.5*E_*(-0.1*j_ + 0.05*k_);
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    builder.add_box("bin", 1 + 0.5*E_*(0.5*k_), {0.1, 0.1, 0.005}, BODY::FREE, gray, 0.2);
+    builder.add_box("left", x_left, {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.3, "bin");
+    builder.add_box("right", x_right, {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
+    builder.add_sphere("knob", 1 + 0.5*E_*(0.05*k_), 0.01, BODY::FIXED, gray, 0.0, "left");  // on another one
+    // A tool on the last link of an arm
+    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                            1 + 0.5*E_*(1.0*i_));
+    const DQ x_tool = 1 + 0.5*E_*(0.1*k_);
+    builder.add_cylinder("tool", x_tool, 0.01, 0.05, BODY::FIXED, gray, 0.5, "arm_link6");
+
+    // Invalid calls, which change nothing: the names can still be used
+    CHECK_THROWS(std::invalid_argument, builder.add_box("x", DQ(1), {0.1, 0.1, 0.1}, BODY::FIXED, gray, 1, "unknown"));
+    CHECK_THROWS(std::invalid_argument, builder.add_box("x", DQ(1), {0.1, 0.1, 0.1}, BODY::FREE, gray, 1, "bin"));
+    CHECK_THROWS(std::invalid_argument, builder.add_sphere("x", DQ(1), 0.1, BODY::KINEMATIC, gray, 1, "bin"));
+    CHECK_THROWS(std::invalid_argument, builder.add_capsule("x", DQ(1), 0.1, 0.1, BODY::FIXED, gray, -1, "bin"));
+    CHECK_THROWS(std::invalid_argument, builder.add_box("x", 2*DQ(1), {0.1, 0.1, 0.1}));
+    builder.add_site("x_site", DQ(1));
+    builder.add_box("x", 1 + 0.5*E_*(5.0*i_), {0.1, 0.1, 0.1});
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    CHECK((mi.get_floating_base_names() == std::vector<std::string>{"bin"}));
+    mi.reset_simulation("home");
+    const VectorXd g_tool = mi.get_joint_gravity_forces(arm.joint_names);
+
+    // The walls are where they were placed, wherever the bin is, and count in its center of mass
+    const DQ x = test_pose();
+    mi.set_base_pose("bin", x);
+    CHECK_NEAR(pose_error(mi.get_body_pose("left"), x*x_left), 0.0);
+    CHECK_NEAR(pose_error(mi.get_body_pose("knob"), x*x_left*(1 + 0.5*E_*(0.05*k_))), 0.0);
+    const DQ center = (0.3*(0.1*j_ + 0.05*k_) + 0.1*(-0.1*j_ + 0.05*k_))*(1/0.6);
+    CHECK_NEAR(error_of(mi.get_center_of_mass("bin") - (x*(1 + 0.5*E_*center)).translation()), 0.0);
+
+    // The bin rests on the floor, with a ball inside that its walls hold
+    mi.reset_simulation("home");
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.add_sphere("ball", 1 + 0.5*E_*(0.56*k_), 0.03, BODY::FREE, {1, 0, 0, 1}, 0.05);
+    });
+    mi.set_base_twist("ball", E_*(0.5*j_));
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    const DQ x_bin = mi.get_base_pose("bin");
+    const DQ p_ball = (conj(x_bin)*mi.get_base_pose("ball")).translation();
+    CHECK(std::abs(x_bin.translation().q(3) - 0.005) < 0.005);
+    CHECK(std::abs(p_ball.q(2)) < 0.07 && std::abs(p_ball.q(3) - 0.035) < 0.005);
+
+    // The tool moves with the arm, which feels its weight
+    CHECK_NEAR(pose_error(mi.get_body_pose("tool"), mi.get_body_pose("arm_link6")*x_tool), 0.0);
+    mi.reset_simulation("home");
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("tool"); });
+    CHECK((mi.get_joint_gravity_forces(arm.joint_names) - g_tool).norm() > 0.5);
+    CHECK_THROWS(std::runtime_error, mi.get_body_pose("tool"));
+
+    // Removing the bin removes what is on it, and the names can be used again
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        scene.remove("bin");
+        scene.add_box("left", 1 + 0.5*E_*(3.0*i_), {0.1, 0.1, 0.1});
+    });
+    CHECK_THROWS(std::runtime_error, mi.get_body_pose("knob"));
+    CHECK_NEAR(pose_error(mi.get_body_pose("left"), 1 + 0.5*E_*(3.0*i_)), 0.0);
+}
+
+static void scene_builder_object_on_a_body_with_a_class()
+{
+    // An object on a body whose default class disables the collisions and has a type and a friction: the
+    // object does not take them, also after writing and reading the XML
+    DQ_MujocoRobotDescription robot;
+    robot.model.name = "stand.xml";
+    robot.model.xml = R"(<mujoco>
+      <default><default class="visual">
+        <geom type="capsule" size="0.3 0.3" contype="0" conaffinity="0" friction="0.01" group="2"/>
+      </default></default>
+      <worldbody>
+        <body name="base" childclass="visual">
+          <geom size="0.01 0.01"/>
+          <body name="arm" pos="0 0 0.5"><joint name="slide" type="slide" axis="0 0 1"/><geom size="0.01 0.01"/></body>
+        </body>
+      </worldbody>
+      <actuator><position name="slide" joint="slide" kp="5000" kv="100"/></actuator>
+      <keyframe><key name="home" qpos="0"/></keyframe>
+    </mujoco>)";
+    robot.joint_names = {"slide"};
+    robot.home_keyframe = "home";
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    builder.add_robot(robot, "stand_");
+    builder.add_box("tray", 1 + 0.5*E_*(0.1*k_), {0.2, 0.2, 0.02}, BODY::FIXED, {0.7, 0.7, 0.7, 1}, 0.5, "stand_arm");
+    builder.add_box("crate", 1 + 0.5*E_*(0.7*k_), {0.05, 0.05, 0.05}, BODY::FREE, {1, 0, 0, 1}, 0.1);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.reset_simulation("home");
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_base_pose("crate").translation().q(3) - 0.67) < 0.01);  // 0.5 + 0.1 + 0.02 + 0.05
+}
+
+static void scene_builder_friction()
+{
+    // Three crates on a slope of 20 degrees: with friction 0.05 one slides, at a = g*(sin - 0.05*cos), and
+    // the others stay
+    const double angle = 20*M_PI/180;
+    const DQ r = cos(angle/2) + j_*sin(angle/2);  // downhill along x
+    DQ_MujocoSceneBuilder builder;
+    builder.add_box("slope", r, {5, 5, 0.05});
+    auto on_the_slope = [&](const double& y) { return r*(1 + 0.5*E_*(y*j_ + 0.1*k_)); };
+    int i = 0;
+    for (const char* name : {"slippery", "normal", "rough"})
+        builder.add_box(name, on_the_slope(0.5*i++), {0.05, 0.05, 0.05}, BODY::FREE);
+    builder.set_friction("slippery", 0.05);
+    builder.set_friction("rough", 2.0);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    auto slid = [&](const std::string& name, const double& seconds) {
+        mi.reset_simulation("home");
+        const DQ p = mi.get_base_pose(name).translation();
+        for (int k = 0; k < static_cast<int>(std::round(seconds/0.002)); k++)
+            mi.trigger_next_simulation_step();
+        return error_of(mi.get_base_pose(name).translation() - p);
+    };
+    const double distance = 0.5*9.81*(std::sin(angle) - 0.05*std::cos(angle));  // in 1 s
+    CHECK(std::abs(slid("slippery", 1.0) - distance) < 0.05*distance);
+    CHECK(slid("normal", 1.0) < 0.01);
+    CHECK(slid("rough", 1.0) < 0.01);
+
+    // On a slippery slope, all slide but the rough one (the greatest of both that were set)
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_friction("slope", 0.05); });
+    CHECK(std::abs(slid("normal", 1.0) - distance) < 0.05*distance);
+    CHECK(slid("rough", 1.0) < 0.01);
+
+    // The floor, which is not a body, with a robot whose casters have no friction, whatever the floor
+    DQ_MujocoSceneBuilder scene;
+    scene.add_floor();
+    scene.set_friction("floor", 0.05);
+    scene.add_box("crate", 1 + 0.5*E_*(2.0*j_ + 0.05*k_), {0.05, 0.05, 0.05}, BODY::FREE);
+    const DQ_MujocoRobotDescription base = scene.add_robot(GenericDifferentialRobot::description(), "base_");
+    mi.load_model(scene.build());
+    mi.reset_simulation("home");
+    mi.set_base_twist("crate", E_*(1.0*i_), DQ_MujocoInterface::REFERENCE_FRAME::BODY_FRAME);
+    const DQ p_base = mi.get_base_pose(base.floating_base).translation();
+    mi.set_joint_target_velocities(base.joint_names, vec({5, 5}));
+    for (int k = 0; k < 1000; k++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_base_pose("crate").translation().q(1) - 1/(2*0.05*9.81)*(1 - std::pow(1 - 2*0.05*9.81, 2))) < 0.05);
+    CHECK(mi.get_base_pose(base.floating_base).translation().q(1) - p_base.q(1) > 0.5);  // 5 rad/s * 0.07 m * 2 s = 0.7
+
+    CHECK_THROWS(std::invalid_argument, scene.set_friction("unknown", 0.5));
+    CHECK_THROWS(std::invalid_argument, scene.set_friction("", 0.5));
+    CHECK_THROWS(std::invalid_argument, scene.set_friction("crate", -0.5));
+    CHECK_THROWS(std::invalid_argument, scene.set_friction("crate", std::nan("")));
+}
+
+static void scene_builder_planes()
+{
+    // A floor at height 1 and a wall at x = 1 that stops a ball, whose drawn size does not matter
+    const DQ r_wall = cos(M_PI/4) - j_*sin(M_PI/4);  // its normal is -x
+    DQ_MujocoSceneBuilder builder;
+    builder.add_plane("ground", 1 + 0.5*E_*(1.0*k_));
+    builder.add_plane("wall", r_wall + 0.5*E_*(1.0*i_ + 1.5*k_)*r_wall, {0.1, 0.1}, BODY::KINEMATIC, {0.3, 0.5, 0.8, 0.5});
+    builder.add_sphere("ball", 1 + 0.5*E_*(3.0*j_ + 1.05*k_), 0.05, BODY::FREE);
+    builder.add_rangefinder("range", i_ + 0.5*E_*(3.0*k_)*i_);  // looking down
+    CHECK_THROWS(std::invalid_argument, builder.add_plane("p", DQ(1), {1, 1}, BODY::FREE));
+    CHECK_THROWS(std::invalid_argument, builder.add_plane("p", DQ(1), {-1, 1}));
+    CHECK_THROWS(std::invalid_argument, builder.add_plane("p", 2*DQ(1)));
+    CHECK_THROWS(std::invalid_argument, builder.add_plane("wall", DQ(1)));  // name in use
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.set_base_twist("ball", E_*(2.0*i_), DQ_MujocoInterface::REFERENCE_FRAME::BODY_FRAME);
+    double x_max = 0;
+    for (int i = 0; i < 1000; i++)
+    {
+        mi.trigger_next_simulation_step();
+        x_max = std::max(x_max, mi.get_base_pose("ball").translation().q(1));
+    }
+    CHECK(x_max > 0.9 && x_max < 0.97);  // the wall minus the radius
+    CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - 1.05) < 0.005);
+    CHECK_NEAR(mi.get_range("range"), 2.0);
+
+    // The kinematic wall pushes the ball, and a plane can be removed
+    const DQ x_wall = r_wall + 0.5*E_*(-2.0*i_ + 1.5*k_)*r_wall;
+    mi.set_base_pose("ball", 1 + 0.5*E_*(-2.04*i_ + 1.05*k_));
+    mi.set_body_pose("wall", x_wall);
+    CHECK_NEAR(pose_error(mi.get_body_pose("wall"), x_wall), 0.0);
+    for (int i = 0; i < 100; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(mi.get_base_pose("ball").translation().q(1) < -2.045);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("ground"); });
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(mi.get_base_pose("ball").translation().q(3) < 0);  // it falls
 }
 
 static void kinematic_body_while_running()
@@ -3386,6 +3959,16 @@ int main(int argc, char** argv)
         {"kinematic_body", kinematic_body},
         {"kinematic_body_while_running", kinematic_body_while_running},
         {"scene_builder_collisions", scene_builder_collisions},
+        {"scene_builder_objects_on_bodies", scene_builder_objects_on_bodies},
+        {"scene_builder_object_on_a_body_with_a_class", scene_builder_object_on_a_body_with_a_class},
+        {"scene_builder_friction", scene_builder_friction},
+        {"scene_builder_planes", scene_builder_planes},
+        {"scene_builder_meshes", scene_builder_meshes},
+        {"edit_scene_meshes", edit_scene_meshes},
+        {"weld_grasp_and_release", weld_grasp_and_release},
+        {"weld_while_running", weld_while_running},
+        {"weld_after_edits", weld_after_edits},
+        {"weld_of_a_model", weld_of_a_model},
         {"real_time_simulation", real_time_simulation},
         {"commands_and_teleports_while_running", commands_and_teleports_while_running},
         {"motor_commands", motor_commands},

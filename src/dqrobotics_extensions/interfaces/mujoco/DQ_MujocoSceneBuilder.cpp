@@ -8,8 +8,11 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 #include "DQ_MujocoSceneBuilderImpl.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <iterator>
 #include <limits>
 #include <mutex>
@@ -234,7 +237,7 @@ std::string join_path(const std::string& directory, const std::string& file)
     return (last == '/' || last == '\\') ? directory + file : directory + "/" + file;
 }
 
-// The path of a file of a robot in the scene: robot_assets/<name>_<hash>.<extension>. The hash
+// The path of a file of a robot, or of add_mesh(), in the scene: robot_assets/<name>_<hash>.<extension>. The hash
 // (64-bit FNV-1a of the content) makes it the same for the same file, and different for different
 // files, also in the file name (MuJoCo's virtual file system falls back to matching file names).
 std::string scene_path(const std::string& original, const std::vector<unsigned char>& content)
@@ -414,7 +417,8 @@ void DQ_MujocoSceneBuilder::Impl::check_name_is_free(const mjtObj& type, const s
 
 void DQ_MujocoSceneBuilder::Impl::add_primitive(const std::string& name, const DQ& pose, const mjtGeom& type,
                                                 const double size[3], const BODY& body,
-                                                const Vector4d& rgba, const double& mass)
+                                                const Vector4d& rgba, const double& mass,
+                                                const std::string& parent_body, const std::string& mesh)
 {
     const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::add_primitive";
     check_name_is_free(mjOBJ_BODY, name);
@@ -422,10 +426,21 @@ void DQ_MujocoSceneBuilder::Impl::add_primitive(const std::string& name, const D
     for (int k = 0; k < 3; k++)
         if (size[k] < 0)
             throw std::invalid_argument(function_name + ". The sizes must be positive.");
-    if (body == BODY::FREE && mass <= 0)
+    if (!is_unit(pose))
+        throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
+    if (body == BODY::FREE && !(mass > 0))
         throw std::invalid_argument(function_name + ". The mass of a FREE object must be positive.");
+    mjsBody* parent = body_or_world(parent_body, function_name);
+    const bool on_a_body = parent != world();
+    if (on_a_body && body != BODY::FIXED)
+        throw std::invalid_argument(function_name + ". An object on the body \"" + parent_body + "\" must be FIXED: "
+                                    "MuJoCo only allows FREE and KINEMATIC objects in the world.");
+    if (on_a_body && !(mass >= 0))
+        throw std::invalid_argument(function_name + ". The mass must be non-negative.");
 
-    mjsBody* b = mjs_addBody(world(), nullptr);
+    // With the default class of the scene, not that of the parent: the class of a robot can, e.g., disable
+    // the collisions
+    mjsBody* b = mjs_addBody(parent, mjs_getSpecDefault(spec_));
     mjs_setName(b->element, name.c_str());
     set_pose(b->pos, b->quat, pose, function_name);
     if (body == BODY::FREE)
@@ -437,10 +452,68 @@ void DQ_MujocoSceneBuilder::Impl::add_primitive(const std::string& name, const D
     mjs_setName(geom->element, name.c_str());
     geom->type = type;
     std::copy(size, size + 3, geom->size);
+    if (!mesh.empty())
+        mjs_setString(geom->meshname, mesh.c_str());
     for (int k = 0; k < 4; k++)
         geom->rgba[k] = static_cast<float>(rgba(k));
-    if (body == BODY::FREE)
+    if (body == BODY::FREE || on_a_body)
         geom->mass = mass;
+}
+
+std::string DQ_MujocoSceneBuilder::Impl::add_mesh_asset(const std::string& file, const double& scale,
+                                                        const std::string& function_name)
+{
+    std::ifstream stream(file, std::ios::binary);
+    const std::vector<unsigned char> content{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    if (!stream || content.empty())
+        throw std::runtime_error(function_name + ". Failed to read the file \"" + file + "\".");
+
+    // The name of the mesh has the hash of the file and the scale, so the objects with the same ones share it
+    const std::string path = scene_path(file, content);
+    std::string name = strip_path(path);
+    if (scale != 1)
+    {
+        char scale_text[32];
+        std::snprintf(scale_text, sizeof(scale_text), "_x%.17g", scale);
+        name += scale_text;
+    }
+    auto add_to = [&](mjSpec* spec) {
+        mjsMesh* mesh = mjs_addMesh(spec, nullptr);
+        mjs_setName(mesh->element, name.c_str());
+        mjs_setString(mesh->file, path.c_str());
+        std::fill(mesh->scale, mesh->scale + 3, scale);
+        // The convex hull is what collides, and it has a volume also if the mesh is not closed
+        mesh->inertia = mjMESH_INERTIA_CONVEX;
+    };
+
+    // Compile it alone first, to tell now if the file is not valid
+    if (!mjs_findElement(spec_, mjOBJ_MESH, name.c_str()))
+    {
+        ScopedVFS vfs;
+        if (!vfs.add(path, content.data(), content.size()))
+            throw std::runtime_error(function_name + ". Failed to read the file \"" + file + "\".");
+        struct Check
+        {
+            mjSpec* spec = mj_makeSpec();
+            mjModel* model = nullptr;
+            ~Check()
+            {
+                if (model) mj_deleteModel(model);
+                mj_deleteSpec(spec);
+            }
+        } check;
+        add_to(check.spec);
+        mjsGeom* geom = mjs_addGeom(mjs_findBody(check.spec, "world"), nullptr);
+        geom->type = mjGEOM_MESH;
+        mjs_setString(geom->meshname, name.c_str());
+        check.model = mj_compile(check.spec, &vfs.vfs);
+        if (!check.model)
+            throw std::runtime_error(function_name + ". The file \"" + file + "\" is not a valid mesh: "
+                                     + mjs_getError(check.spec));
+        add_to(spec_);
+    }
+    assets_.emplace(path, content);
+    return name;
 }
 
 DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot(const DQ_MujocoRobotDescription& robot,
@@ -618,13 +691,13 @@ void DQ_MujocoSceneBuilder::Impl::remove(const std::string& name)
 {
     if (name.empty() || name == "world")
         throw std::invalid_argument("Bad call in DQ_MujocoSceneBuilder::remove. Invalid name \"" + name + "\".");
-    for (const mjtObj& type : {mjOBJ_BODY, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_GEOM})
+    for (const mjtObj& type : {mjOBJ_BODY, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_GEOM, mjOBJ_EQUALITY})
     {
         if (mjsElement* element = mjs_findElement(spec_, type, name.c_str()))
         {
             const std::set<mjsElement*> assets_before = used_assets(spec_);
             std::map<mjtObj, std::set<std::string>> names_before;
-            for (const mjtObj& named_type : {mjOBJ_BODY, mjOBJ_JOINT, mjOBJ_SITE, mjOBJ_ACTUATOR})
+            for (const mjtObj& named_type : {mjOBJ_BODY, mjOBJ_JOINT, mjOBJ_SITE, mjOBJ_ACTUATOR, mjOBJ_EQUALITY})
                 names_before[named_type] = names_of(spec_, named_type);
 
             // The sensors of a site go with it (those of the sites of a body are removed with it)
@@ -676,8 +749,8 @@ void DQ_MujocoSceneBuilder::Impl::remove(const std::string& name)
             return;
         }
     }
-    throw std::invalid_argument("Bad call in DQ_MujocoSceneBuilder::remove. There is no object, site or "
-                                "light \"" + name + "\" in the scene.");
+    throw std::invalid_argument("Bad call in DQ_MujocoSceneBuilder::remove. There is no object, site, "
+                                "light or weld \"" + name + "\" in the scene.");
 }
 
 bool DQ_MujocoSceneBuilder::Impl::was_removed(const mjtObj& type, const std::string& name) const
@@ -944,59 +1017,150 @@ void DQ_MujocoSceneBuilder::add_light(const std::string& name, const DQ& positio
 /**
  * @brief Add a box
  * @param name Name of the object (its body and its geometry).
- * @param pose Pose of the center of the box in the world.
+ * @param pose Pose of the center of the box in the world, or in the frame of parent_body.
  * @param half_sizes Half of the size of the box along its x, y and z axes, in meters.
- * @param body FIXED (welded to the world, the default), KINEMATIC (moved by the program with
- *        DQ_MujocoInterface::set_body_pose()) or FREE (a floating base that falls, collides and
- *        can be pushed).
+ * @param body FIXED (welded to the world or to parent_body, the default), KINEMATIC (moved by the
+ *        program with DQ_MujocoInterface::set_body_pose()) or FREE (a floating base that falls,
+ *        collides and can be pushed).
  * @param rgba Color, with each component between 0 and 1.
- * @param mass Mass in kg (only used by FREE objects).
+ * @param mass Mass in kg (only used by FREE objects, and by those on a parent_body).
+ * @param parent_body The body that carries the object, which must then be FIXED: a body of the scene
+ *        or of a robot (with its prefixed name). Empty (the default): the object is in the world.
+ *
+ * With a parent_body, the object moves with that body as a single rigid body, and does not collide with
+ * it. E.g., a tool on the last link of an arm, or an object made of several shapes:
+ * @code
+ * scene.add_box("bin", x_bin, {0.1, 0.1, 0.005}, BODY::FREE, gray, 0.2);
+ * scene.add_box("bin_left", 1 + 0.5*E_*(0.1*j_ + 0.05*k_), {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
+ * @endcode
+ * Removing the parent_body removes the object too.
+ *
+ * @throws std::invalid_argument If the name is in use, there is no parent_body, the pose is not a unit
+ *         dual quaternion, a size is negative, the mass is invalid, or an object on a parent_body is
+ *         not FIXED
  */
 void DQ_MujocoSceneBuilder::add_box(const std::string& name, const DQ& pose, const Vector3d& half_sizes,
-                                    const BODY& body, const Vector4d& rgba, const double& mass)
+                                    const BODY& body, const Vector4d& rgba, const double& mass,
+                                    const std::string& parent_body)
 {
     const double size[3] = {half_sizes(0), half_sizes(1), half_sizes(2)};
-    impl_->add_primitive(name, pose, mjGEOM_BOX, size, body, rgba, mass);
+    impl_->add_primitive(name, pose, mjGEOM_BOX, size, body, rgba, mass, parent_body);
 }
 
 /**
  * @brief Add a sphere
  * @param radius Radius in meters.
- * @param name,pose,body,rgba,mass See add_box().
+ * @param name,pose,body,rgba,mass,parent_body See add_box().
  */
 void DQ_MujocoSceneBuilder::add_sphere(const std::string& name, const DQ& pose, const double& radius,
-                                       const BODY& body, const Vector4d& rgba, const double& mass)
+                                       const BODY& body, const Vector4d& rgba, const double& mass,
+                                       const std::string& parent_body)
 {
     const double size[3] = {radius, 0, 0};
-    impl_->add_primitive(name, pose, mjGEOM_SPHERE, size, body, rgba, mass);
+    impl_->add_primitive(name, pose, mjGEOM_SPHERE, size, body, rgba, mass, parent_body);
 }
 
 /**
  * @brief Add a cylinder along the z axis of its pose
  * @param radius Radius in meters.
  * @param half_length Half of the length in meters.
- * @param name,pose,body,rgba,mass See add_box().
+ * @param name,pose,body,rgba,mass,parent_body See add_box().
  */
 void DQ_MujocoSceneBuilder::add_cylinder(const std::string& name, const DQ& pose, const double& radius,
                                          const double& half_length, const BODY& body, const Vector4d& rgba,
-                                         const double& mass)
+                                         const double& mass, const std::string& parent_body)
 {
     const double size[3] = {radius, half_length, 0};
-    impl_->add_primitive(name, pose, mjGEOM_CYLINDER, size, body, rgba, mass);
+    impl_->add_primitive(name, pose, mjGEOM_CYLINDER, size, body, rgba, mass, parent_body);
 }
 
 /**
  * @brief Add a capsule along the z axis of its pose
  * @param radius Radius in meters.
  * @param half_length Half of the length of the cylindrical part, in meters.
- * @param name,pose,body,rgba,mass See add_box().
+ * @param name,pose,body,rgba,mass,parent_body See add_box().
  */
 void DQ_MujocoSceneBuilder::add_capsule(const std::string& name, const DQ& pose, const double& radius,
                                         const double& half_length, const BODY& body, const Vector4d& rgba,
-                                        const double& mass)
+                                        const double& mass, const std::string& parent_body)
 {
     const double size[3] = {radius, half_length, 0};
-    impl_->add_primitive(name, pose, mjGEOM_CAPSULE, size, body, rgba, mass);
+    impl_->add_primitive(name, pose, mjGEOM_CAPSULE, size, body, rgba, mass, parent_body);
+}
+
+/**
+ * @brief Add a mesh, from a file
+ * @param pose Pose of the frame of the file (its origin and axes) in the world, or in the frame of
+ *        parent_body.
+ * @param file Path of an STL (binary), OBJ or MSH file. It is read now, and stored in the scene: it is not
+ *        needed later. The colors and textures of the file are not used.
+ * @param scale Factor that turns the units of the file into meters, e.g., 0.001 for a file in millimeters.
+ * @param name,body,rgba,mass,parent_body See add_box().
+ *
+ * @code
+ * scene.add_mesh("mug", x_mug, "mug.stl", BODY::FREE, {0.9, 0.9, 0.9, 1}, 0.3, 0.001);
+ * @endcode
+ *
+ * @note MuJoCo uses the convex hull of the mesh in the contacts: a mug collides as if it were full, although
+ *       it is drawn hollow. Its center of mass and its inertia are those of the convex hull too. For a
+ *       hollow object, disable the collisions of the mesh with set_collisions(), and put simple objects
+ *       on it (or several convex meshes) with parent_body.
+ * @note The objects with the same file and scale share the mesh. Large meshes make build() and
+ *       DQ_MujocoInterface::edit_scene() slower.
+ * @throws std::invalid_argument If the scale is not positive, or as add_box()
+ * @throws std::runtime_error If the file cannot be read, or is not a valid mesh (with MuJoCo's message)
+ */
+void DQ_MujocoSceneBuilder::add_mesh(const std::string& name, const DQ& pose, const std::string& file,
+                                     const BODY& body, const Vector4d& rgba, const double& mass,
+                                     const double& scale, const std::string& parent_body)
+{
+    const std::string function_name = error_msg_layout_ + "add_mesh";
+    if (!std::isfinite(scale) || scale <= 0)
+        throw std::invalid_argument(function_name + ". The scale must be positive.");
+    const std::set<mjsElement*> meshes_before = elements_of(impl_->spec_, mjOBJ_MESH);
+    const auto assets_before = impl_->assets_;
+    const std::string mesh = impl_->add_mesh_asset(file, scale, function_name);
+    try
+    {
+        const double size[3] = {0, 0, 0};
+        impl_->add_primitive(name, pose, mjGEOM_MESH, size, body, rgba, mass, parent_body, mesh);
+    }
+    catch (...)
+    {
+        // Without the object, its mesh is not needed
+        for (mjsElement* e : elements_of(impl_->spec_, mjOBJ_MESH))
+            if (!meshes_before.count(e))
+                mjs_delete(impl_->spec_, e);
+        impl_->assets_ = assets_before;
+        throw;
+    }
+}
+
+/**
+ * @brief Add a plane, e.g., a wall, a ceiling or a slope
+ * @param name Name of the object (its body and its geometry).
+ * @param pose Pose of the center of the plane in the world. The z axis is its normal: the plane is solid
+ *        below it.
+ * @param half_sizes Half of the size of the drawn plane along its x and y axes, in meters. 0 (the
+ *        default): it is drawn as infinite along that axis.
+ * @param body FIXED (the default) or KINEMATIC (moved by the program with
+ *        DQ_MujocoInterface::set_body_pose()). A plane cannot be FREE.
+ * @param rgba Color, with each component between 0 and 1.
+ *
+ * @note In MuJoCo the contacts of a plane are always infinite: half_sizes only changes how it is drawn (and
+ *       what the rangefinders see). For a surface that ends, e.g., a ramp or a platform, use a thin box.
+ * @note Everything behind the plane is inside it, and is pushed out.
+ * @throws std::invalid_argument If the name is in use, the pose is not a unit dual quaternion, a size is
+ *         negative, or body is FREE
+ */
+void DQ_MujocoSceneBuilder::add_plane(const std::string& name, const DQ& pose, const Vector2d& half_sizes,
+                                      const BODY& body, const Vector4d& rgba)
+{
+    if (body == BODY::FREE)
+        throw std::invalid_argument(error_msg_layout_ + "add_plane. A plane cannot be FREE: use a thin box.");
+    // The third size is the distance between the lines of its grid
+    const double size[3] = {half_sizes(0), half_sizes(1), 0.05};
+    impl_->add_primitive(name, pose, mjGEOM_PLANE, size, body, rgba, 0, "");
 }
 
 /**
@@ -1247,11 +1411,11 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::add_robot(const DQ_MujocoRobotD
 }
 
 /**
- * @brief Remove an object, a site, a sensor, a camera, a light, the floor, or a robot
+ * @brief Remove an object, a site, a sensor, a camera, a light, a weld, the floor, or a robot
  * @param name Its name. For a sensor, the name of its site (e.g., of an IMU added with add_imu()). For
  *        a robot, the name of its root body with the prefix (e.g., "arm_base" or, for a
  *        floating-base robot, its floating base, e.g., "dog_trunk"): its joints, actuators and
- *        sensors are removed with it.
+ *        sensors are removed with it. The welds of a removed body are removed too.
  *
  * The meshes, textures and materials that only it used are removed too, so the same names can be used
  * again (e.g., to add the robot again with the same prefix).
@@ -1260,6 +1424,51 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::add_robot(const DQ_MujocoRobotD
 void DQ_MujocoSceneBuilder::remove(const std::string& name)
 {
     impl_->remove(name);
+}
+
+/**
+ * @brief Add a weld: a joint without motion between two bodies, that the program turns on and off, e.g., to
+ *        simulate a gripper or a suction cup without depending on the friction
+ * @param name Name of the weld.
+ * @param body,other_body The bodies (of the scene or of a robot, with the prefixed name), e.g., the last
+ *        link of an arm and a FREE object. One of them can be "world", to hold a body where it is.
+ *
+ * It starts disabled, and it is disabled again when the simulation is reset. While it is enabled with
+ * DQ_MujocoInterface::set_weld_enabled(), the bodies keep the relative pose that they had when it was
+ * enabled, also at a distance.
+ *
+ * @code
+ * scene.add_weld("grasp", "arm_link6", "crate");
+ * ...
+ * mi.set_weld_enabled("grasp", true);   // the arm holds the crate
+ * mi.set_weld_enabled("grasp", false);  // and releases it
+ * @endcode
+ *
+ * @throws std::invalid_argument If the name is in use, there is no body with one of the names, or both are
+ *         the same
+ */
+void DQ_MujocoSceneBuilder::add_weld(const std::string& name, const std::string& body, const std::string& other_body)
+{
+    const std::string function_name = error_msg_layout_ + "add_weld";
+    impl_->check_name_is_free(mjOBJ_EQUALITY, name);
+    if (body.empty() || other_body.empty())
+        throw std::invalid_argument(function_name + ". The name of a body is empty.");
+    if (impl_->body_or_world(body, function_name) == impl_->body_or_world(other_body, function_name))
+        throw std::invalid_argument(function_name + ". The body \"" + body + "\" cannot be welded to itself.");
+    mjsEquality* weld = mjs_addEquality(impl_->spec_, nullptr);
+    mjs_setName(weld->element, name.c_str());
+    weld->type = mjEQ_WELD;
+    weld->objtype = mjOBJ_BODY;
+    mjs_setString(weld->name1, body.c_str());
+    mjs_setString(weld->name2, other_body.c_str());
+    // The anchor, at the origin of the second body (by default, MuJoCo puts it 1 m away along y, which makes
+    // the weld much softer), no relative pose, and the scale of the torque
+    std::fill(weld->data, weld->data + mjNEQDATA, 0.0);
+    weld->data[10] = 1;
+    // Stiffer than by default (0.02 s): the bodies move apart 4 times less when the robot accelerates. MuJoCo
+    // uses at least two timesteps.
+    weld->solref[0] = 0.005;
+    weld->active = 0;
 }
 
 /**
@@ -1285,9 +1494,55 @@ void DQ_MujocoSceneBuilder::set_collisions(const std::string& bodyname, const bo
 }
 
 /**
+ * @brief Set the friction of a body
+ * @param bodyname The body (an object, or a body of the scene or of a robot), or the floor. Its children are
+ *        not changed.
+ * @param friction The sliding friction coefficient, at least 0: about 0.05 for ice, 1 for rubber. Without
+ *        this method, it is that of the model of a robot, and 1 for everything else.
+ *
+ * It is the friction of its contacts with anything else, whatever the friction of the other body (by
+ * default, MuJoCo uses the greatest of both, so a slippery object would not slide on a normal floor). If
+ * both have it set with this method, it is the greatest. It works as a contact priority of 10 in MuJoCo.
+ *
+ * @throws std::invalid_argument If there is no body with that name, it has no geometries, or the friction
+ *         is negative
+ */
+void DQ_MujocoSceneBuilder::set_friction(const std::string& bodyname, const double& friction)
+{
+    const std::string function_name = error_msg_layout_ + "set_friction";
+    if (bodyname.empty())
+        throw std::invalid_argument(function_name + ". The name of the body is empty.");
+    if (!std::isfinite(friction) || friction < 0)
+        throw std::invalid_argument(function_name + ". The friction must be non-negative.");
+
+    std::vector<mjsGeom*> geoms;
+    if (mjsBody* body = mjs_findBody(impl_->spec_, bodyname.c_str()))
+    {
+        for (mjsElement* element = mjs_firstChild(body, mjOBJ_GEOM, 0); element;
+             element = mjs_nextChild(body, element, 0))
+            geoms.push_back(mjs_asGeom(element));
+        if (geoms.empty())
+            throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" has no geometries.");
+    }
+    else if (mjsElement* element = mjs_findElement(impl_->spec_, mjOBJ_GEOM, bodyname.c_str()))
+        geoms.push_back(mjs_asGeom(element));  // the floor, which is a geometry of the world
+    else
+        throw std::invalid_argument(function_name + ". There is no body \"" + bodyname + "\" in the scene.");
+
+    for (mjsGeom* geom : geoms)
+    {
+        geom->friction[0] = friction;
+        geom->condim = std::max(geom->condim, 3);  // 1 is without friction
+        // Greater than that of the feet of some robots (1), and lower than that of the casters of
+        // GenericDifferentialRobot (100), which never have friction
+        geom->priority = 10;
+    }
+}
+
+/**
  * @brief Build the scene
  * @return The scene as a DQ_MujocoModel, to load with DQ_MujocoInterface::load_model(). Its xml is
- *         the MJCF of the scene, and its assets are the files of the robots (meshes, textures),
+ *         the MJCF of the scene, and its assets are the files of the robots and of add_mesh(),
  *         under robot_assets/. To save the scene, write the xml and each asset at its path,
  *         relative to the xml file.
  * @throws std::runtime_error If the scene is invalid (with MuJoCo's message)

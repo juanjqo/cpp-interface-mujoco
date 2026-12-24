@@ -51,8 +51,9 @@
       <velocity kv="10" ctrlrange="-20 20" forcerange="-5 5"/>
     </default>
     <default class="caster">
-      <!-- condim 1: no friction. The priority uses it with any floor -->
-      <geom type="sphere" size="0.025" material="plate" mass="0.05" condim="1" priority="1"/>
+      <!-- condim 1: no friction. The priority uses it with any floor, also with those of
+           DQ_MujocoSceneBuilder::set_friction() (10) -->
+      <geom type="sphere" size="0.025" material="plate" mass="0.05" condim="1" priority="100"/>
     </default>
   </default>
 

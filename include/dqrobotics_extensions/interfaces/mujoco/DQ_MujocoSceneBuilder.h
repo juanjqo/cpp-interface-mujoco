@@ -47,7 +47,7 @@ public:
     /**
      * @brief How an object moves.
      *
-     * - FIXED: welded to the world; it never moves.
+     * - FIXED: welded to the world, where it never moves, or to the body that carries it.
      * - KINEMATIC: moved by the program, not by the physics: DQ_MujocoInterface::set_body_pose()
      *   sets its pose (also while the simulation runs). Gravity and contacts do not move
      *   it, but it collides with and pushes FREE objects and robots (a MuJoCo mocap body).
@@ -93,27 +93,48 @@ public:
                    const DQ_robotics::DQ& direction = DQ_robotics::DQ(0, 0, 0, -1),
                    const bool& directional = false);
 
-    // Objects: a body with a single geometry, named name (the body and the geometry)
+    // Objects: a body with a single geometry, named name (the body and the geometry), in the world, or
+    // FIXED to a body of the scene that carries it (e.g., a tool on a robot, or an object made of
+    // several shapes)
     void add_box(const std::string& name, const DQ_robotics::DQ& pose,
                  const Eigen::Vector3d& half_sizes,
                  const BODY& body = BODY::FIXED,
                  const Eigen::Vector4d& rgba = Eigen::Vector4d(0.7, 0.7, 0.7, 1.0),
-                 const double& mass = 1.0);
+                 const double& mass = 1.0,
+                 const std::string& parent_body = "");
     void add_sphere(const std::string& name, const DQ_robotics::DQ& pose,
                     const double& radius,
                     const BODY& body = BODY::FIXED,
                     const Eigen::Vector4d& rgba = Eigen::Vector4d(0.7, 0.7, 0.7, 1.0),
-                    const double& mass = 1.0);
+                    const double& mass = 1.0,
+                    const std::string& parent_body = "");
     void add_cylinder(const std::string& name, const DQ_robotics::DQ& pose,
                       const double& radius, const double& half_length,
                       const BODY& body = BODY::FIXED,
                       const Eigen::Vector4d& rgba = Eigen::Vector4d(0.7, 0.7, 0.7, 1.0),
-                      const double& mass = 1.0);
+                      const double& mass = 1.0,
+                      const std::string& parent_body = "");
     void add_capsule(const std::string& name, const DQ_robotics::DQ& pose,
                      const double& radius, const double& half_length,
                      const BODY& body = BODY::FIXED,
                      const Eigen::Vector4d& rgba = Eigen::Vector4d(0.7, 0.7, 0.7, 1.0),
-                     const double& mass = 1.0);
+                     const double& mass = 1.0,
+                     const std::string& parent_body = "");
+    // A mesh, from an STL, OBJ or MSH file, which is stored in the scene. The scale turns the units of the
+    // file into meters (e.g., 0.001 for millimeters). The contacts use its convex hull
+    void add_mesh(const std::string& name, const DQ_robotics::DQ& pose,
+                  const std::string& file,
+                  const BODY& body = BODY::FIXED,
+                  const Eigen::Vector4d& rgba = Eigen::Vector4d(0.7, 0.7, 0.7, 1.0),
+                  const double& mass = 1.0,
+                  const double& scale = 1.0,
+                  const std::string& parent_body = "");
+    // A plane (e.g., a wall), whose normal is the z axis of its pose: FIXED or KINEMATIC. Its half sizes
+    // are only how it is drawn (0: infinite), since its contacts are always infinite
+    void add_plane(const std::string& name, const DQ_robotics::DQ& pose,
+                   const Eigen::Vector2d& half_sizes = Eigen::Vector2d(0, 0),
+                   const BODY& body = BODY::FIXED,
+                   const Eigen::Vector4d& rgba = Eigen::Vector4d(0.7, 0.7, 0.7, 1.0));
 
     // A site in the world: a frame without physics, e.g., a target moved with set_site_pose()
     void add_site(const std::string& name, const DQ_robotics::DQ& pose,
@@ -149,13 +170,19 @@ public:
                                         const DQ_robotics::DQ& pose = DQ_robotics::DQ(1),
                                         const std::string& parent_body = "");
 
-    // Remove an object, a site, a sensor (by its site), a camera, a light, the floor, or a robot (by
-    // the prefixed name of its root body)
+    // A weld between two bodies (or a body and the "world"), e.g., of a gripper and an object. It starts
+    // disabled: DQ_MujocoInterface::set_weld_enabled() holds the bodies as they are, and releases them
+    void add_weld(const std::string& name, const std::string& body, const std::string& other_body);
+
+    // Remove an object, a site, a sensor (by its site), a camera, a light, a weld, the floor, or a robot
+    // (by the prefixed name of its root body)
     void remove(const std::string& name);
 
     // Whether the geometries of a body collide (e.g., false for a KINEMATIC handle that is only seen
     // and dragged in the GUI)
     void set_collisions(const std::string& bodyname, const bool& flag);
+    // Sliding friction of the contacts of a body (or the floor), whatever that of the other body
+    void set_friction(const std::string& bodyname, const double& friction);
 
     DQ_MujocoModel build() const;
 

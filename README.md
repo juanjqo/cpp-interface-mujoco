@@ -28,6 +28,7 @@ The programs that use it can be in C++17.
   (orientations, wrenches), also while the simulation runs; add them to scenes in code
 - Cameras: render cameras offscreen at their own rates, with RGB and depth, in WINDOW and HEADLESS mode (EGL), as
   images with the layout of a ROS `sensor_msgs/Image`; add them to scenes in code, on robots or in the world
+- Grasping: weld an object to a robot, and release it, while the simulation runs
 - Reference frames: draw named frames at runtime from dual quaternion poses, without editing the XML model
 - Center of mass: read it, and draw it with its projection onto the ground
 - Support polygon of legged robots: read it, with the static stability margin, and draw it
@@ -44,8 +45,9 @@ The programs that use it can be in C++17.
 - Generic robots library: generic robot models embedded in the library, loaded by including a header (no model files
   needed). Models of real robots (e.g., the Unitree B1 and Z1) are in
   [cpp-interface-mujoco-robots](https://github.com/juanjqo/cpp-interface-mujoco-robots), a package built on this one
-- Scene builder: build a scene in code (floor, lights, boxes, spheres, cylinders, capsules, sites and robots, posed
-  with dual quaternions), and edit it while it runs: add or remove objects and robots without resetting the simulation
+- Scene builder: build a scene in code (floor, planes, lights, boxes, spheres, cylinders, capsules, meshes, sites and
+  robots, posed with dual quaternions), put objects on robots or on other objects, set their friction, and edit the scene
+  while it runs: add or remove objects and robots without resetting the simulation
 - CMake package: `find_package(dqrobotics-interface-mujoco)`, the targets `dqrobotics_extensions::interface-mujoco`
   and `dqrobotics_extensions::interface-mujoco-generic-robots`, and `dq_mujoco_embed_model()` to embed models
 
@@ -724,19 +726,58 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 
   | `BODY` | Moved by | Use |
   |---|---|---|
-  | `FIXED` (default) | Nothing: welded to the world | Tables, walls |
+  | `FIXED` (default) | Nothing: welded to the world, or to the body that carries it | Tables, walls, tools |
   | `KINEMATIC` | Your program, with `mi.set_body_pose(name, x)` (about 2 µs, also while running) | Moving obstacles, platforms, targets that collide |
   | `FREE` | The physics: it falls, collides and can be pushed | Objects to push, grasp or throw (floating bases: `get_base_pose`, `set_base_twist`, ...) |
 
   Kinematic objects are MuJoCo mocap bodies: gravity and contacts do not move them, but they push `FREE` objects and
   robots. MuJoCo treats them as having zero velocity in the contacts, so an object resting on a moving kinematic
   platform slides instead of being carried by friction.
+- **Objects on other bodies:** pass a body of the scene as the parent, e.g., a tool on the last link of an arm, or the
+  walls of a bin. The pose is then relative to that body, and the object, which must be `FIXED`, moves with it as a
+  single rigid body, with its mass:
+  ```cpp
+  scene.add_cylinder("tool", x_tool, 0.01, 0.05, BODY::FIXED, gray, 0.1, "arm_link6");
+
+  scene.add_box("bin", x_bin, {0.1, 0.1, 0.005}, BODY::FREE, gray, 0.2);
+  scene.add_box("bin_left",  x_left,  {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
+  scene.add_box("bin_right", x_right, {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
+  ```
+  Objects on the same body do not collide with each other. Removing the body removes them.
+- **Meshes:** `add_mesh()` adds an object from an STL (binary), OBJ or MSH file. The scale turns the units of the file into
+  meters:
+  ```cpp
+  scene.add_mesh("mug", x_mug, "mug.stl", BODY::FREE, {0.9, 0.9, 0.9, 1}, 0.3, 0.001);  // mass (kg), scale (from mm)
+  ```
+  The file is read at that moment and stored in the scene. Its colors and textures are not used. MuJoCo uses the convex
+  hull of the mesh in the contacts, so a mug collides as if it were full. For a hollow object, disable the collisions of
+  the mesh and put simple objects on it:
+  ```cpp
+  scene.set_collisions("mug", false);
+  scene.add_box("mug_bottom", x_bottom, {0.03, 0.03, 0.002}, BODY::FIXED, {1, 1, 1, 0}, 0.0, "mug");  // invisible; the same for its walls
+  ```
+- **Planes:** `add_plane()` adds, e.g., a wall or a slope, `FIXED` or `KINEMATIC`. Its normal is the z axis of its pose,
+  and it is solid behind. In MuJoCo the contacts of a plane are always infinite: its half sizes only change how it is
+  drawn. For a surface that ends, e.g., a ramp, use a thin box.
+- **Welds:** `add_weld()` adds a weld between two bodies, or between a body and the `"world"`, which the program turns on
+  and off, e.g., to grasp an object without depending on the friction:
+  ```cpp
+  scene.add_weld("grasp", "arm_link6", "crate");  // disabled at first, and after a reset
+  ...
+  mi.set_weld_enabled("grasp", true);             // the arm holds the crate as it is now, also at a distance
+  mi.set_weld_enabled("grasp", false);            // and releases it
+  ```
+  It is a bit soft, as all the constraints of MuJoCo: an object can move about 1 mm when the arm accelerates. The object
+  does not become part of the robot: `get_center_of_mass()` and `get_joint_gravity_forces()` do not include it.
+- **Friction:** `scene.set_friction("crate", 0.05)` sets the sliding friction of the contacts of an object, a body of a
+  robot or the floor (default: 1). It is used whatever the friction of the other body: by default MuJoCo uses the greatest
+  of both, so a slippery object would not slide on a normal floor. If both were set with it, the greatest is used.
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
 - **Robots with meshes and textures** (e.g., those of cpp-interface-mujoco-robots) must have their files in the
-  assets of their model. The scene keeps them under `robot_assets/`, with the hash of their content in the name, so a
-  file shared by several robots is stored once. `build()` returns them in its `assets`: to save the scene, write the
-  `xml` and each asset at its path, relative to the XML file.
+  assets of their model. The scene keeps them, and those of `add_mesh()`, under `robot_assets/`, with the hash of their
+  content in the name, so a file used several times is stored once. `build()` returns them in its `assets`: to save the
+  scene, write the `xml` and each asset at its path, relative to the XML file.
 
 #### Editing a scene while it runs
 
@@ -890,7 +931,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
 | `get_real_time_factor()` | Simulated time per wall-clock time over the last 0.5 s (0 when not running) |
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
-| `get_version()` | (static) Version of the library, e.g., `"1.3.5"` |
+| `get_version()` | (static) Version of the library, e.g., `"1.4.0"` |
 | `get_simulation_time()` | Simulation time in seconds |
 | `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless) |
 | `reset_simulation()` / `reset_simulation(keyframe)` | Reset the state to the model's initial configuration or to a keyframe |
@@ -921,6 +962,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `get_support_polygon(body)` | Support polygon of a robot, given its floating base: its vertices in the world (pure quaternions) |
 | `get_stability_margin(body)` | Horizontal distance from the center of mass to the border of the support polygon, negative outside |
 | `add_support_polygon(body, opacity)` / `remove_support_polygon(body)` | Draw it / stop drawing it |
+| `set_weld_enabled(name, flag)` / `is_weld_enabled(name)` / `get_weld_names()` | Hold the bodies of a weld as they are now, or release them / whether they are held / names of the welds |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Visualization toggles |
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show the [GUI](#gui) of the viewer (off by default) / whether it is shown / (static) whether the library has it |
 
@@ -932,7 +974,11 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `set_timestep(dt)` / `set_integrator(integrator)` / `set_gravity(g)` | Physics options of the scene |
 | `add_floor(name)` | An infinite checkered floor at z = 0 |
 | `add_light(name, position, direction, directional)` | A spot or directional light |
-| `add_box/sphere/cylinder/capsule(name, x, sizes..., body, rgba, mass)` | A primitive object, `FIXED`, `KINEMATIC` or `FREE` |
+| `add_box/sphere/cylinder/capsule(name, x, sizes..., body, rgba, mass, parent)` | A primitive object, `FIXED`, `KINEMATIC` or `FREE`, or `FIXED` to the body `parent` |
+| `add_mesh(name, x, file, body, rgba, mass, scale, parent)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull) |
+| `add_plane(name, x, half_sizes, body, rgba)` | A plane, `FIXED` or `KINEMATIC`, with its normal along the z axis of `x` (its contacts are infinite) |
+| `add_weld(name, body, other_body)` | A weld between two bodies, disabled at first (see `set_weld_enabled()`) |
+| `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
 | `add_site(name, x, size, rgba)` | A site in the world (a frame without physics) |
 | `add_imu(name, x, parent)` / `add_rangefinder(name, x, parent)` | An IMU / a rangefinder (along its z axis), on a body (or in the world) |
 | `add_force_torque_sensor(name, x, body)` | A force/torque sensor on a body, which measures the wrench from its parent body |
@@ -940,7 +986,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `look_at(position, target, up)` | (static) The pose of a camera at `position` that looks at `target` |
 | `add_touch_sensor(name, x, half_sizes, parent)` | A touch sensor: the normal force of the contacts inside a box, on a body (or in the world) |
 | `add_robot(robot, prefix, x, parent)` | A robot (e.g., of the robots library), placed at `x` in the world, or mounted at `x` on the body `parent`; returns its description in the scene |
-| `remove(name)` | Remove an object, site, sensor (by its site), camera, light, the floor, or a robot (by its prefixed root body) |
+| `remove(name)` | Remove an object, site, sensor (by its site), camera, light, weld, the floor, or a robot (by its prefixed root body) |
 | `build()` | The scene as a `DQ_MujocoModel`, with a "home" keyframe |
 
 ## Documentation
