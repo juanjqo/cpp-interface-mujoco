@@ -165,6 +165,7 @@ public:
         bool step = false;               // trigger_next_simulation_step(), if not running
         bool reset = false;              // reset_simulation(), to reset_keyframe if >= 0
         int reset_keyframe = -1;
+        int history = 0;                 // changes of the scene to undo (< 0) or to redo
     };
 
     /**
@@ -187,6 +188,7 @@ public:
         bool saved = false;     // file was written by this window: Save writes it again without asking
         bool modified = false;  // it has changes that are not saved
         bool editor = false;    // the window can also open other models, and edit all of this one
+        std::string undo, redo;  // the changes that can be undone and redone now (empty: none)
     };
 
     /**
@@ -295,6 +297,7 @@ public:
         float rgba[4] = {0, 0, 0, 1};
         mjtNum pos[3] = {0, 0, 0};  // in the frame of the parent
         mjtNum quat[4] = {1, 0, 0, 0};
+        bool has_pose = false;      // SET_PARENT: pos and quat are its new pose, instead of where it is in the world
     };
 
     /**
@@ -388,6 +391,7 @@ public:
     void update_body_ids(const std::function<int(const int&)>& new_id);
     void clear_selection();
     void select_site(const mjModel* m, const int& site);  // from the 3D view
+    void select_object(const mjModel* m, const mjtObj& type, const int& id);
     // An edit asked in the GUI was applied, to the object with that name: it is selected
     void scene_edited(const SceneEdit& edit, const std::string& name, const mjModel* m);
     void clear_profiler();  // another model was loaded
@@ -410,6 +414,8 @@ public:
     const GizmoInput& gizmo_input() const { return gizmo_; }
     const JointInput& joint_input() const { return joint_; }
     const SiteInput& site_input() const { return site_; }
+    // Changes with each click, and each time that another field is edited: what changes in between is one change
+    int interaction() const { return interaction_; }
     const HarnessInput& harness_input() const { return harness_; }
     const TrajectoryInput& trajectory_input() const { return trajectory_; }
     // Makes the geoms of the selected body and of its children glow, in the selection color (amber) (call it
@@ -468,6 +474,8 @@ private:
         bool focus_name = false;
     };
     FileDialog file_dialog_;
+    int interaction_ = 0;
+    unsigned int active_item_ = 0;  // of ImGui
     FileRequest::Action pending_ = FileRequest::Action::NONE;  // what waits for the answer about the changes, or for the file
     bool ask_changes_ = false;
     bool save_asked_ = false;  // after that answer

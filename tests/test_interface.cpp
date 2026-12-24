@@ -2603,6 +2603,29 @@ static DQ_MujocoRobotDescription tetrahedron_robot(const double& size, const std
     return robot;
 }
 
+static void camera_after_a_failed_edit()
+{
+    // The interface goes back to its previous model, and the camera too
+    DQ_MujocoModel model;
+    model.name = "tendon.xml";
+    model.xml = R"(<mujoco><worldbody>
+        <camera name="cam" pos="0 -2 1" xyaxes="1 0 0 0 0 1"/>
+        <geom type="box" size="0.5 0.1 0.5" pos="0 0 1" rgba="1 0 0 1"/>
+        <light pos="0 -2 1" dir="0 1 0"/>
+        <site name="s1"/><site name="s2" pos="1 0 0"/>
+        </worldbody><tendon><spatial name="t"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>)";
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(model);
+    mi.start_camera("cam", 100.0);
+    wait_for_image(mi, "cam", 2);
+    for (int i = 0; i < 3; i++)
+    {
+        CHECK_THROWS(std::exception, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("s1"); }));
+        const auto image = wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 3);
+        CHECK(is_red(pixel(image, image.height/2, image.width/2)));
+    }
+}
+
 static void cameras_after_replacing_assets()
 {
     // The GPU has the meshes and materials by their ids: it must be updated when an edit replaces
@@ -5111,6 +5134,7 @@ int main(int argc, char** argv)
         {"cameras_while_running", cameras_while_running},
         {"camera_in_window_mode", camera_in_window_mode},
         {"cameras_after_replacing_assets", cameras_after_replacing_assets},
+        {"camera_after_a_failed_edit", camera_after_a_failed_edit},
         {"sensors_of_a_model", sensors_of_a_model},
         {"scene_builder_sensors", scene_builder_sensors},
         {"edit_scene_sensors_while_running", edit_scene_sensors_while_running},

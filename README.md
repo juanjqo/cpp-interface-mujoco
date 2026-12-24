@@ -420,6 +420,12 @@ but not what the program or the model has, since the program can be using it. Ea
 `edit_scene()` does, so with large meshes the simulation stops for some tenths of a second. They are lost when the
 program ends, unless they are saved in a file (see [Editor](#editor)).
 
+**Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z or Ctrl+Y), in the Edit menu, are for the changes of the scene made in the
+window: what was added, deleted, renamed or moved to another body, and the new poses and shapes. The simulation goes on, and
+what was deleted comes back as it was. They do not undo the motion of the simulation, nor the joints and the free bodies
+that were moved by hand after it started. When the program changes the scene (`edit_scene()`), the previous changes can
+no longer be undone.
+
 The **Trails** of the Properties panel draw the line that the selected body, or one of its sites (e.g., an end effector),
 leaves as it moves, with the color, the width and the length that you choose. They are only of the GUI: the program does
 not see them, and they are removed with their body. **Visualization > Trajectories** lists all the lines, also the
@@ -468,7 +474,6 @@ Your own programs with the GUI have **File > Save** too, e.g., to place a site b
   that the program gave to bodies and sites.
 - It is written again by MuJoCo: the simulation is the same, but the comments, the format and the `<include>` files of
   the original are not kept.
-- There is no undo yet.
 
 ### Plots
 

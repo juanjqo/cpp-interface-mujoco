@@ -130,6 +130,7 @@ set(TESTS
     cameras_while_running
     camera_in_window_mode
     cameras_after_replacing_assets
+    camera_after_a_failed_edit
     scene_builder_robot_with_meshes
     save_model
     save_model_from_memory

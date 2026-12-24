@@ -49,10 +49,11 @@ public:
 
     /**
      * @param window_mode True in WINDOW mode (GLFW is initialized): the context is a hidden window.
-     * @param m, d The model and data of the interface. They must outlive the renderer.
+     * @param m, d The model and data of the interface, which can replace them while the cameras are paused. Both
+     *        pointers must outlive the renderer.
      * @param physics_mutex The lock of d (and of the mutable parts of m).
      */
-    CameraRenderer(const bool& window_mode, const mjModel* m, mjData* d, std::mutex& physics_mutex);
+    CameraRenderer(const bool& window_mode, mjModel* const& m, mjData* const& d, std::mutex& physics_mutex);
     ~CameraRenderer();  // main thread
     CameraRenderer(const CameraRenderer&) = delete;
     CameraRenderer& operator=(const CameraRenderer&) = delete;
@@ -103,8 +104,8 @@ private:
     };
 
     const bool window_mode_;
-    const mjModel* m_;
-    mjData* d_;  // not const: mjv_updateScene() takes it so
+    mjModel* const& m_;
+    mjData* const& d_;  // the data are not const: mjv_updateScene() takes it so
     std::mutex& physics_mutex_;
     mjvOption option_;  // what the cameras show: the visual geometries, no sites, frames or labels
 

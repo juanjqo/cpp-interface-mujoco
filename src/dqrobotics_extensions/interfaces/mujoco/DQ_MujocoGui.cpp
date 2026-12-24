@@ -1003,6 +1003,7 @@ void MujocoGui::_request(const Requests& request)
         requests_.reset = true;
         requests_.reset_keyframe = request.reset_keyframe;
     }
+    requests_.history += request.history;
 }
 
 
@@ -1097,6 +1098,10 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     backend_lock.unlock();
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
+    const ImGuiID active_item = ImGui::GetActiveID();
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || (active_item != 0 && active_item != active_item_))
+        interaction_++;
+    active_item_ = active_item;
 
     // The bars first: the dock space fills the rest of the window
     _shortcuts(frame);
@@ -1264,6 +1269,13 @@ void MujocoGui::select_site(const mjModel* m, const int& site)
     picked_body_ = -1;
 }
 
+void MujocoGui::select_object(const mjModel* m, const mjtObj& type, const int& id)
+{
+    _select(m, type, id);
+    reveal_selection_ = true;
+    has_selection_ = selected_body_ > 0;
+}
+
 void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, const mjModel* m)
 {
     if (edit.action == SceneEdit::Action::REMOVE || edit.action == SceneEdit::Action::RENAME)
@@ -1280,9 +1292,7 @@ void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, con
     const int id = mj_name2id(m, edit.type, name.c_str());
     if (id < 0)
         return;
-    _select(m, edit.type, id);
-    reveal_selection_ = true;
-    has_selection_ = selected_body_ > 0;
+    select_object(m, edit.type, id);
 }
 
 int MujocoGui::pick_site(const mjModel* m, const mjData* d, const mjvOption& opt, const mjvScene& scn, const Pick& pick,
@@ -1627,6 +1637,14 @@ void MujocoGui::_shortcuts(const Frame& frame)
         _request({false, false, true, -1});
     if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
         _remove_selection(frame.m);
+    // Not while something is dragged
+    if (ImGui::GetIO().KeyCtrl && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    {
+        if (ImGui::IsKeyPressed(ImGuiKey_Z, true))
+            _request({.history = ImGui::GetIO().KeyShift ? 1 : -1});
+        if (ImGui::IsKeyPressed(ImGuiKey_Y, true))
+            _request({.history = 1});
+    }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
     {
         selected_body_ = -1;
@@ -2011,6 +2029,25 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::EndMenu();
     }
 
+    if (ImGui::BeginMenu("Edit"))
+    {
+        const Document document = _document();
+        if (ImGui::MenuItem(document.undo.empty() ? "Undo" : ("Undo " + document.undo + "###undo").c_str(), "Ctrl+Z", false,
+                            !document.undo.empty()))
+            _request({.history = -1});
+        if (ImGui::MenuItem(document.redo.empty() ? "Redo" : ("Redo " + document.redo + "###redo").c_str(), "Ctrl+Shift+Z",
+                            false, !document.redo.empty()))
+            _request({.history = 1});
+        ImGui::Separator();
+        const bool added = object_.id >= 0 ? _was_added(m, object_.type, object_.id)
+                                           : _was_added(m, mjOBJ_BODY, selected_body_);
+        if (ImGui::MenuItem("Delete", "Del", false, added))
+            _remove_selection(m);
+        if (!added && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("For what was added here");
+        ImGui::EndMenu();
+    }
+
     if (ImGui::BeginMenu("Simulation"))
     {
         if (ImGui::MenuItem(running ? "Pause" : "Play", "Space", false, !stepped))
@@ -2053,13 +2090,6 @@ void MujocoGui::_menu_bar(const Frame& frame)
             _add_object_menu(frame.cam);
             ImGui::EndMenu();
         }
-        ImGui::Separator();
-        const bool added = object_.id >= 0 ? _was_added(m, object_.type, object_.id)
-                                           : _was_added(m, mjOBJ_BODY, selected_body_);
-        if (ImGui::MenuItem("Delete", "Del", false, added))
-            _remove_selection(m);
-        if (!added && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("For what was added here");
         ImGui::EndMenu();
     }
 

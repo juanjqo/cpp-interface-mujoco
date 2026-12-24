@@ -35,7 +35,7 @@ constexpr double max_rate_hz = 1.0 / tick_period;
 constexpr int max_scene_geoms = 10000;
 }
 
-CameraRenderer::CameraRenderer(const bool& window_mode, const mjModel* m, mjData* d, std::mutex& physics_mutex)
+CameraRenderer::CameraRenderer(const bool& window_mode, mjModel* const& m, mjData* const& d, std::mutex& physics_mutex)
     : window_mode_(window_mode), m_(m), d_(d), physics_mutex_(physics_mutex)
 {
     mjv_defaultOption(&option_);
