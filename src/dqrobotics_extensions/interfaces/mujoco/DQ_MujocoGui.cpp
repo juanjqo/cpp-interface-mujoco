@@ -948,6 +948,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     gizmo_ = GizmoInput();  // set by the Properties panel or the gizmo
     joint_ = JointInput();
     harness_ = HarnessInput();
+    trajectory_ = TrajectoryInput();
     _scene_panel(frame);
     _properties_panel(frame);
     _joints_panel(frame);
@@ -1665,6 +1666,9 @@ void MujocoGui::_properties_panel(const Frame& frame)
             if (harness.body == b && ImGui::CollapsingHeader("Harness", ImGuiTreeNodeFlags_DefaultOpen))
                 _harness_section(harness);
 
+        if (b > 0 && ImGui::CollapsingHeader("Trails", ImGuiTreeNodeFlags_DefaultOpen))
+            _trails_section(frame, b);
+
         for (int i = 0; i < m->ncam; i++)
         {
             const char* name = mj_id2name(m, mjOBJ_CAMERA, i);
@@ -1783,6 +1787,141 @@ void MujocoGui::_harness_section(const Harness& shown)
         harness_.changed = true;
         harness_.harness = harness;
     }
+}
+
+/**
+ * @brief _trails_section adds, edits and removes the trails of a body and of its sites. The trails that the program
+ *        added to them are also listed, to hide them.
+ */
+void MujocoGui::_trails_section(const Frame& frame, const int& b)
+{
+    using Action = TrajectoryInput::Action;
+    const mjModel* m = frame.m;
+    auto trails_of = [&](const bool& of_site, const int& id) {
+        const char* name = mj_id2name(m, of_site ? mjOBJ_SITE : mjOBJ_BODY, id);
+        ImGui::PushID(of_site ? id + m->nbody : id);
+        const Trajectory* shown = nullptr;
+        for (const Trajectory& t : frame.trajectories)
+            if (t.of_gui && t.of_site == of_site && t.source_id == id)
+                shown = &t;
+
+        // The trails follow their body or site by its name
+        ImGui::BeginDisabled(!name);
+        bool active = shown != nullptr;
+        const std::string label = of_site ? "Site " + std::string(name ? name : "(unnamed)") : "Body";
+        if (ImGui::Checkbox(label.c_str(), &active))
+        {
+            static const std::array<float, 4> colors[] = {
+                {1.0f, 0.55f, 0.1f, 1.0f}, {0.2f, 0.85f, 1.0f, 1.0f}, {0.4f, 0.9f, 0.35f, 1.0f},
+                {1.0f, 0.35f, 0.65f, 1.0f}, {1.0f, 0.9f, 0.2f, 1.0f}, {0.7f, 0.55f, 1.0f, 1.0f}};
+            Trajectory trail;
+            trail.name = name;
+            trail.of_gui = true;
+            trail.of_site = of_site;
+            trail.rgba = colors[active ? trails_added_++ % IM_ARRAYSIZE(colors) : 0];
+            trajectory_ = {active ? Action::ADD : Action::REMOVE, trail};
+        }
+        ImGui::EndDisabled();
+        if (!name && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("It has no name in the model.");
+
+        if (shown)
+        {
+            Trajectory trail = *shown;
+            ImGui::Indent();
+            bool changed = ImGui::ColorEdit4("##color", trail.rgba.data(),
+                                             ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Color");
+            ImGui::SameLine();
+            const float width = 0.5f * (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x);
+            ImGui::SetNextItemWidth(width);
+            changed |= ImGui::SliderFloat("##width", &trail.line_width, 1, 10, "%.0f px", ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Line width");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(width);
+            changed |= ImGui::SliderFloat("##length", &trail.length, 0.1f, 50, "%.1f m",
+                                          ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Length of the trail");
+            if (changed)
+                trajectory_ = {Action::CHANGE, trail};
+            if (ImGui::Button("Clear"))
+                trajectory_ = {Action::CLEAR, trail};
+            ImGui::Unindent();
+        }
+        for (const Trajectory& t : frame.trajectories)
+        {
+            if (t.of_gui || !t.is_trail || t.of_site != of_site || t.source_id != id)
+                continue;
+            bool visible = !t.hidden;
+            if (ImGui::Checkbox((t.name + " (of the program)").c_str(), &visible))
+            {
+                trajectory_ = {Action::CHANGE, t};
+                trajectory_.trajectory.hidden = !visible;
+            }
+        }
+        ImGui::PopID();
+    };
+
+    trails_of(false, b);
+    for (int i = 0; i < m->nsite; i++)
+        if (m->site_bodyid[i] == b && mj_id2name(m, mjOBJ_SITE, i))
+            trails_of(true, i);
+}
+
+/**
+ * @brief _trajectories_section lists all the lines, of the program and of the GUI, to hide them.
+ */
+void MujocoGui::_trajectories_section(const Frame& frame)
+{
+    using Action = TrajectoryInput::Action;
+    if (frame.trajectories.empty())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("None. Add a trail to a body in the Properties panel.");
+        ImGui::PopStyleColor();
+        return;
+    }
+
+    const bool any_visible = std::any_of(frame.trajectories.begin(), frame.trajectories.end(),
+                                         [](const Trajectory& t) { return !t.hidden; });
+    bool visible = any_visible;
+    if (ImGui::Checkbox("Show", &visible))
+    {
+        trajectory_.action = Action::HIDE_ALL;
+        trajectory_.trajectory.hidden = !visible;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Clear trails"))
+        trajectory_.action = Action::CLEAR_TRAILS;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("The trails start again from where their bodies are");
+
+    if (!ImGui::TreeNodeEx("##trajectories", ImGuiTreeNodeFlags_SpanAvailWidth, "Lines (%zu)",
+                           frame.trajectories.size()))
+        return;
+    for (std::size_t i = 0; i < frame.trajectories.size(); i++)
+    {
+        const Trajectory& t = frame.trajectories[i];
+        ImGui::PushID(static_cast<int>(i));
+        const float size = ImGui::GetFrameHeight();
+        ImGui::ColorButton("##color", ImVec4(t.rgba[0], t.rgba[1], t.rgba[2], 1),
+                           ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(0.4f * size, size));
+        ImGui::SameLine();
+        bool shown = !t.hidden;
+        if (ImGui::Checkbox(t.name.c_str(), &shown))
+        {
+            trajectory_ = {Action::CHANGE, t};
+            trajectory_.trajectory.hidden = !shown;
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s, %s", t.is_trail ? "Trail" : "Trajectory",
+                              t.of_gui ? "added in the GUI" : "added by the program");
+        ImGui::PopID();
+    }
+    ImGui::TreePop();
 }
 
 void MujocoGui::_pose_section(const Frame& frame, const int& b)
@@ -2101,6 +2240,9 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         static const int rendering[] = {mjRND_SHADOW, mjRND_REFLECTION, mjRND_SKYBOX, mjRND_HAZE, mjRND_FOG,
                                         mjRND_WIREFRAME};
         checkboxes("##rendering", rendering, IM_ARRAYSIZE(rendering), mjRNDSTRING, scn.flags);
+
+        ImGui::SeparatorText("Trajectories");
+        _trajectories_section(frame);
 
         ImGui::SeparatorText("Show");
         bool centers_of_mass = opt.flags[mjVIS_COM] != 0;

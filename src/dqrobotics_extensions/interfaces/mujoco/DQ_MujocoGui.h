@@ -9,6 +9,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 
 #pragma once
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <deque>
 #include <functional>
@@ -107,6 +108,23 @@ public:
     };
 
     /**
+     * @brief A trajectory or a trail (DQ_MujocoInterface::add_trajectory(), add_trail_trajectory()), or a trail added
+     *        in the Properties panel, as the GUI shows and edits it.
+     */
+    struct Trajectory
+    {
+        std::string name;       // of a trail of the GUI, the name of its body or site
+        bool of_gui = false;    // added in the GUI: the others are of the program, and can only be hidden
+        bool is_trail = false;
+        bool of_site = false;   // the trail of a site, instead of a body
+        int source_id = -1;     // of the body or the site (-1: none, e.g., a reference frame)
+        std::array<float, 4> rgba = {0, 0, 0, 1};
+        float line_width = 2;   // pixels
+        float length = 1;       // of a trail, about (m)
+        bool hidden = false;
+    };
+
+    /**
      * @brief What the viewer thread gives the GUI to draw a frame. The caller holds the viewer lock,
      *        which protects m (its structure), opt, scn, cam and tracking_body.
      */
@@ -125,6 +143,7 @@ public:
         int framebuffer_width, framebuffer_height;  // pixels (rendering)
         const std::vector<Harness>& harnesses;
         const CameraRenderer* cameras;  // the images of the camera windows (nullptr: no camera was started)
+        const std::vector<Trajectory>& trajectories;
     };
 
     /**
@@ -208,6 +227,25 @@ public:
     };
 
     /**
+     * @brief The change of the trajectories asked in the last frame.
+     */
+    struct TrajectoryInput
+    {
+        enum class Action
+        {
+            NONE,
+            ADD,           // a trail of the GUI, with the values of trajectory
+            REMOVE,        // a trail of the GUI
+            CLEAR,         // the points of a trail of the GUI
+            CHANGE,        // to the values of trajectory (only hidden, if it is of the program)
+            CLEAR_TRAILS,  // the points of all the trails
+            HIDE_ALL       // or show them, as trajectory.hidden
+        };
+        Action action = Action::NONE;
+        Trajectory trajectory;
+    };
+
+    /**
      * @param content_scale Scale of the contents of the window (e.g., 2 on a high-DPI display).
      */
     explicit MujocoGui(const float& content_scale);
@@ -257,6 +295,7 @@ public:
     const GizmoInput& gizmo_input() const { return gizmo_; }
     const JointInput& joint_input() const { return joint_; }
     const HarnessInput& harness_input() const { return harness_; }
+    const TrajectoryInput& trajectory_input() const { return trajectory_; }
     // Makes the geoms of the selected body and of its children glow, in the selection color (amber) (call it
     // after mjv_updateScene(), which makes the geoms of the frame)
     void highlight_selection(const mjModel* m, mjvScene& scn) const;
@@ -323,6 +362,10 @@ private:
     int joint_holding_ = -1;  // the joint held by its slider (-1: none)
     // The harness edited in the Properties panel
     HarnessInput harness_;
+
+    // The trajectory changed in the Properties or the Visualization panel
+    TrajectoryInput trajectory_;
+    int trails_added_ = 0;  // each new trail has the next color
     bool show_scene_ = true;
     bool show_properties_ = true;
     bool show_joints_ = true;
@@ -393,6 +436,8 @@ private:
     void _shortcuts(const Frame& frame);
     void _pose_section(const Frame& frame, const int& body);
     void _harness_section(const Harness& harness);
+    void _trails_section(const Frame& frame, const int& body);
+    void _trajectories_section(const Frame& frame);
     void _viewport_overlay(const Frame& frame, const float view_rect[4]);
     void _viewport_toolbar(const float view_rect[4]);
 };

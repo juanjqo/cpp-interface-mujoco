@@ -505,6 +505,7 @@ public:
         std::deque<std::array<mjtNum, 3>> points;
         std::array<float, 4> rgba;
         float line_width;  // pixels
+        bool hidden{false};  // in the GUI
         // Only trails
         bool is_trail{false};
         bool has_source{false};  // false once the source is removed: the trail stays, but it does not grow
@@ -532,6 +533,8 @@ public:
         }
     };
     std::map<std::string, Trajectory> trajectories_;
+    // The trails added in the GUI, by their source. They are apart so that they never use the names of the program.
+    std::map<std::pair<TRAIL_SOURCE, std::string>, Trajectory> gui_trails_;
     // Centers of mass drawn in the viewer (add_center_of_mass()), by body
     struct CenterOfMass
     {
@@ -820,6 +823,7 @@ public:
             std::erase_if(trajectories_, [](const auto& t) {
                 return t.second.is_trail && t.second.source != TRAIL_SOURCE::REFERENCE_FRAME;
             });
+            gui_trails_.clear();
         }
         xfrc_without_harnesses_.assign(6 * m_->nbody, 0);
         // Catch up at most 50 ms of simulation per wake-up of the physics thread
@@ -1117,14 +1121,15 @@ public:
         {
             // The body and site ids can change. The trails whose source was removed stay as they are.
             std::lock_guard<std::mutex> trajectories_lock(trajectories_mutex_);
-            for (auto& [name, t] : trajectories_)
-            {
+            _for_each_trajectory([&](Trajectory& t) {
                 if (!t.has_source || t.source == TRAIL_SOURCE::REFERENCE_FRAME)
-                    continue;
+                    return;
                 const mjtObj type = t.source == TRAIL_SOURCE::BODY ? mjOBJ_BODY : mjOBJ_SITE;
                 t.source_id = mj_name2id(m_, type, t.source_name.c_str());
                 t.has_source = t.source_id >= 0 && !scene.was_removed(type, t.source_name);
-            }
+            });
+            // Those of the GUI are edited with their body: they are removed with it
+            std::erase_if(gui_trails_, [](const auto& t) { return !t.second.has_source; });
         }
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         if (m_->opt.timestep != old_timestep)
@@ -1402,6 +1407,25 @@ public:
     }
 
     /**
+     * @brief _for_each_trajectory calls a function with each trajectory of the program and each trail of the GUI.
+     *        The caller must hold trajectories_mutex_.
+     */
+    template <typename Function>
+    void _for_each_trajectory(Function&& function)
+    {
+        for (auto& [name, t] : trajectories_)
+            function(t);
+        for (auto& [source, t] : gui_trails_)
+            function(t);
+    }
+
+    // Where the body or the site of a trail is. The caller must hold physics_mutex_.
+    const mjtNum* _trail_position(const Trajectory& trail) const
+    {
+        return (trail.source == TRAIL_SOURCE::BODY ? d_->xpos : d_->site_xpos) + 3 * trail.source_id;
+    }
+
+    /**
      * @brief _update_trails adds the current positions of the bodies and sites to their trails. The
      *        caller must hold physics_mutex_. (Those of the reference frames grow in
      *        set_reference_frame_pose().)
@@ -1409,12 +1433,10 @@ public:
     void _update_trails()
     {
         std::lock_guard<std::mutex> lock(trajectories_mutex_);
-        for (auto& [name, t] : trajectories_)
-        {
-            if (!t.has_source || t.source == TRAIL_SOURCE::REFERENCE_FRAME)
-                continue;
-            t.add_trail_point((t.source == TRAIL_SOURCE::BODY ? d_->xpos : d_->site_xpos) + 3 * t.source_id);
-        }
+        _for_each_trajectory([this](Trajectory& t) {
+            if (t.has_source && t.source != TRAIL_SOURCE::REFERENCE_FRAME)
+                t.add_trail_point(_trail_position(t));
+        });
     }
 
     /**
@@ -1424,9 +1446,10 @@ public:
     void _clear_trails()
     {
         std::lock_guard<std::mutex> lock(trajectories_mutex_);
-        for (auto& [name, t] : trajectories_)
+        _for_each_trajectory([](Trajectory& t) {
             if (t.is_trail)
                 t.points.clear();
+        });
     }
 
     /**
@@ -1478,10 +1501,9 @@ public:
     {
         std::lock_guard<std::mutex> lock(trajectories_mutex_);
         std::vector<Polyline> polylines;
-        for (const auto& [name, t] : trajectories_)
-        {
-            if (t.points.size() < 2)
-                continue;
+        _for_each_trajectory([&](const Trajectory& t) {
+            if (t.points.size() < 2 || t.hidden)
+                return;
             Polyline& polyline = polylines.emplace_back();
             polyline.rgba = t.rgba;
             polyline.line_width = t.line_width;
@@ -1489,7 +1511,7 @@ public:
             for (const auto& p : t.points)
                 polyline.points.insert(polyline.points.end(), {static_cast<float>(p[0]), static_cast<float>(p[1]),
                                                                static_cast<float>(p[2])});
-        }
+        });
         return polylines;
     }
 
@@ -1655,7 +1677,8 @@ public:
                 viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_, camera_tracking_body_,
                                              center_of_mass_projection_, support_polygon_view_, statistics,
                                              screen_width_.load(), screen_height_.load(),
-                                             viewport.width, viewport.height, gui_harnesses, cameras_.get()});
+                                             viewport.width, viewport.height, gui_harnesses, cameras_.get(),
+                                             _gui_trajectories()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -1681,6 +1704,7 @@ public:
                 _gizmo(gui->gizmo_input());
                 _joint(gui->joint_input());
                 _harness(gui->harness_input());
+                _trajectory_input(gui->trajectory_input());
                 mjr_render(viewport, &scn_, &con_);
                 _draw_polylines(polylines);
                 draw_support_polygons(scn_, support_polygons);
@@ -1944,6 +1968,106 @@ public:
             h.type = g.spring ? HARNESS_TYPE::SPRING : HARNESS_TYPE::ROPE;
             h.enabled = g.enabled;
         }
+    }
+
+    /**
+     * @brief _gui_trajectories returns the trajectories and the trails as the GUI lists them: first those of the
+     *        program.
+     */
+    std::vector<MujocoGui::Trajectory> _gui_trajectories()
+    {
+        std::vector<MujocoGui::Trajectory> trajectories;
+        auto add = [&](const std::string& name, const Trajectory& t, const bool& of_gui) {
+            MujocoGui::Trajectory& g = trajectories.emplace_back();
+            g.name = name;
+            g.of_gui = of_gui;
+            g.is_trail = t.is_trail;
+            g.of_site = t.source == TRAIL_SOURCE::SITE;
+            if (t.has_source && t.source != TRAIL_SOURCE::REFERENCE_FRAME)
+                g.source_id = t.source_id;
+            g.rgba = t.rgba;
+            g.line_width = t.line_width;
+            g.length = static_cast<float>(t.is_trail ? (t.max_points - 1) * t.min_distance : 0);
+            g.hidden = t.hidden;
+        };
+        std::lock_guard<std::mutex> lock(trajectories_mutex_);
+        for (const auto& [name, t] : trajectories_)
+            add(name, t, false);
+        for (const auto& [source, t] : gui_trails_)
+            add(source.second, t, true);
+        return trajectories;
+    }
+
+    /**
+     * @brief _trajectory_input applies the changes of the trajectories made in the GUI. Those of the program can only
+     *        be hidden, and their trails cleared. Viewer thread, with viewer_mutex_ held.
+     */
+    void _trajectory_input(const MujocoGui::TrajectoryInput& input)
+    {
+        using Action = MujocoGui::TrajectoryInput::Action;
+        if (input.action == Action::NONE)
+            return;
+        if (input.action == Action::CLEAR_TRAILS)
+        {
+            _clear_trails();
+            return;
+        }
+
+        const MujocoGui::Trajectory& g = input.trajectory;
+        const TRAIL_SOURCE source = g.of_site ? TRAIL_SOURCE::SITE : TRAIL_SOURCE::BODY;
+        std::lock_guard<std::mutex> physics_lock(physics_mutex_);  // for the first point of a new trail
+        std::lock_guard<std::mutex> lock(trajectories_mutex_);
+        if (input.action == Action::HIDE_ALL)
+        {
+            _for_each_trajectory([&](Trajectory& t) { t.hidden = g.hidden; });
+            return;
+        }
+        if (!g.of_gui)
+        {
+            const auto it = trajectories_.find(g.name);
+            if (it != trajectories_.end())
+                it->second.hidden = g.hidden;
+            return;
+        }
+
+        const std::pair<TRAIL_SOURCE, std::string> key{source, g.name};
+        if (input.action == Action::ADD)
+        {
+            Trajectory trail;
+            trail.is_trail = true;
+            trail.source = source;
+            trail.source_name = g.name;
+            trail.source_id = mj_name2id(m_, g.of_site ? mjOBJ_SITE : mjOBJ_BODY, g.name.c_str());
+            trail.has_source = trail.source_id >= 0;
+            if (!trail.has_source)
+                return;
+            gui_trails_[key] = std::move(trail);
+        }
+        const auto it = gui_trails_.find(key);
+        if (it == gui_trails_.end())
+            return;
+        Trajectory& trail = it->second;
+        switch (input.action)
+        {
+        case Action::REMOVE:
+            gui_trails_.erase(it);
+            return;
+        case Action::CLEAR:
+            trail.points.clear();
+            return;
+        default:
+            break;
+        }
+        trail.rgba = g.rgba;
+        trail.line_width = g.line_width;
+        trail.hidden = g.hidden;
+        // At most 2000 points: those of a long trail are farther from each other
+        trail.min_distance = std::max(0.002, g.length / 2000.0);
+        trail.max_points = static_cast<std::size_t>(std::lround(std::max(0.01f, g.length) / trail.min_distance)) + 1;
+        while (trail.points.size() > trail.max_points)
+            trail.points.pop_front();
+        if (input.action == Action::ADD)
+            trail.add_trail_point(_trail_position(trail));
     }
 
     /**
@@ -4408,7 +4532,7 @@ void DQ_MujocoInterface::add_trail_trajectory(const std::string& name,
     if (trail.source_id < 0)
         throw std::runtime_error(function_name + ". The " + (is_body ? "body" : "site") + " \"" + source_name
                                  + "\" does not exist in the model.");
-    trail.add_trail_point((is_body ? impl_->d_->xpos : impl_->d_->site_xpos) + 3 * trail.source_id);
+    trail.add_trail_point(impl_->_trail_position(trail));
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     impl_->_insert_trajectory(name, std::move(trail), function_name);
 }

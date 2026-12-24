@@ -37,8 +37,8 @@ The programs that use it can be in C++17.
   pose of the selected body, joints within their limits, sensors, visualization options, a profiler of the simulation
   steps, and play/pause/step/reset controls. Select bodies by clicking them, and push, drag or rotate them with the
   mouse (Ctrl + drag, MuJoCo's perturbation), or place them with a gizmo, and turn the camera with a navigation gizmo
-  that shows the axes of the world. Floating windows show what the cameras of the model see. Built with
-  [Dear ImGui](https://github.com/ocornut/imgui)
+  that shows the axes of the world. Floating windows show what the cameras of the model see, and
+  bodies and sites can leave trails. Built with [Dear ImGui](https://github.com/ocornut/imgui)
 - Simulation reset, to the initial configuration or to a keyframe of the model
 - Headless mode (no window) for automated tests, CI and batch experiments
 - Generic robots library: generic robot models embedded in the library, loaded by including a header (no model files
@@ -379,6 +379,11 @@ robot; bodies moved by their joints have none. A dragged body is held at the giz
 (free bodies are released with zero velocity). Fixed bodies keep their new pose, also in `edit_scene()`;
 `reset_simulation()` puts free and kinematic bodies back. The **navigation gizmo**, in the top-right corner, shows the
 axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or drag the gizmo to turn the camera.
+
+The **Trails** of the Properties panel draw the line that the selected body, or one of its sites (e.g., an end effector),
+leaves as it moves, with the color, the width and the length that you choose. They are only of the GUI: the program does
+not see them, and they are removed with their body. **Visualization > Trajectories** lists all the lines, also the
+[trajectories](#trajectories) of the program, to hide them or to start the trails again.
 
 For exact values, the **Pose** fields of the Properties panel set the position (m) and the rotation of those bodies,
 as in Blender, CoppeliaSim and Omniverse: drag a value, or double-click it to type one. The rotation is shown as Euler
