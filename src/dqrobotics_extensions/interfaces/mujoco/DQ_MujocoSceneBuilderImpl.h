@@ -39,7 +39,7 @@ public:
     // all keyframes, when a body is deleted) pending until the next compilation.
     std::vector<std::string> dropped_keyframes_;
 
-    // The files (meshes, textures, ...) of the robots added by this builder, by their path in the
+    // The files (meshes, textures, ...) of the robots and meshes added by this builder, by their path in the
     // scene: robot_assets/<name>_<hash of the content>.<extension>, so that the same file is
     // stored once, and different files never share a path (or a file name, which MuJoCo's virtual
     // file system also matches). build() returns them; edit_scene() adds them to the interface.
@@ -76,7 +76,9 @@ public:
 
     void add_primitive(const std::string& name, const DQ_robotics::DQ& pose, const mjtGeom& type,
                        const double size[3], const BODY& body, const Eigen::Vector4d& rgba,
-                       const double& mass, const std::string& parent_body);
+                       const double& mass, const std::string& parent_body, const std::string& mesh = "");
+    // Adds a mesh (the asset) to the scene, with its file, unless it already has it, and returns its name
+    std::string add_mesh_asset(const std::string& file, const double& scale, const std::string& function_name);
     DQ_MujocoRobotDescription add_robot(const DQ_MujocoRobotDescription& robot,
                                         const std::string& prefix, const DQ_robotics::DQ& pose,
                                         const std::string& parent_body);

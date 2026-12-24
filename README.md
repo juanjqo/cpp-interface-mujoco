@@ -44,9 +44,9 @@ The programs that use it can be in C++17.
 - Generic robots library: generic robot models embedded in the library, loaded by including a header (no model files
   needed). Models of real robots (e.g., the Unitree B1 and Z1) are in
   [cpp-interface-mujoco-robots](https://github.com/juanjqo/cpp-interface-mujoco-robots), a package built on this one
-- Scene builder: build a scene in code (floor, planes, lights, boxes, spheres, cylinders, capsules, sites and robots,
-  posed with dual quaternions), put objects on robots or on other objects, set their friction, and edit the scene while
-  it runs: add or remove objects and robots without resetting the simulation
+- Scene builder: build a scene in code (floor, planes, lights, boxes, spheres, cylinders, capsules, meshes, sites and
+  robots, posed with dual quaternions), put objects on robots or on other objects, set their friction, and edit the scene
+  while it runs: add or remove objects and robots without resetting the simulation
 - CMake package: `find_package(dqrobotics-interface-mujoco)`, the targets `dqrobotics_extensions::interface-mujoco`
   and `dqrobotics_extensions::interface-mujoco-generic-robots`, and `dq_mujoco_embed_model()` to embed models
 
@@ -743,6 +743,18 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
   scene.add_box("bin_right", x_right, {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
   ```
   Objects on the same body do not collide with each other. Removing the body removes them.
+- **Meshes:** `add_mesh()` adds an object from an STL (binary), OBJ or MSH file. The scale turns the units of the file into
+  meters:
+  ```cpp
+  scene.add_mesh("mug", x_mug, "mug.stl", BODY::FREE, {0.9, 0.9, 0.9, 1}, 0.3, 0.001);  // mass (kg), scale (from mm)
+  ```
+  The file is read at that moment and stored in the scene. Its colors and textures are not used. MuJoCo uses the convex
+  hull of the mesh in the contacts, so a mug collides as if it were full. For a hollow object, disable the collisions of
+  the mesh and put simple objects on it:
+  ```cpp
+  scene.set_collisions("mug", false);
+  scene.add_box("mug_bottom", x_bottom, {0.03, 0.03, 0.002}, BODY::FIXED, {1, 1, 1, 0}, 0.0, "mug");  // invisible; the same for its walls
+  ```
 - **Planes:** `add_plane()` adds, e.g., a wall or a slope, `FIXED` or `KINEMATIC`. Its normal is the z axis of its pose,
   and it is solid behind. In MuJoCo the contacts of a plane are always infinite: its half sizes only change how it is
   drawn. For a surface that ends, e.g., a ramp, use a thin box.
@@ -752,9 +764,9 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
 - **Robots with meshes and textures** (e.g., those of cpp-interface-mujoco-robots) must have their files in the
-  assets of their model. The scene keeps them under `robot_assets/`, with the hash of their content in the name, so a
-  file shared by several robots is stored once. `build()` returns them in its `assets`: to save the scene, write the
-  `xml` and each asset at its path, relative to the XML file.
+  assets of their model. The scene keeps them, and those of `add_mesh()`, under `robot_assets/`, with the hash of their
+  content in the name, so a file used several times is stored once. `build()` returns them in its `assets`: to save the
+  scene, write the `xml` and each asset at its path, relative to the XML file.
 
 #### Editing a scene while it runs
 
@@ -951,6 +963,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `add_floor(name)` | An infinite checkered floor at z = 0 |
 | `add_light(name, position, direction, directional)` | A spot or directional light |
 | `add_box/sphere/cylinder/capsule(name, x, sizes..., body, rgba, mass, parent)` | A primitive object, `FIXED`, `KINEMATIC` or `FREE`, or `FIXED` to the body `parent` |
+| `add_mesh(name, x, file, body, rgba, mass, scale, parent)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull) |
 | `add_plane(name, x, half_sizes, body, rgba)` | A plane, `FIXED` or `KINEMATIC`, with its normal along the z axis of `x` (its contacts are infinite) |
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
 | `add_site(name, x, size, rgba)` | A site in the world (a frame without physics) |

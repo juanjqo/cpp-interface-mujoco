@@ -12,6 +12,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <iterator>
 #include <limits>
 #include <mutex>
@@ -236,7 +237,7 @@ std::string join_path(const std::string& directory, const std::string& file)
     return (last == '/' || last == '\\') ? directory + file : directory + "/" + file;
 }
 
-// The path of a file of a robot in the scene: robot_assets/<name>_<hash>.<extension>. The hash
+// The path of a file of a robot, or of add_mesh(), in the scene: robot_assets/<name>_<hash>.<extension>. The hash
 // (64-bit FNV-1a of the content) makes it the same for the same file, and different for different
 // files, also in the file name (MuJoCo's virtual file system falls back to matching file names).
 std::string scene_path(const std::string& original, const std::vector<unsigned char>& content)
@@ -417,7 +418,7 @@ void DQ_MujocoSceneBuilder::Impl::check_name_is_free(const mjtObj& type, const s
 void DQ_MujocoSceneBuilder::Impl::add_primitive(const std::string& name, const DQ& pose, const mjtGeom& type,
                                                 const double size[3], const BODY& body,
                                                 const Vector4d& rgba, const double& mass,
-                                                const std::string& parent_body)
+                                                const std::string& parent_body, const std::string& mesh)
 {
     const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::add_primitive";
     check_name_is_free(mjOBJ_BODY, name);
@@ -451,10 +452,68 @@ void DQ_MujocoSceneBuilder::Impl::add_primitive(const std::string& name, const D
     mjs_setName(geom->element, name.c_str());
     geom->type = type;
     std::copy(size, size + 3, geom->size);
+    if (!mesh.empty())
+        mjs_setString(geom->meshname, mesh.c_str());
     for (int k = 0; k < 4; k++)
         geom->rgba[k] = static_cast<float>(rgba(k));
     if (body == BODY::FREE || on_a_body)
         geom->mass = mass;
+}
+
+std::string DQ_MujocoSceneBuilder::Impl::add_mesh_asset(const std::string& file, const double& scale,
+                                                        const std::string& function_name)
+{
+    std::ifstream stream(file, std::ios::binary);
+    const std::vector<unsigned char> content{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    if (!stream || content.empty())
+        throw std::runtime_error(function_name + ". Failed to read the file \"" + file + "\".");
+
+    // The name of the mesh has the hash of the file and the scale, so the objects with the same ones share it
+    const std::string path = scene_path(file, content);
+    std::string name = strip_path(path);
+    if (scale != 1)
+    {
+        char scale_text[32];
+        std::snprintf(scale_text, sizeof(scale_text), "_x%.17g", scale);
+        name += scale_text;
+    }
+    auto add_to = [&](mjSpec* spec) {
+        mjsMesh* mesh = mjs_addMesh(spec, nullptr);
+        mjs_setName(mesh->element, name.c_str());
+        mjs_setString(mesh->file, path.c_str());
+        std::fill(mesh->scale, mesh->scale + 3, scale);
+        // The convex hull is what collides, and it has a volume also if the mesh is not closed
+        mesh->inertia = mjMESH_INERTIA_CONVEX;
+    };
+
+    // Compile it alone first, to tell now if the file is not valid
+    if (!mjs_findElement(spec_, mjOBJ_MESH, name.c_str()))
+    {
+        ScopedVFS vfs;
+        if (!vfs.add(path, content.data(), content.size()))
+            throw std::runtime_error(function_name + ". Failed to read the file \"" + file + "\".");
+        struct Check
+        {
+            mjSpec* spec = mj_makeSpec();
+            mjModel* model = nullptr;
+            ~Check()
+            {
+                if (model) mj_deleteModel(model);
+                mj_deleteSpec(spec);
+            }
+        } check;
+        add_to(check.spec);
+        mjsGeom* geom = mjs_addGeom(mjs_findBody(check.spec, "world"), nullptr);
+        geom->type = mjGEOM_MESH;
+        mjs_setString(geom->meshname, name.c_str());
+        check.model = mj_compile(check.spec, &vfs.vfs);
+        if (!check.model)
+            throw std::runtime_error(function_name + ". The file \"" + file + "\" is not a valid mesh: "
+                                     + mjs_getError(check.spec));
+        add_to(spec_);
+    }
+    assets_.emplace(path, content);
+    return name;
 }
 
 DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot(const DQ_MujocoRobotDescription& robot,
@@ -1030,6 +1089,54 @@ void DQ_MujocoSceneBuilder::add_capsule(const std::string& name, const DQ& pose,
 }
 
 /**
+ * @brief Add a mesh, from a file
+ * @param pose Pose of the frame of the file (its origin and axes) in the world, or in the frame of
+ *        parent_body.
+ * @param file Path of an STL (binary), OBJ or MSH file. It is read now, and stored in the scene: it is not
+ *        needed later. The colors and textures of the file are not used.
+ * @param scale Factor that turns the units of the file into meters, e.g., 0.001 for a file in millimeters.
+ * @param name,body,rgba,mass,parent_body See add_box().
+ *
+ * @code
+ * scene.add_mesh("mug", x_mug, "mug.stl", BODY::FREE, {0.9, 0.9, 0.9, 1}, 0.3, 0.001);
+ * @endcode
+ *
+ * @note MuJoCo uses the convex hull of the mesh in the contacts: a mug collides as if it were full, although
+ *       it is drawn hollow. Its center of mass and its inertia are those of the convex hull too. For a
+ *       hollow object, disable the collisions of the mesh with set_collisions(), and put simple objects
+ *       on it (or several convex meshes) with parent_body.
+ * @note The objects with the same file and scale share the mesh. Large meshes make build() and
+ *       DQ_MujocoInterface::edit_scene() slower.
+ * @throws std::invalid_argument If the scale is not positive, or as add_box()
+ * @throws std::runtime_error If the file cannot be read, or is not a valid mesh (with MuJoCo's message)
+ */
+void DQ_MujocoSceneBuilder::add_mesh(const std::string& name, const DQ& pose, const std::string& file,
+                                     const BODY& body, const Vector4d& rgba, const double& mass,
+                                     const double& scale, const std::string& parent_body)
+{
+    const std::string function_name = error_msg_layout_ + "add_mesh";
+    if (!std::isfinite(scale) || scale <= 0)
+        throw std::invalid_argument(function_name + ". The scale must be positive.");
+    const std::set<mjsElement*> meshes_before = elements_of(impl_->spec_, mjOBJ_MESH);
+    const auto assets_before = impl_->assets_;
+    const std::string mesh = impl_->add_mesh_asset(file, scale, function_name);
+    try
+    {
+        const double size[3] = {0, 0, 0};
+        impl_->add_primitive(name, pose, mjGEOM_MESH, size, body, rgba, mass, parent_body, mesh);
+    }
+    catch (...)
+    {
+        // Without the object, its mesh is not needed
+        for (mjsElement* e : elements_of(impl_->spec_, mjOBJ_MESH))
+            if (!meshes_before.count(e))
+                mjs_delete(impl_->spec_, e);
+        impl_->assets_ = assets_before;
+        throw;
+    }
+}
+
+/**
  * @brief Add a plane, e.g., a wall, a ceiling or a slope
  * @param name Name of the object (its body and its geometry).
  * @param pose Pose of the center of the plane in the world. The z axis is its normal: the plane is solid
@@ -1390,7 +1497,7 @@ void DQ_MujocoSceneBuilder::set_friction(const std::string& bodyname, const doub
 /**
  * @brief Build the scene
  * @return The scene as a DQ_MujocoModel, to load with DQ_MujocoInterface::load_model(). Its xml is
- *         the MJCF of the scene, and its assets are the files of the robots (meshes, textures),
+ *         the MJCF of the scene, and its assets are the files of the robots and of add_mesh(),
  *         under robot_assets/. To save the scene, write the xml and each asset at its path,
  *         relative to the xml file.
  * @throws std::runtime_error If the scene is invalid (with MuJoCo's message)

@@ -2405,6 +2405,161 @@ static void remove_and_add_again()
     }
 }
 
+// A directory for the files of a test, deleted with it
+struct TestDirectory
+{
+    const std::filesystem::path path;
+    explicit TestDirectory(const std::string& name) : path(std::filesystem::temp_directory_path() / name)
+    {
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directories(path);
+    }
+    ~TestDirectory() { std::filesystem::remove_all(path); }
+    std::string write(const std::string& name, const std::string& content) const
+    {
+        std::ofstream(path / name, std::ios::binary) << content;
+        return (path / name).string();
+    }
+};
+
+// A box from the origin to size, as an OBJ file (with a material, which is ignored) or a binary STL file
+static std::string box_file(const Vector3d& size, const bool& stl)
+{
+    const int faces[12][3] = {{0,2,1}, {1,2,3}, {4,5,6}, {5,7,6}, {0,1,4}, {1,5,4},
+                              {2,6,3}, {3,6,7}, {0,4,2}, {2,4,6}, {1,3,5}, {3,7,5}};
+    auto vertex = [&](const int& i) {
+        return std::array<float, 3>{static_cast<float>((i & 1)*size(0)), static_cast<float>(((i >> 1) & 1)*size(1)),
+                                    static_cast<float>(((i >> 2) & 1)*size(2))};
+    };
+    std::ostringstream out;
+    if (!stl)
+    {
+        out << "mtllib box.mtl\n";
+        for (int i = 0; i < 8; i++)
+            out << "v " << vertex(i)[0] << " " << vertex(i)[1] << " " << vertex(i)[2] << "\n";
+        out << "usemtl red\n";
+        for (const auto& f : faces)
+            out << "f " << f[0] + 1 << " " << f[1] + 1 << " " << f[2] + 1 << "\n";
+        return out.str();
+    }
+    out << std::string(80, ' ');
+    const std::uint32_t count = 12;
+    out.write(reinterpret_cast<const char*>(&count), 4);
+    for (const auto& f : faces)
+    {
+        const float normal[3] = {0, 0, 0};
+        out.write(reinterpret_cast<const char*>(normal), 12);
+        for (const int& i : f)
+            out.write(reinterpret_cast<const char*>(vertex(i).data()), 12);
+        out.write("\0\0", 2);
+    }
+    return out.str();
+}
+
+static void scene_builder_meshes()
+{
+    const TestDirectory directory("dq_mujoco_test_add_mesh");
+    const Vector4d gray(0.7, 0.7, 0.7, 1);
+    const std::string obj = directory.write("box.obj", box_file({100, 200, 50}, false));  // in millimeters
+    const std::string stl = directory.write("box.stl", box_file({0.1, 0.2, 0.05}, true));
+    std::filesystem::create_directories(directory.path / "other");
+    const std::string other = directory.write("other/box.stl", box_file({0.3, 0.3, 0.3}, true));  // the same name
+
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    const DQ r = cos(0.4) + k_*sin(0.4);
+    const DQ x_a = r + 0.5*E_*(0.5*i_ + 0.02*k_)*r;
+    builder.add_mesh("a", x_a, obj, BODY::FREE, gray, 0.4, 0.001);
+    builder.add_mesh("a2", 1 + 0.5*E_*(-1.0*i_ + 0.02*k_), obj, BODY::FREE, gray, 0.4, 0.001);
+    builder.add_mesh("b", 1 + 0.5*E_*(2.0*i_ + 0.02*k_), stl, BODY::FREE, gray, 0.4);
+    builder.add_mesh("c", 1 + 0.5*E_*(4.0*i_), other);
+    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                            1 + 0.5*E_*(2.0*j_));
+    const DQ x_tool = 1 + 0.5*E_*(0.05*k_);
+    builder.add_mesh("tool", x_tool, stl, BODY::FIXED, gray, 0.1, 0.5, "arm_link6");
+    CHECK(builder.build().assets.size() == 3);  // each file once
+
+    // Invalid calls, which change nothing
+    const std::string xml = builder.build().xml;
+    const std::string valid = directory.write("valid.obj", box_file({1, 1, 1}, false));
+    CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), (directory.path / "missing.stl").string()));
+    CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.path.string()));
+    CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.write("bad.stl", "this is not a mesh")));
+    CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.write("bad.txt", box_file({1, 1, 1}, false))));
+    CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.write("flat.obj", box_file({1, 1, 0}, false))));
+    CHECK_THROWS(std::invalid_argument, builder.add_mesh("d", DQ(1), valid, BODY::FIXED, gray, 1, 0.0));
+    CHECK_THROWS(std::invalid_argument, builder.add_mesh("a", DQ(1), valid));  // name in use
+    CHECK_THROWS(std::invalid_argument, builder.add_mesh("d", 2*DQ(1), valid));
+    CHECK_THROWS(std::invalid_argument, builder.add_mesh("d", DQ(1), valid, BODY::FREE, gray, 1, 1, "arm_link6"));
+    CHECK(builder.build().xml == xml);
+    CHECK(builder.build().assets.size() == 3);
+
+    // The files are not needed anymore
+    const DQ_MujocoModel model = builder.build();
+    std::filesystem::remove_all(directory.path);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(model);
+
+    // The pose is that of the frame of the file, not that of the center of the mesh
+    mi.reset_simulation("home");
+    CHECK_NEAR(pose_error(mi.get_base_pose("a"), x_a), 0.0);
+    const DQ center = 0.05*i_ + 0.1*j_ + 0.025*k_;
+    CHECK(error_of(mi.get_center_of_mass("a") - (x_a*(1 + 0.5*E_*center)).translation()) < 1e-6);
+    CHECK_NEAR(pose_error(mi.get_body_pose("tool"), mi.get_body_pose("arm_link6")*x_tool), 0.0);
+
+    // They fall 2 cm and rest on the floor, with the same size
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    for (const std::string name : {"a", "a2", "b"})
+        CHECK(std::abs(mi.get_base_pose(name).translation().q(3)) < 0.002);
+
+    // A file goes with the last object that uses it
+    builder.remove("a");
+    CHECK(builder.build().assets.size() == 3);
+    builder.remove("a2");
+    CHECK(builder.build().assets.size() == 2);
+}
+
+static void edit_scene_meshes()
+{
+    const TestDirectory directory("dq_mujoco_test_edit_mesh");
+    const std::string stl = directory.write("box.stl", box_file({0.1, 0.1, 0.1}, true));
+    auto add = [&](const std::string& name) {
+        return [&stl, name](DQ_MujocoSceneBuilder& scene) {
+            scene.add_mesh(name, 1 + 0.5*E_*(5.0*i_ + (name == "a" ? 0.0 : 1.0)*j_ + 1.0*k_), stl, BODY::FREE);
+        };
+    };
+
+    // While it runs, in a scene built in memory, one loaded from a file, and one with a meshdir
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    for (int i = 0; i < 3; i++)
+    {
+        DQ_MujocoInterface mi(HEADLESS);
+        if (i == 0)
+            mi.load_model(builder.build());
+        else if (i == 1)
+            mi.load_model("test_scene.xml");
+        else
+            mi.load_model("meshed_robot/meshed_robot.xml");
+        mi.start_simulation();
+        mi.edit_scene(add("a"));
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_collisions("a", false); });
+        CHECK_THROWS(std::runtime_error, mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+            add("b")(scene);
+            throw std::runtime_error("cancelled");
+        }));
+        CHECK_THROWS(std::runtime_error, mi.get_base_pose("b"));
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("a"); });
+        mi.edit_scene(add("a"));
+        mi.edit_scene(add("b"));  // shares the mesh
+        sleep_for(0.1);
+        for (const std::string name : {"a", "b"})
+            CHECK(mi.get_base_pose(name).translation().q(3) < 1.0);  // they fall
+        CHECK(mi.get_floating_base_names().size() >= 2);
+    }
+}
+
 static DQ_MujocoModel platform_scene()
 {
     // A kinematic platform at height 0.5, a ball above it, and a fixed wall
@@ -3589,6 +3744,8 @@ int main(int argc, char** argv)
         {"scene_builder_object_on_a_body_with_a_class", scene_builder_object_on_a_body_with_a_class},
         {"scene_builder_friction", scene_builder_friction},
         {"scene_builder_planes", scene_builder_planes},
+        {"scene_builder_meshes", scene_builder_meshes},
+        {"edit_scene_meshes", edit_scene_meshes},
         {"real_time_simulation", real_time_simulation},
         {"commands_and_teleports_while_running", commands_and_teleports_while_running},
         {"motor_commands", motor_commands},
