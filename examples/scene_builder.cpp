@@ -67,7 +67,7 @@ int main()
     //--------------------------------------------------------------------------------------------
     DQ_MujocoSceneBuilder scene("scene builder example");
     scene.add_floor();
-    scene.add_light("sun", 3*k_, DQ(0, 0.3, 0.2, -1), true);
+    scene.add_light("sun", 3*k_, DQ(0, 0.36, 0, -1), true);
     scene.add_box("table", translation(0.6, 0, 0.2), {0.25, 0.25, 0.2}, BODY::FIXED, {0.55, 0.4, 0.3, 1});
     scene.add_box("slider", translation(0, -0.4, 0.05), {0.05, 0.05, 0.05}, BODY::KINEMATIC, {0.2, 0.7, 0.3, 1});
 

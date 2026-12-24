@@ -70,7 +70,7 @@ int main(int argc, char** argv)
     //--------------------------------------------------------------------------------------------
     DQ_MujocoSceneBuilder scene("cameras example");
     scene.add_floor();
-    scene.add_light("sun", 3*k_, DQ(0, 0.3, 0.2, -1), true);
+    scene.add_light("sun", 3*k_, DQ(0, 0.36, 0, -1), true);
     const DQ_MujocoRobotDescription dog = scene.add_robot(GenericQuadrupedRobot::description(), "dog_");
     scene.add_box("red", 1 + 0.5*E_*(1.0*i_ + 0.15*k_), {0.15, 0.15, 0.15}, BODY::FIXED, {0.9, 0.1, 0.1, 1});
     scene.add_sphere("blue", 1 + 0.5*E_*(1.2*i_ + 0.4*j_ + 0.1*k_), 0.1, BODY::FIXED, {0.1, 0.3, 0.9, 1});

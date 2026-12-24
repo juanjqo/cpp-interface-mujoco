@@ -58,7 +58,7 @@ int main()
     //--------------------------------------------------------------------------------------------
     DQ_MujocoSceneBuilder scene("sensors example");
     scene.add_floor();
-    scene.add_light("sun", 3*k_, DQ(0, 0.3, 0.2, -1), true);
+    scene.add_light("sun", 3*k_, DQ(0, 0.36, 0, -1), true);
 
     const DQ_MujocoRobotDescription dog = scene.add_robot(GenericQuadrupedRobot::description(), "dog_");
     const std::vector<std::string> legs = {"FL", "FR", "RL", "RR"};

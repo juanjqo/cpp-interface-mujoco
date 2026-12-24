@@ -917,6 +917,10 @@ void DQ_MujocoSceneBuilder::add_floor(const std::string& name)
  * @param direction Direction of the light in the world, as a pure quaternion (default: down).
  * @param directional If true, a directional light (like the sun, from far away); otherwise a spot
  *        light at the position.
+ *
+ * To tilt a directional light, tilt it along x or along y, e.g., DQ(0, 0.36, 0, -1), but not along both.
+ * Otherwise, MuJoCo may draw black dots on a part of the floor: the shadow map is shifted by up to one
+ * pixel, so the floor casts shadows on itself. They do not affect the simulation.
  */
 void DQ_MujocoSceneBuilder::add_light(const std::string& name, const DQ& position, const DQ& direction,
                                       const bool& directional)

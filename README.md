@@ -5,7 +5,7 @@
 [![CI](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml)[![Docs](https://img.shields.io/badge/docs-GitHub_Pages-green)](https://juanjqo.github.io/cpp-interface-mujoco/)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Static Badge](https://img.shields.io/badge/MuJoCo-3.16-orange)
 
 
-![The generic manipulator in the viewer, with the GUI](docs/images/sample.png)
+![The demo example in the viewer, with the GUI: a humanoid, two manipulators and two quadrupeds, with their trails](docs/images/demo.gif)
 
 An unofficial [DQ Robotics](https://dqrobotics.github.io) interface for C++20 to interact with [MuJoCo](https://mujoco.org).
 The programs that use it can be in C++17.

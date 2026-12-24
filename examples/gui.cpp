@@ -81,7 +81,7 @@ int main()
     //--------------------------------------------------------------------------------------------
     DQ_MujocoSceneBuilder scene("gui example");
     scene.add_floor();
-    scene.add_light("sun", 3*k_, DQ(0, 0.3, 0.2, -1), true);
+    scene.add_light("sun", 3*k_, DQ(0, 0.36, 0, -1), true);
     scene.add_box("table", translation(0.6, 0, 0.2), {0.25, 0.25, 0.2}, BODY::FIXED, {0.55, 0.4, 0.3, 1});
     scene.add_box("crate", translation(0.6, 0.1, 0.45), {0.04, 0.04, 0.04}, BODY::FREE, {0.85, 0.55, 0.2, 1}, 0.2);
     scene.add_sphere("ball", translation(0.55, -0.12, 0.45), 0.04, BODY::FREE, {0.3, 0.55, 0.85, 1}, 0.1);

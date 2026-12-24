@@ -295,7 +295,7 @@ int main()
     //--------------------------------------------------------------------------------------------
     DQ_MujocoSceneBuilder scene("demo");
     scene.add_floor();
-    scene.add_light("sun", 4*k_, DQ(0, -0.3, 0.2, -1), true);
+    scene.add_light("sun", 4*k_, DQ(0, 0.36, 0, -1), true);
 
     const DQ x_arm1 = pose(DQ(1), -1.0*j_ + 0.2*k_), x_arm2 = pose(DQ(1), 1.0*j_ + 0.2*k_);
     scene.add_box("pedestal1", pose(DQ(1), -1.0*j_ + 0.1*k_), {0.15, 0.15, 0.1}, BODY::FIXED, {0.35, 0.35, 0.4, 1});
