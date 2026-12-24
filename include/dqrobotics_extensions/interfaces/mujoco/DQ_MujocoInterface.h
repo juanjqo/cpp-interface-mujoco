@@ -163,7 +163,7 @@ public:
     DQ_MujocoInterface(const DQ_MujocoInterface&) = delete;
     DQ_MujocoInterface& operator= (const DQ_MujocoInterface&) = delete;
 
-    static std::string get_version();  // of this library, e.g., "1.4.0"
+    static std::string get_version();  // of this library, e.g., "1.4.1"
 
     void load_model(const std::string& xml_model);
     void load_model(const DQ_MujocoModel& model);
