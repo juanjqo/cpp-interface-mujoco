@@ -74,6 +74,7 @@ add_library(${PROJECT_NAME}
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoCameras.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoCenterOfMass.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoContacts.cpp
+    src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoDistance.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSupportPolygon.cpp
 )
 add_library(dqrobotics_extensions::interface-mujoco ALIAS ${PROJECT_NAME})

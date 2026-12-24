@@ -32,6 +32,7 @@ The programs that use it can be in C++17.
 - Reference frames: draw named frames at runtime from dual quaternion poses, without editing the XML model
 - Center of mass: read it, and draw it with its projection onto the ground
 - Contacts: read what touches a body, where, and with which force
+- Distances: read the shortest one between two bodies, or two robots, before they touch
 - Support polygon of legged robots: read it, with the static stability margin, and draw it
 - Trajectories: draw paths, and the trails that bodies, sites and reference frames leave as they move
 - Visualization toggles: wireframe, joint axes, contact forces, center of mass, site frames
@@ -926,6 +927,23 @@ for (const auto& c : mi.get_contacts("arm_link6"))
 They are those of the last step: while the simulation runs, a program that reads them at a lower rate can miss a short
 one.
 
+### Distances
+
+```cpp
+const DQ_MujocoInterface::Distance d = mi.get_distance("arm_base", "table");
+std::cout << d.body << " is at " << d.distance << " m from " << d.other_body << std::endl;
+DQ to_the_table = d.other_point - d.point;  // the closest points, in the world (pure quaternions)
+```
+
+It is the shortest distance between two bodies, e.g., to avoid a collision before there is a contact. Each one includes
+everything attached below it: the base is the whole robot. `body` and `other_body` tell which links are the closest
+ones. If a body is attached below the other, the upper one counts alone, e.g., two links of an arm, or a robot and the
+`"world"`, which is the floor.
+
+The distance is negative if one is inside the other: it is the depth, and moving the first one by `other_point - point`
+separates them. Only the geometries that can collide count, and a mesh is its convex hull. Height fields and SDFs are
+not supported.
+
 ### Support polygon
 
 ```cpp
@@ -991,6 +1009,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
 | `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |
 | `get_contacts(body)` | Contact points of a body and everything attached below it: the other body, the point, the normal, the force and the distance |
+| `get_distance(body, other_body)` | Shortest distance between two bodies and everything attached below them, and their closest points |
 | `get_support_polygon(body)` | Support polygon of a robot, given its floating base: its vertices in the world (pure quaternions) |
 | `get_stability_margin(body)` | Horizontal distance from the center of mass to the border of the support polygon, negative outside |
 | `add_support_polygon(body, opacity)` / `remove_support_polygon(body)` | Draw it / stop drawing it |

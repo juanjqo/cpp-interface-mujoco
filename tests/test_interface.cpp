@@ -2286,6 +2286,118 @@ static void contacts_of_robots()
     CHECK(!mi.get_contacts("crate").empty());
 }
 
+static void distances()
+{
+    const Vector4d gray(0.7, 0.7, 0.7, 1);
+    auto at = [](const double& x, const double& y, const double& z) { return 1 + 0.5*E_*(x*i_ + y*j_ + z*k_); };
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    builder.add_plane("wall", at(5, 0, 0)*(cos(M_PI/4) - j_*sin(M_PI/4)));  // its normal is -x
+    builder.add_box("box", at(0, 0, 1), {0.1, 0.2, 0.05}, BODY::KINEMATIC);
+    builder.add_sphere("knob", at(0, 0, 0.15), 0.02, BODY::FIXED, gray, 0.1, "box");
+    builder.add_sphere("ball", at(1, 0, 1), 0.1, BODY::KINEMATIC);
+    builder.add_capsule("rod", at(0, 2, 1), 0.05, 0.4, BODY::KINEMATIC);
+    builder.add_box("ghost", at(0.5, 0, 1), {0.1, 0.1, 0.1}, BODY::KINEMATIC);
+    builder.set_collisions("ghost", false);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+
+    auto check = [&](const std::string& body, const std::string& other_body, const double& distance) {
+        const auto d = mi.get_distance(body, other_body);
+        CHECK(std::abs(d.distance - distance) < 1e-6);
+        CHECK(std::abs(error_of(d.point - d.other_point) - std::abs(distance)) < 1e-6);
+        // The same in the other order
+        const auto e = mi.get_distance(other_body, body);
+        CHECK(std::abs(e.distance - distance) < 1e-6);
+        CHECK(e.body == d.other_body && e.other_body == d.body);
+        return d;
+    };
+    auto check_all = [&]() {
+        const auto d = check("box", "ball", 0.8);
+        CHECK(d.body == "box" && d.other_body == "ball");
+        CHECK(error_of(d.point - (0.1*i_ + 1.0*k_)) < 1e-6);
+        CHECK(error_of(d.other_point - (0.9*i_ + 1.0*k_)) < 1e-6);
+        // The world is the floor
+        const auto f = check("ball", "world", 0.9);
+        CHECK(f.other_body == "world" && error_of(f.other_point - 1.0*i_) < 1e-6);
+        check("ball", "wall", 3.9);
+    };
+    check_all();
+    mi.start_simulation();  // the same while it runs, with other data
+    sleep_for(0.02);
+    check_all();
+    mi.stop_simulation();
+
+    // What is attached to a body counts too, but not between both
+    mi.set_body_pose("ball", at(0, 0, 1.5));
+    CHECK(check("box", "ball", 0.23).body == "knob");
+    check("box", "knob", 0.08);
+
+    // One inside the other: moving it by the difference of the points separates them
+    mi.set_body_pose("ball", at(0.19, 0, 1));
+    const auto d = check("ball", "box", -0.01);
+    CHECK(error_of(d.other_point - d.point - 0.01*i_) < 1e-6);
+    // A capsule that crosses the whole box, for which MuJoCo gives a positive distance in some poses. The
+    // shortest way out is along z when it lies down, along x when it stands, and along its normal when it is
+    // tilted 30 degrees about y
+    const double c = std::cos(M_PI/6), s = std::sin(M_PI/6);
+    mi.set_body_pose("rod", at(0, 0, 1.01)*(cos(M_PI/4) + j_*sin(M_PI/4)));
+    check("rod", "box", -0.09);
+    mi.set_body_pose("rod", at(0.03, 0, 1));
+    check("rod", "box", -0.12);
+    mi.set_body_pose("rod", at(0, 0, 1)*(cos(M_PI/12) + j_*sin(M_PI/12)));
+    check("rod", "box", -(0.1*c + 0.05*s + 0.05));
+
+    CHECK_THROWS(std::runtime_error, mi.get_distance("unknown", "box"));
+    CHECK_THROWS(std::runtime_error, mi.get_distance("box", "unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.get_distance("box", "box"));
+    CHECK_THROWS(std::runtime_error, mi.get_distance("box", "ghost"));  // it does not collide
+    CHECK_THROWS(std::runtime_error, mi.get_distance("wall", "world"));  // planes
+
+    DQ_MujocoModel terrain;
+    terrain.name = "terrain.xml";
+    terrain.xml = R"(<mujoco>
+      <asset><hfield name="h" nrow="2" ncol="2" size="1 1 0.1 0.1" elevation="0 0 0 1"/></asset>
+      <worldbody><geom type="hfield" hfield="h"/>
+        <body name="a" pos="0 0 1"><freejoint/><geom size="0.05"/></body></worldbody>
+    </mujoco>)";
+    mi.load_model(terrain);
+    CHECK_THROWS(std::runtime_error, mi.get_distance("a", "world"));
+}
+
+static void distances_of_robots()
+{
+    // A table that comes up to an arm in real time and stops before it touches it
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_");
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.reset_simulation("home");
+    mi.start_simulation();
+    const auto self = mi.get_distance("arm_link6", "arm_link2");  // two links of the arm
+    CHECK(self.distance > 0 && self.other_body == "arm_link2");
+    // After an edit while it runs, with other ids
+    const DQ p = mi.get_body_pose("arm_link6").translation();
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        scene.add_box("table", 1 + 0.5*E_*(p - 0.4*k_), {0.1, 0.1, 0.02}, BODY::KINEMATIC);
+    });
+    const double start = mi.get_distance("arm_base", "table").distance;
+    CHECK(start > 0.05);
+    DQ x = mi.get_body_pose("table");
+    for (int i = 0; i < 1000 && mi.get_distance("arm_base", "table").distance > 0.05; i++)
+    {
+        x = (1 + 0.5*E_*(0.002*k_))*x;
+        mi.set_body_pose("table", x);
+    }
+    const auto d = mi.get_distance("arm_base", "table");
+    CHECK(d.distance > 0.04 && d.distance <= 0.05);
+    CHECK(d.body.rfind("arm_", 0) == 0 && d.other_body == "table");
+    CHECK(std::abs(error_of(d.point - d.other_point) - d.distance) < 1e-6);
+    CHECK(mi.get_contacts("table").empty());
+    mi.stop_simulation();
+}
+
 static void add_camera_test_objects(DQ_MujocoSceneBuilder& builder)
 {
     builder.add_box("red", 1 + 0.5*E_*(2.0*i_ + 1.0*k_), {0.2, 0.2, 0.2}, BODY::FIXED, {1, 0, 0, 1});
@@ -4067,6 +4179,8 @@ int main(int argc, char** argv)
         {"center_of_mass_in_window", center_of_mass_in_window},
         {"contacts", contacts},
         {"contacts_of_robots", contacts_of_robots},
+        {"distances", distances},
+        {"distances_of_robots", distances_of_robots},
         {"support_polygon", support_polygon},
         {"support_polygon_of_a_quadruped", support_polygon_of_a_quadruped},
         {"support_polygon_after_edits_and_loads", support_polygon_after_edits_and_loads},

@@ -16,6 +16,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoCameras.h"
 #include "DQ_MujocoCenterOfMass.h"
 #include "DQ_MujocoContacts.h"
+#include "DQ_MujocoDistance.h"
 #include "DQ_MujocoSupportPolygon.h"
 #include "DQ_MujocoLogo.h"
 #ifdef DQ_MUJOCO_HAS_GUI
@@ -1422,6 +1423,36 @@ public:
         std::vector<BodyContact> contacts;
         find_contacts(m_, d, contacts);
         return contacts;
+    }
+
+    /**
+     * @brief _get_distance returns the distance between two bodies, with the data that read_state() gives.
+     */
+    BodyDistance _get_distance(const mjData* d, const int& body, const int& other_body,
+                               const std::string& function_name) const
+    {
+        // If one is attached below the other, only the geometries of the upper one itself
+        const std::vector<int> geoms = distance_geoms(m_, body, !is_attached_to(m_, other_body, body));
+        const std::vector<int> other_geoms = distance_geoms(m_, other_body, !is_attached_to(m_, body, other_body));
+        for (const auto& [id, list] : {std::pair(body, &geoms), std::pair(other_body, &other_geoms)})
+            if (list->empty())
+                throw std::runtime_error(function_name + ". The body \"" + mj_id2name(m_, mjOBJ_BODY, id)
+                                         + "\" has no geometries that collide.");
+        // MuJoCo writes in the stack of the data, which the lock of read_state() also protects
+        mjData* data = d == snapshot_ ? snapshot_ : d_;
+        if (data == snapshot_)  // it has only the poses of the bodies
+        {
+            update_geom_poses(m_, data, geoms);
+            update_geom_poses(m_, data, other_geoms);
+        }
+        try
+        {
+            return find_distance(m_, data, geoms, other_geoms);
+        }
+        catch (const std::runtime_error& e)
+        {
+            throw std::runtime_error(function_name + ". " + e.what());
+        }
     }
 
     /**
@@ -4774,6 +4805,50 @@ std::vector<DQ_MujocoInterface::Contact> DQ_MujocoInterface::get_contacts(const 
             contact.distance = c.distance;
         }
         return contacts;
+    });
+}
+
+/**
+ * @brief Get the shortest distance between two bodies, e.g., to avoid a collision before there is a contact
+ * @param bodyname,other_bodyname Names of the bodies. Each one includes everything attached below it, e.g.,
+ *        the base is the whole robot. If one is attached below the other, only the geometries of the upper one
+ *        itself count: two links of an arm, or a robot and the "world", which is the floor.
+ * @return The distance, the closest points, and the bodies that they belong to (see Distance)
+ *
+ * @code
+ * const auto d = mi.get_distance("arm_base", "table");
+ * if (d.distance < 0.05)
+ *     std::cout << d.body << " is close to the table" << std::endl;
+ * @endcode
+ *
+ * Only the geometries that can collide count (not those that are only seen), even if MuJoCo does not compute
+ * the contacts between these two. A mesh is its convex hull, as in the contacts.
+ *
+ * @note The joined links of a robot usually overlap: their distance is negative.
+ * @note While the simulation runs, the next step waits until the distance is computed.
+ * @throws std::runtime_error If a body does not exist or has no geometries that collide, if one is a height
+ *         field or an SDF, or if both are planes
+ * @throws std::invalid_argument If both are the same body
+ */
+DQ_MujocoInterface::Distance DQ_MujocoInterface::get_distance(const std::string& bodyname,
+                                                              const std::string& other_bodyname) const
+{
+    _check_model();
+    const std::string function_name = error_msg_layout_ + "get_distance";
+    const int body = impl_->_get_body_handle(bodyname);
+    const int other_body = impl_->_get_body_handle(other_bodyname);
+    if (body == other_body)
+        throw std::invalid_argument(function_name + ". Both are the body \"" + bodyname + "\".");
+    return impl_->read_state([&](const mjData* d) {
+        const BodyDistance closest = impl_->_get_distance(d, body, other_body, function_name);
+        auto name_of = [&](const int& k) -> std::string {
+            const char* name = mj_id2name(impl_->m_, mjOBJ_BODY, closest.bodies[k]);
+            return name ? name : "";
+        };
+        auto point = [&](const int& k) {
+            return DQ(0, closest.points[k][0], closest.points[k][1], closest.points[k][2]);
+        };
+        return Distance{closest.distance, point(0), point(1), name_of(0), name_of(1)};
     });
 }
 

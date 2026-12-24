@@ -136,6 +136,19 @@ public:
     };
 
     /**
+     * @brief The shortest distance between two bodies (see get_distance()). The points are pure quaternions, in
+     *        the world.
+     */
+    struct Distance
+    {
+        double distance = 0;               ///< in meters (negative: penetration)
+        DQ_robotics::DQ point;             ///< the closest point of the first body
+        DQ_robotics::DQ other_point;       ///< the closest point of the other one
+        std::string body;                  ///< the first body, or the one attached below it, that has the point
+        std::string other_body;            ///< the same for the other one
+    };
+
+    /**
      * @brief Create the interface. load_model() then loads a model, and opens the window (if any).
      * @param rendering WINDOW (default) or HEADLESS.
      * @param window_title Title of the window. If empty, the name of the model and the version of
@@ -311,6 +324,10 @@ public:
     // Contacts of a body and everything attached below it (e.g., the base: the whole robot), in the last step:
     // what touches it, where, and with which force
     std::vector<Contact> get_contacts(const std::string& bodyname) const;
+
+    // Shortest distance between two bodies, each one with everything attached below it (e.g., the base: the
+    // whole robot), and their closest points. If one is below the other (e.g., "world"), the upper one alone
+    Distance get_distance(const std::string& bodyname, const std::string& other_bodyname) const;
 
     // Support polygon of a robot, given its floating base: the convex hull, seen from above, of its contacts
     // with the environment (pure quaternions in the world, counterclockwise; empty in the air)
