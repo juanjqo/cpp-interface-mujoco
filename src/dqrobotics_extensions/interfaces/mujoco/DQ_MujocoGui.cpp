@@ -579,6 +579,51 @@ void MujocoGui::State::copy(const mjModel* m, const mjData* d)
     xpos.assign(d->xpos, d->xpos + 3 * m->nbody);
     xquat.assign(d->xquat, d->xquat + 4 * m->nbody);
     sensordata.assign(d->sensordata, d->sensordata + m->nsensordata);
+    contacts = d->ncon;
+    constraints = static_cast<int>(d->nefc);
+    solver_iterations = 0;
+    if (d->nefc > 0)
+        for (int k = 0; k < std::clamp(d->nisland, 1, static_cast<int>(mjNISLAND)); k++)
+            solver_iterations = std::max(solver_iterations, d->solver_niter[k]);
+}
+
+void MujocoGui::StepTimes::install_clock()
+{
+    // Once, before the simulations with a window step: MuJoCo reads mjcb_time at each step of any simulation
+    static std::once_flag once;
+    std::call_once(once, [] {
+        if (!mjcb_time)
+            mjcb_time = []() -> mjtNum {
+                return std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+            };
+    });
+}
+
+void MujocoGui::StepTimes::add(const double& step_us, const mjTimerStat* before, const mjTimerStat* after)
+{
+    steps++;
+    total += step_us;
+    slowest = std::max(slowest, step_us);
+    // Fractions of the step, since the clock given by the program can have other units
+    auto duration = [&](const int& timer) { return std::max(0.0, after[timer].duration - before[timer].duration); };
+    const double step = duration(mjTIMER_STEP);
+    if (step <= 0)
+        return;  // no clock
+    const double us = step_us/step;
+    collisions += us*duration(mjTIMER_POS_COLLISION);
+    constraints += us*(duration(mjTIMER_POS_MAKE) + duration(mjTIMER_POS_PROJECT));
+    solver += us*duration(mjTIMER_CONSTRAINT);
+}
+
+void MujocoGui::StepTimes::add(const StepTimes& other)
+{
+    steps += other.steps;
+    total += other.total;
+    collisions += other.collisions;
+    constraints += other.constraints;
+    solver += other.solver;
+    slowest = std::max(slowest, other.slowest);
 }
 
 
@@ -900,6 +945,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _joints_panel(frame);
     _sensors_panel(frame);
     _visualization_panel(frame);
+    _profiler_panel(frame);
     _about_window();
     wants_mouse_ = io.WantCaptureMouse;
 
@@ -1245,6 +1291,7 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     ImGui::DockBuilderDockWindow("Properties", right_top);
     ImGui::DockBuilderDockWindow("Joints", right_bottom);
     ImGui::DockBuilderDockWindow("Sensors", right_bottom);
+    ImGui::DockBuilderDockWindow("Profiler", right_bottom);
     ImGui::DockBuilderFinish(dockspace_id);
 }
 
@@ -1317,12 +1364,14 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::MenuItem("Joints", nullptr, &show_joints_);
         ImGui::MenuItem("Sensors", nullptr, &show_sensors_);
         ImGui::MenuItem("Visualization", nullptr, &show_visualization_);
+        ImGui::MenuItem("Profiler", nullptr, &show_profiler_);
         ImGui::Separator();
         ImGui::MenuItem("Navigation gizmo", nullptr, &show_navigation_);
         ImGui::Separator();
         if (ImGui::MenuItem("Reset layout"))
         {
             show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = true;
+            show_profiler_ = false;
             reset_layout_ = true;
         }
         ImGui::EndMenu();
@@ -1432,7 +1481,8 @@ void MujocoGui::_status_bar(const Frame& frame)
             }
             ImGui::TextDisabled("|");
             ImGui::Text("Step %.0f us / %g ms", s.step_time_us, 1000 * frame.m->opt.timestep);
-            explain("Time to compute a step / simulated time of a step (the timestep of the model)");
+            explain("Time to compute a step / simulated time of a step (the timestep of the model).\n"
+                    "View > Profiler shows what takes the time.");
             ImGui::TextDisabled("|");
             ImGui::Text("%.0f FPS", s.fps);
             explain("Frames per second: how often the window is drawn (the simulation steps do not depend on it)");
@@ -2063,6 +2113,276 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         groups("Geoms", opt.geomgroup);
         groups("Sites", opt.sitegroup);
         groups("Joints", opt.jointgroup);
+    }
+    ImGui::End();
+}
+
+void MujocoGui::clear_profiler()
+{
+    profiler_points_.clear();
+    profiler_next_ = ProfilerPoint();
+}
+
+/**
+ * @brief _update_profiler adds the steps since the last frame to the points of the Profiler panel.
+ */
+void MujocoGui::_update_profiler(const State& state)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsed = std::chrono::duration<double>(now - profiler_last_update_).count();
+    profiler_last_update_ = now;
+    // The first frame since the panel was opened has all the steps since the GUI was last drawn
+    if (state.step_times.steps == 0 || elapsed > 1)
+        return;
+    ProfilerPoint& next = profiler_next_;
+    next.time += elapsed;
+    next.times.add(state.step_times);
+    next.contacts = state.contacts;
+    next.constraints = state.constraints;
+    next.solver_iterations = state.solver_iterations;
+    if (next.time - (profiler_points_.empty() ? 0 : profiler_points_.back().time) < PROFILER_PERIOD)
+        return;
+    profiler_points_.push_back(next);
+    next.times = StepTimes();
+    while (profiler_points_.front().time < next.time - PROFILER_TIME)
+        profiler_points_.pop_front();
+}
+
+namespace
+{
+// The phases of a step, from the bottom of the chart. The colors can be told apart with color blindness.
+struct StepPhase
+{
+    const char* name;
+    ImU32 color;
+    const char* description;
+    double (*time)(const MujocoGui::StepTimes& t);
+};
+const StepPhase STEP_PHASES[] = {
+    {"Collisions", IM_COL32(51, 140, 237, 255), "Finding the contacts",
+     [](const MujocoGui::StepTimes& t) { return t.collisions; }},
+    {"Constraints", IM_COL32(231, 102, 36, 255), "Building the constraints: contacts, joint limits, friction, ...",
+     [](const MujocoGui::StepTimes& t) { return t.constraints; }},
+    {"Solver", IM_COL32(0, 168, 136, 255), "Computing the forces of the constraints",
+     [](const MujocoGui::StepTimes& t) { return t.solver; }},
+    {"Other", IM_COL32(112, 118, 128, 255), "The rest of the step: kinematics, dynamics, actuators, sensors, integration, ...",
+     [](const MujocoGui::StepTimes& t) { return std::max(0.0, t.total - t.collisions - t.constraints - t.solver); }}};
+
+/// The next round number (1, 2, 3 or 5 times a power of 10), for the top of an axis
+double round_up(const double& value)
+{
+    const double power = std::pow(10.0, std::floor(std::log10(std::max(value, 1e-3))));
+    for (const double& k : {1.0, 2.0, 3.0, 5.0})
+        if (value <= k*power)
+            return k*power;
+    return 10*power;
+}
+}
+
+/**
+ * @brief _profiler_chart draws the mean time of the steps along time, as stacked areas (one per phase).
+ */
+void MujocoGui::_profiler_chart(const float& height)
+{
+    const ImVec2 size(std::max(1.0f, ImGui::GetContentRegionAvail().x), height);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##step_times", size);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(origin, origin + size, ImGui::GetColorU32(ImGuiCol_FrameBg));
+    if (profiler_points_.size() < 2)
+        return;
+
+    double max_time = 0;
+    for (const ProfilerPoint& p : profiler_points_)
+        max_time = std::max(max_time, p.times.total/p.times.steps);
+    const double top = round_up(1.1*max_time);
+    const double end = profiler_points_.back().time;
+    auto x_of = [&](const double& t) { return origin.x + size.x*static_cast<float>(1 - (end - t)/PROFILER_TIME); };
+    auto y_of = [&](const double& us) { return origin.y + size.y*static_cast<float>(1 - us/top); };
+
+    draw->PushClipRect(origin, origin + size, true);
+    for (std::size_t i = 1; i < profiler_points_.size(); i++)
+    {
+        const ProfilerPoint& a = profiler_points_[i - 1];
+        const ProfilerPoint& b = profiler_points_[i];
+        double a_us = 0, b_us = 0;
+        for (const StepPhase& phase : STEP_PHASES)
+        {
+            const double a_top = a_us + phase.time(a.times)/a.times.steps;
+            const double b_top = b_us + phase.time(b.times)/b.times.steps;
+            // Two triangles: without antialiasing, so that there are no seams between the points
+            const ImVec2 a0(x_of(a.time), y_of(a_us)), a1(x_of(a.time), y_of(a_top));
+            const ImVec2 b0(x_of(b.time), y_of(b_us)), b1(x_of(b.time), y_of(b_top));
+            draw->PrimReserve(6, 4);
+            draw->PrimQuadUV(a0, a1, b1, b0, ImGui::GetFontTexUvWhitePixel(), ImGui::GetFontTexUvWhitePixel(),
+                             ImGui::GetFontTexUvWhitePixel(), ImGui::GetFontTexUvWhitePixel(), phase.color);
+            a_us = a_top;
+            b_us = b_top;
+        }
+    }
+    // The axis: the top and the half
+    const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
+    for (const double& us : {top, top/2})
+    {
+        const float y = y_of(us);
+        if (us < top)
+            draw->AddLine(ImVec2(origin.x, y), ImVec2(origin.x + size.x, y), IM_COL32(255, 255, 255, 40));
+        char label[32];
+        std::snprintf(label, sizeof(label), "%g us", us);
+        const ImVec2 p(origin.x + 0.3f*ImGui::GetFontSize(), y + 0.1f*ImGui::GetFontSize());
+        draw->AddRectFilled(p, p + ImGui::CalcTextSize(label), IM_COL32(31, 33, 37, 170));
+        draw->AddText(p, text, label);
+    }
+
+    // The values under the mouse
+    if (ImGui::IsItemHovered())
+    {
+        const float mouse_x = ImGui::GetIO().MousePos.x;
+        const auto nearest = std::min_element(profiler_points_.begin(), profiler_points_.end(),
+                                              [&](const ProfilerPoint& a, const ProfilerPoint& b) {
+                                                  return std::abs(x_of(a.time) - mouse_x) < std::abs(x_of(b.time) - mouse_x);
+                                              });
+        const float x = x_of(nearest->time);
+        draw->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + size.y), text);
+        const StepTimes& t = nearest->times;
+        ImGui::BeginTooltip();
+        ImGui::Text("%.1f s ago", end - nearest->time);
+        ImGui::Text("Step %.0f us, slowest %.0f us", t.total/t.steps, t.slowest);
+        for (const StepPhase& phase : STEP_PHASES)
+            ImGui::Text("%s %.0f us", phase.name, phase.time(t)/t.steps);
+        ImGui::Separator();
+        ImGui::Text("Contacts %d", nearest->contacts);
+        ImGui::Text("Constraints %d", nearest->constraints);
+        ImGui::Text("Solver iterations %d", nearest->solver_iterations);
+        ImGui::EndTooltip();
+    }
+    draw->PopClipRect();
+}
+
+/**
+ * @brief _profiler_panel shows what takes the time of a simulation step, and the size of the problem that it
+ *        solves (View menu). It measures while it is open.
+ */
+void MujocoGui::_profiler_panel(const Frame& frame)
+{
+    if (!show_profiler_)
+    {
+        clear_profiler();
+        return;
+    }
+    _update_profiler(frame.state);
+    if (ImGui::Begin("Profiler", &show_profiler_))
+    {
+        auto explain = [](const char* text) {
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", text);
+        };
+        if (profiler_points_.empty())
+            {
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextDisabled("Play or step the simulation to measure it.");
+            ImGui::PopTextWrapPos();
+        }
+        else
+        {
+            // The numbers are the mean of the last second, to be readable
+            StepTimes mean;
+            double slowest = 0;
+            for (const ProfilerPoint& p : profiler_points_)
+            {
+                if (p.time > profiler_points_.back().time - 1)
+                    mean.add(p.times);
+                slowest = std::max(slowest, p.times.slowest);
+            }
+            const double step = mean.total/mean.steps;
+            const double timestep = 1e6*frame.m->opt.timestep;
+            ImGui::Text("Step %.0f us, %.1f %% of %g ms", step, 100*step/timestep, timestep/1000);
+            explain("Mean time to compute a step in the last second. To run in real time, it must be\n"
+                    "less than the timestep (the simulated time of a step).");
+            if (slowest > timestep)
+                ImGui::TextColored(color(SELECTION), "Slowest %.0f us: over the timestep", slowest);
+            else
+                ImGui::Text("Slowest %.0f us", slowest);
+            explain("The slowest step of the chart (the last 10 s). A step slower than the timestep\n"
+                    "delays the simulation, which then catches up with real time.");
+            _profiler_chart(7.0f*ImGui::GetFontSize());
+
+            const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
+            if (ImGui::BeginTable("##phases", 3, flags))
+            {
+                for (const StepPhase& phase : STEP_PHASES)
+                {
+                    const double us = phase.time(mean)/mean.steps;
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    const float side = 0.7f*ImGui::GetFontSize();
+                    const ImVec2 p = ImGui::GetCursorScreenPos() + ImVec2(0, 0.5f*(ImGui::GetTextLineHeight() - side));
+                    ImGui::GetWindowDrawList()->AddRectFilled(p, p + ImVec2(side, side), phase.color, 2);
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 1.6f*side);
+                    ImGui::TextUnformatted(phase.name);
+                    explain(phase.description);
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%.0f us", us);
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%.0f %%", 100*us/step);
+                }
+                ImGui::EndTable();
+            }
+        }
+
+        ImGui::SeparatorText("Size");
+        if (ImGui::BeginTable("##sizes", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+        {
+            ImGui::TableSetupColumn("Name");
+            ImGui::TableSetupColumn("Value");
+            ImGui::TableSetupColumn("History", ImGuiTableColumnFlags_WidthStretch);
+            const State& s = frame.state;
+            struct Size
+            {
+                const char* name;
+                int value;
+                const char* description;
+                int ProfilerPoint::* history;  // null: it does not change
+            };
+            const Size sizes[] = {
+                {"Contacts", s.contacts, "Contact points between the geoms", &ProfilerPoint::contacts},
+                {"Constraints", s.constraints, "Scalar constraints: several per contact, joint limits, friction, ...",
+                 &ProfilerPoint::constraints},
+                {"Solver iterations", s.solver_iterations, "Iterations of the solver in the last step",
+                 &ProfilerPoint::solver_iterations},
+                {"DoF", static_cast<int>(frame.m->nv), "Degrees of freedom of all the joints (nv)", nullptr},
+                {"Bodies", static_cast<int>(frame.m->nbody), "Including the world", nullptr}};
+            for (const Size& size : sizes)
+            {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(size.name);
+                explain(size.description);
+                ImGui::TableNextColumn();
+                ImGui::Text("%d", size.value);
+                ImGui::TableNextColumn();
+                if (!size.history || profiler_points_.size() < 2)
+                    continue;
+                // Its history, from 0 to its largest value
+                const ImVec2 origin = ImGui::GetCursorScreenPos();
+                const ImVec2 area(ImGui::GetContentRegionAvail().x, ImGui::GetTextLineHeight());
+                ImGui::Dummy(area);
+                int largest = 1;
+                for (const ProfilerPoint& p : profiler_points_)
+                    largest = std::max(largest, p.*size.history);
+                const double end = profiler_points_.back().time;
+                std::vector<ImVec2> line;
+                for (const ProfilerPoint& p : profiler_points_)
+                    line.emplace_back(origin.x + area.x*static_cast<float>(1 - (end - p.time)/PROFILER_TIME),
+                                      origin.y + 1 + (area.y - 2)*(1 - static_cast<float>(p.*size.history)/largest));
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+                draw->PushClipRect(origin, origin + area, true);
+                draw->AddPolyline(line.data(), static_cast<int>(line.size()), ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                                  std::max(1.0f, content_scale_));
+                draw->PopClipRect();
+            }
+            ImGui::EndTable();
+        }
     }
     ImGui::End();
 }

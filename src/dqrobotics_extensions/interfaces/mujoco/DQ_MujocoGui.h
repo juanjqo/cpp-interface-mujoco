@@ -10,6 +10,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #pragma once
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -23,7 +24,7 @@ namespace DQ_robotics_extensions
 
 /**
  * @brief MujocoGui draws the GUI of the viewer (Dear ImGui): docked panels around the 3D view
- *        (scene tree, properties of the selected body, joints, sensors, visualization options),
+ *        (scene tree, properties of the selected body, joints, sensors, visualization options, profiler),
  *        a menu bar with the simulation controls, and a status bar.
  *
  * Threads (see DQ_MujocoInterface::Impl):
@@ -39,6 +40,27 @@ class MujocoGui
 {
 public:
     /**
+     * @brief The computation time of the simulation steps (Profiler panel), in microseconds: the sums
+     *        of several steps, and the slowest one. MuJoCo measures the phases of mj_step() while it
+     *        has a clock (mjcb_time, see install_clock()).
+     */
+    struct StepTimes
+    {
+        int steps = 0;
+        double total = 0;
+        double collisions = 0;   // finding the contacts
+        double constraints = 0;  // building the constraints: contacts, joint limits, friction, ...
+        double solver = 0;       // computing the constraint forces
+        double slowest = 0;
+
+        // Gives MuJoCo a clock, unless the program already gave it one
+        static void install_clock();
+        // Adds a step: its time, measured by the caller, and the timers of MuJoCo before and after it
+        void add(const double& step_us, const mjTimerStat* before, const mjTimerStat* after);
+        void add(const StepTimes& other);
+    };
+
+    /**
      * @brief Simulation state shown by the GUI, copied from mjData by the viewer thread under
      *        the physics lock (the panels are drawn without it).
      */
@@ -46,6 +68,10 @@ public:
     {
         double time = 0;
         std::vector<mjtNum> qpos, qvel, xpos, xquat, sensordata;
+        int contacts = 0;
+        int constraints = 0;        // the scalar ones (mjData.nefc)
+        int solver_iterations = 0;  // of the constraint island with the most iterations
+        StepTimes step_times;       // of the steps since the last frame, set by the caller
         void copy(const mjModel* m, const mjData* d);
     };
 
@@ -213,6 +239,7 @@ public:
     void select_body(const int& body, const mjtNum local_point[3]);
     // The body ids changed (the scene was edited): new_id gives the new id of a body, or -1 if it is gone
     void update_body_ids(const std::function<int(const int&)>& new_id);
+    void clear_profiler();  // another model was loaded
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
     const PerturbInput& perturb_input() const { return perturb_; }
     // The pose given to a body with the gizmo or the Pose fields of the Properties panel
@@ -290,7 +317,23 @@ private:
     bool show_joints_ = true;
     bool show_sensors_ = true;
     bool show_visualization_ = true;
+    bool show_profiler_ = false;
     bool show_about_ = false;
+
+    // The Profiler panel: a point each PROFILER_PERIOD seconds with steps, for the last PROFILER_TIME
+    // seconds. The time does not advance without steps (e.g., paused).
+    struct ProfilerPoint
+    {
+        double time = 0;  // s
+        StepTimes times;
+        int contacts = 0, constraints = 0, solver_iterations = 0;
+    };
+    static constexpr double PROFILER_PERIOD = 0.1;
+    static constexpr double PROFILER_TIME = 10;
+    std::deque<ProfilerPoint> profiler_points_;
+    ProfilerPoint profiler_next_;  // being filled
+    std::chrono::steady_clock::time_point profiler_last_update_;
+
     int logo_ = -1;  // the logo of the About window, in the texture of the fonts (-1: not there yet)
     bool reset_layout_ = true;
     char filter_[128] = "";
@@ -308,6 +351,9 @@ private:
     void _joints_panel(const Frame& frame);
     void _sensors_panel(const Frame& frame);
     void _visualization_panel(const Frame& frame);
+    void _update_profiler(const State& state);
+    void _profiler_panel(const Frame& frame);
+    void _profiler_chart(const float& height);
     void _about_window();
     void _draw_logo(const float& size);
     void _shortcuts(const Frame& frame);

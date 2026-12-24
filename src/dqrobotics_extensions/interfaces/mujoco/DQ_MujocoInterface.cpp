@@ -392,6 +392,7 @@ public:
 #ifdef DQ_MUJOCO_HAS_GUI
     std::unique_ptr<MujocoGui> gui_;
     MujocoGui::State gui_state_;  // only used by the viewer thread
+    MujocoGui::StepTimes step_times_;  // of the steps since the last frame, protected by physics_mutex_
 #endif
     // Perturbation of a body with the mouse (Ctrl + drag in the GUI), protected by physics_mutex_:
     // set by the viewer thread, applied before each step
@@ -575,6 +576,10 @@ public:
         mjv_defaultScene(&scn_);
         mjr_defaultContext(&con_);
         mjv_defaultPerturb(&pert_);
+#ifdef DQ_MUJOCO_HAS_GUI
+        if (rendering == RENDERING::WINDOW)
+            MujocoGui::StepTimes::install_clock();
+#endif
     };
 
     /**
@@ -763,8 +768,12 @@ public:
         gizmo_hold_ = GizmoHold();
         gizmo_moved_fixed_bodies_.clear();
         joint_hold_ = JointHold();
+        step_times_ = MujocoGui::StepTimes();
         if (gui_)
+        {
             gui_->update_body_ids([](const int&) { return -1; });  // nothing is selected
+            gui_->clear_profiler();
+        }
 #endif
         spec_ = spec;
         vfs_ = std::move(vfs);
@@ -1593,7 +1602,11 @@ public:
                         _harness_point(harnesses[i].second, harness_points.data() + 3 * i);
 #ifdef DQ_MUJOCO_HAS_GUI
                 if (gui)
+                {
                     gui_state_.copy(m_, d_);  // the panels are drawn without the physics lock
+                    gui_state_.step_times = step_times_;
+                    step_times_ = MujocoGui::StepTimes();
+                }
 #endif
             }
             for (const auto& [name, frame] : frames)
@@ -2315,9 +2328,16 @@ public:
 #endif
         _apply_motor_commands();
         _apply_harnesses();
+#ifdef DQ_MUJOCO_HAS_GUI
+        std::array<mjTimerStat, mjNTIMER> timers;
+        std::copy(d_->timer, d_->timer + mjNTIMER, timers.begin());
+#endif
         const auto start = std::chrono::high_resolution_clock::now();
         mj_step(m_, d_);
         const auto end = std::chrono::high_resolution_clock::now();
+#ifdef DQ_MUJOCO_HAS_GUI
+        step_times_.add(std::chrono::duration<double, std::micro>(end - start).count(), timers.data(), d_->timer);
+#endif
         _remove_harnesses();
         _update_trails();
         computation_time_ = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
@@ -4953,6 +4973,9 @@ bool DQ_MujocoInterface::is_gui_available()
  * Call it from the main thread, before or after load_model(). In HEADLESS mode it has no effect.
  * The simulation controls of the GUI run in the main thread, in should_close_window(). Play and step
  * are disabled in a program that steps the simulation with trigger_next_simulation_step().
+ *
+ * For the Profiler panel, the first interface in WINDOW mode gives MuJoCo a clock (mjcb_time), unless the
+ * program has set its own.
  *
  * @throws std::runtime_error If flag is true and the library has no GUI (see is_gui_available())
  */

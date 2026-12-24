@@ -33,11 +33,11 @@ The programs that use it can be in C++17.
 - Support polygon of legged robots: read it, with the static stability margin, and draw it
 - Trajectories: draw paths, and the trails that bodies, sites and reference frames leave as they move
 - Visualization toggles: wireframe, joint axes, contact forces, center of mass, site frames
-- GUI (optional): docked panels around the 3D view, in the style of the editors of 3D tools: the tree of bodies,
-  the pose of the selected body, joints within their limits, sensors,
-  visualization options, and play/pause/step/reset controls. Select bodies by clicking them, and push, drag or
-  rotate them with the mouse (Ctrl + drag, MuJoCo's perturbation), or place them with a gizmo, and turn the camera
-  with a navigation gizmo that shows the axes of the world. Built with [Dear ImGui](https://github.com/ocornut/imgui)
+- GUI (optional): docked panels around the 3D view, in the style of the editors of 3D tools: the tree of bodies, the
+  pose of the selected body, joints within their limits, sensors, visualization options, a profiler of the simulation
+  steps, and play/pause/step/reset controls. Select bodies by clicking them, and push, drag or rotate them with the
+  mouse (Ctrl + drag, MuJoCo's perturbation), or place them with a gizmo, and turn the camera with a navigation gizmo
+  that shows the axes of the world. Built with [Dear ImGui](https://github.com/ocornut/imgui)
 - Simulation reset, to the initial configuration or to a keyframe of the model
 - Headless mode (no window) for automated tests, CI and batch experiments
 - Generic robots library: generic robot models embedded in the library, loaded by including a header (no model files
@@ -354,11 +354,13 @@ The GUI surrounds the 3D view with docked panels: **Scene** (the tree of bodies,
 or by clicking it in the 3D view, and it is highlighted with its children; Escape clears the selection), **Properties**
 (the pose of the selected body: position and rotation; its mass; follow it with the camera), **Joints** (positions
 within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections, wireframe, joint axes,
-contact forces, frames, labels, groups, ...). The panels can be moved, docked elsewhere and closed (View menu). The menu
-bar has the simulation controls (also reset to a keyframe), the camera (free, following a body, or a camera of the
-model) and the version and license of the library (Help > About cpp-interface-mujoco), and the status bar shows the
-simulation time, the real-time factor, the time to compute a step and the timestep, and the frame rate
-(place the mouse over each one to see what it is).
+contact forces, frames, labels, groups, ...). The **Profiler** (closed at the start: View > Profiler) shows what takes
+the time of a simulation step (collisions, constraints, solver and the rest), the slowest step of the last 10 s, and the
+number of contacts, constraints and solver iterations. It measures the physics, not the program. The panels can be
+moved, docked elsewhere and closed (View menu). The menu bar has the simulation controls (also reset to a keyframe), the
+camera (free, following a body, or a camera of the model) and the version and license of the library (Help > About
+cpp-interface-mujoco), and the status bar shows the simulation time, the real-time factor, the time to compute a step
+and the timestep, and the frame rate (place the mouse over each one to see what it is).
 
 **Ctrl + drag** in the 3D view interacts with the selected body, as in MuJoCo's simulate (MuJoCo's perturbation):
 left drag rotates it, right drag moves it (with Shift: in the horizontal plane). While the simulation steps, a spring
