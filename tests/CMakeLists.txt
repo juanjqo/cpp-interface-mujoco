@@ -58,6 +58,8 @@ set(TESTS
     center_of_mass
     center_of_mass_after_edits_and_loads
     center_of_mass_in_window
+    contacts
+    contacts_of_robots
     support_polygon
     support_polygon_of_a_quadruped
     support_polygon_after_edits_and_loads

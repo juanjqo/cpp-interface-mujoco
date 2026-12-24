@@ -2159,6 +2159,133 @@ static void weld_of_a_model()
     check_at(1 + 0.5*E_*(1.0*k_));
 }
 
+static DQ total_force(const std::vector<DQ_MujocoInterface::Contact>& contacts)
+{
+    DQ force(0);
+    for (const auto& c : contacts)
+        force = force + c.force;
+    return force;
+}
+
+static void contacts()
+{
+    // A crate of 2 kg on the floor with another one of 1 kg on it, a ball in the air, and a crate that holds on
+    // a slope of 20 degrees with its friction
+    const double angle = 20*M_PI/180, g = 9.81;
+    const DQ r = cos(angle/2) + j_*sin(angle/2);
+    const Vector4d gray(0.7, 0.7, 0.7, 1);
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    builder.add_box("low", 1 + 0.5*E_*(0.1*k_), {0.1, 0.1, 0.1}, BODY::FREE, gray, 1.5);
+    builder.add_box("handle", 1 + 0.5*E_*(0.12*i_), {0.02, 0.02, 0.02}, BODY::FIXED, gray, 0.5, "low");
+    builder.add_box("high", 1 + 0.5*E_*(0.25*k_), {0.05, 0.05, 0.05}, BODY::FREE, gray, 1.0);
+    builder.add_sphere("ball", 1 + 0.5*E_*(2.0*j_ + 50.0*k_), 0.05, BODY::FREE);
+    builder.add_box("slope", r + 0.5*E_*(3.0*j_ + 1.0*k_)*r, {0.5, 0.5, 0.05});
+    builder.add_box("crate", (r + 0.5*E_*(3.0*j_ + 1.0*k_)*r)*(1 + 0.5*E_*(0.1*k_)), {0.05, 0.05, 0.05}, BODY::FREE, gray, 1.0);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+
+    auto check = [&]() {
+        CHECK(mi.get_contacts("ball").empty());
+        // The low crate: the floor holds both, and the high one pushes it down
+        DQ floor_force(0), high_force(0);
+        int floor_contacts = 0;
+        for (const auto& c : mi.get_contacts("low"))
+        {
+            CHECK(c.body == "low");
+            CHECK(c.other_body == "world" || c.other_body == "high");
+            const bool floor = c.other_body == "world";
+            (floor ? floor_force : high_force) = (floor ? floor_force : high_force) + c.force;
+            floor_contacts += floor;
+            CHECK(error_of(c.normal - (floor ? 1 : -1)*k_) < 1e-3);
+            CHECK(std::abs(c.point.q(3) - (floor ? 0.0 : 0.2)) < 2e-3);
+            CHECK(c.distance < 0 && c.distance > -2e-3);
+        }
+        CHECK(floor_contacts == 4);
+        CHECK(error_of(floor_force - 3*g*k_) < 0.05);
+        CHECK(error_of(high_force + 1*g*k_) < 0.05);
+        // The other one has the opposite force
+        for (const auto& c : mi.get_contacts("high"))
+            CHECK(c.body == "high" && c.other_body == "low" && error_of(c.normal - k_) < 1e-3);
+        CHECK(error_of(total_force(mi.get_contacts("high")) - 1*g*k_) < 0.05);
+        // With the friction, the slope holds all the weight; the normal is that of the slope
+        const auto on_the_slope = mi.get_contacts("crate");
+        CHECK(!on_the_slope.empty());
+        for (const auto& c : on_the_slope)
+            CHECK(c.other_body == "slope" && error_of(c.normal - r*k_*conj(r)) < 1e-3);
+        CHECK(error_of(total_force(on_the_slope) - 1*g*k_) < 0.05);
+        CHECK(error_of(total_force(mi.get_contacts("slope")) + 1*g*k_) < 0.05);
+        // All those of the scene, each one once
+        CHECK(mi.get_contacts("world").size() == 4 + mi.get_contacts("high").size() + on_the_slope.size());
+    };
+    check();
+    mi.start_simulation();
+    sleep_for(0.05);
+    check();
+    mi.stop_simulation();
+
+    // A contact of a body attached below: the handle, on the floor when the crate is turned
+    CHECK(mi.get_contacts("handle").empty());
+    const DQ r_turn = cos(M_PI/4) + j_*sin(M_PI/4);  // the x axis down
+    mi.set_base_pose("high", 1 + 0.5*E_*(-3.0*j_ + 0.05*k_));
+    mi.set_base_pose("low", r_turn + 0.5*E_*(0.139*k_)*r_turn);  // the handle, 1 mm inside the floor
+    bool found = false;
+    for (const auto& c : mi.get_contacts("low"))
+    {
+        CHECK(c.body == "handle" && c.other_body == "world");
+        CHECK(std::abs(c.distance + 0.001) < 1e-6);
+        found = true;
+    }
+    CHECK(found);
+    CHECK(mi.get_contacts("handle").size() == mi.get_contacts("low").size());
+
+    CHECK_THROWS(std::runtime_error, mi.get_contacts("unknown"));
+}
+
+static void contacts_of_robots()
+{
+    // The feet of a quadruped hold its weight, and an arm touches a crate, which it then grasps
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    const DQ_MujocoRobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_");
+    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                            1 + 0.5*E_*(2.0*j_));
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.reset_simulation("home");
+    for (int i = 0; i < 1500; i++)
+        mi.trigger_next_simulation_step();
+    std::map<std::string, double> feet;
+    for (const auto& c : mi.get_contacts(dog.floating_base))
+    {
+        CHECK(c.other_body == "world");
+        feet[c.body] += c.force.q(3);
+    }
+    CHECK(feet.size() == 4);
+    for (const auto& [name, force] : feet)
+    {
+        CHECK(force > 1);
+        CHECK(std::abs(total_force(mi.get_contacts(name)).q(3) - force) < 1e-9);  // of a single leg
+    }
+
+    // The contacts after an edit while it runs, with other ids
+    CHECK(mi.get_contacts("arm_link6").empty());
+    mi.start_simulation();
+    const DQ x_crate = 1 + 0.5*E_*(mi.get_body_pose("arm_link6").translation() - 0.05*k_);
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        scene.remove(dog.floating_base);
+        scene.add_box("crate", x_crate, {0.05, 0.05, 0.05}, BODY::KINEMATIC);
+    });
+    sleep_for(0.05);
+    bool touches = false;
+    for (const auto& c : mi.get_contacts("arm_base"))  // the whole arm
+        touches = touches || c.other_body == "crate";
+    CHECK(touches);
+    CHECK(!mi.get_contacts("crate").empty());
+}
+
 static void add_camera_test_objects(DQ_MujocoSceneBuilder& builder)
 {
     builder.add_box("red", 1 + 0.5*E_*(2.0*i_ + 1.0*k_), {0.2, 0.2, 0.2}, BODY::FIXED, {1, 0, 0, 1});
@@ -3938,6 +4065,8 @@ int main(int argc, char** argv)
         {"center_of_mass", center_of_mass},
         {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
         {"center_of_mass_in_window", center_of_mass_in_window},
+        {"contacts", contacts},
+        {"contacts_of_robots", contacts_of_robots},
         {"support_polygon", support_polygon},
         {"support_polygon_of_a_quadruped", support_polygon_of_a_quadruped},
         {"support_polygon_after_edits_and_loads", support_polygon_after_edits_and_loads},

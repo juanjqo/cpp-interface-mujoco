@@ -78,51 +78,40 @@ std::vector<Point> convex_hull(std::vector<Point> points)
 }
 }  // namespace
 
-void find_support_contacts(const mjModel* m, const mjData* d, std::vector<SupportContact>& contacts)
+std::vector<Point> support_polygon(const mjModel* m, const std::vector<BodyContact>& contacts, const int& body)
 {
-    contacts.clear();
-    for (int i = 0; i < d->ncon; i++)
+    // The contacts that hold the body from below: the surface of another one pushes it up
+    struct Support
     {
-        const mjContact& c = d->contact[i];
-        if (c.efc_address < 0 || std::abs(c.frame[2]) < MIN_NORMAL_Z)
-            continue;
-        // The normal points from geom[0] to geom[1]: the one above is held
-        const int above = c.frame[2] > 0 ? 1 : 0;
-        const int geom = c.geom[above], other_geom = c.geom[1 - above];
-        if (geom < 0)
-            continue;  // a flex
-        mjtNum force[6];
-        mj_contactForce(m, d, i, force);
-        SupportContact& contact = contacts.emplace_back();
-        contact.body = m->geom_bodyid[geom];
-        contact.other_root = other_geom < 0 ? -1 : m->body_rootid[m->geom_bodyid[other_geom]];
-        contact.force = force[0];
-        // c.pos is in the middle of the penetration
-        const mjtNum to_surface = (above == 1 ? -0.5 : 0.5) * c.dist;
-        mju_addScl3(contact.point.data(), c.pos, c.frame, to_surface);
-    }
-}
-
-std::vector<Point> support_polygon(const mjModel* m, const std::vector<SupportContact>& contacts, const int& body)
-{
-    auto is_support = [&](const SupportContact& contact) {
-        if (contact.other_root == m->body_rootid[body])
-            return false;  // the robot with itself
-        int b = contact.body;
-        while (b > body)  // the id of a parent is always lower
-            b = m->body_parentid[b];
-        return b == body;
+        int body;      // the one that is held, e.g., a foot
+        Point point;   // on the surface of the other one
     };
-    std::map<int, mjtNum> forces;  // by body, e.g., each foot
-    for (const SupportContact& contact : contacts)
-        if (is_support(contact))
-            forces[contact.body] += contact.force;
+    std::vector<Support> supports;
+    std::map<int, mjtNum> forces;  // normal forces, by body
+    for (const BodyContact& contact : contacts)
+    {
+        if (std::abs(contact.normal[2]) < MIN_NORMAL_Z)
+            continue;
+        // The normal points from bodies[0] to bodies[1]: the one above is held
+        const int above = contact.normal[2] > 0 ? 1 : 0;
+        const int held = contact.bodies[above], other = contact.bodies[1 - above];
+        if (held < 0 || !is_attached_to(m, held, body))
+            continue;
+        if (other >= 0 && m->body_rootid[other] == m->body_rootid[body])
+            continue;  // the robot with itself
+        Support& support = supports.emplace_back();
+        support.body = held;
+        // The point of the contact is in the middle of the penetration
+        const mjtNum to_surface = (above == 1 ? -0.5 : 0.5) * contact.distance;
+        mju_addScl3(support.point.data(), contact.point.data(), contact.normal.data(), to_surface);
+        forces[held] += mju_dot3(contact.force.data(), contact.normal.data());
+    }
 
     const mjtNum min_force = MIN_WEIGHT_FRACTION * m->body_subtreemass[body] * mju_norm3(m->opt.gravity);
     std::vector<Point> points;
-    for (const SupportContact& contact : contacts)
-        if (is_support(contact) && forces[contact.body] > min_force)
-            points.push_back(contact.point);
+    for (const Support& support : supports)
+        if (forces[support.body] > min_force)
+            points.push_back(support.point);
     return convex_hull(std::move(points));
 }
 

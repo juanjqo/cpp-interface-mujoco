@@ -31,6 +31,7 @@ The programs that use it can be in C++17.
 - Grasping: weld an object to a robot, and release it, while the simulation runs
 - Reference frames: draw named frames at runtime from dual quaternion poses, without editing the XML model
 - Center of mass: read it, and draw it with its projection onto the ground
+- Contacts: read what touches a body, where, and with which force
 - Support polygon of legged robots: read it, with the static stability margin, and draw it
 - Trajectories: draw paths, and the trails that bodies, sites and reference frames leave as they move
 - Visualization toggles: wireframe, joint axes, contact forces, center of mass, site frames
@@ -895,6 +896,36 @@ through it, fainter. The projection is a vertical line to the first surface belo
 there is none), with a disc where it lands. Without its radius, the disc is 0.6 times as big as the sphere.
 `set_center_of_mass_view(true)`, or "Center of Mass" in the GUI, shows those of all the robots.
 
+### Contacts
+
+```cpp
+for (const DQ_MujocoInterface::Contact& c : mi.get_contacts("arm_link6"))
+    std::cout << c.body << " touches " << c.other_body << " at " << c.point << " with " << c.force << std::endl;
+```
+
+They are the contact points of a body and everything attached below it: the last link of an arm gives those of its hand,
+and the base, those of the whole robot. Each one has:
+
+| | |
+|---|---|
+| `body`, `other_body` | The body that is touched, and the one that touches it (`"world"` for the floor) |
+| `point` | Where, in the world (a pure quaternion, as the next two) |
+| `normal` | Unit vector, from `other_body` towards `body` |
+| `force` | Force of `other_body` on `body`, with the friction (N) |
+| `distance` | Between their surfaces (m), negative if one is inside the other |
+
+There can be several between the same two bodies, e.g., one at each corner of a box: the total force is their sum. For
+example, to grasp a crate (see [welds](#scene-builder)) only if the arm touches it:
+
+```cpp
+for (const auto& c : mi.get_contacts("arm_link6"))
+    if (c.other_body == "crate")
+        mi.set_weld_enabled("grasp", true);
+```
+
+They are those of the last step: while the simulation runs, a program that reads them at a lower rate can miss a short
+one.
+
 ### Support polygon
 
 ```cpp
@@ -959,6 +990,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `get_trajectory(name)` / `clear_trajectory(name)` / `remove_trajectory(name)` | Points of a trajectory or a trail / remove its points / remove it |
 | `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
 | `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |
+| `get_contacts(body)` | Contact points of a body and everything attached below it: the other body, the point, the normal, the force and the distance |
 | `get_support_polygon(body)` | Support polygon of a robot, given its floating base: its vertices in the world (pure quaternions) |
 | `get_stability_margin(body)` | Horizontal distance from the center of mass to the border of the support polygon, negative outside |
 | `add_support_polygon(body, opacity)` / `remove_support_polygon(body)` | Draw it / stop drawing it |

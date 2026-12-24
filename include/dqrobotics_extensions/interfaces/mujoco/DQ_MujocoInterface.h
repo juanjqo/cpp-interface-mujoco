@@ -122,6 +122,20 @@ public:
     };
 
     /**
+     * @brief A contact point between two bodies (see get_contacts()). The vectors are pure quaternions, in the
+     *        world.
+     */
+    struct Contact
+    {
+        std::string body;            ///< the body, or one attached below it, that is touched
+        std::string other_body;      ///< the one that touches it ("world" for the floor)
+        DQ_robotics::DQ point;       ///< in meters
+        DQ_robotics::DQ normal;      ///< unit vector, from other_body towards body
+        DQ_robotics::DQ force;       ///< force of other_body on body, with the friction, in N
+        double distance = 0;         ///< between their surfaces, in meters (negative: penetration)
+    };
+
+    /**
      * @brief Create the interface. load_model() then loads a model, and opens the window (if any).
      * @param rendering WINDOW (default) or HEADLESS.
      * @param window_title Title of the window. If empty, the name of the model and the version of
@@ -293,6 +307,10 @@ public:
                             const bool& project_on_ground = true,
                             const double& projection_radius = 0.0);
     void remove_center_of_mass(const std::string& bodyname);
+
+    // Contacts of a body and everything attached below it (e.g., the base: the whole robot), in the last step:
+    // what touches it, where, and with which force
+    std::vector<Contact> get_contacts(const std::string& bodyname) const;
 
     // Support polygon of a robot, given its floating base: the convex hull, seen from above, of its contacts
     // with the environment (pure quaternions in the world, counterclockwise; empty in the air)

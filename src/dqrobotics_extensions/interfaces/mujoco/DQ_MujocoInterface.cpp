@@ -15,6 +15,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoSceneBuilderImpl.h"
 #include "DQ_MujocoCameras.h"
 #include "DQ_MujocoCenterOfMass.h"
+#include "DQ_MujocoContacts.h"
 #include "DQ_MujocoSupportPolygon.h"
 #include "DQ_MujocoLogo.h"
 #ifdef DQ_MUJOCO_HAS_GUI
@@ -332,7 +333,7 @@ public:
 
     // State published by the physics thread after each step, read by the getters while running
     mjData* snapshot_ = nullptr;
-    std::vector<SupportContact> snapshot_support_contacts_;  // snapshot_ has no contacts
+    std::vector<BodyContact> snapshot_contacts_;  // snapshot_ has no contacts
     std::mutex state_mutex_;
 
     // Data where the gravity forces are computed (get_joint_gravity_forces()), made on first use.
@@ -787,7 +788,7 @@ public:
         m_ = m;
         d_ = d;
         snapshot_ = snapshot;
-        snapshot_support_contacts_.clear();
+        snapshot_contacts_.clear();
         mjv_defaultPerturb(&pert_);  // the bodies of the previous model
         perturb_force_applied_ = false;
 #ifdef DQ_MUJOCO_HAS_GUI
@@ -1069,7 +1070,7 @@ public:
             std::lock_guard<std::mutex> state_lock(state_mutex_);
             mj_deleteData(snapshot_);
             snapshot_ = mj_makeData(m_);
-            snapshot_support_contacts_.clear();
+            snapshot_contacts_.clear();
         }
         _free_gravity_data();
         {
@@ -1399,8 +1400,8 @@ public:
             }
         if (opacities.empty())
             return markers;
-        std::vector<SupportContact> contacts;
-        find_support_contacts(m_, d_, contacts);
+        std::vector<BodyContact> contacts;
+        find_contacts(m_, d_, contacts);
         for (const auto& [body, opacity] : opacities)
         {
             SupportPolygonMarker marker{support_polygon(m_, contacts, body), opacity, false};
@@ -1412,16 +1413,24 @@ public:
     }
 
     /**
+     * @brief _get_contacts returns the contacts of the scene, with the data that read_state() gives.
+     */
+    std::vector<BodyContact> _get_contacts(const mjData* d) const
+    {
+        if (d == snapshot_)
+            return snapshot_contacts_;
+        std::vector<BodyContact> contacts;
+        find_contacts(m_, d, contacts);
+        return contacts;
+    }
+
+    /**
      * @brief _get_support_polygon returns the support polygon of a body, with the data that read_state()
      *        gives.
      */
     std::vector<Point> _get_support_polygon(const mjData* d, const int& body) const
     {
-        if (d == snapshot_)
-            return support_polygon(m_, snapshot_support_contacts_, body);
-        std::vector<SupportContact> contacts;
-        find_support_contacts(m_, d, contacts);
-        return support_polygon(m_, contacts, body);
+        return support_polygon(m_, _get_contacts(d), body);
     }
 
     /**
@@ -2287,7 +2296,7 @@ public:
         mju_copy(snapshot_->site_xmat, d_->site_xmat, 9 * m_->nsite);
         mju_copy(snapshot_->sensordata, d_->sensordata, m_->nsensordata);
         std::copy(d_->eq_active, d_->eq_active + m_->neq, snapshot_->eq_active);
-        find_support_contacts(m_, d_, snapshot_support_contacts_);
+        find_contacts(m_, d_, snapshot_contacts_);
     }
 
     /**
@@ -4713,6 +4722,59 @@ void DQ_MujocoInterface::remove_center_of_mass(const std::string& bodyname)
     if (impl_->centers_of_mass_.erase(bodyname) == 0)
         throw std::runtime_error(error_msg_layout_ + "remove_center_of_mass. The center of mass of \"" + bodyname
                                  + "\" was not added.");
+}
+
+/**
+ * @brief Get the contacts of a body and everything attached below it, e.g., to know if a gripper touches an
+ *        object, if a robot collides, or the force on each foot
+ * @param bodyname Name of the body: the last link of an arm for its hand, or the base for the whole robot. With
+ *        "world", all the contacts of the scene.
+ * @return The contact points (see Contact). There can be several between the same two bodies, e.g., one at each
+ *         corner of a box on the floor: the total force is their sum. It is empty if nothing touches the body.
+ *
+ * @code
+ * for (const auto& contact : mi.get_contacts("arm_link6"))
+ *     if (contact.other_body == "crate")
+ *         mi.set_weld_enabled("grasp", true);
+ * @endcode
+ *
+ * A contact between two bodies that are both included (e.g., a robot with itself) is given once.
+ *
+ * @note The contacts are those that MuJoCo computed in the last step, or when the robot was last moved. While
+ *       the simulation runs, a program that reads them at a lower rate can miss a short one.
+ * @note MuJoCo does not compute contacts between a body and its parent, between the objects on the same body
+ *       (see DQ_MujocoSceneBuilder), nor between two that never move (e.g., a FIXED box and the floor).
+ * @throws std::runtime_error If the body does not exist
+ */
+std::vector<DQ_MujocoInterface::Contact> DQ_MujocoInterface::get_contacts(const std::string& bodyname) const
+{
+    _check_model();
+    const int body = impl_->_get_body_handle(bodyname);
+    return impl_->read_state([&](const mjData* d) {
+        const mjModel* m = impl_->m_;
+        auto name_of = [m](const int& id) -> std::string {
+            const char* name = id < 0 ? nullptr : mj_id2name(m, mjOBJ_BODY, id);
+            return name ? name : "";
+        };
+        std::vector<Contact> contacts;
+        for (const BodyContact& c : impl_->_get_contacts(d))
+        {
+            const bool includes[2] = {is_attached_to(m, c.bodies[0], body), is_attached_to(m, c.bodies[1], body)};
+            if (!includes[0] && !includes[1])
+                continue;
+            // If both are included, the other one is that with the lowest id, e.g., the world
+            const int k = includes[0] && includes[1] ? (c.bodies[1] >= c.bodies[0] ? 1 : 0) : (includes[1] ? 1 : 0);
+            const double sign = k == 1 ? 1 : -1;  // the normal and the force are those on bodies[1]
+            Contact& contact = contacts.emplace_back();
+            contact.body = name_of(c.bodies[k]);
+            contact.other_body = name_of(c.bodies[1 - k]);
+            contact.point = DQ(0, c.point[0], c.point[1], c.point[2]);
+            contact.normal = DQ(0, sign*c.normal[0], sign*c.normal[1], sign*c.normal[2]);
+            contact.force = DQ(0, sign*c.force[0], sign*c.force[1], sign*c.force[2]);
+            contact.distance = c.distance;
+        }
+        return contacts;
+    });
 }
 
 /**

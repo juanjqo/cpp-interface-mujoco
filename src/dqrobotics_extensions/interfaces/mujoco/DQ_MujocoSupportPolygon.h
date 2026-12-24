@@ -8,35 +8,17 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 #pragma once
-#include <mujoco/mujoco.h>
-#include <array>
+#include "DQ_MujocoContacts.h"
 #include <vector>
 
 namespace DQ_robotics_extensions
 {
 
-using Point = std::array<mjtNum, 3>;
-
-/**
- * @brief A contact that holds a body from below: the surface of another one pushes it up.
- */
-struct SupportContact
-{
-    int body;        // the one that is held
-    int other_root;  // the root body of the other one (0: the world, -1: a flex)
-    mjtNum force;    // normal force, in N
-    Point point;     // on the surface of the other one, in the world
-};
-
-/**
- * @brief find_support_contacts writes the contacts whose normal is at most 60 degrees from the vertical.
- *        The others (e.g., a hand on a wall) do not support a body from below.
- */
-void find_support_contacts(const mjModel* m, const mjData* d, std::vector<SupportContact>& contacts);
-
 /**
  * @brief support_polygon returns the convex hull, seen from above, of the contacts of a body and everything
  *        attached below it with the environment, i.e., with anything that is not of the same robot.
+ * @param contacts All those of the scene (see find_contacts()). Only those whose normal is at most 60 degrees
+ *        from the vertical count: the others (e.g., a hand on a wall) do not support a body from below.
  * @return The vertices, counterclockwise from above: two if the support is a line, one if it is a point, and
  *         none in the air.
  *
@@ -44,7 +26,7 @@ void find_support_contacts(const mjModel* m, const mjData* d, std::vector<Suppor
  * flicker when a foot grazes the ground. The limit is for the whole foot: when the robot leans, the points
  * of the sole with little force are still part of the polygon.
  */
-std::vector<Point> support_polygon(const mjModel* m, const std::vector<SupportContact>& contacts, const int& body);
+std::vector<Point> support_polygon(const mjModel* m, const std::vector<BodyContact>& contacts, const int& body);
 
 /**
  * @brief stability_margin returns the horizontal distance from a point to the border of a polygon: positive
