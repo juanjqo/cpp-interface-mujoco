@@ -684,6 +684,7 @@ void MujocoGui::_apply_style()
     style.TabBorderSize = 0;
     style.TabBarOverlineSize = 2;
     style.TabMinWidthShrink = 40;  // the tabs of a narrow panel shrink to fit, instead of hiding some of them
+    style.TabCloseButtonMinWidthSelected = 0;  // only under the mouse, to leave room for the name
     style.WindowRounding = 0;
     style.ChildRounding = 2;
     style.FrameRounding = 3;
@@ -1270,15 +1271,15 @@ void MujocoGui::_viewport_toolbar(const float view_rect[4])
 
 void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
 {
-    // Scene and visualization on the left, properties, joints, sensors and profiler on the right, and the
-    // 3D view in the center
+    // Scene, joints and sensors (tabs) and visualization on the left, properties and profiler on the
+    // right, and the 3D view in the center
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspace_id, viewport->WorkSize);
     // Widths for the contents of the panels, but at most a share of the window
     const float width = std::max(1.0f, viewport->WorkSize.x);
-    const float left_ratio = std::clamp(260.0f * content_scale_ / width, 0.15f, 0.25f);
+    const float left_ratio = std::clamp(300.0f * content_scale_ / width, 0.15f, 0.28f);
     const float right_ratio = std::clamp(340.0f * content_scale_ / (width * (1 - left_ratio)), 0.2f, 0.4f);
     ImGuiID center = dockspace_id;
     const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, left_ratio, nullptr, &center);
@@ -1290,8 +1291,8 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     ImGui::DockBuilderDockWindow("Scene", left_top);
     ImGui::DockBuilderDockWindow("Visualization", left_bottom);
     ImGui::DockBuilderDockWindow("Properties", right_top);
-    ImGui::DockBuilderDockWindow("Joints", right_bottom);
-    ImGui::DockBuilderDockWindow("Sensors", right_bottom);
+    ImGui::DockBuilderDockWindow("Joints", left_top);
+    ImGui::DockBuilderDockWindow("Sensors", left_top);
     ImGui::DockBuilderDockWindow("Profiler", right_bottom);
     ImGui::DockBuilderFinish(dockspace_id);
 }
