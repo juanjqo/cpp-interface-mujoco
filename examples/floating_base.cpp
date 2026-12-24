@@ -18,6 +18,8 @@ slide and turn. The example shows how to:
   - follow the robot with the camera (set_camera_tracking)
   - read and write the pose and twist of the trunk (get_base_pose, get_base_twist, set_base_twist)
   - read the pose of any body (get_body_pose)
+  - draw the center of mass and the support polygon (add_center_of_mass, add_support_polygon), and
+    read the static stability margin (get_stability_margin)
 
 The model is embedded in the robots library, so the example runs from any directory.
 */
@@ -71,6 +73,10 @@ int main()
     for (const auto& calf : calves)
         mi.add_reference_frame(calf, 0.08, 0.004, 1.0, false);
 
+    // Green while the center of mass is above it. It loses vertices when the feet leave the ground
+    mi.add_support_polygon(base);
+    mi.add_center_of_mass(base);
+
     double next_push_time = 3.0;
     double next_print_time = 0.0;
 
@@ -114,7 +120,8 @@ int main()
             const DQ xi = mi.get_base_twist(base);
             std::cout << "t = " << t
                       << "  trunk position: " << x_base.translation().vec3().transpose()
-                      << "  angular velocity: " << xi.P().vec3().transpose() << std::endl;
+                      << "  angular velocity: " << xi.P().vec3().transpose()
+                      << "  stability margin: " << mi.get_stability_margin(base) << std::endl;
             next_print_time += 1.0;
         }
 

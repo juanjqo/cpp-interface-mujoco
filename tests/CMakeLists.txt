@@ -58,6 +58,10 @@ set(TESTS
     center_of_mass
     center_of_mass_after_edits_and_loads
     center_of_mass_in_window
+    support_polygon
+    support_polygon_of_a_quadruped
+    support_polygon_after_edits_and_loads
+    support_polygon_in_window
     base_pose_set_and_get
     base_twist_matches_motion
     base_twist_reference_frames
