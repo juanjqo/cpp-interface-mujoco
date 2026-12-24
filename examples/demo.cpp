@@ -22,7 +22,9 @@ Several robots of the robots library in the same scene, each one with its own co
     is its distance sensor, and a floating window shows what the camera of its hand sees
 
 It also shows reference frames (the desired and the current poses), the desired paths (add_trajectory) and the
-trails of the hands, the end effectors, the quadrupeds and the mobile base (add_trail_trajectory).
+trails of the hands, the end effectors, the quadrupeds and the mobile base (add_trail_trajectory). The Plots panel
+of the GUI shows the errors of the controllers of the manipulators, the velocities of the wheels of the mobile
+manipulator, and the stability margin of the humanoid (plot).
 
 No model file is needed.
 */
@@ -146,6 +148,7 @@ public:
 
         mi_.set_reference_frame_pose(name_ + " desired", x_desired);
         mi_.set_reference_frame_pose(name_, x);
+        mi_.plot(name_ + ": pose error", vec8(x_desired - x).norm());
     }
 
 private:
@@ -239,7 +242,9 @@ public:
         const VectorXd v = x_desired_dot + 4.0*vec8(x_desired - x) - J*to_folded;
         const VectorXd u = to_folded + scale.cwiseProduct(damped_solution(J*scale.asDiagonal(), v));
 
-        mi_.set_joint_target_velocities(base_.joint_names, u.head(2).cwiseMax(-12.0).cwiseMin(12.0));
+        const VectorXd wheels = u.head(2).cwiseMax(-12.0).cwiseMin(12.0);
+        mi_.set_joint_target_velocities(base_.joint_names, wheels);
+        mi_.plot("wheels of the mobile manipulator (rad/s)", wheels);
         q_target_ = limit_targets(q_target_ + SAMPLING_TIME*u.tail(6).cwiseMax(-2.0).cwiseMin(2.0), q.tail(6));
         mi_.set_joint_target_positions(arm_.joint_names, q_target_);
 
@@ -470,7 +475,7 @@ int main()
     scene.add_camera("hand_camera", DQ_MujocoSceneBuilder::look_at(-0.06*i_ + 0.03*k_, -0.36*i_ + 1.0*k_, -1.0*i_),
                      "mobile_arm_link6", 70, 640, 480);
 
-    DQ_MujocoInterface mi;
+    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 960);
     mi.set_gui_enabled(DQ_MujocoInterface::is_gui_available());  // the GUI, if the library has it
     mi.load_model(scene.build());
     mi.reset_simulation("home");  // every robot at its home configuration, where it was placed
@@ -521,10 +526,12 @@ int main()
         dog2_control.update(t);
         mobile_control.update(t);
 
+        const double stability_margin = mi.get_stability_margin(humanoid.floating_base);
+        mi.plot("stability margin of the humanoid (m)", stability_margin);
         if (t >= next_print_time)
         {
             std::cout << "t = " << t << "  stability margin of the humanoid: "
-                      << mi.get_stability_margin(humanoid.floating_base) << " m  (real-time factor "
+                      << stability_margin << " m  (real-time factor "
                       << mi.get_real_time_factor() << ")" << std::endl;
             next_print_time += 1.0;
         }

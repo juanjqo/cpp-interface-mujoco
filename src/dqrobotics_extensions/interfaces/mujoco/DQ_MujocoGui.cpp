@@ -1359,8 +1359,9 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     const float left_ratio = std::clamp(300.0f * content_scale_ / width, 0.15f, 0.28f);
     const float right_ratio = std::clamp(340.0f * content_scale_ / (width * (1 - left_ratio)), 0.2f, 0.4f);
     ImGuiID center = dockspace_id;
-    // The plots, below all of them: without plots, the others take their place
-    const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.36f, nullptr, &center);
+    // The plots, below all of them: without plots, the others take their place. A row of plots fits
+    const float plots_height = std::clamp(13*ImGui::GetFontSize()/ImGui::GetMainViewport()->WorkSize.y, 0.25f, 0.45f);
+    const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, plots_height, nullptr, &center);
     const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, left_ratio, nullptr, &center);
     const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, right_ratio, nullptr, &center);
     ImGuiID left_top = left;
@@ -3062,7 +3063,7 @@ void MujocoGui::_plots_panel(const Frame& frame)
         {
             const float title = ImGui::GetTextLineHeightWithSpacing();
             const float padding = 2 * ImGui::GetStyle().CellPadding.y + ImGui::GetStyle().ItemSpacing.y;
-            const float height = std::max(6 * font, area.y / static_cast<float>(rows) - title - padding);
+            const float height = std::max(5 * font, area.y / static_cast<float>(rows) - title - padding);
             int closed = 0;
             for (const Plot& plot : plots_)
             {
