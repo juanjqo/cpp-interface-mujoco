@@ -1,0 +1,21 @@
+# The demo of compose.yaml on Ubuntu with an NVIDIA GPU, which draws the window. It needs the NVIDIA Container Toolkit:
+# https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
+#
+# From this folder:
+#   docker compose -f compose.gpu.yaml up --build
+# If the X server refuses the connection, run this first: xhost +local:root
+
+services:
+  demo:
+    extends:
+      file: compose.yaml
+      service: demo
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: all  # by default, only compute: without OpenGL
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

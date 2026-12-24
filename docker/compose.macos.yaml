@@ -1,0 +1,46 @@
+# The demo of compose.yaml for Docker Desktop on macOS (Apple silicon: the image is built for arm64, without emulation).
+#
+# From this folder:
+#   docker compose -f compose.macos.yaml up --build
+# and open the window in the browser:
+#   http://localhost:6080/vnc.html?autoconnect=true&resize=scale
+#
+# The containers run in a Linux virtual machine, without access to the GPU nor to the screen of the Mac, and the OpenGL
+# of XQuartz is too old for MuJoCo. So the window is drawn in software on the X server of the service display, which is
+# shown in the browser. As in docker/ of https://github.com/MarinhoLab/sas_robot_driver_mujoco
+#
+# It needs Docker Compose 2.24.4 or newer (!override and !reset).
+
+services:
+  display:
+    image: cpp-interface-mujoco-display
+    build: display
+    init: true
+    ipc: shareable
+    environment:
+      DISPLAY_SIZE: ${DISPLAY_SIZE:-1920x1200}
+    ports:
+      - "127.0.0.1:${DISPLAY_PORT:-6080}:6080"  # only from this computer: there is no password
+    volumes:
+      - x11:/tmp/.X11-unix
+    healthcheck:
+      test: ["CMD", "bash", "-c", "test -S /tmp/.X11-unix/X1 && : > /dev/tcp/localhost/6080"]
+      interval: 2s
+      retries: 15
+
+  demo:
+    extends:
+      file: compose.yaml
+      service: demo
+    environment:
+      DISPLAY: ":1"  # of the service display
+    network_mode: !reset null
+    ipc: "service:display"  # the shared memory of X, to draw the window faster
+    volumes: !override
+      - x11:/tmp/.X11-unix
+    depends_on:
+      display:
+        condition: service_healthy
+
+volumes:
+  x11:

@@ -1,0 +1,12 @@
+.git
+.github
+.qtcreator
+**/build
+obj-*
+debian
+docker
+docs/html
+docs/images/*.gif
+*.md
+*.user
+MUJOCO_LOG.TXT

@@ -158,6 +158,40 @@ install -Dm644 docs/images/logo.svg ~/.local/share/icons/hicolor/scalable/apps/c
 The first configure downloads and compiles MuJoCo, so it takes a few minutes. After updating the library (e.g.,
 `git pull`), build and install it again.
 
+### Docker
+
+The compose files of [`docker/`](docker) build an image with the library installed (Ubuntu 24.04), and run the
+[`demo`](examples/demo.cpp) example.
+
+Ubuntu, without a GPU (the window is drawn in software):
+
+```shell
+cd ~/git/cpp-interface-mujoco/docker
+docker compose up --build
+```
+
+Ubuntu, with an NVIDIA GPU and the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html):
+
+```shell
+cd ~/git/cpp-interface-mujoco/docker
+docker compose -f compose.gpu.yaml up --build
+```
+
+If the X server refuses the connection, run `xhost +local:root` first.
+
+macOS (Apple silicon), with Docker Desktop:
+
+```shell
+cd ~/git/cpp-interface-mujoco/docker
+docker compose -f compose.macos.yaml up --build
+```
+
+and open the window in the browser, at <http://localhost:6080/vnc.html?autoconnect=true&resize=scale>. It is drawn in
+software, because Docker has no access to the GPU of the Mac.
+
+To run another example, give its name, e.g., `docker compose run --rm demo ./gui` (with the same `-f` file).
+
 ### Debian package
 
 `debian/` builds the library as the Debian package `libdqrobotics-interface-mujoco` (the library, its headers, the CMake

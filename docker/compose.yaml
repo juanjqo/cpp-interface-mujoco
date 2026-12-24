@@ -1,0 +1,24 @@
+# The demo example (examples/demo.cpp) in a container, on Ubuntu without a GPU: the window is drawn in software, by the
+# Mesa of the image. With an NVIDIA GPU, use compose.gpu.yaml, and on macOS, compose.macos.yaml.
+#
+# From this folder:
+#   docker compose up --build
+# If the X server refuses the connection, run this first: xhost +local:root
+#
+# To run another example, e.g., gui:
+#   docker compose run --rm demo ./gui
+
+services:
+  demo:
+    image: cpp-interface-mujoco
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    environment:
+      DISPLAY: ${DISPLAY:-:0}
+      XAUTHORITY: /root/.Xauthority
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      - ${XAUTHORITY:-/dev/null}:/root/.Xauthority:ro
+    network_mode: host  # the permission of XAUTHORITY is for the name of the host
+    ipc: host           # the shared memory of X, to draw the window faster
