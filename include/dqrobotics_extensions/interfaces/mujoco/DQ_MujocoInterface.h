@@ -259,6 +259,9 @@ public:
     Eigen::VectorXd get_joint_forces(const std::vector<std::string>& jointnames) const;
     // g(q): the forces that hold the current positions against gravity, with zero velocities
     Eigen::VectorXd get_joint_gravity_forces(const std::vector<std::string>& jointnames) const;
+    // The dynamics of the joints, M(q)*q_dot_dot + h(q, q_dot) = tau: h = C(q, q_dot)*q_dot + g(q), and M
+    Eigen::VectorXd get_joint_bias_forces(const std::vector<std::string>& jointnames) const;
+    Eigen::MatrixXd get_mass_matrix(const std::vector<std::string>& jointnames) const;
 
     // Floating bases (humanoids, quadrupeds, free objects), addressed by the body that owns the free joint
     std::vector<std::string> get_floating_base_names() const;

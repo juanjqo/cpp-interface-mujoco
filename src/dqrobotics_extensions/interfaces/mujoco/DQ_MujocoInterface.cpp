@@ -342,9 +342,10 @@ public:
     std::vector<BodyContact> snapshot_contacts_;  // snapshot_ has no contacts
     std::mutex state_mutex_;
 
-    // Data where the gravity forces are computed (get_joint_gravity_forces()), made on first use.
+    // Data where the dynamics of the joints are computed (get_mass_matrix(), get_joint_bias_forces() and
+    // get_joint_gravity_forces()), made on first use.
     // Protected by physics_mutex_.
-    mjData* gravity_data_ = nullptr;
+    mjData* dynamics_data_ = nullptr;
 
     // Actuator commands written while running, applied by the physics thread before each step
     std::vector<mjtNum> command_ctrl_;
@@ -644,7 +645,7 @@ public:
         _release_glfw();
 
         //free MuJoCo model and data
-        if (gravity_data_) mj_deleteData(gravity_data_);
+        if (dynamics_data_) mj_deleteData(dynamics_data_);
         if (snapshot_) mj_deleteData(snapshot_);
         if (d_) mj_deleteData(d_);
         if (m_) mj_deleteModel(m_);
@@ -811,7 +812,7 @@ public:
         _delete_camera_renderer();
         model_loaded_ = false;
         _free_visualization();
-        _free_gravity_data();
+        _free_dynamics_data();
         if (snapshot_) mj_deleteData(snapshot_);
         if (d_) mj_deleteData(d_);
         if (m_) mj_deleteModel(m_);
@@ -1116,7 +1117,7 @@ public:
             snapshot_ = mj_makeData(m_);
             snapshot_contacts_.clear();
         }
-        _free_gravity_data();
+        _free_dynamics_data();
         {
             std::lock_guard<std::mutex> command_lock(command_mutex_);
             // The actuator ids can change: keep the motor commands, and the commands written after the
@@ -2646,14 +2647,14 @@ public:
     }
 
     /**
-     * @brief _free_gravity_data releases gravity_data_. The caller must hold physics_mutex_ or
+     * @brief _free_dynamics_data releases dynamics_data_. The caller must hold physics_mutex_ or
      *        stop the physics thread.
      */
-    void _free_gravity_data()
+    void _free_dynamics_data()
     {
-        if (gravity_data_)
-            mj_deleteData(gravity_data_);
-        gravity_data_ = nullptr;
+        if (dynamics_data_)
+            mj_deleteData(dynamics_data_);
+        dynamics_data_ = nullptr;
     }
 
     /**
@@ -2662,30 +2663,90 @@ public:
      */
     VectorXd _get_joint_gravity_forces(const std::vector<std::string>& jointnames)
     {
-        std::vector<int> dof_adrs;
-        dof_adrs.reserve(jointnames.size());
-        for (const auto& jointname : jointnames)
-            dof_adrs.push_back(m_->jnt_dofadr[_get_single_dof_joint_handle(jointname)]);
-
+        const std::vector<int> dofs = _single_dofs(jointnames);
         std::lock_guard<std::mutex> lock(physics_mutex_);
-        if (!gravity_data_)
-            gravity_data_ = mj_makeData(m_);
-        if (!gravity_data_)
-            throw std::runtime_error("Failed to allocate the data to compute the gravity forces");
-        mju_copy(gravity_data_->qpos, d_->qpos, m_->nq);
-        mju_zero(gravity_data_->qvel, m_->nv);
-        mju_copy(gravity_data_->mocap_pos, d_->mocap_pos, 3 * m_->nmocap);
-        mju_copy(gravity_data_->mocap_quat, d_->mocap_quat, 4 * m_->nmocap);
-        mj_kinematics(m_, gravity_data_);
-        mj_comPos(m_, gravity_data_);
-        mj_comVel(m_, gravity_data_);
-        std::vector<mjtNum> forces(m_->nv);
-        mj_rne(m_, gravity_data_, 0, forces.data());
+        _prepare_dynamics();
+        mju_zero(dynamics_data_->qvel, m_->nv);
+        return _bias_forces(dofs);
+    }
 
-        VectorXd gravity_forces(dof_adrs.size());
-        for (std::size_t i = 0; i < dof_adrs.size(); i++)
-            gravity_forces(i) = forces[dof_adrs[i]];
-        return gravity_forces;
+    /**
+     * @brief _get_joint_bias_forces returns the bias forces of MuJoCo (mj_rne) of the joints for the current
+     *        positions and velocities. d_ is not changed.
+     */
+    VectorXd _get_joint_bias_forces(const std::vector<std::string>& jointnames)
+    {
+        const std::vector<int> dofs = _single_dofs(jointnames);
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        _prepare_dynamics();
+        mju_copy(dynamics_data_->qvel, d_->qvel, m_->nv);
+        return _bias_forces(dofs);
+    }
+
+    /**
+     * @brief _get_mass_matrix returns the rows and the columns of the joints in the inertia matrix of MuJoCo, for the
+     *        current positions. d_ is not changed.
+     */
+    MatrixXd _get_mass_matrix(const std::vector<std::string>& jointnames)
+    {
+        const std::vector<int> dofs = _single_dofs(jointnames);
+        std::vector<mjtNum> full(static_cast<std::size_t>(m_->nv) * m_->nv);
+        {
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            _prepare_dynamics();
+            mj_tendon(m_, dynamics_data_);  // tendons can have armature
+            mj_makeM(m_, dynamics_data_);
+            mj_fullM(m_, dynamics_data_, full.data());
+        }
+        MatrixXd M(dofs.size(), dofs.size());
+        for (std::size_t i = 0; i < dofs.size(); i++)
+            for (std::size_t j = 0; j < dofs.size(); j++)
+                M(i, j) = full[static_cast<std::size_t>(dofs[i]) * m_->nv + dofs[j]];
+        return M;
+    }
+
+    /**
+     * @brief _single_dofs returns the degree of freedom of each joint, which must be a hinge or a slide joint.
+     */
+    std::vector<int> _single_dofs(const std::vector<std::string>& jointnames)
+    {
+        std::vector<int> dofs;
+        dofs.reserve(jointnames.size());
+        for (const auto& jointname : jointnames)
+            dofs.push_back(m_->jnt_dofadr[_get_single_dof_joint_handle(jointname)]);
+        return dofs;
+    }
+
+    /**
+     * @brief _prepare_dynamics computes the poses of the bodies of dynamics_data_ for the current positions. The
+     *        caller must hold physics_mutex_.
+     */
+    void _prepare_dynamics()
+    {
+        if (!dynamics_data_)
+            dynamics_data_ = mj_makeData(m_);
+        if (!dynamics_data_)
+            throw std::runtime_error("Failed to allocate the data to compute the dynamics of the joints");
+        mju_copy(dynamics_data_->qpos, d_->qpos, m_->nq);
+        mju_copy(dynamics_data_->mocap_pos, d_->mocap_pos, 3 * m_->nmocap);
+        mju_copy(dynamics_data_->mocap_quat, d_->mocap_quat, 4 * m_->nmocap);
+        mj_kinematics(m_, dynamics_data_);
+        mj_comPos(m_, dynamics_data_);
+    }
+
+    /**
+     * @brief _bias_forces returns the forces that give no acceleration to the joints, for the positions and the
+     *        velocities of dynamics_data_, after _prepare_dynamics().
+     */
+    VectorXd _bias_forces(const std::vector<int>& dofs)
+    {
+        mj_comVel(m_, dynamics_data_);
+        std::vector<mjtNum> all(m_->nv);
+        mj_rne(m_, dynamics_data_, 0, all.data());
+        VectorXd forces(dofs.size());
+        for (std::size_t i = 0; i < dofs.size(); i++)
+            forces(i) = all[dofs[i]];
+        return forces;
     }
 
     /**
@@ -4484,11 +4545,60 @@ VectorXd DQ_MujocoInterface::get_joint_forces(const std::vector<std::string>& jo
  * the feet, or by an object held by the robot, is not in g(q).
  *
  * @see get_joint_forces() for the forces of the actuators
+ * @see get_joint_bias_forces() for the forces with the current velocities
  */
 VectorXd DQ_MujocoInterface::get_joint_gravity_forces(const std::vector<std::string>& jointnames) const
 {
     _check_model();
     return impl_->_get_joint_gravity_forces(jointnames);
+}
+
+/**
+ * @brief The Coriolis, centrifugal and gravity forces of the joints
+ * @param jointnames Names of the joints (hinge or slide)
+ * @return h(q, q_dot) = C(q, q_dot)*q_dot + g(q), in the order of the names, in N or Nm, for the current positions and
+ *         velocities
+ *
+ * With get_mass_matrix(), it is the dynamics of the joints: M(q)*q_dot_dot + h(q, q_dot) = tau. In tau are the forces of
+ * the actuators (get_joint_forces()), and also what h does not include: the damping, the friction and the springs of
+ * the joints, and the contacts.
+ *
+ * For example, to compare them with the dynamic model of a robot, or for a computed torque control:
+ * @code
+ * const VectorXd tau = mi.get_mass_matrix(joints)*u + mi.get_joint_bias_forces(joints);
+ * mi.set_joint_target_forces(joints, tau);  // with <motor> actuators, the accelerations are u
+ * @endcode
+ *
+ * @throws std::runtime_error If no model is loaded, or it has no joint with one of the names
+ * @throws std::invalid_argument If a joint is not a hinge or a slide joint
+ * @see get_joint_gravity_forces() for g(q)
+ */
+VectorXd DQ_MujocoInterface::get_joint_bias_forces(const std::vector<std::string>& jointnames) const
+{
+    _check_model();
+    return impl_->_get_joint_bias_forces(jointnames);
+}
+
+/**
+ * @brief The mass matrix of the joints
+ * @param jointnames Names of the joints (hinge or slide)
+ * @return M(q), symmetric and positive definite, with a row and a column per joint in the order of the names, for the
+ *         current positions
+ *
+ * It includes the armature of the joints (the inertia of the rotors of the motors, in the XML model), which many dynamic
+ * models do not have: it adds to the diagonal.
+ *
+ * It has only the rows and the columns of the given joints. If other joints move them (e.g., a floating base, or the
+ * first joints of an arm), the accelerations of the others also need forces, which are not in this matrix.
+ *
+ * @throws std::runtime_error If no model is loaded, or it has no joint with one of the names
+ * @throws std::invalid_argument If a joint is not a hinge or a slide joint
+ * @see get_joint_bias_forces()
+ */
+MatrixXd DQ_MujocoInterface::get_mass_matrix(const std::vector<std::string>& jointnames) const
+{
+    _check_model();
+    return impl_->_get_mass_matrix(jointnames);
 }
 
 /**

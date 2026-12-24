@@ -21,6 +21,7 @@ The programs that use it can be in C++17.
   simulation yourself with `trigger_next_simulation_step()`
 - Joint space: read positions, velocities and actuator forces; teleport joints; command position, velocity or
   torque actuators
+- Dynamics of the joints: read the mass matrix, and the Coriolis, centrifugal and gravity forces
 - Task space: get and set the pose of any site, and get the pose of any body, as a unit dual quaternion
 - Floating-base robots (humanoids, quadrupeds): get and set the pose and twist of the base, reset to a keyframe, and
   make the camera follow the robot
@@ -474,6 +475,23 @@ depends on the actuator defined in the XML:
 
 `set_joint_positions` is different: it teleports the joints by writing `qpos` directly, bypassing the dynamics. Use it
 for initialization and resets, not for control.
+
+### Dynamics of the joints
+
+```cpp
+const MatrixXd M = mi.get_mass_matrix(joints);           // M(q)
+const VectorXd h = mi.get_joint_bias_forces(joints);     // C(q, q_dot)*q_dot + g(q)
+const VectorXd g = mi.get_joint_gravity_forces(joints);  // g(q)
+```
+
+They are the terms of `M(q)*q_dot_dot + h(q, q_dot) = tau`, computed by MuJoCo for the current state: use them to compare
+with your own dynamic model, or in a controller. For example, with `<motor>` actuators, `tau = M*u + h` gives the joints the
+accelerations `u`.
+
+- `M` includes the `armature` of the joints in the XML model (the inertia of the rotors), which adds to its diagonal.
+- `h` does not include the damping, the friction and the springs of the joints, nor the contacts: they are part of `tau`.
+- The rows and columns are those of the given joints, in the same order. For a floating base, those of the base are not
+  included.
 
 ### Sites
 
@@ -1067,6 +1085,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `reset_simulation()` / `reset_simulation(keyframe)` | Reset the state to the model's initial configuration or to a keyframe |
 | `get_joint_names(only_single_dof)` | Names of all joints in the model, or only of the named hinge and slide joints |
 | `get_joint_positions/velocities/forces(names)` | Joint state and actuator forces (`qfrc_actuator`) |
+| `get_mass_matrix(names)` / `get_joint_bias_forces(names)` / `get_joint_gravity_forces(names)` | [Dynamics](#dynamics-of-the-joints) of the joints: `M(q)` / `C(q, q_dot)*q_dot + g(q)` / `g(q)` |
 | `set_joint_positions(names, q)` | Teleport joints (no dynamics) |
 | `set_joint_target_positions/velocities/forces(names, u)` | Actuator commands |
 | `get_site_pose(name)` / `set_site_pose(name, x)` | Site pose as a unit dual quaternion |

@@ -102,6 +102,7 @@ set(TESTS
     motor_commands_while_running
     edit_scene_keeps_commands
     joint_gravity_forces
+    joint_dynamics
     pose_conventions
     harness
     harness_swing

@@ -4047,6 +4047,108 @@ static void joint_gravity_forces()
     CHECK_THROWS(std::invalid_argument, mi.get_joint_gravity_forces({"box_free"}));
 }
 
+static void joint_dynamics()
+{
+    // The pendulum: the inertia of its capsule (a cylinder and two half spheres) about the joint
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model("pendulum.xml");
+    const double r = 0.02, l = 0.5;
+    const double cylinder = 1000.0*M_PI*r*r*l, sphere = 1000.0*4.0/3.0*M_PI*r*r*r;
+    const double inertia = cylinder*(l*l/12 + r*r/4) + sphere*(2.0/5*r*r + l*l/4 + 3.0/8*l*r);
+    const MatrixXd M_pendulum = mi.get_mass_matrix({"pendulum_joint"});
+    CHECK(M_pendulum.rows() == 1 && M_pendulum.cols() == 1);
+    CHECK_NEAR(M_pendulum(0, 0), inertia + (cylinder + sphere)*0.25*0.25);
+
+    // An arm with three joints, one of them with armature, in motion
+    DQ_MujocoModel arm;
+    arm.name = "arm.xml";
+    arm.xml = R"(<mujoco model="arm">
+                   <worldbody>
+                     <body name="link1" pos="0 0 1">
+                       <joint name="yaw" axis="0 0 1" armature="0.05"/>
+                       <joint name="shoulder" axis="0 1 0"/>
+                       <geom type="capsule" fromto="0 0 0 0.4 0 0" size="0.03"/>
+                       <body name="link2" pos="0.4 0 0">
+                         <joint name="slider" type="slide" axis="1 0 0.2"/>
+                         <geom type="capsule" fromto="0 0 0 0.3 0 0.1" size="0.02"/>
+                       </body>
+                     </body>
+                   </worldbody>
+                   <actuator>
+                     <motor joint="yaw"/>
+                     <motor joint="shoulder"/>
+                     <motor joint="slider"/>
+                   </actuator>
+                 </mujoco>)";
+    mi.load_model(arm);
+    const std::vector<std::string> joints = {"yaw", "shoulder", "slider"};
+    mi.set_joint_positions(joints, vec({0.4, -0.3, 0.05}));
+    CHECK((mi.get_joint_bias_forces(joints) - mi.get_joint_gravity_forces(joints)).norm() < 1e-12);  // at rest
+    mi.set_joint_target_forces(joints, vec({1.0, -4.0, 0.5}));
+    for (int i = 0; i < 100; i++)
+        mi.trigger_next_simulation_step();
+    const double dt = mi.get_simulation_time()/100;
+    for (int i = 0; i < 50; i++)
+    {
+        // M*q_dot_dot + h = tau, with the accelerations of the simulation
+        const VectorXd tau = vec({std::sin(0.1*i), -3.0, 0.4*i/50});
+        const VectorXd q = mi.get_joint_positions(joints), q_dot = mi.get_joint_velocities(joints);
+        const MatrixXd M = mi.get_mass_matrix(joints);
+        const VectorXd h = mi.get_joint_bias_forces(joints);
+        CHECK((M - M.transpose()).norm() < 1e-12 && M.llt().info() == Success);
+        CHECK((h - mi.get_joint_gravity_forces(joints)).norm() > 1e-3);  // the velocities matter
+        CHECK(mi.get_joint_positions(joints) == q && mi.get_joint_velocities(joints) == q_dot);  // not changed
+        mi.set_joint_target_forces(joints, tau);
+        mi.trigger_next_simulation_step();
+        const VectorXd q_dot_dot = (mi.get_joint_velocities(joints) - q_dot)/dt;
+        CHECK((M*q_dot_dot + h - tau).norm() < 1e-8);
+    }
+
+    // tau = M*u + h gives the accelerations u
+    const VectorXd u = vec({0.5, -1.0, 0.2}), q_dot = mi.get_joint_velocities(joints);
+    for (int i = 0; i < 100; i++)
+    {
+        mi.set_joint_target_forces(joints, mi.get_mass_matrix(joints)*u + mi.get_joint_bias_forces(joints));
+        mi.trigger_next_simulation_step();
+    }
+    CHECK((mi.get_joint_velocities(joints) - q_dot - 100*dt*u).norm() < 1e-8);
+
+    // The order of the names, and some of the joints
+    const MatrixXd M = mi.get_mass_matrix(joints), M_some = mi.get_mass_matrix({"slider", "yaw"});
+    const VectorXd h = mi.get_joint_bias_forces(joints), h_some = mi.get_joint_bias_forces({"slider", "yaw"});
+    CHECK(M_some.rows() == 2 && M_some.cols() == 2);
+    CHECK(M_some(0, 0) == M(2, 2) && M_some(0, 1) == M(2, 0) && M_some(1, 0) == M(0, 2) && M_some(1, 1) == M(0, 0));
+    CHECK(h_some.size() == 2 && h_some(0) == h(2) && h_some(1) == h(0));
+    CHECK(mi.get_mass_matrix({}).size() == 0 && mi.get_joint_bias_forces({}).size() == 0);
+
+    // The joints of a humanoid, while it runs in real time, and after its scene changes
+    DQ_MujocoSceneBuilder scene("scene");
+    scene.add_floor("floor");
+    const auto humanoid = scene.add_robot(GenericHumanoidRobot::description(), "humanoid_");
+    mi.load_model(scene.build());
+    mi.start_simulation();
+    for (int i = 0; i < 100; i++)
+    {
+        if (i == 50)
+            mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                                     1 + 0.5*E_*(2*i_)); });
+        const MatrixXd M_humanoid = mi.get_mass_matrix(humanoid.joint_names);
+        CHECK(M_humanoid.rows() == 29 && M_humanoid.llt().info() == Success);
+        CHECK(mi.get_joint_bias_forces(humanoid.joint_names).allFinite());
+        sleep_for(0.001);
+    }
+    mi.stop_simulation();
+
+    // Errors
+    CHECK_THROWS(std::runtime_error, mi.get_mass_matrix({"unknown"}));
+    mi.load_model("test_scene.xml");
+    CHECK_THROWS(std::invalid_argument, mi.get_mass_matrix({"box_free"}));
+    CHECK_THROWS(std::invalid_argument, mi.get_joint_bias_forces({"box_free"}));
+    DQ_MujocoInterface empty(HEADLESS);
+    CHECK_THROWS(std::runtime_error, empty.get_mass_matrix({}));
+    CHECK_THROWS(std::runtime_error, empty.get_joint_bias_forces({}));
+}
+
 static void motor_commands_while_running()
 {
     DQ_MujocoInterface mi(HEADLESS);
@@ -4744,6 +4846,7 @@ int main(int argc, char** argv)
         {"motor_commands_while_running", motor_commands_while_running},
         {"edit_scene_keeps_commands", edit_scene_keeps_commands},
         {"joint_gravity_forces", joint_gravity_forces},
+        {"joint_dynamics", joint_dynamics},
         {"pose_conventions", pose_conventions},
         {"harness", harness},
         {"harness_swing", harness_swing},
