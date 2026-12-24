@@ -74,6 +74,23 @@ public:
         IMPLICITFAST
     };
 
+    /**
+     * @brief The shape of a site (add_site()). The size of each one, in meters, is
+     *
+     * - SPHERE: {radius, -, -} (the values "-" are not used).
+     * - CAPSULE and CYLINDER, along the z axis: {radius, half length, -}. The half length of a capsule is without
+     *   its round ends.
+     * - ELLIPSOID and BOX: half of the size along the x, y and z axes.
+     */
+    enum class SITE_SHAPE
+    {
+        SPHERE,
+        CAPSULE,
+        CYLINDER,
+        ELLIPSOID,
+        BOX
+    };
+
     explicit DQ_MujocoSceneBuilder(const std::string& name = "scene");
     ~DQ_MujocoSceneBuilder();
     DQ_MujocoSceneBuilder(const DQ_MujocoSceneBuilder&) = delete;
@@ -145,7 +162,14 @@ public:
     // A site in the world: a frame without physics, e.g., a target moved with set_site_pose()
     void add_site(const std::string& name, const DQ_robotics::DQ& pose,
                   const double& size = 0.02,
-                  const Eigen::Vector4d& rgba = Eigen::Vector4d(1.0, 0.0, 0.0, 0.5));
+                  const Eigen::Vector4d& rgba = Eigen::Vector4d(1.0, 0.0, 0.0, 0.5),
+                  const std::string& parent_body = "");
+    void add_site(const std::string& name, const DQ_robotics::DQ& pose,
+                  const SITE_SHAPE& shape, const Eigen::Vector3d& size,
+                  const Eigen::Vector4d& rgba = Eigen::Vector4d(1.0, 0.0, 0.0, 0.5),
+                  const std::string& parent_body = "");
+    // Moves a site, with its sensors, to another body (the world if it is empty)
+    void attach_site(const std::string& name, const DQ_robotics::DQ& pose, const std::string& parent_body = "");
 
     // Sensors, on a body of the scene (e.g., of a robot, with its prefixed name) or in the world. Each
     // one is a site, named name, with MuJoCo sensors: read them with DQ_MujocoInterface::get_imu_*(name),

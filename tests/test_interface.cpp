@@ -2880,6 +2880,59 @@ static void edit_scene_robot_with_meshes()
     }
 }
 
+static void sites_on_bodies()
+{
+    // Sites with several shapes on the links of an arm: they move with it, and have no physics
+    using SHAPE = DQ_MujocoSceneBuilder::SITE_SHAPE;
+    const Vector4d blue(0.2, 0.6, 1, 0.4);
+    const DQ x_site = 1 + 0.5*E_*(0.05*i_ + 0.1*k_);
+    DQ_MujocoSceneBuilder builder;
+    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_");
+    const DQ_MujocoModel without_sites = builder.build();
+    builder.add_site("sphere", x_site, 0.05, blue, "arm_link3");
+    builder.add_site("capsule", x_site, SHAPE::CAPSULE, {0.05, 0.1, 0}, blue, "arm_link3");
+    builder.add_site("cylinder", x_site, SHAPE::CYLINDER, {0.05, 0.1, 0}, blue, "arm_link3");
+    builder.add_site("ellipsoid", x_site, SHAPE::ELLIPSOID, {0.05, 0.1, 0.2}, blue, "arm_link3");
+    builder.add_site("box", x_site, SHAPE::BOX, {0.05, 0.1, 0.2}, blue);
+    CHECK_THROWS(std::invalid_argument, builder.add_site("box", x_site, SHAPE::BOX, {0.1, 0.1, 0.1}));
+    CHECK_THROWS(std::invalid_argument, builder.add_site("bad", x_site, SHAPE::BOX, {0.1, 0.1, 0}));
+    CHECK_THROWS(std::invalid_argument, builder.add_site("bad", x_site, 0.05, blue, "no_body"));
+    CHECK_THROWS(std::invalid_argument, builder.add_site("bad", 2*x_site, 0.05, blue, "arm_link3"));
+    CHECK_THROWS(std::invalid_argument, builder.attach_site("no_site", x_site));
+    CHECK_THROWS(std::invalid_argument, builder.attach_site("sphere", x_site, "no_body"));
+
+    DQ_MujocoInterface mi(HEADLESS), other(HEADLESS);
+    mi.load_model(builder.build());
+    other.load_model(without_sites);
+    VectorXd q(6);
+    q << 0.3, -0.5, 0.7, 0.2, -0.4, 0.1;
+    mi.set_joint_positions(arm.joint_names, q);
+    other.set_joint_positions(arm.joint_names, q);
+    CHECK((mi.get_mass_matrix(arm.joint_names) - other.get_mass_matrix(arm.joint_names)).norm() < 1e-12);
+    for (const char* name : {"sphere", "capsule", "cylinder", "ellipsoid"})
+        CHECK(pose_error(mi.get_site_pose(name), mi.get_body_pose("arm_link3")*x_site) < 1e-9);
+    CHECK(pose_error(mi.get_site_pose("box"), x_site) < 1e-9);
+
+    // Another body carries it from then on, with its sensors. The pose given with set_site_pose() is not kept
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.add_imu("imu", x_site, "arm_link3"); });
+    mi.set_site_pose("sphere", DQ(1));
+    mi.set_site_pose("capsule", DQ(1));
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        scene.attach_site("sphere", x_site, "arm_link6");
+        scene.attach_site("imu", x_site, "arm_link6");
+        scene.attach_site("ellipsoid", x_site);
+    });
+    CHECK(pose_error(mi.get_site_pose("sphere"), mi.get_body_pose("arm_link6")*x_site) < 1e-9);
+    CHECK(pose_error(mi.get_site_pose("capsule"), DQ(1)) < 1e-9);
+    CHECK(pose_error(mi.get_site_pose("ellipsoid"), x_site) < 1e-9);
+    const DQ r_body = mi.get_body_pose("arm_link6").P();
+    const DQ r_imu = mi.get_imu_orientation("imu");
+    CHECK(std::min(error_of(r_imu - r_body), error_of(r_imu + r_body)) < 1e-9);
+    q(5) = -1;
+    mi.set_joint_positions(arm.joint_names, q);
+    CHECK(pose_error(mi.get_site_pose("sphere"), mi.get_body_pose("arm_link6")*x_site) < 1e-9);
+}
+
 static void remove_and_add_again()
 {
     // The assets of a removed robot (also those shared by its geoms) and of the floor go with it, so
@@ -4872,6 +4925,7 @@ int main(int argc, char** argv)
         {"sensors_of_a_model", sensors_of_a_model},
         {"scene_builder_sensors", scene_builder_sensors},
         {"edit_scene_sensors_while_running", edit_scene_sensors_while_running},
+        {"sites_on_bodies", sites_on_bodies},
         {"scene_builder_robot_with_meshes", scene_builder_robot_with_meshes},
         {"scene_builder_robot_from_file", scene_builder_robot_from_file},
         {"scene_builder_robot_from_file_with_several", scene_builder_robot_from_file_with_several},

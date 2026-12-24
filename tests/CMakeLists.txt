@@ -124,6 +124,7 @@ set(TESTS
     sensors_of_a_model
     scene_builder_sensors
     edit_scene_sensors_while_running
+    sites_on_bodies
     cameras_headless
     cameras_while_running
     camera_in_window_mode

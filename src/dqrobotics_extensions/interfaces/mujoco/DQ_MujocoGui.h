@@ -15,6 +15,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 #include "mujoco/mujoco.h"
@@ -76,6 +77,7 @@ public:
         double time = 0;
         std::vector<mjtNum> qpos, qvel, xpos, xquat, sensordata;
         std::vector<mjtNum> joint_anchor, joint_axis, site_pos, site_mat, camera_pos, camera_mat, light_pos, light_dir;
+        std::vector<mjtNum> site_local_pos, site_local_quat;  // in the frames of their bodies
         int contacts = 0;
         int constraints = 0;        // the scalar ones (mjData.nefc)
         int solver_iterations = 0;  // of the constraint island with the most iterations
@@ -235,6 +237,41 @@ public:
     };
 
     /**
+     * @brief The pose (in the frame of its body) and the shape given to a site in the last frame, with the gizmo or in
+     *        the Properties panel.
+     */
+    struct SiteInput
+    {
+        bool moved = false;
+        bool new_shape = false;
+        int site = -1;
+        mjtNum pos[3] = {0, 0, 0};
+        mjtNum quat[4] = {1, 0, 0, 0};
+        int shape = mjGEOM_SPHERE;
+        mjtNum size[3] = {0, 0, 0};
+        float rgba[4] = {0, 0, 0, 1};
+    };
+
+    /**
+     * @brief A change of the scene asked in the GUI, which recompiles the model: the main thread runs it. Only what was
+     *        added in the GUI can be removed, renamed or moved to another body, since the program does not use it.
+     */
+    struct SceneEdit
+    {
+        enum class Action { ADD, REMOVE, RENAME, SET_PARENT };
+        Action action = Action::ADD;
+        mjtObj type = mjOBJ_SITE;  // or mjOBJ_BODY: an object with physics
+        std::string name;          // ADD: the wanted one, which gets a number if it is used
+        std::string new_name;      // RENAME
+        std::string parent;        // the body of the site (ADD, RENAME), or its new one (SET_PARENT)
+        mjtGeom shape = mjGEOM_SPHERE;
+        double size[3] = {0, 0, 0};
+        float rgba[4] = {0, 0, 0, 1};
+        mjtNum pos[3] = {0, 0, 0};  // in the frame of the parent
+        mjtNum quat[4] = {1, 0, 0, 0};
+    };
+
+    /**
      * @brief The position given to a joint with its slider (Joints panel) in the last frame. While
      *        the slider is dragged, the joint is held at that position.
      */
@@ -297,6 +334,7 @@ public:
     bool has_selection() const { return has_selection_; }
     Requests take_requests();
     CaptureRequest take_capture_request();
+    std::vector<SceneEdit> take_scene_edits();
     // Shows a short text in the status bar for some seconds, and the details with the mouse over it. Any thread.
     void show_message(const std::string& text, const std::string& details, const bool& is_error);
     // The cameras whose windows are open (true: they show the depth), for the renderer of the cameras.
@@ -318,6 +356,9 @@ public:
     // The body ids changed (the scene was edited): new_id gives the new id of a body, or -1 if it is gone
     void update_body_ids(const std::function<int(const int&)>& new_id);
     void clear_selection();
+    void select_site(const mjModel* m, const int& site);  // from the 3D view
+    // An edit asked in the GUI was applied, to the object with that name: it is selected
+    void scene_edited(const SceneEdit& edit, const std::string& name, const mjModel* m);
     void clear_profiler();  // another model was loaded
     void clear_plots();
     // The samples of the plots since the last frame, and the names of those of the program
@@ -330,10 +371,14 @@ public:
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
+    // The site that is drawn under a click, in front of a point (nullptr: none), or -1. mjv_select() ignores the sites
+    static int pick_site(const mjModel* m, const mjData* d, const mjvOption& opt, const mjvScene& scn, const Pick& pick,
+                         const mjtNum* point);
     const PerturbInput& perturb_input() const { return perturb_; }
     // The pose given to a body with the gizmo or the Pose fields of the Properties panel
     const GizmoInput& gizmo_input() const { return gizmo_; }
     const JointInput& joint_input() const { return joint_; }
+    const SiteInput& site_input() const { return site_; }
     const HarnessInput& harness_input() const { return harness_; }
     const TrajectoryInput& trajectory_input() const { return trajectory_; }
     // Makes the geoms of the selected body and of its children glow, in the selection color (amber) (call it
@@ -363,6 +408,7 @@ private:
     std::mutex requests_mutex_;
     Requests requests_;
     CaptureRequest capture_request_;
+    std::vector<SceneEdit> scene_edits_;
     struct Message
     {
         std::string text, details;
@@ -383,6 +429,11 @@ private:
         std::string name;  // finds it again after an edit of the scene
     };
     Object object_;
+    std::set<std::pair<int, std::string>> added_;  // the sites and the bodies added in the GUI
+    SiteInput site_;
+    bool site_in_body_ = true;     // its Pose fields are relative to its body, instead of the world
+    char site_name_[128] = "";     // while it is edited
+    std::string site_name_of_;     // the site of site_name_
     bool reveal_selection_ = false;     // open the tree of the Scene panel at the selection
     bool reveal_after_search_ = false;  // it was selected in the results of a search
     bool click_in_view_ = false;     // the left button was pressed in the 3D view
@@ -409,6 +460,7 @@ private:
     // changes otherwise (several angles give the same orientation: editing one must not flip the
     // others).
     bool euler_rotation_ = true;      // Euler XYZ angles in degrees, or a quaternion
+    int transform_type_ = mjOBJ_BODY;  // or a site, whose id is then transform_body_
     int transform_body_ = -1;
     mjtNum transform_pos_[3] = {0, 0, 0};
     mjtNum transform_euler_[3] = {0, 0, 0};
@@ -507,11 +559,20 @@ private:
     void _scene_panel(const Frame& frame);
     void _select(const mjModel* m, const int& type, const int& id);  // in a panel
     // A row of the Scene panel, with its icon and its menu. Returns whether its children are shown
-    bool _scene_node(const mjModel* m, const int& type, const int& id, const bool& has_children, const bool& open);
-    void _scene_tree(const mjModel* m);
+    bool _scene_node(const Frame& frame, const int& type, const int& id, const bool& has_children, const bool& open);
+    void _scene_tree(const Frame& frame);
     void _update_object(const mjModel* m);
     void _properties_panel(const Frame& frame);
     void _object_properties(const Frame& frame);
+    void _site_properties(const Frame& frame, const int& i);
+    // The Pose fields. Returns whether new_pos and new_quat have a new pose
+    bool _pose_fields(const int& type, const int& id, const mjtNum pos[3], const mjtNum quat[4], const bool& editable,
+                      mjtNum new_pos[3], mjtNum new_quat[4]);
+    void _request_edit(const SceneEdit& edit);
+    void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);
+    void _add_object_menu(const mjvCamera& cam);
+    bool _was_added(const mjModel* m, const int& type, const int& id) const;
+    void _remove_selection(const mjModel* m);
     void _object_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _joints_panel(const Frame& frame);
     void _sensors_panel(const Frame& frame);

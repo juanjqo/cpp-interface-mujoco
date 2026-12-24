@@ -450,6 +450,7 @@ public:
     };
     GizmoHold gizmo_hold_;
     std::vector<std::string> gizmo_moved_fixed_bodies_;
+    std::map<std::string, bool> gui_changed_sites_;  // the same with the sites (true: also their shape)
     // The joint dragged with its slider (Joints panel), held at its position before each step
     struct JointHold
     {
@@ -832,6 +833,7 @@ public:
 #ifdef DQ_MUJOCO_HAS_GUI
         gizmo_hold_ = GizmoHold();
         gizmo_moved_fixed_bodies_.clear();
+        gui_changed_sites_.clear();
         joint_hold_ = JointHold();
         step_times_ = MujocoGui::StepTimes();
         plot_sources_.clear();
@@ -1037,13 +1039,17 @@ public:
         const std::set<std::string> old_joints = names_of(mjOBJ_JOINT, m_->njnt);
         const std::set<std::string> old_bodies = names_of(mjOBJ_BODY, m_->nbody);
         const std::set<std::string> old_actuators = names_of(mjOBJ_ACTUATOR, m_->nu);
-        struct SitePose { std::vector<mjtNum> pos, quat; mjtByte sameframe; };
+        struct SitePose { std::vector<mjtNum> pos, quat; mjtByte sameframe; std::string body; };
         std::map<std::string, SitePose> site_poses;
+        auto site_body = [this](const int& site) -> std::string {
+            const char* name = mj_id2name(m_, mjOBJ_BODY, m_->site_bodyid[site]);
+            return name ? name : "";
+        };
         for (int i = 0; i < m_->nsite; i++)
             if (const char* name = mj_id2name(m_, mjOBJ_SITE, i))
                 site_poses[name] = {{m_->site_pos + 3 * i, m_->site_pos + 3 * i + 3},
                                     {m_->site_quat + 4 * i, m_->site_quat + 4 * i + 4},
-                                    m_->site_sameframe[i]};
+                                    m_->site_sameframe[i], site_body(i)};
         // The relative poses of the welds, set with set_weld_enabled(). MuJoCo keeps which ones are enabled.
         std::map<std::string, std::vector<mjtNum>> weld_data;
         for (int i = 0; i < m_->neq; i++)
@@ -1212,8 +1218,8 @@ public:
         {
             const char* name = mj_id2name(m_, mjOBJ_SITE, i);
             auto it = name ? site_poses.find(name) : site_poses.end();
-            if (it == site_poses.end() || scene.was_removed(mjOBJ_SITE, name))
-                continue;
+            if (it == site_poses.end() || scene.was_removed(mjOBJ_SITE, name) || it->second.body != site_body(i))
+                continue;  // a new site, or one with a new pose (attach_site())
             std::copy(it->second.pos.begin(), it->second.pos.end(), m_->site_pos + 3 * i);
             std::copy(it->second.quat.begin(), it->second.quat.end(), m_->site_quat + 4 * i);
             m_->site_sameframe[i] = it->second.sameframe;
@@ -1807,10 +1813,16 @@ public:
                         mju_sub3(offset, point, d_->xpos + 3 * body);
                         mju_mulMatTVec3(local_point, d_->xmat + 9 * body, offset);
                     }
-                    gui->select_body(body, local_point);
+                    // A site in front of it is selected instead
+                    const int site = MujocoGui::pick_site(m_, d_, opt_, scn_, pick, body >= 0 ? point : nullptr);
+                    if (site >= 0)
+                        gui->select_site(m_, site);
+                    else
+                        gui->select_body(body, local_point);
                 }
                 _perturb(gui->perturb_input());
                 _gizmo(gui->gizmo_input());
+                _site(gui->site_input());
                 _joint(gui->joint_input());
                 _harness(gui->harness_input());
                 _trajectory_input(gui->trajectory_input());
@@ -2161,7 +2173,7 @@ public:
         if (gui_)
         {
             _run_gui_requests();
-            _keep_moved_fixed_bodies();
+            _keep_gui_changes();
         }
 #endif
     }
@@ -2242,6 +2254,49 @@ public:
                 if (const char* name = mj_id2name(m_, mjOBJ_BODY, gizmo_hold_.body))
                     gizmo_moved_fixed_bodies_.push_back(name);
             gizmo_hold_.active = false;
+        }
+    }
+
+    /**
+     * @brief _site moves a site, or changes its shape, as asked in the GUI. As with the fixed bodies, reset() does not
+     *        put it back. Viewer thread, with viewer_mutex_ held.
+     */
+    void _site(const MujocoGui::SiteInput& input)
+    {
+        const int i = input.site;
+        if ((!input.moved && !input.new_shape) || i < 0 || i >= m_->nsite)
+            return;
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        const char* name = mj_id2name(m_, mjOBJ_SITE, i);
+        if (!name)
+            return;
+        if (input.moved)
+        {
+            // As _set_site_pose(), with the pose in the frame of its body
+            mju_copy3(m_->site_pos + 3 * i, input.pos);
+            mju_copy4(m_->site_quat + 4 * i, input.quat);
+            m_->site_sameframe[i] = mjSAMEFRAME_NONE;
+            mju_copy3(site_pos0_.data() + 3 * i, input.pos);
+            mju_copy4(site_quat0_.data() + 4 * i, input.quat);
+            site_sameframe0_[i] = mjSAMEFRAME_NONE;
+            const int body = m_->site_bodyid[i];
+            mjtNum quat[4];
+            mju_mulPose(d_->site_xpos + 3 * i, quat, d_->xpos + 3 * body, d_->xquat + 4 * body, input.pos, input.quat);
+            mju_quat2Mat(d_->site_xmat + 9 * i, quat);
+        }
+        if (input.new_shape)
+        {
+            m_->site_type[i] = input.shape;
+            mju_copy3(m_->site_size + 3 * i, input.size);
+            std::copy(input.rgba, input.rgba + 4, m_->site_rgba + 4 * i);
+        }
+        gui_changed_sites_[name] |= input.new_shape;
+        if (simulation_running_)
+            _publish_state();
+        else
+        {
+            mj_forward(m_, d_);
+            _update_trails();
         }
     }
 
@@ -2472,54 +2527,318 @@ public:
     }
 
     /**
-     * @brief _keep_moved_fixed_bodies writes the poses of the fixed bodies moved with the gizmo in
-     *        the specification, so that edit_scene() (which compiles it) keeps them. A body of a
-     *        robot placed with DQ_MujocoSceneBuilder::add_robot() is in a frame: its pose in the
-     *        specification is relative to it. Main thread only (it owns the specification).
+     * @brief _keep_gui_changes writes the fixed bodies and the sites moved in the GUI (and the shapes of the sites) in
+     *        the specification, so that edit_scene() (which compiles it) keeps them. Main thread only (it owns the
+     *        specification).
      */
-    void _keep_moved_fixed_bodies()
+    void _keep_gui_changes()
     {
-        std::vector<std::string> names;
+        struct Change
+        {
+            std::string name;
+            bool is_site = false, new_shape = false;
+            mjtNum pos[3], quat[4], size[3];
+            int shape = 0;
+            float rgba[4];
+        };
+        std::vector<Change> changes;
         {
             std::lock_guard<std::mutex> lock(physics_mutex_);
-            names.swap(gizmo_moved_fixed_bodies_);
-        }
-        for (const std::string& name : names)
-        {
-            mjtNum pos[3], quat[4];
-            {
-                std::lock_guard<std::mutex> lock(physics_mutex_);
-                const int body = mj_name2id(m_, mjOBJ_BODY, name.c_str());
-                if (body < 0)
-                    continue;
-                mju_copy3(pos, m_->body_pos + 3 * body);
-                mju_copy4(quat, m_->body_quat + 4 * body);
-            }
-            mjsBody* spec_body = mjs_findBody(spec_, name.c_str());
-            if (!spec_body)
-                continue;
-            if (mjsFrame* frame = mjs_getFrame(spec_body->element))
-            {
-                if (mjs_getFrame(frame->element) || frame->alt.type != mjORIENTATION_QUAT)
+            for (const std::string& name : gizmo_moved_fixed_bodies_)
+                if (const int body = mj_name2id(m_, mjOBJ_BODY, name.c_str()); body >= 0)
                 {
-                    std::cerr << "DQ_MujocoInterface: the new pose of \"" << name << "\" is not kept by "
-                              << "edit_scene() (it is in a nested or rotated frame)." << std::endl;
-                    continue;
+                    Change& change = changes.emplace_back();
+                    change.name = name;
+                    mju_copy3(change.pos, m_->body_pos + 3 * body);
+                    mju_copy4(change.quat, m_->body_quat + 4 * body);
                 }
-                // The pose relative to the frame
-                mjtNum frame_quat[4], inverse[4], offset[3], q[4];
-                mju_copy4(frame_quat, frame->quat);
-                mju_normalize4(frame_quat);
-                mju_negQuat(inverse, frame_quat);
-                mju_sub3(offset, pos, frame->pos);
-                mju_rotVecQuat(pos, offset, inverse);
-                mju_mulQuat(q, inverse, quat);
-                mju_copy4(quat, q);
-            }
-            mju_copy3(spec_body->pos, pos);
-            mju_copy4(spec_body->quat, quat);
-            spec_body->alt.type = mjORIENTATION_QUAT;
+            for (const auto& [name, new_shape] : gui_changed_sites_)
+                if (const int site = mj_name2id(m_, mjOBJ_SITE, name.c_str()); site >= 0)
+                {
+                    Change& change = changes.emplace_back();
+                    change.name = name;
+                    change.is_site = true;
+                    change.new_shape = new_shape;
+                    mju_copy3(change.pos, m_->site_pos + 3 * site);
+                    mju_copy4(change.quat, m_->site_quat + 4 * site);
+                    mju_copy3(change.size, m_->site_size + 3 * site);
+                    change.shape = m_->site_type[site];
+                    std::copy(m_->site_rgba + 4 * site, m_->site_rgba + 4 * site + 4, change.rgba);
+                }
+            gizmo_moved_fixed_bodies_.clear();
+            gui_changed_sites_.clear();
         }
+        for (Change& change : changes)
+        {
+            mjsElement* element = mjs_findElement(spec_, change.is_site ? mjOBJ_SITE : mjOBJ_BODY, change.name.c_str());
+            if (!element || !_to_spec_frame(element, change.name, change.pos, change.quat))
+                continue;
+            mjsBody* body = change.is_site ? nullptr : mjs_asBody(element);
+            mjsSite* site = change.is_site ? mjs_asSite(element) : nullptr;
+            mju_copy3(site ? site->pos : body->pos, change.pos);
+            mju_copy4(site ? site->quat : body->quat, change.quat);
+            (site ? site->alt : body->alt).type = mjORIENTATION_QUAT;
+            if (!site)
+                continue;
+            // Its ends (fromto), if it had them, are now its pose and its size
+            if (change.new_shape || std::isfinite(site->fromto[0]))
+            {
+                site->type = static_cast<mjtGeom>(change.shape);
+                mju_copy3(site->size, change.size);
+                std::copy(change.rgba, change.rgba + 4, site->rgba);
+            }
+            site->fromto[0] = std::numeric_limits<double>::quiet_NaN();
+        }
+    }
+
+    /**
+     * @brief _to_spec_frame converts a pose in the frame of a body to the frame of the specification: a body or a site
+     *        of a robot placed with DQ_MujocoSceneBuilder::add_robot() can be in one.
+     */
+    static bool _to_spec_frame(mjsElement* element, const std::string& name, mjtNum pos[3], mjtNum quat[4])
+    {
+        const mjsFrame* frame = mjs_getFrame(element);
+        if (!frame)
+            return true;
+        if (mjs_getFrame(frame->element) || frame->alt.type != mjORIENTATION_QUAT)
+        {
+            std::cerr << "DQ_MujocoInterface: the new pose of \"" << name << "\" is not kept by "
+                      << "edit_scene() (it is in a nested or rotated frame)." << std::endl;
+            return false;
+        }
+        mjtNum frame_quat[4], inverse[4], offset[3], q[4];
+        mju_copy4(frame_quat, frame->quat);
+        mju_normalize4(frame_quat);
+        mju_negQuat(inverse, frame_quat);
+        mju_sub3(offset, pos, frame->pos);
+        mju_rotVecQuat(pos, offset, inverse);
+        mju_mulQuat(q, inverse, quat);
+        mju_copy4(quat, q);
+        return true;
+    }
+#endif
+
+    /**
+     * @brief _edit_scene edits the scene (see DQ_MujocoInterface::edit_scene()). Main thread only.
+     */
+    void _edit_scene(const std::function<void(DQ_MujocoSceneBuilder&)>& edit)
+    {
+        Impl& impl = *this;
+#ifdef DQ_MUJOCO_HAS_GUI
+        _keep_gui_changes();  // what was moved in the GUI stays where it is
+#endif
+
+        // Edit the specification, and check the result before changing the model, since a failed
+        // mj_recompile() would leave the model and the data invalid. The checks compile a copy: the
+        // specification itself must only be compiled by mj_recompile(), which maps the state of the
+        // previous compilation to the new model.
+        mjSpec* backup = mj_copySpec(impl.spec_);
+        if (!backup)
+            throw std::runtime_error(std::string("Bad call in DQ_MujocoInterface::edit_scene. Failed to copy the scene."));
+        struct Compiled
+        {
+            mjSpec* spec = nullptr;
+            mjModel* model = nullptr;
+            ~Compiled()
+            {
+                if (model) mj_deleteModel(model);
+                if (spec) mj_deleteSpec(spec);
+            }
+        };
+        std::vector<std::string> added_files;
+        try
+        {
+            DQ_MujocoSceneBuilder scene(std::make_unique<DQ_MujocoSceneBuilder::Impl>(impl.spec_, impl.m_));
+            edit(scene);
+
+            // The files of the robots added by the edit (meshes, textures). A model loaded from a file
+            // has no virtual file system: the one created here falls back to the file system.
+            if (!scene.impl_->assets_.empty() && !impl.vfs_)
+            {
+                impl.vfs_.reset(new mjVFS);
+                mj_defaultVFS(impl.vfs_.get());
+            }
+            for (const auto& [name, content] : scene.impl_->assets_)
+            {
+                const int result = content.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())
+                    ? -1 : mj_addBufferVFS(impl.vfs_.get(), name.c_str(), content.data(),
+                                           static_cast<int>(content.size()));
+                if (result == 0)
+                    added_files.push_back(name);
+                else if (result != 2)  // 2: already there, the same file (its path has the hash of its content)
+                    throw std::runtime_error(std::string("Bad call in DQ_MujocoInterface::edit_scene. Failed to add the file \"")
+                                             + name + "\" to the scene.");
+            }
+
+            // Check the edited scene
+            Compiled check;
+            check.spec = mj_copySpec(impl.spec_);
+            check.model = check.spec ? mj_compile(check.spec, impl.vfs_.get()) : nullptr;
+            if (!check.model)
+                throw std::runtime_error(std::string("Bad call in DQ_MujocoInterface::edit_scene. Invalid scene: ")
+                                         + (check.spec ? mjs_getError(check.spec) : "failed to copy it"));
+
+            // Pause only what must be paused (and continue at the end, also if it fails): the viewer
+            // if the GPU context must be rebuilt, the physics thread if its period (the timestep)
+            // changes, and the cameras (their scenes are remade). Otherwise the threads only wait for
+            // the locks while the model is recompiled.
+            const mjModel* c = check.model;
+            const mjModel* m = impl.m_;
+            const bool gpu_resources_change = !same_gpu_resources(c, m);
+            const bool rebuild_gpu_context = impl.window_ && gpu_resources_change;
+            const bool restart_physics = impl.simulation_running_ && c->opt.timestep != m->opt.timestep;
+            if (restart_physics)
+                impl._stop_simulation(true);
+            if (rebuild_gpu_context)
+                impl._stop_viewer();  // the OpenGL context is now current in this thread
+            if (impl.cameras_)
+                impl.cameras_->pause();
+            struct Resume
+            {
+                Impl& impl;
+                bool viewer;
+                bool physics;
+                bool camera_gpu_resources;
+                ~Resume()
+                {
+                    if (impl.cameras_)
+                    {
+                        try
+                        {
+                            impl.cameras_->model_changed(camera_gpu_resources);
+                        }
+                        catch (const std::exception& e)
+                        {
+                            std::cerr << "DQ_MujocoInterface::edit_scene: the cameras could not be updated: "
+                                      << e.what() << std::endl;
+                        }
+                    }
+#ifdef DQ_MUJOCO_HAS_GUI
+                    if (impl.gui_)  // a camera removed and added again is shown again
+                        impl.gui_->request_camera_windows();
+#endif
+                    if (viewer)
+                        impl._start_viewer();
+                    if (physics)
+                        impl._start_simulation(true);
+                }
+            } resume{impl, rebuild_gpu_context, restart_physics, gpu_resources_change};
+
+            impl.recompile(*scene.impl_, rebuild_gpu_context);
+        }
+        catch (...)
+        {
+            mj_deleteSpec(impl.spec_);
+            impl.spec_ = backup;
+            for (const auto& name : added_files)
+                mj_deleteFileVFS(impl.vfs_.get(), name.c_str());
+            throw;
+        }
+        mj_deleteSpec(backup);
+    }
+
+#ifdef DQ_MUJOCO_HAS_GUI
+    /**
+     * @brief _run_scene_edits adds, removes, renames or moves to another body what was asked in the GUI. Main thread only.
+     */
+    void _run_scene_edits()
+    {
+        using Action = MujocoGui::SceneEdit::Action;
+        for (const MujocoGui::SceneEdit& edit : gui_->take_scene_edits())
+        {
+            std::string name = edit.name;
+            try
+            {
+                switch (edit.action)
+                {
+                case Action::ADD:
+                {
+                    // The first free name: sphere, sphere_2, ...
+                    auto is_used = [&]() {
+                        return mj_name2id(m_, edit.type, name.c_str()) >= 0
+                               || (edit.type == mjOBJ_BODY && mj_name2id(m_, mjOBJ_GEOM, name.c_str()) >= 0);
+                    };
+                    for (int k = 2; is_used(); k++)
+                        name = edit.name + "_" + std::to_string(k);
+                    const Vector4d rgba(edit.rgba[0], edit.rgba[1], edit.rgba[2], edit.rgba[3]);
+                    const DQ pose = pose_from_mujoco(edit.pos, edit.quat);
+                    _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                        if (edit.type == mjOBJ_SITE)
+                            scene.impl_->add_site(name, pose, edit.shape, edit.size, rgba, edit.parent);
+                        else
+                            scene.impl_->add_primitive(name, pose, edit.shape, edit.size, DQ_MujocoSceneBuilder::BODY::FREE,
+                                                       rgba, 1.0, "");
+                    });
+                    break;
+                }
+                case Action::REMOVE:
+                    _edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.remove(name); });
+                    break;
+                case Action::SET_PARENT:
+                {
+                    // It stays where it is now in the world
+                    const DQ pose = _site_pose_in(name, edit.parent);
+                    _edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.attach_site(name, pose, edit.parent); });
+                    break;
+                }
+                case Action::RENAME:
+                {
+                    const DQ pose = _site_pose_in(name, edit.parent);
+                    _rename_gui_trail(name, edit.new_name);
+                    try
+                    {
+                        _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                            scene.attach_site(name, pose, edit.parent);  // also if the program moved it
+                            scene.impl_->rename_site(name, edit.new_name);
+                        });
+                    }
+                    catch (...)
+                    {
+                        _rename_gui_trail(edit.new_name, name);
+                        throw;
+                    }
+                    name = edit.new_name;
+                    break;
+                }
+                }
+                std::lock_guard<std::mutex> lock(viewer_mutex_);
+                gui_->scene_edited(edit, name, m_);
+            }
+            catch (const std::exception& e)
+            {
+                std::cerr << "DQ_MujocoInterface: " << e.what() << std::endl;
+                gui_->show_message("The scene was not changed", e.what(), true);
+            }
+        }
+    }
+
+    // The pose of a site in the frame of a body, now
+    DQ _site_pose_in(const std::string& site_name, const std::string& body_name)
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        const int site = mj_name2id(m_, mjOBJ_SITE, site_name.c_str());
+        const int body = mj_name2id(m_, mjOBJ_BODY, body_name.c_str());
+        if (site < 0 || body < 0)
+            throw std::runtime_error("There is no site \"" + site_name + "\" or no body \"" + body_name + "\".");
+        mjtNum quat[4], inverse_pos[3], inverse_quat[4], local_pos[3], local_quat[4];
+        mju_mat2Quat(quat, d_->site_xmat + 9 * site);
+        mju_negPose(inverse_pos, inverse_quat, d_->xpos + 3 * body, d_->xquat + 4 * body);
+        mju_mulPose(local_pos, local_quat, inverse_pos, inverse_quat, d_->site_xpos + 3 * site, quat);
+        mju_normalize4(local_quat);
+        return pose_from_mujoco(local_pos, local_quat);
+    }
+
+    void _rename_gui_trail(const std::string& name, const std::string& new_name)
+    {
+        std::lock_guard<std::mutex> lock(trajectories_mutex_);
+        if (gui_trails_.count({TRAIL_SOURCE::SITE, new_name}))
+            return;
+        auto trail = gui_trails_.extract({TRAIL_SOURCE::SITE, name});
+        if (trail.empty())
+            return;
+        trail.key().second = new_name;
+        trail.mapped().source_name = new_name;
+        gui_trails_.insert(std::move(trail));
     }
 #endif
 
@@ -2579,6 +2898,7 @@ public:
             if (requests.reset)
                 reset(requests.reset_keyframe);
             _run_gui_capture(gui_->take_capture_request());
+            _run_scene_edits();
             // The cameras of the windows that were opened or closed. If the program turned the shadows off
             // (e.g., without a GPU), they are rendered in the fast way too.
             std::map<std::string, bool> windows;
@@ -6054,118 +6374,7 @@ bool DQ_MujocoInterface::is_gui_enabled() const
 void DQ_MujocoInterface::edit_scene(const std::function<void(DQ_MujocoSceneBuilder&)>& edit)
 {
     _check_model();
-    Impl& impl = *impl_;
-#ifdef DQ_MUJOCO_HAS_GUI
-    impl._keep_moved_fixed_bodies();  // the bodies moved with the gizmo stay where they are
-#endif
-
-    // Edit the specification, and check the result before changing the model, since a failed
-    // mj_recompile() would leave the model and the data invalid. The checks compile a copy: the
-    // specification itself must only be compiled by mj_recompile(), which maps the state of the
-    // previous compilation to the new model.
-    mjSpec* backup = mj_copySpec(impl.spec_);
-    if (!backup)
-        throw std::runtime_error(error_msg_layout_ + "edit_scene. Failed to copy the scene.");
-    struct Compiled
-    {
-        mjSpec* spec = nullptr;
-        mjModel* model = nullptr;
-        ~Compiled()
-        {
-            if (model) mj_deleteModel(model);
-            if (spec) mj_deleteSpec(spec);
-        }
-    };
-    std::vector<std::string> added_files;
-    try
-    {
-        DQ_MujocoSceneBuilder scene(std::make_unique<DQ_MujocoSceneBuilder::Impl>(impl.spec_, impl.m_));
-        edit(scene);
-
-        // The files of the robots added by the edit (meshes, textures). A model loaded from a file
-        // has no virtual file system: the one created here falls back to the file system.
-        if (!scene.impl_->assets_.empty() && !impl.vfs_)
-        {
-            impl.vfs_.reset(new mjVFS);
-            mj_defaultVFS(impl.vfs_.get());
-        }
-        for (const auto& [name, content] : scene.impl_->assets_)
-        {
-            const int result = content.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())
-                ? -1 : mj_addBufferVFS(impl.vfs_.get(), name.c_str(), content.data(),
-                                       static_cast<int>(content.size()));
-            if (result == 0)
-                added_files.push_back(name);
-            else if (result != 2)  // 2: already there, the same file (its path has the hash of its content)
-                throw std::runtime_error(error_msg_layout_ + "edit_scene. Failed to add the file \""
-                                         + name + "\" to the scene.");
-        }
-
-        // Check the edited scene
-        Compiled check;
-        check.spec = mj_copySpec(impl.spec_);
-        check.model = check.spec ? mj_compile(check.spec, impl.vfs_.get()) : nullptr;
-        if (!check.model)
-            throw std::runtime_error(error_msg_layout_ + "edit_scene. Invalid scene: "
-                                     + (check.spec ? mjs_getError(check.spec) : "failed to copy it"));
-
-        // Pause only what must be paused (and continue at the end, also if it fails): the viewer
-        // if the GPU context must be rebuilt, the physics thread if its period (the timestep)
-        // changes, and the cameras (their scenes are remade). Otherwise the threads only wait for
-        // the locks while the model is recompiled.
-        const mjModel* c = check.model;
-        const mjModel* m = impl.m_;
-        const bool gpu_resources_change = !same_gpu_resources(c, m);
-        const bool rebuild_gpu_context = impl.window_ && gpu_resources_change;
-        const bool restart_physics = impl.simulation_running_ && c->opt.timestep != m->opt.timestep;
-        if (restart_physics)
-            impl._stop_simulation(true);
-        if (rebuild_gpu_context)
-            impl._stop_viewer();  // the OpenGL context is now current in this thread
-        if (impl.cameras_)
-            impl.cameras_->pause();
-        struct Resume
-        {
-            Impl& impl;
-            bool viewer;
-            bool physics;
-            bool camera_gpu_resources;
-            ~Resume()
-            {
-                if (impl.cameras_)
-                {
-                    try
-                    {
-                        impl.cameras_->model_changed(camera_gpu_resources);
-                    }
-                    catch (const std::exception& e)
-                    {
-                        std::cerr << "DQ_MujocoInterface::edit_scene: the cameras could not be updated: "
-                                  << e.what() << std::endl;
-                    }
-                }
-#ifdef DQ_MUJOCO_HAS_GUI
-                if (impl.gui_)  // a camera removed and added again is shown again
-                    impl.gui_->request_camera_windows();
-#endif
-                if (viewer)
-                    impl._start_viewer();
-                if (physics)
-                    impl._start_simulation(true);
-            }
-        } resume{impl, rebuild_gpu_context, restart_physics, gpu_resources_change};
-
-        impl.recompile(*scene.impl_, rebuild_gpu_context);
-    }
-    catch (...)
-    {
-        mj_deleteSpec(impl.spec_);
-        impl.spec_ = backup;
-        for (const auto& name : added_files)
-            mj_deleteFileVFS(impl.vfs_.get(), name.c_str());
-        throw;
-    }
-    mj_deleteSpec(backup);
+    impl_->_edit_scene(edit);
 }
 
 } // namespace DQ_robotics_extensions

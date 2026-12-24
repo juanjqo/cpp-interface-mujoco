@@ -66,6 +66,12 @@ public:
     mjsBody* body_or_world(const std::string& name, const std::string& function_name) const;
     void check_name_is_free(const mjtObj& type, const std::string& name) const;
 
+    void add_site(const std::string& name, const DQ_robotics::DQ& pose, const mjtGeom& type, const double size[3],
+                  const Eigen::Vector4d& rgba, const std::string& parent_body);
+    void attach_site(const std::string& name, const DQ_robotics::DQ& pose, const std::string& parent_body);
+    // Changes the name of a site, also in its sensors
+    void rename_site(const std::string& name, const std::string& new_name);
+
     // Adds the site of a sensor to the body parent_body (or the world), checking that its name, and
     // the names of its sensors (name + each suffix), are free
     mjsSite* add_sensor_site(const std::string& name, const DQ_robotics::DQ& pose,

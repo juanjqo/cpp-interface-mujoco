@@ -22,6 +22,8 @@ library, a quadruped (with the IMU of its model), a rangefinder, a camera, and a
     "arm_base" to move the whole arm. Or type exact values in the Pose fields of the Properties
     panel, and move the joints with their sliders in the Joints panel. The navigation gizmo (top-right corner) shows the axes of
     the world: click an axis to look along it, or drag it to turn the camera.
+  - Add menu: a site (a primitive without physics) on the selected body, e.g., on "arm_link3". Move it
+    with the gizmo, or drop it on another body in the Scene panel. Del removes it.
   - Joints and Sensors panels: the joint positions within their limits, and the values of the
     IMU of the quadruped and of the rangefinder.
   - Plots panel: the tracking error of the arm, given by the program with plot(). Right-click a joint

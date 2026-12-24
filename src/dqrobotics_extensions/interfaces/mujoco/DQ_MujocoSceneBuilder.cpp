@@ -439,6 +439,83 @@ mjsBody* DQ_MujocoSceneBuilder::Impl::body_or_world(const std::string& name, con
     return body;
 }
 
+void DQ_MujocoSceneBuilder::Impl::add_site(const std::string& name, const DQ& pose, const mjtGeom& type,
+                                           const double size[3], const Vector4d& rgba, const std::string& parent_body)
+{
+    const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::add_site";
+    check_name_is_free(mjOBJ_SITE, name);
+    const int sizes = type == mjGEOM_SPHERE ? 1 : type == mjGEOM_CAPSULE || type == mjGEOM_CYLINDER ? 2 : 3;
+    for (int k = 0; k < sizes; k++)
+        if (!(size[k] > 0))
+            throw std::invalid_argument(function_name + ". The size must be positive.");
+    if (!is_unit(pose))
+        throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
+    // With the default class of the scene, not that of the parent
+    mjsSite* site = mjs_addSite(body_or_world(parent_body, function_name), mjs_getSpecDefault(spec_));
+    mjs_setName(site->element, name.c_str());
+    set_pose(site->pos, site->quat, pose, function_name);
+    site->type = type;
+    std::copy(size, size + sizes, site->size);
+    for (int k = 0; k < 4; k++)
+        site->rgba[k] = static_cast<float>(rgba(k));
+}
+
+void DQ_MujocoSceneBuilder::Impl::attach_site(const std::string& name, const DQ& pose, const std::string& parent_body)
+{
+    const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::attach_site";
+    mjsElement* element = mjs_findElement(spec_, mjOBJ_SITE, name.c_str());
+    if (!element)
+        throw std::invalid_argument(function_name + ". There is no site \"" + name + "\" in the scene.");
+    if (!is_unit(pose))
+        throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
+    mjsBody* parent = body_or_world(parent_body, function_name);
+
+    // MuJoCo cannot move a site to another body: a copy takes its place, and its name, by which its sensors find it
+    const mjsSite* old = mjs_asSite(element);
+    mjsSite* site = mjs_addSite(parent, mjs_getSpecDefault(spec_));
+    set_pose(site->pos, site->quat, pose, function_name);
+    site->type = old->type;
+    std::copy(old->size, old->size + 3, site->size);
+    if (std::isfinite(old->fromto[0]))
+    {
+        // Its ends give the length of its shape
+        const double d[3] = {old->fromto[3] - old->fromto[0], old->fromto[4] - old->fromto[1],
+                             old->fromto[5] - old->fromto[2]};
+        site->size[old->type == mjGEOM_BOX || old->type == mjGEOM_ELLIPSOID ? 2 : 1] =
+            0.5 * std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (old->type == mjGEOM_BOX || old->type == mjGEOM_ELLIPSOID)
+            site->size[1] = old->size[0];
+    }
+    site->group = old->group;
+    std::copy(old->rgba, old->rgba + 4, site->rgba);
+    mjs_setString(site->material, mjs_getString(old->material));
+    mjs_setString(site->meshname, mjs_getString(old->meshname));
+    int size = 0;
+    if (const double* userdata = mjs_getDouble(old->userdata, &size); userdata && size > 0)
+        mjs_setDouble(site->userdata, userdata, size);
+    mjs_delete(spec_, element);
+    mjs_setName(site->element, name.c_str());
+}
+
+void DQ_MujocoSceneBuilder::Impl::rename_site(const std::string& name, const std::string& new_name)
+{
+    if (name == new_name)
+        return;
+    check_name_is_free(mjOBJ_SITE, new_name);
+    mjsElement* element = mjs_findElement(spec_, mjOBJ_SITE, name.c_str());
+    if (!element)
+        throw std::invalid_argument("There is no site \"" + name + "\" in the scene.");
+    mjs_setName(element, new_name.c_str());
+    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_SENSOR); e; e = mjs_nextElement(spec_, e))
+    {
+        mjsSensor* sensor = mjs_asSensor(e);
+        if (sensor->objtype == mjOBJ_SITE && mjs_getString(sensor->objname) == name)
+            mjs_setString(sensor->objname, new_name.c_str());
+        if (sensor->reftype == mjOBJ_SITE && mjs_getString(sensor->refname) == name)
+            mjs_setString(sensor->refname, new_name.c_str());
+    }
+}
+
 mjsSite* DQ_MujocoSceneBuilder::Impl::add_sensor_site(const std::string& name, const DQ& pose,
                                                      const std::string& parent_body,
                                                      const std::vector<std::string>& sensor_suffixes,
@@ -1385,26 +1462,56 @@ void DQ_MujocoSceneBuilder::add_terrain(const std::string& name, const DQ& pose,
 }
 
 /**
- * @brief Add a site in the world: a frame without physics, e.g., a visual target to move with
- *        DQ_MujocoInterface::set_site_pose()
+ * @brief Add a site: a frame without physics (it has no mass and collides with nothing), e.g., a visual target to
+ *        move with DQ_MujocoInterface::set_site_pose(), or a marker on a link of a robot
  * @param name Name of the site.
- * @param pose Pose of the site in the world.
+ * @param pose Pose of the site in the frame of parent_body (in the world if it is empty).
  * @param size Radius of the sphere that shows the site, in meters.
  * @param rgba Color of the sphere.
+ * @param parent_body The body that carries the site (e.g., a link of a robot, with its prefixed name).
+ * @throws std::invalid_argument If the name is in use, there is no parent_body, the pose is not a unit dual
+ *         quaternion, or a size is not positive
  */
-void DQ_MujocoSceneBuilder::add_site(const std::string& name, const DQ& pose, const double& size,
-                                     const Vector4d& rgba)
+void DQ_MujocoSceneBuilder::add_site(const std::string& name, const DQ_robotics::DQ& pose, const double& size,
+                                     const Eigen::Vector4d& rgba, const std::string& parent_body)
 {
-    impl_->check_name_is_free(mjOBJ_SITE, name);
-    if (size <= 0)
-        throw std::invalid_argument(error_msg_layout_ + "add_site. The size must be positive.");
-    mjsSite* site = mjs_addSite(impl_->world(), nullptr);
-    mjs_setName(site->element, name.c_str());
-    set_pose(site->pos, site->quat, pose, error_msg_layout_ + "add_site");
-    site->type = mjGEOM_SPHERE;
-    site->size[0] = size;
-    for (int k = 0; k < 4; k++)
-        site->rgba[k] = static_cast<float>(rgba(k));
+    add_site(name, pose, SITE_SHAPE::SPHERE, Vector3d(size, size, size), rgba, parent_body);
+}
+
+/**
+ * @brief Add a site with another shape. E.g., a capsule around a link, that the robot carries but does not feel:
+ * @code
+ * scene.add_site("forearm", 1 + 0.5*E_*(0.15*k_), DQ_MujocoSceneBuilder::SITE_SHAPE::CAPSULE,
+ *                {0.08, 0.15, 0}, {0.2, 0.6, 1, 0.4}, "arm_link4");
+ * @endcode
+ * @param shape,size The shape, and its size in meters (see SITE_SHAPE).
+ * @param name,pose,rgba,parent_body See the add_site() above.
+ */
+void DQ_MujocoSceneBuilder::add_site(const std::string& name, const DQ_robotics::DQ& pose, const SITE_SHAPE& shape,
+                                     const Eigen::Vector3d& size, const Eigen::Vector4d& rgba, const std::string& parent_body)
+{
+    mjtGeom type = mjGEOM_SPHERE;
+    switch (shape)
+    {
+    case SITE_SHAPE::SPHERE:    type = mjGEOM_SPHERE; break;
+    case SITE_SHAPE::CAPSULE:   type = mjGEOM_CAPSULE; break;
+    case SITE_SHAPE::CYLINDER:  type = mjGEOM_CYLINDER; break;
+    case SITE_SHAPE::ELLIPSOID: type = mjGEOM_ELLIPSOID; break;
+    case SITE_SHAPE::BOX:       type = mjGEOM_BOX; break;
+    }
+    impl_->add_site(name, pose, type, size.data(), rgba, parent_body);
+}
+
+/**
+ * @brief Move a site to another body, which carries it from then on. It keeps its name, shape and sensors.
+ * @param name Name of the site.
+ * @param pose Its new pose, in the frame of parent_body (in the world if it is empty).
+ * @param parent_body The new body.
+ * @throws std::invalid_argument If there is no such site or body, or the pose is not a unit dual quaternion
+ */
+void DQ_MujocoSceneBuilder::attach_site(const std::string& name, const DQ& pose, const std::string& parent_body)
+{
+    impl_->attach_site(name, pose, parent_body);
 }
 
 /**
