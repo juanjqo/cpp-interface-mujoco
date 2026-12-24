@@ -5846,7 +5846,7 @@ bool DQ_MujocoInterface::is_recording() const
 
 /**
  * @brief The version of this library
- * @return The version, as major.minor.patch (e.g., "1.4.2"). It is that of the library the program
+ * @return The version defined in CMakeLists.txt, as major.minor.patch. It is that of the library the program
  *         runs with, which can be other than the one it was compiled with.
  */
 std::string DQ_MujocoInterface::get_version()
