@@ -838,7 +838,7 @@ public:
         signals_.clear();
         if (gui_)
         {
-            gui_->update_body_ids([](const int&) { return -1; });  // nothing is selected
+            gui_->clear_selection();
             gui_->clear_profiler();
             gui_->clear_plots();
             gui_->close_camera_windows();

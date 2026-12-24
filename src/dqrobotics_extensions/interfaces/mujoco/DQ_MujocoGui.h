@@ -75,6 +75,7 @@ public:
     {
         double time = 0;
         std::vector<mjtNum> qpos, qvel, xpos, xquat, sensordata;
+        std::vector<mjtNum> joint_anchor, joint_axis, site_pos, site_mat, camera_pos, camera_mat, light_pos, light_dir;
         int contacts = 0;
         int constraints = 0;        // the scalar ones (mjData.nefc)
         int solver_iterations = 0;  // of the constraint island with the most iterations
@@ -316,6 +317,7 @@ public:
     void select_body(const int& body, const mjtNum local_point[3]);
     // The body ids changed (the scene was edited): new_id gives the new id of a body, or -1 if it is gone
     void update_body_ids(const std::function<int(const int&)>& new_id);
+    void clear_selection();
     void clear_profiler();  // another model was loaded
     void clear_plots();
     // The samples of the plots since the last frame, and the names of those of the program
@@ -372,7 +374,17 @@ private:
 
     // State of the panels (viewer thread only)
     int selected_body_ = -1;
-    bool reveal_selection_ = false;  // open the tree of the Scene panel at the selected body
+    // An object of the Scene panel that is not a body: a joint (selected_body_ is then the body that it moves), or a
+    // site, a camera, a light, a sensor or a geometry (then no body is selected)
+    struct Object
+    {
+        int type = 0;      // mjtObj (0: none)
+        int id = -1;
+        std::string name;  // finds it again after an edit of the scene
+    };
+    Object object_;
+    bool reveal_selection_ = false;     // open the tree of the Scene panel at the selection
+    bool reveal_after_search_ = false;  // it was selected in the results of a search
     bool click_in_view_ = false;     // the left button was pressed in the 3D view
     bool pick_requested_ = false;
     Pick pick_;
@@ -478,6 +490,9 @@ private:
     int logo_ = -1;  // the logo of the About window, in the texture of the fonts (-1: not there yet)
     bool reset_layout_ = true;
     char filter_[128] = "";
+    // What the Scene panel shows, besides the bodies
+    bool show_tree_joints_ = true, show_tree_sites_ = true, show_tree_cameras_ = true, show_tree_lights_ = true;
+    bool show_tree_sensors_ = true, show_tree_geoms_ = false;
 
     void _push(const Event& event);
     void _process_events();
@@ -490,7 +505,14 @@ private:
     void _status_bar(const Frame& frame);
     void _dock_layout(const unsigned int& dockspace_id);
     void _scene_panel(const Frame& frame);
+    void _select(const mjModel* m, const int& type, const int& id);  // in a panel
+    // A row of the Scene panel, with its icon and its menu. Returns whether its children are shown
+    bool _scene_node(const mjModel* m, const int& type, const int& id, const bool& has_children, const bool& open);
+    void _scene_tree(const mjModel* m);
+    void _update_object(const mjModel* m);
     void _properties_panel(const Frame& frame);
+    void _object_properties(const Frame& frame);
+    void _object_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _joints_panel(const Frame& frame);
     void _sensors_panel(const Frame& frame);
     void _visualization_panel(const Frame& frame);

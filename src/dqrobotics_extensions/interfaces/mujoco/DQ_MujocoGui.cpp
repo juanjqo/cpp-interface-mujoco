@@ -29,6 +29,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <iostream>
 #include <map>
 #include <memory>
+#include <set>
 
 // The current ImGui and ImPlot contexts of each thread (see dq_mujoco_imconfig.h)
 thread_local ImGuiContext* DQMujocoImGuiContext = nullptr;
@@ -601,6 +602,14 @@ void MujocoGui::State::copy(const mjModel* m, const mjData* d)
     xpos.assign(d->xpos, d->xpos + 3 * m->nbody);
     xquat.assign(d->xquat, d->xquat + 4 * m->nbody);
     sensordata.assign(d->sensordata, d->sensordata + m->nsensordata);
+    joint_anchor.assign(d->xanchor, d->xanchor + 3 * m->njnt);
+    joint_axis.assign(d->xaxis, d->xaxis + 3 * m->njnt);
+    site_pos.assign(d->site_xpos, d->site_xpos + 3 * m->nsite);
+    site_mat.assign(d->site_xmat, d->site_xmat + 9 * m->nsite);
+    camera_pos.assign(d->cam_xpos, d->cam_xpos + 3 * m->ncam);
+    camera_mat.assign(d->cam_xmat, d->cam_xmat + 9 * m->ncam);
+    light_pos.assign(d->light_xpos, d->light_xpos + 3 * m->nlight);
+    light_dir.assign(d->light_xdir, d->light_xdir + 3 * m->nlight);
     contacts = d->ncon;
     constraints = static_cast<int>(d->nefc);
     solver_iterations = 0;
@@ -1013,6 +1022,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
 
     if (selected_body_ >= frame.m->nbody)
         selected_body_ = -1;  // the scene was edited
+    _update_object(frame.m);
     gizmo_ = GizmoInput();  // set by the Properties panel or the gizmo
     joint_ = JointInput();
     harness_ = HarnessInput();
@@ -1122,6 +1132,7 @@ void MujocoGui::render()
 void MujocoGui::select_body(const int& body, const mjtNum local_point[3])
 {
     selected_body_ = body > 0 ? body : -1;  // the world (e.g., the floor) clears the selection
+    object_ = Object();
     reveal_selection_ = selected_body_ > 0;
     has_selection_ = selected_body_ > 0;
     picked_body_ = selected_body_;
@@ -1134,12 +1145,20 @@ void MujocoGui::update_body_ids(const std::function<int(const int&)>& new_id)
         if (*body >= 0)
             *body = new_id(*body);
     has_selection_ = selected_body_ > 0;
+    if (object_.name.empty() || (object_.type == mjOBJ_JOINT && selected_body_ < 0))
+        object_ = Object();  // it cannot be found by its name, or its body is gone
     if (transform_body_ < 0)
     {
         // The body whose pose was being edited is gone
         transform_holding_ = false;
         transform_editing_ = false;
     }
+}
+
+void MujocoGui::clear_selection()
+{
+    object_ = Object();
+    update_body_ids([](const int&) { return -1; });
 }
 
 bool MujocoGui::take_pick(Pick& pick)
@@ -1154,19 +1173,25 @@ bool MujocoGui::take_pick(Pick& pick)
 void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
 {
     const int root = selected_body_;
-    if (root <= 0 || root >= m->nbody)
+    const bool is_body = root > 0 && root < m->nbody;
+    if (!is_body && object_.type != mjOBJ_SITE && object_.type != mjOBJ_GEOM)
         return;
     const ImVec4 highlight = color(SELECTION);
     for (int i = 0; i < scn.ngeom; i++)
     {
         mjvGeom& geom = scn.geoms[i];
-        if (geom.objtype != mjOBJ_GEOM || geom.objid < 0 || geom.objid >= m->ngeom)
-            continue;  // decorations: frames, contacts, labels, ...
-        // MuJoCo numbers the bodies in tree order (a parent before its children)
-        int body = m->geom_bodyid[geom.objid];
-        while (body > root)
-            body = m->body_parentid[body];
-        if (body != root)
+        if (is_body)
+        {
+            if (geom.objtype != mjOBJ_GEOM || geom.objid < 0 || geom.objid >= m->ngeom)
+                continue;  // decorations: frames, contacts, labels, ...
+            // MuJoCo numbers the bodies in tree order (a parent before its children)
+            int body = m->geom_bodyid[geom.objid];
+            while (body > root)
+                body = m->body_parentid[body];
+            if (body != root)
+                continue;
+        }
+        else if (geom.objtype != object_.type || geom.objid != object_.id || geom.category == mjCAT_DECOR)
             continue;
         // Mostly the selection color, so that the hue does not mix with that of the geom (blue and
         // amber would make gray), with some of the geom's color to keep its shading and texture
@@ -1216,6 +1241,8 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
     style.Colors[ImGuizmo::DIRECTION_Y] = style.Colors[ImGuizmo::PLANE_Y] = y_color;
     style.Colors[ImGuizmo::DIRECTION_Z] = style.Colors[ImGuizmo::PLANE_Z] = z_color;
     style.Colors[ImGuizmo::SELECTION] = color(SELECTION);
+
+    _object_overlay(frame, view_rect, view, projection);
 
     // The gizmo of the selected body, if the gizmo can move it (not while it is dragged with Ctrl)
     const int b = selected_body_;
@@ -1391,7 +1418,10 @@ void MujocoGui::_shortcuts(const Frame& frame)
     if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
         _request({false, false, true, -1});
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    {
         selected_body_ = -1;
+        object_ = Object();
+    }
     if (!frame.capture_busy)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_F12, false))
@@ -1697,6 +1727,344 @@ void MujocoGui::_status_bar(const Frame& frame)
 // Panels
 //--------------------------------------------------------------------------------------------------
 
+namespace
+{
+/**
+ * @brief The kinds of objects of the Scene panel: their names, and the colors of their icons.
+ */
+const char* object_kind(const int& type)
+{
+    switch (type)
+    {
+    case mjOBJ_BODY:   return "body";
+    case mjOBJ_JOINT:  return "joint";
+    case mjOBJ_SITE:   return "site";
+    case mjOBJ_CAMERA: return "camera";
+    case mjOBJ_LIGHT:  return "light";
+    case mjOBJ_SENSOR: return "sensor";
+    default:           return "geometry";
+    }
+}
+
+ImU32 object_color(const int& type)
+{
+    switch (type)
+    {
+    case mjOBJ_BODY:   return ImGui::GetColorU32(color(0x9BA0A8));
+    case mjOBJ_JOINT:  return ImGui::GetColorU32(color(0xE58A4F));
+    case mjOBJ_SITE:   return ImGui::GetColorU32(color(0xE0645C));
+    case mjOBJ_CAMERA: return ImGui::GetColorU32(color(0x4FA3E0));
+    case mjOBJ_LIGHT:  return ImGui::GetColorU32(color(0xE6CF5A));
+    case mjOBJ_SENSOR: return ImGui::GetColorU32(color(0x5FBE6E));
+    default:           return ImGui::GetColorU32(color(0xB48AE0));
+    }
+}
+
+/**
+ * @brief draw_object_icon draws the icon of an object in a square (the font has no icons).
+ */
+void draw_object_icon(const mjModel* m, const int& type, const int& id, const ImVec2& corner, const float& size)
+{
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImU32 col = object_color(type);
+    const float line = std::max(1.0f, 0.1f * size);
+    const ImVec2 c = corner + ImVec2(0.5f, 0.5f) * size;
+    auto at = [&](const float& x, const float& y) { return c + ImVec2(x, y) * size; };
+    switch (type)
+    {
+    case mjOBJ_BODY:  // a cube
+    {
+        const ImVec2 hexagon[6] = {at(0, -0.42f), at(0.37f, -0.21f), at(0.37f, 0.21f),
+                                   at(0, 0.42f), at(-0.37f, 0.21f), at(-0.37f, -0.21f)};
+        draw->AddPolyline(hexagon, 6, col, line, ImDrawFlags_Closed);
+        for (const int& i : {1, 3, 5})
+            draw->AddLine(c, hexagon[i], col, line);
+        break;
+    }
+    case mjOBJ_JOINT:
+        if (m->jnt_type[id] == mjJNT_SLIDE)  // a double arrow
+        {
+            draw->AddLine(at(-0.4f, 0), at(0.4f, 0), col, line);
+            for (const float& side : {-1.0f, 1.0f})
+                draw->AddTriangleFilled(at(side * 0.46f, 0), at(side * 0.2f, -0.2f), at(side * 0.2f, 0.2f), col);
+        }
+        else  // a turn about a point
+        {
+            draw->PathArcTo(c, 0.36f * size, -0.35f * IM_PI, 1.2f * IM_PI);
+            draw->PathStroke(col, line);
+            draw->AddTriangleFilled(at(0.02f, -0.46f), at(0.32f, -0.42f), at(0.16f, -0.14f), col);
+            draw->AddCircleFilled(c, 0.12f * size, col);
+        }
+        break;
+    case mjOBJ_SITE:
+        draw->AddCircleFilled(c, 0.26f * size, col);
+        break;
+    case mjOBJ_CAMERA:
+        draw->AddRectFilled(at(-0.42f, -0.24f), at(0.16f, 0.24f), col, 0.08f * size);
+        draw->AddTriangleFilled(at(0.18f, 0), at(0.42f, -0.24f), at(0.42f, 0.24f), col);
+        break;
+    case mjOBJ_LIGHT:
+        draw->AddCircleFilled(c, 0.18f * size, col);
+        for (int i = 0; i < 8; i++)
+        {
+            const ImVec2 ray(std::cos(0.25f * IM_PI * i), std::sin(0.25f * IM_PI * i));
+            draw->AddLine(c + ray * (0.28f * size), c + ray * (0.42f * size), col, line);
+        }
+        break;
+    case mjOBJ_SENSOR:  // waves
+        draw->AddCircleFilled(at(-0.3f, 0.3f), 0.1f * size, col);
+        for (const float& radius : {0.34f, 0.62f})
+        {
+            draw->PathArcTo(at(-0.3f, 0.3f), radius * size, -0.5f * IM_PI, 0);
+            draw->PathStroke(col, line);
+        }
+        break;
+    default:  // a shape
+        draw->AddRect(at(-0.34f, -0.34f), at(0.34f, 0.34f), col, 0.1f * size, line);
+    }
+}
+
+/**
+ * @brief object_body returns the body that an object of the Scene panel is on, or -1 if it has none.
+ */
+int object_body(const mjModel* m, const int& type, const int& id)
+{
+    switch (type)
+    {
+    case mjOBJ_BODY:
+    case mjOBJ_XBODY:  return id;
+    case mjOBJ_JOINT:  return m->jnt_bodyid[id];
+    case mjOBJ_SITE:   return m->site_bodyid[id];
+    case mjOBJ_CAMERA: return m->cam_bodyid[id];
+    case mjOBJ_LIGHT:  return m->light_bodyid[id];
+    case mjOBJ_GEOM:   return m->geom_bodyid[id];
+    case mjOBJ_SENSOR: return m->sensor_objid[id] >= 0 && m->sensor_objtype[id] != mjOBJ_SENSOR
+                              ? object_body(m, m->sensor_objtype[id], m->sensor_objid[id]) : -1;
+    case mjOBJ_ACTUATOR:
+        return m->actuator_trntype[id] == mjTRN_JOINT || m->actuator_trntype[id] == mjTRN_JOINTINPARENT
+               ? m->jnt_bodyid[m->actuator_trnid[2 * id]] : -1;
+    default:           return -1;  // e.g., a tendon
+    }
+}
+
+int object_count(const mjModel* m, const int& type)
+{
+    switch (type)
+    {
+    case mjOBJ_BODY:   return m->nbody;
+    case mjOBJ_JOINT:  return m->njnt;
+    case mjOBJ_SITE:   return m->nsite;
+    case mjOBJ_CAMERA: return m->ncam;
+    case mjOBJ_LIGHT:  return m->nlight;
+    case mjOBJ_GEOM:   return m->ngeom;
+    case mjOBJ_SENSOR: return m->nsensor;
+    default:           return 0;
+    }
+}
+}  // namespace
+
+void MujocoGui::_select(const mjModel* m, const int& type, const int& id)
+{
+    object_ = Object();
+    selected_body_ = type == mjOBJ_BODY || type == mjOBJ_JOINT ? object_body(m, type, id) : -1;
+    if (type != mjOBJ_BODY)
+    {
+        const char* name = mj_id2name(m, type, id);
+        object_ = {type, id, name ? name : ""};
+    }
+    if (filter_[0])
+        reveal_after_search_ = true;
+}
+
+/**
+ * @brief _update_object finds the selected object again in the model, which can be other than in the last frame (the
+ *        scene was edited).
+ */
+void MujocoGui::_update_object(const mjModel* m)
+{
+    if (object_.id < 0)
+        return;
+    if (!object_.name.empty())
+    {
+        const char* name = object_.id < object_count(m, object_.type) ? mj_id2name(m, object_.type, object_.id) : nullptr;
+        if (!name || object_.name != name)
+            object_.id = mj_name2id(m, object_.type, object_.name.c_str());
+    }
+    if (object_.id < 0 || object_.id >= object_count(m, object_.type))
+        object_ = Object();
+}
+
+bool MujocoGui::_scene_node(const mjModel* m, const int& type, const int& id, const bool& has_children, const bool& open)
+{
+    const bool selected = type == mjOBJ_BODY ? selected_body_ == id && object_.id < 0
+                                             : object_.type == type && object_.id == id;
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick
+                               | ImGuiTreeNodeFlags_SpanAvailWidth;
+    if (!has_children)
+        flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    if (open)
+        flags |= ImGuiTreeNodeFlags_DefaultOpen;
+    if (selected)
+        flags |= ImGuiTreeNodeFlags_Selected;
+
+    ImGui::PushID(type);
+    // The label leaves the place of the icon with spaces
+    const float icon = 0.85f * ImGui::GetFontSize();
+    const int spaces = static_cast<int>(std::ceil((icon + 0.35f * ImGui::GetFontSize()) / ImGui::CalcTextSize(" ").x));
+    const std::string label = type == mjOBJ_BODY ? body_label(m, id)
+                                                 : object_label(m, static_cast<mjtObj>(type), id, object_kind(type));
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    const bool is_open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(id)), flags, "%*s%s", spaces, "",
+                                           label.c_str());
+    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+        _select(m, type, id);
+    if (selected && reveal_selection_)
+    {
+        // Deep in the tree, its name can be out of the panel
+        ImGui::SetScrollHereY(0.5f);
+        const float end = corner.x + ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(label.c_str()).x + 2 * icon;
+        // The vertical scroll bar can appear in the next frame, if nodes were opened
+        const float hidden = end + ImGui::GetStyle().ScrollbarSize - ImGui::GetCurrentWindow()->InnerRect.Max.x;
+        ImGui::SetScrollX(std::max(0.0f, ImGui::GetScrollX() + hidden));
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+    {
+        const char* joint = type != mjOBJ_JOINT ? "" : m->jnt_type[id] == mjJNT_HINGE ? "Hinge "
+                                                     : m->jnt_type[id] == mjJNT_SLIDE ? "Slide " : "Ball ";
+        std::string kind = std::string(joint) + object_kind(type);
+        kind[0] = static_cast<char>(std::toupper(kind[0]));
+        ImGui::SetTooltip("%s", kind.c_str());
+    }
+    draw_object_icon(m, type, id, corner + ImVec2(ImGui::GetTreeNodeToLabelSpacing(),
+                                                  0.5f * (ImGui::GetTextLineHeight() - icon)), icon);
+    if (type == mjOBJ_JOINT && has_single_dof(m, id) && ImGui::BeginPopupContextItem("##menu"))
+    {
+        _joint_plot_menu(m, id);
+        ImGui::EndPopup();
+    }
+    if (type == mjOBJ_SENSOR && ImGui::BeginPopupContextItem("##menu"))
+    {
+        if (ImGui::MenuItem("Plot"))
+            _add_plot(m, PlotSource::Kind::SENSOR, id);
+        ImGui::EndPopup();
+    }
+    const char* camera = type == mjOBJ_CAMERA ? mj_id2name(m, mjOBJ_CAMERA, id) : nullptr;
+    if (camera && ImGui::BeginPopupContextItem("##menu"))
+    {
+        if (ImGui::MenuItem("Show its images"))
+            show_camera_window(camera, true);
+        ImGui::EndPopup();
+    }
+    const char* kind = type != mjOBJ_BODY ? nullptr
+                       : has_free_joint(m, id) ? "free" : m->body_mocapid[id] >= 0 ? "kinematic" : nullptr;
+    if (kind)
+    {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", kind);
+    }
+    ImGui::PopID();
+    return is_open && has_children;
+}
+
+/**
+ * @brief _scene_tree draws the kinematic tree, from the world. MuJoCo's joints belong to the body that they move, but here
+ *        they are between it and its parent, as in CoppeliaSim: parent > joint > body.
+ */
+void MujocoGui::_scene_tree(const mjModel* m)
+{
+    // What is on each body, and the sensors of each object
+    struct Children { std::vector<int> bodies, sites, cameras, lights, geoms; };
+    std::vector<Children> children(m->nbody);
+    for (int b = 1; b < m->nbody; b++)
+        children[m->body_parentid[b]].bodies.push_back(b);
+    for (int i = 0; i < m->nsite && show_tree_sites_; i++)
+        children[m->site_bodyid[i]].sites.push_back(i);
+    for (int i = 0; i < m->ncam && show_tree_cameras_; i++)
+        children[m->cam_bodyid[i]].cameras.push_back(i);
+    for (int i = 0; i < m->nlight && show_tree_lights_; i++)
+        children[m->light_bodyid[i]].lights.push_back(i);
+    for (int i = 0; i < m->ngeom && show_tree_geoms_; i++)
+        children[m->geom_bodyid[i]].geoms.push_back(i);
+    // A sensor is on its object if it is shown, or else on its body, or in the world (e.g., a clock)
+    auto is_shown = [&](const int& type) {
+        return (type == mjOBJ_JOINT && show_tree_joints_) || (type == mjOBJ_SITE && show_tree_sites_)
+               || (type == mjOBJ_CAMERA && show_tree_cameras_) || (type == mjOBJ_GEOM && show_tree_geoms_);
+    };
+    auto sensor_parent = [&](const int& sensor) {
+        const int type = m->sensor_objtype[sensor], id = m->sensor_objid[sensor];
+        return is_shown(type) && id >= 0 ? std::make_pair(type, id)
+                                         : std::make_pair(static_cast<int>(mjOBJ_BODY),
+                                                          std::max(0, object_body(m, mjOBJ_SENSOR, sensor)));
+    };
+    std::map<std::pair<int, int>, std::vector<int>> sensors;
+    for (int i = 0; i < m->nsensor && show_tree_sensors_; i++)
+        sensors[sensor_parent(i)].push_back(i);
+
+    // To show the selection, the nodes above it are opened
+    std::set<std::pair<int, int>> above;
+    if (reveal_selection_ && (selected_body_ >= 0 || object_.id >= 0))
+    {
+        int b = object_.id >= 0 ? object_body(m, object_.type, object_.id) : selected_body_;
+        if (object_.type == mjOBJ_SENSOR)
+            above.insert(sensor_parent(object_.id));
+        if (object_.id >= 0 && object_.type != mjOBJ_JOINT)
+            above.insert({mjOBJ_BODY, b});
+        for (; b > 0; b = m->body_parentid[b])
+        {
+            for (int j = m->body_jntadr[b]; j >= 0 && j < m->body_jntadr[b] + m->body_jntnum[b]; j++)
+                above.insert({mjOBJ_JOINT, j});
+            above.insert({mjOBJ_BODY, m->body_parentid[b]});
+        }
+    }
+    auto node = [&](const int& type, const int& id, const bool& has_children, const bool& open) {
+        if (above.count({type, id}))
+            ImGui::SetNextItemOpen(true);
+        return _scene_node(m, type, id, has_children, open);
+    };
+    auto draw_sensors = [&](const int& type, const int& id) {
+        const auto list = sensors.find({type, id});
+        if (list != sensors.end())
+            for (const int& i : list->second)
+                node(mjOBJ_SENSOR, i, false, false);
+    };
+    auto draw_objects = [&](const int& type, const std::vector<int>& ids) {
+        for (const int& id : ids)
+            if (node(type, id, sensors.count({type, id}) > 0, false))
+            {
+                draw_sensors(type, id);
+                ImGui::TreePop();
+            }
+    };
+    std::function<void(int)> draw_body;
+    // The joint j of a body, and then the next one, and at the end the body
+    std::function<void(int, int)> draw_joint = [&](const int& b, const int& j) {
+        if (j < 0 || j >= m->body_jntadr[b] + m->body_jntnum[b] || !show_tree_joints_ || m->jnt_type[j] == mjJNT_FREE)
+            draw_body(b);
+        else if (node(mjOBJ_JOINT, j, true, true))
+        {
+            draw_sensors(mjOBJ_JOINT, j);
+            draw_joint(b, j + 1);
+            ImGui::TreePop();
+        }
+    };
+    draw_body = [&](const int& b) {
+        const Children& c = children[b];
+        const bool has_children = !c.bodies.empty() || !c.sites.empty() || !c.cameras.empty() || !c.lights.empty()
+                                  || !c.geoms.empty() || sensors.count({mjOBJ_BODY, b}) > 0;
+        if (!node(mjOBJ_BODY, b, has_children, b == 0 || m->body_parentid[b] == 0))
+            return;
+        draw_objects(mjOBJ_GEOM, c.geoms);
+        draw_objects(mjOBJ_SITE, c.sites);
+        draw_objects(mjOBJ_CAMERA, c.cameras);
+        draw_objects(mjOBJ_LIGHT, c.lights);
+        draw_sensors(mjOBJ_BODY, b);
+        for (const int& child : c.bodies)
+            draw_joint(child, m->body_jntadr[child]);
+        ImGui::TreePop();
+    };
+    draw_body(0);
+}
+
 void MujocoGui::_scene_panel(const Frame& frame)
 {
     if (!show_scene_)
@@ -1704,76 +2072,51 @@ void MujocoGui::_scene_panel(const Frame& frame)
     if (ImGui::Begin("Scene", &show_scene_))
     {
         const mjModel* m = frame.m;
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputTextWithHint("##filter", "Search bodies", filter_, sizeof(filter_));
-
-        auto badge = [&](const int& body) {
-            const char* kind = has_free_joint(m, body) ? "free" : (m->body_mocapid[body] >= 0 ? "kinematic" : nullptr);
-            if (!kind)
-                return;
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", kind);
-        };
-
-        if (ImGui::BeginChild("##bodies"))
+        const float button = ImGui::CalcTextSize("Show").x + 2 * ImGui::GetStyle().FramePadding.x;
+        ImGui::SetNextItemWidth(-button - ImGui::GetStyle().ItemSpacing.x);
+        ImGui::InputTextWithHint("##filter", "Search", filter_, sizeof(filter_));
+        ImGui::SameLine();
+        if (ImGui::Button("Show"))
+            ImGui::OpenPopup("##show");
+        ImGui::SetItemTooltip("What is shown, besides the bodies");
+        if (ImGui::BeginPopup("##show"))
         {
-            // A body selected in the 3D view: open its ancestors and scroll to it
-            std::vector<char> reveal(m->nbody, 0);
-            if (reveal_selection_ && selected_body_ > 0 && selected_body_ < m->nbody)
-                for (int b = m->body_parentid[selected_body_]; b > 0; b = m->body_parentid[b])
-                    reveal[b] = 1;
-            auto scroll_to_selection = [&](const int& b) {
-                if (reveal_selection_ && b == selected_body_)
-                    ImGui::SetScrollHereY(0.5f);
-            };
+            ImGui::Checkbox("Joints", &show_tree_joints_);
+            ImGui::Checkbox("Sites", &show_tree_sites_);
+            ImGui::Checkbox("Cameras", &show_tree_cameras_);
+            ImGui::Checkbox("Lights", &show_tree_lights_);
+            ImGui::Checkbox("Sensors", &show_tree_sensors_);
+            ImGui::Checkbox("Geometries", &show_tree_geoms_);
+            ImGui::EndPopup();
+        }
 
+        // Deep trees can be wider than the panel
+        if (ImGui::BeginChild("##objects", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar))
+        {
             if (filter_[0])
             {
-                // Search: a flat list of the matching bodies
-                for (int b = 0; b < m->nbody; b++)
-                {
-                    const std::string label = body_label(m, b);
-                    if (!contains_case_insensitive(label, filter_))
-                        continue;
-                    ImGui::PushID(b);
-                    if (ImGui::Selectable(label.c_str(), selected_body_ == b))
-                        selected_body_ = b;
-                    scroll_to_selection(b);
-                    badge(b);
-                    ImGui::PopID();
-                }
+                // Search: a flat list of the matching objects
+                const std::pair<int, bool> kinds[] = {
+                    {mjOBJ_BODY, true}, {mjOBJ_JOINT, show_tree_joints_}, {mjOBJ_SITE, show_tree_sites_},
+                    {mjOBJ_CAMERA, show_tree_cameras_}, {mjOBJ_LIGHT, show_tree_lights_},
+                    {mjOBJ_SENSOR, show_tree_sensors_}, {mjOBJ_GEOM, show_tree_geoms_}};
+                for (const auto& [type, shown] : kinds)
+                    for (int i = 0; shown && i < object_count(m, type); i++)
+                    {
+                        const std::string label = type == mjOBJ_BODY ? body_label(m, i)
+                            : object_label(m, static_cast<mjtObj>(type), i, object_kind(type));
+                        if (contains_case_insensitive(label, filter_) && (type != mjOBJ_JOINT || m->jnt_type[i] != mjJNT_FREE))
+                            _scene_node(m, type, i, false, false);
+                    }
             }
             else
             {
-                // The kinematic tree, from the world body
-                std::vector<std::vector<int>> children(m->nbody);
-                for (int b = 1; b < m->nbody; b++)
-                    children[m->body_parentid[b]].push_back(b);
-                std::function<void(int)> draw = [&](const int& b) {
-                    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick
-                                               | ImGuiTreeNodeFlags_SpanAvailWidth;
-                    if (children[b].empty())
-                        flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-                    if (b == 0 || m->body_parentid[b] == 0)
-                        flags |= ImGuiTreeNodeFlags_DefaultOpen;
-                    if (selected_body_ == b)
-                        flags |= ImGuiTreeNodeFlags_Selected;
-                    if (reveal[b])
-                        ImGui::SetNextItemOpen(true);
-                    const bool open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(b)), flags,
-                                                        "%s", body_label(m, b).c_str());
-                    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
-                        selected_body_ = b;
-                    scroll_to_selection(b);
-                    badge(b);
-                    if (open && !children[b].empty())
-                    {
-                        for (const int& child : children[b])
-                            draw(child);
-                        ImGui::TreePop();
-                    }
-                };
-                draw(0);
+                if (reveal_after_search_)
+                    reveal_selection_ = true;
+                reveal_after_search_ = false;
+                ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 0.8f * ImGui::GetFontSize());
+                _scene_tree(m);
+                ImGui::PopStyleVar();
             }
             reveal_selection_ = false;
         }
@@ -1786,7 +2129,7 @@ void MujocoGui::_properties_panel(const Frame& frame)
 {
     // An edit of the pose ends when its body is no longer shown (Escape, another body, the panel
     // closed): the body is released
-    if (transform_holding_ && (selected_body_ != transform_body_ || !show_properties_))
+    if (transform_holding_ && (selected_body_ != transform_body_ || object_.id >= 0 || !show_properties_))
     {
         gizmo_.end = true;
         gizmo_.body = transform_body_;
@@ -1799,10 +2142,16 @@ void MujocoGui::_properties_panel(const Frame& frame)
     {
         const mjModel* m = frame.m;
         const int b = selected_body_;
+        if (object_.id >= 0)
+        {
+            _object_properties(frame);
+            ImGui::End();
+            return;
+        }
         if (b < 0 || 3 * b + 2 >= static_cast<int>(frame.state.xpos.size()))
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("Select a body in the Scene panel.");
+            ImGui::TextWrapped("Select an object in the Scene panel.");
             ImGui::PopStyleColor();
             ImGui::End();
             return;
@@ -1907,6 +2256,252 @@ void MujocoGui::_properties_panel(const Frame& frame)
         transform_holding_ = false;
         transform_editing_ = false;
     }
+}
+
+/**
+ * @brief _object_properties shows the properties of the selected object, which is not a body.
+ */
+void MujocoGui::_object_properties(const Frame& frame)
+{
+    const mjModel* m = frame.m;
+    const State& s = frame.state;
+    const int type = object_.type, i = object_.id;
+
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.2f);
+    ImGui::TextUnformatted(object_label(m, static_cast<mjtObj>(type), i, object_kind(type)).c_str());
+    ImGui::PopFont();
+    std::string kind = object_kind(type);
+    kind[0] = static_cast<char>(std::toupper(kind[0]));
+    ImGui::TextDisabled("%s %d", kind.c_str(), i);
+    ImGui::Spacing();
+
+    auto row = [](const char* name, const char* format, auto... values) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("%s", name);
+        ImGui::TableNextColumn();
+        ImGui::Text(format, values...);
+    };
+    // The body of the object, to select it
+    auto body_row = [&](const char* name, const int& body) {
+        if (body < 0)
+            return;
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("%s", name);
+        ImGui::TableNextColumn();
+        if (ImGui::TextLink(body_label(m, body).c_str()))
+        {
+            _select(m, mjOBJ_BODY, body);
+            reveal_selection_ = true;
+        }
+    };
+    auto pose_rows = [&](const char* title, const mjtNum pos[3], const mjtNum quat[4]) {
+        ImGui::SeparatorText(title);
+        if (ImGui::BeginTable(title, 2, ImGuiTableFlags_SizingStretchProp))
+        {
+            const double sign = quat[0] < 0 ? -1 : 1;
+            row("Position (m)", "%.4f  %.4f  %.4f", pos[0], pos[1], pos[2]);
+            row("Quaternion", "%.4f  %.4f  %.4f  %.4f", sign * quat[0], sign * quat[1], sign * quat[2], sign * quat[3]);
+            ImGui::EndTable();
+        }
+    };
+    // The pose in the world, and that in the frame of the body
+    auto poses = [&](const std::vector<mjtNum>& pos, const std::vector<mjtNum>& mat, const int& body) {
+        if (3 * i + 2 >= static_cast<int>(pos.size()) || 4 * body + 3 >= static_cast<int>(s.xquat.size()))
+            return;
+        mjtNum quat[4], body_pos[3], body_quat[4], local_pos[3], local_quat[4];
+        mju_mat2Quat(quat, mat.data() + 9 * i);
+        mju_negPose(body_pos, body_quat, s.xpos.data() + 3 * body, s.xquat.data() + 4 * body);
+        mju_mulPose(local_pos, local_quat, body_pos, body_quat, pos.data() + 3 * i, quat);
+        pose_rows("Pose in the world", pos.data() + 3 * i, quat);
+        if (body > 0)
+            pose_rows(("Pose in " + body_label(m, body)).c_str(), local_pos, local_quat);
+    };
+
+    const ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp;
+    if (type == mjOBJ_JOINT)
+    {
+        const int j = i, qadr = m->jnt_qposadr[j], dof = m->jnt_dofadr[j];
+        const bool hinge = m->jnt_type[j] == mjJNT_HINGE;
+        const char* unit = hinge ? "rad" : "m";
+        if (ImGui::BeginTable("##joint", 2, flags))
+        {
+            row("Type", "%s", hinge ? "hinge" : m->jnt_type[j] == mjJNT_SLIDE ? "slide" : "ball");
+            body_row("Moves", m->jnt_bodyid[j]);
+            if (has_single_dof(m, j) && qadr < static_cast<int>(s.qpos.size()) && dof < static_cast<int>(s.qvel.size()))
+            {
+                row("Position", "%.4f %s", s.qpos[qadr], unit);
+                row("Velocity", "%.4f %s/s", s.qvel[dof], unit);
+                if (m->jnt_limited[j])
+                    row("Limits", "[%.4f, %.4f] %s", m->jnt_range[2 * j], m->jnt_range[2 * j + 1], unit);
+                else
+                    row("Limits", "%s", "none");
+                row("Axis", "%.3g  %.3g  %.3g", m->jnt_axis[3 * j], m->jnt_axis[3 * j + 1], m->jnt_axis[3 * j + 2]);
+            }
+            row("Damping", "%.4g", m->dof_damping[dof]);
+            row("Friction", "%.4g", m->dof_frictionloss[dof]);
+            row("Armature", "%.4g", m->dof_armature[dof]);
+            for (int a = 0; a < m->nu; a++)
+                if ((m->actuator_trntype[a] == mjTRN_JOINT || m->actuator_trntype[a] == mjTRN_JOINTINPARENT)
+                    && m->actuator_trnid[2 * a] == j)
+                    row("Actuator", "%s", object_label(m, mjOBJ_ACTUATOR, a, "actuator").c_str());
+            ImGui::EndTable();
+        }
+        if (has_single_dof(m, j))
+        {
+            if (ImGui::Button("Plot", ImVec2(-FLT_MIN, 0)))
+                ImGui::OpenPopup("##plot");
+            if (ImGui::BeginPopup("##plot"))
+            {
+                _joint_plot_menu(m, j);
+                ImGui::EndPopup();
+            }
+        }
+    }
+    else if (type == mjOBJ_SITE)
+    {
+        const int body = m->site_bodyid[i];
+        if (ImGui::BeginTable("##site", 2, flags))
+        {
+            body_row("On", body);
+            ImGui::EndTable();
+        }
+        poses(s.site_pos, s.site_mat, body);
+    }
+    else if (type == mjOBJ_CAMERA)
+    {
+        const int body = m->cam_bodyid[i];
+        if (ImGui::BeginTable("##camera", 2, flags))
+        {
+            body_row("On", body);
+            row("Field of view", "%.4g degrees", m->cam_fovy[i]);
+            row("Resolution", "%d x %d", m->cam_resolution[2 * i], m->cam_resolution[2 * i + 1]);
+            ImGui::EndTable();
+        }
+        if (const char* name = mj_id2name(m, mjOBJ_CAMERA, i))
+        {
+            const auto window = camera_windows_.find(name);
+            bool open = window != camera_windows_.end() && window->second.open;
+            if (ImGui::Checkbox("Show its images", &open))
+                show_camera_window(name, open);
+        }
+        poses(s.camera_pos, s.camera_mat, body);
+    }
+    else if (type == mjOBJ_LIGHT)
+    {
+        if (ImGui::BeginTable("##light", 2, flags))
+        {
+            body_row("On", m->light_bodyid[i]);
+            row("Type", "%s", m->light_type[i] == mjLIGHT_DIRECTIONAL ? "directional" : "spot");
+            if (3 * i + 2 < static_cast<int>(s.light_pos.size()))
+            {
+                const mjtNum *pos = s.light_pos.data() + 3 * i, *dir = s.light_dir.data() + 3 * i;
+                row("Position (m)", "%.4f  %.4f  %.4f", pos[0], pos[1], pos[2]);
+                row("Direction", "%.4f  %.4f  %.4f", dir[0], dir[1], dir[2]);
+            }
+            ImGui::EndTable();
+        }
+    }
+    else if (type == mjOBJ_SENSOR)
+    {
+        if (ImGui::BeginTable("##sensor", 2, flags))
+        {
+            body_row("On", object_body(m, mjOBJ_SENSOR, i));
+            const int adr = m->sensor_adr[i], dim = m->sensor_dim[i];
+            for (int k = 0; k < dim && adr + dim <= static_cast<int>(s.sensordata.size()); k++)
+                row(k == 0 ? "Values" : "", "%.5g", s.sensordata[adr + k]);
+            ImGui::EndTable();
+        }
+        if (ImGui::Button("Plot", ImVec2(-FLT_MIN, 0)))
+            _add_plot(m, PlotSource::Kind::SENSOR, i);
+    }
+    else if (type == mjOBJ_GEOM)
+    {
+        static const char* const shapes[] = {"plane", "terrain", "sphere", "capsule", "ellipsoid", "cylinder", "box", "mesh"};
+        if (ImGui::BeginTable("##geom", 2, flags))
+        {
+            const int shape = m->geom_type[i];
+            body_row("On", m->geom_bodyid[i]);
+            row("Shape", "%s", shape >= 0 && shape < IM_ARRAYSIZE(shapes) ? shapes[shape] : "other");
+            row("Collides", "%s", m->geom_contype[i] || m->geom_conaffinity[i] ? "yes" : "no");
+            row("Friction", "%.4g", m->geom_friction[3 * i]);
+            ImGui::EndTable();
+        }
+    }
+}
+
+/**
+ * @brief _object_overlay draws over the 3D view the axes and the name of the selected object, or the axis of a joint, so
+ *        that they are seen also if a body covers them. Their size on the screen is always the same.
+ */
+void MujocoGui::_object_overlay(const Frame& frame, const float view_rect[4], const float view[16],
+                                const float projection[16])
+{
+    const State& s = frame.state;
+    const std::size_t i = static_cast<std::size_t>(std::max(0, object_.id));
+    const mjtNum* pos = nullptr;
+    const mjtNum* mat = nullptr;  // its axes, or none
+    const mjtNum* dir = nullptr;  // a single direction
+    if (object_.id < 0)
+        return;
+    if (object_.type == mjOBJ_SITE && 3 * i + 2 < s.site_pos.size())
+        pos = s.site_pos.data() + 3 * i, mat = s.site_mat.data() + 9 * i;
+    else if (object_.type == mjOBJ_CAMERA && 3 * i + 2 < s.camera_pos.size())
+        pos = s.camera_pos.data() + 3 * i, mat = s.camera_mat.data() + 9 * i;
+    else if (object_.type == mjOBJ_LIGHT && 3 * i + 2 < s.light_pos.size())
+        pos = s.light_pos.data() + 3 * i, dir = s.light_dir.data() + 3 * i;
+    else if (object_.type == mjOBJ_JOINT && 3 * i + 2 < s.joint_anchor.size())
+        pos = s.joint_anchor.data() + 3 * i, dir = s.joint_axis.data() + 3 * i;
+    if (!pos)
+        return;
+
+    // The place in the window of a point of the world, and its depth (w)
+    const ImVec2 origin(view_rect[0], view_rect[1]);
+    const ImVec2 size(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
+    float depth = 0;
+    auto project = [&](const mjtNum p[3], ImVec2& point) {
+        float eye[4], clip[4];
+        for (int r = 0; r < 4; r++)
+            eye[r] = static_cast<float>(view[r] * p[0] + view[4 + r] * p[1] + view[8 + r] * p[2] + view[12 + r]);
+        for (int r = 0; r < 4; r++)
+            clip[r] = projection[r] * eye[0] + projection[4 + r] * eye[1] + projection[8 + r] * eye[2]
+                      + projection[12 + r] * eye[3];
+        depth = clip[3];
+        if (depth < 1e-4f || eye[2] > 0)
+            return false;  // behind the camera
+        point = origin + ImVec2(0.5f + 0.5f * clip[0] / depth, 0.5f - 0.5f * clip[1] / depth) * size;
+        return true;
+    };
+    ImVec2 center;
+    if (!project(pos, center))
+        return;
+    const double length = 2.0 * 45 * content_scale_ * depth / (size.y * projection[5]);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float line = 2.5f * content_scale_;
+    const ImU32 amber = ImGui::GetColorU32(color(SELECTION));
+    auto axis = [&](const double direction[3], const double& from, const ImU32& col) {
+        const mjtNum a[3] = {pos[0] + from * direction[0], pos[1] + from * direction[1], pos[2] + from * direction[2]};
+        const mjtNum b[3] = {pos[0] + length * direction[0], pos[1] + length * direction[1], pos[2] + length * direction[2]};
+        ImVec2 start, end;
+        if (project(a, start) && project(b, end))
+            draw->AddLine(start, end, col, line);
+    };
+    if (mat)
+        for (int k = 0; k < 3; k++)
+        {
+            const double direction[3] = {mat[k], mat[3 + k], mat[6 + k]};
+            axis(direction, 0, AXIS_COLORS[k]);
+        }
+    if (dir)
+        axis(dir, object_.type == mjOBJ_JOINT ? -length : 0, amber);
+    draw->AddCircleFilled(center, 4 * content_scale_, amber);
+
+    const std::string label = object_label(frame.m, static_cast<mjtObj>(object_.type), object_.id, object_kind(object_.type));
+    const ImVec2 corner = center + ImVec2(10, 8) * content_scale_, padding = ImVec2(4, 2) * content_scale_;
+    draw->AddRectFilled(corner - padding, corner + ImGui::CalcTextSize(label.c_str()) + padding,
+                        ImGui::GetColorU32(color(BACKGROUND, 0.75f)), 3 * content_scale_);
+    draw->AddText(corner, amber, label.c_str());
 }
 
 void MujocoGui::_harness_section(const Harness& shown)
@@ -2206,9 +2801,13 @@ void MujocoGui::_joints_panel(const Frame& frame)
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
-                if (ImGui::Selectable(object_label(m, mjOBJ_JOINT, j, "joint").c_str(), m->jnt_bodyid[j] == selected_body_,
+                if (ImGui::Selectable(object_label(m, mjOBJ_JOINT, j, "joint").c_str(),
+                                      object_.type == mjOBJ_JOINT ? object_.id == j : m->jnt_bodyid[j] == selected_body_,
                                       ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap))
-                    selected_body_ = m->jnt_bodyid[j];
+                {
+                    _select(m, mjOBJ_JOINT, j);
+                    reveal_selection_ = true;
+                }
                 if (ImGui::BeginPopupContextItem("##plot"))
                 {
                     _joint_plot_menu(m, j);
@@ -2356,8 +2955,13 @@ void MujocoGui::_sensors_panel(const Frame& frame)
                         ImGui::TableNextRow();
                         ImGui::TableNextColumn();
                         ImGui::PushID(i);
-                        ImGui::Selectable(object_label(m, mjOBJ_SENSOR, i, "sensor").c_str(), false,
-                                          ImGuiSelectableFlags_SpanAllColumns);
+                        if (ImGui::Selectable(object_label(m, mjOBJ_SENSOR, i, "sensor").c_str(),
+                                              object_.type == mjOBJ_SENSOR && object_.id == i,
+                                              ImGuiSelectableFlags_SpanAllColumns))
+                        {
+                            _select(m, mjOBJ_SENSOR, i);
+                            reveal_selection_ = true;
+                        }
                         if (ImGui::BeginPopupContextItem("##plot"))
                         {
                             if (ImGui::MenuItem("Plot"))

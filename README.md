@@ -364,9 +364,12 @@ mi.set_gui_enabled(true);  // before or after load_model()
 mi.load_model(scene.build());
 ```
 
-The GUI surrounds the 3D view with docked panels: **Scene** (the tree of bodies, with a search box; select a body there
-or by clicking it in the 3D view, and it is highlighted with its children; Escape clears the selection), **Properties**
-(the pose of the selected body: position and rotation; its mass; follow it with the camera), **Joints** (positions
+The GUI surrounds the 3D view with docked panels: **Scene** (the tree of the model, with a search box: each joint is
+between the body that it moves and the parent of that body, and the sites, cameras, lights and sensors are on their
+bodies; **Show** chooses what is listed, also the geometries; select a body there or by clicking it in the 3D view, and
+it is highlighted with its children; Escape clears the selection), **Properties** (the pose of the selected body:
+position and rotation; its mass; follow it with the camera; or the data of the selected joint, site, camera, light or
+sensor, e.g., the pose of a site in the world and in its body), **Joints** (positions
 within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections, wireframe, joint axes,
 contact forces, frames, labels, groups, ...). The **Profiler** shows what takes the time of a simulation step
 (collisions, constraints, solver and the rest), the slowest step of the last 10 s, and the number of contacts,

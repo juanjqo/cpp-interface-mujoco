@@ -14,7 +14,8 @@ Shows the GUI of the viewer (set_gui_enabled()) with a scene built in code: an a
 library, a quadruped (with the IMU of its model), a rangefinder, a camera, and a few free objects. Try:
   - Scene panel, or a click in the 3D view: select a body (e.g., "dog_trunk", which highlights the
     whole quadruped) to see its pose (position and rotation) in the Properties panel, and
-    follow it with the camera. Escape clears the selection.
+    follow it with the camera. Escape clears the selection. The tree also has the joints, sites,
+    cameras, lights and sensors: select "arm_joint2" to see its axis.
   - Ctrl + drag in the 3D view: right drag moves the selected body (with Shift: horizontally), left
     drag rotates it. Lift the crate, or push the quadruped and watch its controller respond.
   - Gizmo (toolbar in the 3D view, or W and E): place the selected body with handles. Select
