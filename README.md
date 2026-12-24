@@ -354,13 +354,13 @@ The GUI surrounds the 3D view with docked panels: **Scene** (the tree of bodies,
 or by clicking it in the 3D view, and it is highlighted with its children; Escape clears the selection), **Properties**
 (the pose of the selected body: position and rotation; its mass; follow it with the camera), **Joints** (positions
 within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections, wireframe, joint axes,
-contact forces, frames, labels, groups, ...). The **Profiler** (closed at the start: View > Profiler) shows what takes
-the time of a simulation step (collisions, constraints, solver and the rest), the slowest step of the last 10 s, and the
-number of contacts, constraints and solver iterations. It measures the physics, not the program. The panels can be
-moved, docked elsewhere and closed (View menu). The menu bar has the simulation controls (also reset to a keyframe), the
-camera (free, following a body, or a camera of the model) and the version and license of the library (Help > About
-cpp-interface-mujoco), and the status bar shows the simulation time, the real-time factor, the time to compute a step
-and the timestep, and the frame rate (place the mouse over each one to see what it is).
+contact forces, frames, labels, groups, ...). The **Profiler** shows what takes the time of a simulation step
+(collisions, constraints, solver and the rest), the slowest step of the last 10 s, and the number of contacts,
+constraints and solver iterations. It measures the physics, not the program. The panels can be moved, docked elsewhere
+and closed (View menu). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
+a body, or a camera of the model) and the version and license of the library (Help > About cpp-interface-mujoco), and
+the status bar shows the simulation time, the real-time factor, the time to compute a step and the timestep, and the
+frame rate (place the mouse over each one to see what it is).
 
 **Ctrl + drag** in the 3D view interacts with the selected body, as in MuJoCo's simulate (MuJoCo's perturbation):
 left drag rotates it, right drag moves it (with Shift: in the horizontal plane). While the simulation steps, a spring

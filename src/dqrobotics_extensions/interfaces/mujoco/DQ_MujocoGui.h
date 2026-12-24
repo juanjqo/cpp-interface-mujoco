@@ -317,7 +317,7 @@ private:
     bool show_joints_ = true;
     bool show_sensors_ = true;
     bool show_visualization_ = true;
-    bool show_profiler_ = false;
+    bool show_profiler_ = true;
     bool show_about_ = false;
 
     // The Profiler panel: a point each PROFILER_PERIOD seconds with steps, for the last PROFILER_TIME

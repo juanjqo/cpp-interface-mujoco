@@ -683,6 +683,7 @@ void MujocoGui::_apply_style()
     style.FrameBorderSize = 0;
     style.TabBorderSize = 0;
     style.TabBarOverlineSize = 2;
+    style.TabMinWidthShrink = 40;  // the tabs of a narrow panel shrink to fit, instead of hiding some of them
     style.WindowRounding = 0;
     style.ChildRounding = 2;
     style.FrameRounding = 3;
@@ -1269,7 +1270,7 @@ void MujocoGui::_viewport_toolbar(const float view_rect[4])
 
 void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
 {
-    // Scene and visualization on the left, properties, joints and sensors on the right, and the
+    // Scene and visualization on the left, properties, joints, sensors and profiler on the right, and the
     // 3D view in the center
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::DockBuilderRemoveNode(dockspace_id);
@@ -1370,8 +1371,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::Separator();
         if (ImGui::MenuItem("Reset layout"))
         {
-            show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = true;
-            show_profiler_ = false;
+            show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = show_profiler_ = true;
             reset_layout_ = true;
         }
         ImGui::EndMenu();
