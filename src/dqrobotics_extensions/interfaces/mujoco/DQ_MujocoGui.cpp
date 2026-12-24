@@ -1517,14 +1517,51 @@ void MujocoGui::_status_bar(const Frame& frame)
                                    body_label(frame.m, selected_body_).c_str());
             }
 
-            // The name of the model, on the right
+            // On the right, the name of the model, and this library and its author. In a narrow window, only what
+            // fits of them. The space for what is on the left is that of long numbers, so that they do not
+            // blink when the numbers change.
             const char* model = frame.m->names;  // the first name is the model's
-            if (model && model[0])
+            const char* library = "cpp-interface-mujoco v" DQ_MUJOCO_VERSION;
+            const char* author = "\u00A9 Juan Jose Quiroz Omana";
+            const char* author_version = "\u00A9 Juan Jose Quiroz Omana v" DQ_MUJOCO_VERSION;
+            std::vector<const char*> texts;
+            const std::vector<std::vector<const char*>> options = {
+                {model, library, author}, {model, author_version}, {author_version}, {author}, {model}};
+            const char* longest = s.running ? "Running|t = 0000.000 s|RTF 0.00|Step 000 us / 2 ms|000 FPS"
+                                            : "Stepped by the program|t = 0000.000 s|Step 000 us / 2 ms|000 FPS";
+            const float spacing = ImGui::GetStyle().ItemSpacing.x;
+            const float dot = ImGui::GetFontSize();
+            const float left = std::max(ImGui::GetCursorPosX(), dot + ImGui::CalcTextSize(longest).x
+                                                                    + (s.running ? 10 : 8) * spacing);
+            const float right = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
+            float width = 0;
+            for (const auto& option : options)
             {
-                const float w = ImGui::CalcTextSize(model).x + ImGui::GetStyle().WindowPadding.x;
-                ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - w));
-                ImGui::TextDisabled("%s", model);
-                explain("Name of the model");
+                texts.clear();
+                for (const char* text : option)
+                    if (text && text[0])  // the model may have no name
+                        texts.push_back(text);
+                width = 0;
+                for (std::size_t i = 0; i < texts.size(); i++)
+                    width += ImGui::CalcTextSize(texts[i]).x
+                             + (i > 0 ? ImGui::CalcTextSize("|").x + 2 * spacing : 0);
+                if (left + width < right)
+                    break;
+            }
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - width));
+            for (std::size_t i = 0; i < texts.size(); i++)
+            {
+                if (i > 0)
+                    ImGui::TextDisabled("|");
+                ImGui::TextDisabled("%s", texts[i]);
+                if (texts[i] == model)
+                    explain("Name of the model");
+                else
+                {
+                    explain("About cpp-interface-mujoco: its version, license and libraries");
+                    if (ImGui::IsItemClicked())
+                        show_about_ = true;
+                }
             }
             ImGui::EndMenuBar();
         }
