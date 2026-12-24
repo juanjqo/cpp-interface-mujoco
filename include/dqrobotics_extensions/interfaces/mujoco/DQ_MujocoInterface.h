@@ -12,7 +12,6 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <dqrobotics/DQ.h>
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoModel.h>
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h>
-#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -267,14 +266,14 @@ public:
     // The line width is in pixels.
     void add_trajectory(const std::string& name,
                         const std::vector<DQ_robotics::DQ>& points,
-                        const std::array<double, 4>& rgba = {1.0, 0.5, 0.0, 1.0},
+                        const Eigen::Vector4d& rgba = Eigen::Vector4d(1.0, 0.5, 0.0, 1.0),
                         const double& line_width = 3.0);
     void add_trail_trajectory(const std::string& name,
                               const std::string& source_name,
                               const TRAIL_SOURCE& source,
                               const int& max_points = 500,
                               const double& min_distance = 0.002,
-                              const std::array<double, 4>& rgba = {1.0, 0.5, 0.0, 1.0},
+                              const Eigen::Vector4d& rgba = Eigen::Vector4d(1.0, 0.5, 0.0, 1.0),
                               const double& line_width = 3.0);
     // These work with both, trajectories and trails:
     std::vector<DQ_robotics::DQ> get_trajectory(const std::string& name) const;

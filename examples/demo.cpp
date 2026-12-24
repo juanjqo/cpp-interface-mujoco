@@ -97,12 +97,12 @@ class Manipulator
 public:
     /// @param path Position of the end effector, seen from the base, as a function of an angle
     Manipulator(DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& robot, const std::string& name,
-                const DQ& x_base, const std::function<DQ(double)>& path, const Vector4d& color)
+                const DQ& x_base, const std::function<DQ(double)>& path)
         : mi_(mi), robot_(robot), name_(name), x_base_(x_base), path_(path),
           kinematics_(GenericManipulatorRobot::kinematics()), q_target_(mi.get_joint_positions(robot.joint_names))
     {
         kinematics_.set_reference_frame(x_base*kinematics_.get_reference_frame());
-        mi.add_trajectory(name + " path", sample_path(x_base, path), {color(0), color(1), color(2), 0.5});
+        mi.add_trajectory(name + " path", sample_path(x_base, path), {0.2, 0.8, 1.0, 0.5});
         mi.add_trail_trajectory(name + " trail", robot.end_effector_sites.at(0), TRAIL_SOURCE::SITE, 400, 0.002,
                                 {1.0, 0.8, 0.1, 1.0});
         mi.add_reference_frame(name + " desired", 0.18, 0.008, 0.4, false);
@@ -148,7 +148,7 @@ public:
     /// @param radius Of the circle, around the origin of the world
     /// @param direction 1: counterclockwise, seen from above. -1: clockwise
     Quadruped(DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& robot, const double& radius,
-              const double& direction, const std::array<double, 4>& color)
+              const double& direction, const Vector4d& color)
         : mi_(mi), robot_(robot), radius_(radius), direction_(direction)
     {
         mi.add_trail_trajectory(robot.floating_base + " trail", robot.floating_base, TRAIL_SOURCE::BODY, 600, 0.01, color);
@@ -221,8 +221,7 @@ public:
         {
             const std::string& site = robot.end_effector_sites.at(hand);
             mi.add_trail_trajectory(site + " trail", site, TRAIL_SOURCE::SITE, 300, 0.003,
-                                    hand == LEFT_HAND ? std::array<double, 4>{1.0, 0.3, 0.6, 1.0}
-                                                      : std::array<double, 4>{0.3, 1.0, 0.6, 1.0});
+                                    hand == LEFT_HAND ? Vector4d(1.0, 0.3, 0.6, 1.0) : Vector4d(0.3, 1.0, 0.6, 1.0));
             mi.add_reference_frame(site, 0.1, 0.004, 1.0, false);
         }
     }
@@ -322,10 +321,10 @@ int main()
     Humanoid humanoid_control(mi, humanoid, "humanoid_");
     Manipulator circle(mi, arm1, "circle", x_arm1, [](const double& a) {
         return 0.55*i_ + 0.2*cos(a)*j_ + (0.5 + 0.2*sin(a))*k_;
-    }, {0.2, 0.8, 1.0, 1.0});
+    });
     Manipulator eight(mi, arm2, "eight", x_arm2, [](const double& a) {
         return 0.55*i_ + 0.25*sin(a)*j_ + (0.5 + 0.15*sin(2*a))*k_;
-    }, {0.2, 0.8, 1.0, 1.0});
+    });
     Quadruped dog1_control(mi, dog1, radius1, 1, {0.3, 0.9, 0.3, 0.8});
     Quadruped dog2_control(mi, dog2, radius2, -1, {0.9, 0.4, 0.9, 0.8});
 

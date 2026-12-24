@@ -1400,15 +1400,15 @@ public:
     /**
      * @brief _set_trajectory_style checks and sets the color and the line width of a trajectory.
      */
-    static void _set_trajectory_style(Trajectory& trajectory, const std::array<double, 4>& rgba, const double& line_width,
+    static void _set_trajectory_style(Trajectory& trajectory, const Vector4d& rgba, const double& line_width,
                                       const std::string& function_name)
     {
-        if (!std::all_of(rgba.begin(), rgba.end(), [](const double& c) { return c >= 0 && c <= 1; }))
+        if (!(rgba.array() >= 0 && rgba.array() <= 1).all())
             throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
         if (!std::isfinite(line_width) || line_width <= 0)
             throw std::invalid_argument(function_name + ". The line width must be positive.");
         for (int k = 0; k < 4; k++)
-            trajectory.rgba[k] = static_cast<float>(rgba[k]);
+            trajectory.rgba[k] = static_cast<float>(rgba(k));
         trajectory.line_width = static_cast<float>(line_width);
     }
 
@@ -4237,7 +4237,7 @@ void DQ_MujocoInterface::remove_reference_frame(const std::string& name)
  */
 void DQ_MujocoInterface::add_trajectory(const std::string& name,
                                         const std::vector<DQ>& points,
-                                        const std::array<double, 4>& rgba,
+                                        const Vector4d& rgba,
                                         const double& line_width)
 {
     const std::string function_name = error_msg_layout_ + "add_trajectory";
@@ -4294,7 +4294,7 @@ void DQ_MujocoInterface::add_trail_trajectory(const std::string& name,
                                               const TRAIL_SOURCE& source,
                                               const int& max_points,
                                               const double& min_distance,
-                                              const std::array<double, 4>& rgba,
+                                              const Vector4d& rgba,
                                               const double& line_width)
 {
     const std::string function_name = error_msg_layout_ + "add_trail_trajectory";
