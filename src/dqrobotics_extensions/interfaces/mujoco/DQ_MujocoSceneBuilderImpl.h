@@ -76,7 +76,7 @@ public:
 
     void add_primitive(const std::string& name, const DQ_robotics::DQ& pose, const mjtGeom& type,
                        const double size[3], const BODY& body, const Eigen::Vector4d& rgba,
-                       const double& mass);
+                       const double& mass, const std::string& parent_body);
     DQ_MujocoRobotDescription add_robot(const DQ_MujocoRobotDescription& robot,
                                         const std::string& prefix, const DQ_robotics::DQ& pose,
                                         const std::string& parent_body);

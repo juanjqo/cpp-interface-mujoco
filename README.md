@@ -44,8 +44,9 @@ The programs that use it can be in C++17.
 - Generic robots library: generic robot models embedded in the library, loaded by including a header (no model files
   needed). Models of real robots (e.g., the Unitree B1 and Z1) are in
   [cpp-interface-mujoco-robots](https://github.com/juanjqo/cpp-interface-mujoco-robots), a package built on this one
-- Scene builder: build a scene in code (floor, lights, boxes, spheres, cylinders, capsules, sites and robots, posed
-  with dual quaternions), and edit it while it runs: add or remove objects and robots without resetting the simulation
+- Scene builder: build a scene in code (floor, planes, lights, boxes, spheres, cylinders, capsules, sites and robots,
+  posed with dual quaternions), put objects on robots or on other objects, set their friction, and edit the scene while
+  it runs: add or remove objects and robots without resetting the simulation
 - CMake package: `find_package(dqrobotics-interface-mujoco)`, the targets `dqrobotics_extensions::interface-mujoco`
   and `dqrobotics_extensions::interface-mujoco-generic-robots`, and `dq_mujoco_embed_model()` to embed models
 
@@ -724,13 +725,30 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 
   | `BODY` | Moved by | Use |
   |---|---|---|
-  | `FIXED` (default) | Nothing: welded to the world | Tables, walls |
+  | `FIXED` (default) | Nothing: welded to the world, or to the body that carries it | Tables, walls, tools |
   | `KINEMATIC` | Your program, with `mi.set_body_pose(name, x)` (about 2 µs, also while running) | Moving obstacles, platforms, targets that collide |
   | `FREE` | The physics: it falls, collides and can be pushed | Objects to push, grasp or throw (floating bases: `get_base_pose`, `set_base_twist`, ...) |
 
   Kinematic objects are MuJoCo mocap bodies: gravity and contacts do not move them, but they push `FREE` objects and
   robots. MuJoCo treats them as having zero velocity in the contacts, so an object resting on a moving kinematic
   platform slides instead of being carried by friction.
+- **Objects on other bodies:** pass a body of the scene as the parent, e.g., a tool on the last link of an arm, or the
+  walls of a bin. The pose is then relative to that body, and the object, which must be `FIXED`, moves with it as a
+  single rigid body, with its mass:
+  ```cpp
+  scene.add_cylinder("tool", x_tool, 0.01, 0.05, BODY::FIXED, gray, 0.1, "arm_link6");
+
+  scene.add_box("bin", x_bin, {0.1, 0.1, 0.005}, BODY::FREE, gray, 0.2);
+  scene.add_box("bin_left",  x_left,  {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
+  scene.add_box("bin_right", x_right, {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
+  ```
+  Objects on the same body do not collide with each other. Removing the body removes them.
+- **Planes:** `add_plane()` adds, e.g., a wall or a slope, `FIXED` or `KINEMATIC`. Its normal is the z axis of its pose,
+  and it is solid behind. In MuJoCo the contacts of a plane are always infinite: its half sizes only change how it is
+  drawn. For a surface that ends, e.g., a ramp, use a thin box.
+- **Friction:** `scene.set_friction("crate", 0.05)` sets the sliding friction of the contacts of an object, a body of a
+  robot or the floor (default: 1). It is used whatever the friction of the other body: by default MuJoCo uses the greatest
+  of both, so a slippery object would not slide on a normal floor. If both were set with it, the greatest is used.
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
 - **Robots with meshes and textures** (e.g., those of cpp-interface-mujoco-robots) must have their files in the
@@ -932,7 +950,9 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `set_timestep(dt)` / `set_integrator(integrator)` / `set_gravity(g)` | Physics options of the scene |
 | `add_floor(name)` | An infinite checkered floor at z = 0 |
 | `add_light(name, position, direction, directional)` | A spot or directional light |
-| `add_box/sphere/cylinder/capsule(name, x, sizes..., body, rgba, mass)` | A primitive object, `FIXED`, `KINEMATIC` or `FREE` |
+| `add_box/sphere/cylinder/capsule(name, x, sizes..., body, rgba, mass, parent)` | A primitive object, `FIXED`, `KINEMATIC` or `FREE`, or `FIXED` to the body `parent` |
+| `add_plane(name, x, half_sizes, body, rgba)` | A plane, `FIXED` or `KINEMATIC`, with its normal along the z axis of `x` (its contacts are infinite) |
+| `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
 | `add_site(name, x, size, rgba)` | A site in the world (a frame without physics) |
 | `add_imu(name, x, parent)` / `add_rangefinder(name, x, parent)` | An IMU / a rangefinder (along its z axis), on a body (or in the world) |
 | `add_force_torque_sensor(name, x, body)` | A force/torque sensor on a body, which measures the wrench from its parent body |

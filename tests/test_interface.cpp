@@ -2501,6 +2501,205 @@ static void scene_builder_collisions()
     CHECK_THROWS(std::invalid_argument, builder.set_collisions("", false));
 }
 
+static void scene_builder_objects_on_bodies()
+{
+    // A bin made of a base and two walls, which moves as a single body with the mass of the three
+    const Vector4d gray(0.7, 0.7, 0.7, 1);
+    const DQ x_left = 1 + 0.5*E_*(0.1*j_ + 0.05*k_), x_right = 1 + 0.5*E_*(-0.1*j_ + 0.05*k_);
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    builder.add_box("bin", 1 + 0.5*E_*(0.5*k_), {0.1, 0.1, 0.005}, BODY::FREE, gray, 0.2);
+    builder.add_box("left", x_left, {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.3, "bin");
+    builder.add_box("right", x_right, {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
+    builder.add_sphere("knob", 1 + 0.5*E_*(0.05*k_), 0.01, BODY::FIXED, gray, 0.0, "left");  // on another one
+    // A tool on the last link of an arm
+    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                            1 + 0.5*E_*(1.0*i_));
+    const DQ x_tool = 1 + 0.5*E_*(0.1*k_);
+    builder.add_cylinder("tool", x_tool, 0.01, 0.05, BODY::FIXED, gray, 0.5, "arm_link6");
+
+    // Invalid calls, which change nothing: the names can still be used
+    CHECK_THROWS(std::invalid_argument, builder.add_box("x", DQ(1), {0.1, 0.1, 0.1}, BODY::FIXED, gray, 1, "unknown"));
+    CHECK_THROWS(std::invalid_argument, builder.add_box("x", DQ(1), {0.1, 0.1, 0.1}, BODY::FREE, gray, 1, "bin"));
+    CHECK_THROWS(std::invalid_argument, builder.add_sphere("x", DQ(1), 0.1, BODY::KINEMATIC, gray, 1, "bin"));
+    CHECK_THROWS(std::invalid_argument, builder.add_capsule("x", DQ(1), 0.1, 0.1, BODY::FIXED, gray, -1, "bin"));
+    CHECK_THROWS(std::invalid_argument, builder.add_box("x", 2*DQ(1), {0.1, 0.1, 0.1}));
+    builder.add_site("x_site", DQ(1));
+    builder.add_box("x", 1 + 0.5*E_*(5.0*i_), {0.1, 0.1, 0.1});
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    CHECK((mi.get_floating_base_names() == std::vector<std::string>{"bin"}));
+    mi.reset_simulation("home");
+    const VectorXd g_tool = mi.get_joint_gravity_forces(arm.joint_names);
+
+    // The walls are where they were placed, wherever the bin is, and count in its center of mass
+    const DQ x = test_pose();
+    mi.set_base_pose("bin", x);
+    CHECK_NEAR(pose_error(mi.get_body_pose("left"), x*x_left), 0.0);
+    CHECK_NEAR(pose_error(mi.get_body_pose("knob"), x*x_left*(1 + 0.5*E_*(0.05*k_))), 0.0);
+    const DQ center = (0.3*(0.1*j_ + 0.05*k_) + 0.1*(-0.1*j_ + 0.05*k_))*(1/0.6);
+    CHECK_NEAR(error_of(mi.get_center_of_mass("bin") - (x*(1 + 0.5*E_*center)).translation()), 0.0);
+
+    // The bin rests on the floor, with a ball inside that its walls hold
+    mi.reset_simulation("home");
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.add_sphere("ball", 1 + 0.5*E_*(0.56*k_), 0.03, BODY::FREE, {1, 0, 0, 1}, 0.05);
+    });
+    mi.set_base_twist("ball", E_*(0.5*j_));
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    const DQ x_bin = mi.get_base_pose("bin");
+    const DQ p_ball = (conj(x_bin)*mi.get_base_pose("ball")).translation();
+    CHECK(std::abs(x_bin.translation().q(3) - 0.005) < 0.005);
+    CHECK(std::abs(p_ball.q(2)) < 0.07 && std::abs(p_ball.q(3) - 0.035) < 0.005);
+
+    // The tool moves with the arm, which feels its weight
+    CHECK_NEAR(pose_error(mi.get_body_pose("tool"), mi.get_body_pose("arm_link6")*x_tool), 0.0);
+    mi.reset_simulation("home");
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("tool"); });
+    CHECK((mi.get_joint_gravity_forces(arm.joint_names) - g_tool).norm() > 0.5);
+    CHECK_THROWS(std::runtime_error, mi.get_body_pose("tool"));
+
+    // Removing the bin removes what is on it, and the names can be used again
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        scene.remove("bin");
+        scene.add_box("left", 1 + 0.5*E_*(3.0*i_), {0.1, 0.1, 0.1});
+    });
+    CHECK_THROWS(std::runtime_error, mi.get_body_pose("knob"));
+    CHECK_NEAR(pose_error(mi.get_body_pose("left"), 1 + 0.5*E_*(3.0*i_)), 0.0);
+}
+
+static void scene_builder_object_on_a_body_with_a_class()
+{
+    // An object on a body whose default class disables the collisions and has a type and a friction: the
+    // object does not take them, also after writing and reading the XML
+    DQ_MujocoRobotDescription robot;
+    robot.model.name = "stand.xml";
+    robot.model.xml = R"(<mujoco>
+      <default><default class="visual">
+        <geom type="capsule" size="0.3 0.3" contype="0" conaffinity="0" friction="0.01" group="2"/>
+      </default></default>
+      <worldbody>
+        <body name="base" childclass="visual">
+          <geom size="0.01 0.01"/>
+          <body name="arm" pos="0 0 0.5"><joint name="slide" type="slide" axis="0 0 1"/><geom size="0.01 0.01"/></body>
+        </body>
+      </worldbody>
+      <actuator><position name="slide" joint="slide" kp="5000" kv="100"/></actuator>
+      <keyframe><key name="home" qpos="0"/></keyframe>
+    </mujoco>)";
+    robot.joint_names = {"slide"};
+    robot.home_keyframe = "home";
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    builder.add_robot(robot, "stand_");
+    builder.add_box("tray", 1 + 0.5*E_*(0.1*k_), {0.2, 0.2, 0.02}, BODY::FIXED, {0.7, 0.7, 0.7, 1}, 0.5, "stand_arm");
+    builder.add_box("crate", 1 + 0.5*E_*(0.7*k_), {0.05, 0.05, 0.05}, BODY::FREE, {1, 0, 0, 1}, 0.1);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.reset_simulation("home");
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_base_pose("crate").translation().q(3) - 0.67) < 0.01);  // 0.5 + 0.1 + 0.02 + 0.05
+}
+
+static void scene_builder_friction()
+{
+    // Three crates on a slope of 20 degrees: with friction 0.05 one slides, at a = g*(sin - 0.05*cos), and
+    // the others stay
+    const double angle = 20*M_PI/180;
+    const DQ r = cos(angle/2) + j_*sin(angle/2);  // downhill along x
+    DQ_MujocoSceneBuilder builder;
+    builder.add_box("slope", r, {5, 5, 0.05});
+    auto on_the_slope = [&](const double& y) { return r*(1 + 0.5*E_*(y*j_ + 0.1*k_)); };
+    int i = 0;
+    for (const char* name : {"slippery", "normal", "rough"})
+        builder.add_box(name, on_the_slope(0.5*i++), {0.05, 0.05, 0.05}, BODY::FREE);
+    builder.set_friction("slippery", 0.05);
+    builder.set_friction("rough", 2.0);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    auto slid = [&](const std::string& name, const double& seconds) {
+        mi.reset_simulation("home");
+        const DQ p = mi.get_base_pose(name).translation();
+        for (int k = 0; k < static_cast<int>(std::round(seconds/0.002)); k++)
+            mi.trigger_next_simulation_step();
+        return error_of(mi.get_base_pose(name).translation() - p);
+    };
+    const double distance = 0.5*9.81*(std::sin(angle) - 0.05*std::cos(angle));  // in 1 s
+    CHECK(std::abs(slid("slippery", 1.0) - distance) < 0.05*distance);
+    CHECK(slid("normal", 1.0) < 0.01);
+    CHECK(slid("rough", 1.0) < 0.01);
+
+    // On a slippery slope, all slide but the rough one (the greatest of both that were set)
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_friction("slope", 0.05); });
+    CHECK(std::abs(slid("normal", 1.0) - distance) < 0.05*distance);
+    CHECK(slid("rough", 1.0) < 0.01);
+
+    // The floor, which is not a body, with a robot whose casters have no friction, whatever the floor
+    DQ_MujocoSceneBuilder scene;
+    scene.add_floor();
+    scene.set_friction("floor", 0.05);
+    scene.add_box("crate", 1 + 0.5*E_*(2.0*j_ + 0.05*k_), {0.05, 0.05, 0.05}, BODY::FREE);
+    const DQ_MujocoRobotDescription base = scene.add_robot(GenericDifferentialRobot::description(), "base_");
+    mi.load_model(scene.build());
+    mi.reset_simulation("home");
+    mi.set_base_twist("crate", E_*(1.0*i_), DQ_MujocoInterface::REFERENCE_FRAME::BODY_FRAME);
+    const DQ p_base = mi.get_base_pose(base.floating_base).translation();
+    mi.set_joint_target_velocities(base.joint_names, vec({5, 5}));
+    for (int k = 0; k < 1000; k++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_base_pose("crate").translation().q(1) - 1/(2*0.05*9.81)*(1 - std::pow(1 - 2*0.05*9.81, 2))) < 0.05);
+    CHECK(mi.get_base_pose(base.floating_base).translation().q(1) - p_base.q(1) > 0.5);  // 5 rad/s * 0.07 m * 2 s = 0.7
+
+    CHECK_THROWS(std::invalid_argument, scene.set_friction("unknown", 0.5));
+    CHECK_THROWS(std::invalid_argument, scene.set_friction("", 0.5));
+    CHECK_THROWS(std::invalid_argument, scene.set_friction("crate", -0.5));
+    CHECK_THROWS(std::invalid_argument, scene.set_friction("crate", std::nan("")));
+}
+
+static void scene_builder_planes()
+{
+    // A floor at height 1 and a wall at x = 1 that stops a ball, whose drawn size does not matter
+    const DQ r_wall = cos(M_PI/4) - j_*sin(M_PI/4);  // its normal is -x
+    DQ_MujocoSceneBuilder builder;
+    builder.add_plane("ground", 1 + 0.5*E_*(1.0*k_));
+    builder.add_plane("wall", r_wall + 0.5*E_*(1.0*i_ + 1.5*k_)*r_wall, {0.1, 0.1}, BODY::KINEMATIC, {0.3, 0.5, 0.8, 0.5});
+    builder.add_sphere("ball", 1 + 0.5*E_*(3.0*j_ + 1.05*k_), 0.05, BODY::FREE);
+    builder.add_rangefinder("range", i_ + 0.5*E_*(3.0*k_)*i_);  // looking down
+    CHECK_THROWS(std::invalid_argument, builder.add_plane("p", DQ(1), {1, 1}, BODY::FREE));
+    CHECK_THROWS(std::invalid_argument, builder.add_plane("p", DQ(1), {-1, 1}));
+    CHECK_THROWS(std::invalid_argument, builder.add_plane("p", 2*DQ(1)));
+    CHECK_THROWS(std::invalid_argument, builder.add_plane("wall", DQ(1)));  // name in use
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.set_base_twist("ball", E_*(2.0*i_), DQ_MujocoInterface::REFERENCE_FRAME::BODY_FRAME);
+    double x_max = 0;
+    for (int i = 0; i < 1000; i++)
+    {
+        mi.trigger_next_simulation_step();
+        x_max = std::max(x_max, mi.get_base_pose("ball").translation().q(1));
+    }
+    CHECK(x_max > 0.9 && x_max < 0.97);  // the wall minus the radius
+    CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - 1.05) < 0.005);
+    CHECK_NEAR(mi.get_range("range"), 2.0);
+
+    // The kinematic wall pushes the ball, and a plane can be removed
+    const DQ x_wall = r_wall + 0.5*E_*(-2.0*i_ + 1.5*k_)*r_wall;
+    mi.set_base_pose("ball", 1 + 0.5*E_*(-2.04*i_ + 1.05*k_));
+    mi.set_body_pose("wall", x_wall);
+    CHECK_NEAR(pose_error(mi.get_body_pose("wall"), x_wall), 0.0);
+    for (int i = 0; i < 100; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(mi.get_base_pose("ball").translation().q(1) < -2.045);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("ground"); });
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(mi.get_base_pose("ball").translation().q(3) < 0);  // it falls
+}
+
 static void kinematic_body_while_running()
 {
     DQ_MujocoInterface mi(HEADLESS);
@@ -3386,6 +3585,10 @@ int main(int argc, char** argv)
         {"kinematic_body", kinematic_body},
         {"kinematic_body_while_running", kinematic_body_while_running},
         {"scene_builder_collisions", scene_builder_collisions},
+        {"scene_builder_objects_on_bodies", scene_builder_objects_on_bodies},
+        {"scene_builder_object_on_a_body_with_a_class", scene_builder_object_on_a_body_with_a_class},
+        {"scene_builder_friction", scene_builder_friction},
+        {"scene_builder_planes", scene_builder_planes},
         {"real_time_simulation", real_time_simulation},
         {"commands_and_teleports_while_running", commands_and_teleports_while_running},
         {"motor_commands", motor_commands},

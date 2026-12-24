@@ -79,6 +79,10 @@ set(TESTS
     kinematic_body
     kinematic_body_while_running
     scene_builder_collisions
+    scene_builder_objects_on_bodies
+    scene_builder_object_on_a_body_with_a_class
+    scene_builder_friction
+    scene_builder_planes
     real_time_simulation
     commands_and_teleports_while_running
     motor_commands
