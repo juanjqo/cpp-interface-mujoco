@@ -1,0 +1,104 @@
+<mujoco model="generic differential robot">
+  <!--
+    A generic differential-drive robot built only from primitive shapes (no mesh files). Part of
+    the robots library: load it with GenericDifferentialRobot::description() (see
+    GenericDifferentialRobot.h).
+
+    The base is a floating base: a body with a free joint, accessed with get_base_pose(),
+    get_base_twist(), etc. Its frame is on the ground, in the middle of the two wheels, with the x
+    axis forward, the y axis to the left and the z axis up.
+
+    The wheels (radius 0.07, 0.38 apart) turn about the y axis, driven by velocity actuators:
+    a positive velocity rolls them forward. Two casters, in the front and in the back, only hold
+    the base: they are spheres without friction, which slide.
+
+    The mount site is at the center of the top plate, e.g., to mount an arm. The base weighs 23 kg,
+    as with batteries inside, so it does not tip over with the generic manipulator (11 kg) on it,
+    unless the arm reaches far. The rangefinder site is a distance sensor that looks forward, up to
+    10 m. The imu site, at the center of the base, is an IMU: it has an orientation sensor, a
+    gyroscope and an accelerometer.
+  -->
+  <compiler angle="radian" autolimits="true"/>
+
+  <option timestep="0.002" integrator="implicitfast"/>
+
+  <statistic center="0 0 0.1" extent="0.8"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="150" elevation="-25"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture type="2d" name="groundplane" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3"
+             markrgb="0.8 0.8 0.8" width="300" height="300"/>
+    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="5 5" reflectance="0.2"/>
+    <material name="base" rgba="0.25 0.25 0.28 1"/>
+    <material name="plate" rgba="0.85 0.85 0.88 1"/>
+    <material name="wheel" rgba="0.15 0.45 0.80 1"/>
+  </asset>
+
+  <default>
+    <default class="wheel">
+      <joint axis="0 1 0" damping="0.01" armature="0.005"/>
+      <geom type="cylinder" size="0.07 0.015" zaxis="0 1 0" material="base" mass="0.4" friction="1.0"/>
+      <!-- a bar on each side, which shows that the wheel turns -->
+      <default class="wheel_detail">
+        <geom type="box" size="0.05 0.012 0.0155" material="wheel" mass="0" contype="0" conaffinity="0"/>
+      </default>
+      <velocity kv="10" ctrlrange="-20 20" forcerange="-5 5"/>
+    </default>
+    <default class="caster">
+      <!-- condim 1: no friction. The priority uses it with any floor -->
+      <geom type="sphere" size="0.025" material="plate" mass="0.05" condim="1" priority="1"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <light pos="0 0 2.5" dir="0 0 -1" directional="true"/>
+    <geom name="floor" size="0 0 0.05" type="plane" material="groundplane"/>
+
+    <body name="base">
+      <freejoint/>
+      <geom name="base" type="cylinder" size="0.17 0.045" pos="0 0 0.095" material="base" mass="22"/>
+      <geom name="plate" type="cylinder" size="0.15 0.005" pos="0 0 0.145" material="plate" mass="0.5"/>
+      <geom name="sensor" type="box" size="0.01 0.03 0.012" pos="0.17 0 0.11" material="wheel" mass="0.02"/>
+      <geom name="front_caster" class="caster" pos="0.14 0 0.025"/>
+      <geom name="rear_caster" class="caster" pos="-0.14 0 0.025"/>
+      <site name="imu" pos="0 0 0.095" size="0.01"/>
+      <site name="mount" pos="0 0 0.15" size="0.01"/>
+      <site name="rangefinder" pos="0.18 0 0.11" zaxis="1 0 0" size="0.005"/>
+
+      <body name="right_wheel" pos="0 -0.19 0.07" childclass="wheel">
+        <joint name="right_wheel"/>
+        <geom name="right_wheel"/>
+        <geom class="wheel_detail"/>
+      </body>
+
+      <body name="left_wheel" pos="0 0.19 0.07" childclass="wheel">
+        <joint name="left_wheel"/>
+        <geom name="left_wheel"/>
+        <geom class="wheel_detail"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <!-- right and left: the order of DQ_DifferentialDriveRobot -->
+    <velocity name="right_wheel" joint="right_wheel" class="wheel"/>
+    <velocity name="left_wheel"  joint="left_wheel"  class="wheel"/>
+  </actuator>
+
+  <sensor>
+    <framequat name="imu_orientation" objtype="site" objname="imu"/>
+    <gyro name="imu_angular_velocity" site="imu"/>
+    <accelerometer name="imu_linear_acceleration" site="imu"/>
+    <rangefinder name="rangefinder" site="rangefinder" cutoff="10"/>
+  </sensor>
+
+  <keyframe>
+    <key name="home" qpos="0 0 0  1 0 0 0  0 0" ctrl="0 0"/>
+  </keyframe>
+</mujoco>

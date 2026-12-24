@@ -26,6 +26,7 @@ xvfb-run.
 
 #include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
 #include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
+#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericDifferentialRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
@@ -1279,6 +1280,66 @@ static void generic_humanoid_kinematics()
             const DQ x_site = mi.get_site_pose(robot.end_effector_sites.at(i));
             CHECK(std::min(vec8(x - x_site).norm(), vec8(x + x_site).norm()) < 1e-9);
         }
+    }
+}
+
+static void generic_differential_description()
+{
+    const DQ_MujocoRobotDescription robot = GenericDifferentialRobot::description();
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(robot.model);
+    mi.reset_simulation(robot.home_keyframe);
+
+    // The names in the description match the model
+    CHECK(mi.get_floating_base_names() == std::vector<std::string>{robot.floating_base});
+    CHECK(mi.get_joint_names(true) == robot.joint_names);
+    for (const auto& site : robot.end_effector_sites)
+        mi.get_site_pose(site);  // throws if the site does not exist
+
+    // It rests at the origin, level: the IMU measures gravity upwards, and nothing is in front of it
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(vec8(mi.get_base_pose(robot.floating_base) - DQ(1)).norm() < 1e-3);
+    CHECK(vec4(mi.get_imu_linear_acceleration(robot.imu_site) - 9.81*k_).norm() < 1e-2);
+    const double range = mi.get_range("rangefinder");
+    CHECK(range == 10 || range == -1);
+}
+
+static void generic_differential_kinematics()
+{
+    const DQ_MujocoRobotDescription robot = GenericDifferentialRobot::description();
+    const DQ_DifferentialDriveRobot kinematics = GenericDifferentialRobot::kinematics();
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(robot.model);
+
+    // The pose of the base on the floor
+    const VectorXd q = vec({0.4, -0.3, 2.0});
+    const DQ x = kinematics.fkm(q);
+    mi.set_base_pose(robot.floating_base, x);
+    const DQ x_mount = x*(1 + 0.5*E_*(0.15*k_));
+    CHECK(vec8(mi.get_site_pose(robot.end_effector_sites.at(0)) - x_mount).norm() < 1e-9);
+    // The wheels are where the model has them: at the height of their radius, and at their distance
+    const DQ p_right = mi.get_body_pose("right_wheel").translation();
+    const DQ p_left = mi.get_body_pose("left_wheel").translation();
+    const MatrixXd J = kinematics.constraint_jacobian(0);
+    CHECK_NEAR(J(0, 0), p_right.q(3)/2);
+    CHECK_NEAR(J(2, 0), p_right.q(3)/vec4(p_right - p_left).norm());
+
+    // The motion of 2 s with constant wheel velocities, which slip a little: straight, backward, turning in
+    // place, and along arcs to both sides
+    for (const VectorXd& w : {vec({5, 5}), vec({-5, -5}), vec({4, -4}), vec({6, 3}), vec({3, 6})})
+    {
+        mi.reset_simulation(robot.home_keyframe);
+        mi.set_joint_target_velocities(robot.joint_names, w);
+        VectorXd q_model = VectorXd::Zero(3);
+        for (int i = 0; i < 1000; i++)
+        {
+            q_model += 0.002*kinematics.constraint_jacobian(q_model(2))*w;
+            mi.trigger_next_simulation_step();
+        }
+        const DQ error = conj(kinematics.fkm(q_model))*mi.get_base_pose(robot.floating_base);
+        CHECK(vec4(error.translation()).norm() < 0.05);
+        CHECK(2*std::acos(std::min(1.0, std::abs(error.P().q(0)))) < 0.1);
     }
 }
 
@@ -3277,6 +3338,8 @@ int main(int argc, char** argv)
         {"generic_quadruped_kinematics", generic_quadruped_kinematics},
         {"generic_humanoid_description", generic_humanoid_description},
         {"generic_humanoid_kinematics", generic_humanoid_kinematics},
+        {"generic_differential_description", generic_differential_description},
+        {"generic_differential_kinematics", generic_differential_kinematics},
         {"scene_builder_mounted_robot", scene_builder_mounted_robot},
         {"cameras_headless", cameras_headless},
         {"cameras_while_running", cameras_while_running},

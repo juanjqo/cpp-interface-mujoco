@@ -20,6 +20,7 @@ add_library(${ROBOTS_TARGET}
     src/GenericManipulatorRobot.cpp
     src/GenericQuadrupedRobot.cpp
     src/GenericHumanoidRobot.cpp
+    src/GenericDifferentialRobot.cpp
 )
 add_library(dqrobotics_extensions::interface-mujoco-generic-robots ALIAS ${ROBOTS_TARGET})
 set_target_properties(${ROBOTS_TARGET} PROPERTIES EXPORT_NAME interface-mujoco-generic-robots)
@@ -38,6 +39,11 @@ dq_mujoco_embed_model(${ROBOTS_TARGET}
     FUNCTION  generic_humanoid
     DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/generic_humanoid
     MAIN      generic_humanoid.xml
+)
+dq_mujoco_embed_model(${ROBOTS_TARGET}
+    FUNCTION  generic_differential
+    DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/generic_differential
+    MAIN      generic_differential.xml
 )
 
 target_include_directories(${ROBOTS_TARGET} PUBLIC

@@ -100,6 +100,8 @@ set(TESTS
     generic_quadruped_kinematics
     generic_humanoid_description
     generic_humanoid_kinematics
+    generic_differential_description
+    generic_differential_kinematics
     scene_builder_mounted_robot
     sensors_of_a_model
     scene_builder_sensors

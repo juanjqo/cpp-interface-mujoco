@@ -232,13 +232,15 @@ cd ~/git/cpp-interface-mujoco/build/examples
 | [`cameras`](examples/cameras.cpp) | Renders two cameras while the simulation runs: one on the trunk of a quadruped (RGB and depth, 30 Hz) and one fixed in the world (FAST quality, 10 Hz); writes their latest images to PPM files once per second. Also in HEADLESS mode (`./cameras headless`) |
 | [`scene_builder`](examples/scene_builder.cpp) | Builds a scene in code (a table, two quadrupeds, an arm and a kinematic block moved with `set_body_pose`) and edits it while it runs in real time: a ball is dropped every 2 s and the oldest is removed; the arm's kinematics, moved to where it was placed, are drawn on its end effector |
 | [`gui`](examples/gui.cpp) | The GUI of the viewer with a scene built in code (an arm, a quadruped, a rangefinder, a camera and free objects): select bodies to see their poses, watch the joints and sensors, change the visualization options, and pause, step and reset the simulation from the menu bar |
+| [`mobile_manipulator`](examples/mobile_manipulator.cpp) | An arm on a differential-drive base: the hand follows a path much larger than the reach of the arm. A single controller, with the whole-body model of DQ Robotics (`DQ_WholeBody`) and the constraint of the wheels, moves the wheels and the joints of the arm |
 | [`demo`](examples/demo.cpp) | Several robots in one scene, each with its controller: a humanoid driven by torques bends its knees and moves its hands, with its support polygon and center of mass; two arms follow a circle and a figure of eight with kinematic control; two quadrupeds trot around them. With reference frames, desired paths and trails |
 | [`twist_open_loop`](examples/twist_open_loop.cpp) | Stepped simulation paced by a sas `Clock`: commands a floating box with constant twists (no feedback) in `WORLD_FRAME` and `BODY_FRAME`, before every step: rise, orbit the world z axis, spin in place, drive in a circle, descend |
 
 All the examples show the [GUI](#gui) (`set_gui_enabled()`), if the library was built with it. The first three
 examples use `GenericManipulatorRobot`, a generic 6-DoF arm, `floating_base` uses
-`GenericQuadrupedRobot`, `scene_builder` and `gui` use both, and `demo` also uses `GenericHumanoidRobot`, all from the
-[robots library](#robots-library), so they need no model files.
+`GenericQuadrupedRobot`, `scene_builder` and `gui` use both, `mobile_manipulator` uses `GenericManipulatorRobot` on a
+`GenericDifferentialRobot`, and `demo` also uses `GenericHumanoidRobot`, all from the [robots library](#robots-library),
+so they need no model files.
 `twist_open_loop` uses [`examples/models/floating_box.xml`](examples/models/floating_box.xml), a box with gravity
 compensation, which is copied next to the executables at build time.
 
@@ -588,6 +590,7 @@ DQ x_foot = mi.get_site_pose(robot.end_effector_sites.at(0));   // "FL_foot"
 | `GenericManipulatorRobot` | [`GenericManipulatorRobot.h`](robots/include/dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h) | 6-DoF arm built from primitive shapes, with position actuators; fixed base, end effector `end_effector`, keyframe `home`. Also has a free-standing `target` site in the world. `kinematics()` returns its `DQ_SerialManipulatorDH` |
 | `GenericQuadrupedRobot` | [`GenericQuadrupedRobot.h`](robots/include/dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h) | Quadruped with 2 joints per leg, built from primitive shapes; floating base `trunk`, feet `FL_foot`, `FR_foot`, `RL_foot`, `RR_foot`, keyframe `home`. `kinematics()` returns one `DQ_SerialManipulatorDH` per leg, in the trunk frame |
 | `GenericHumanoidRobot` | [`GenericHumanoidRobot.h`](robots/include/dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h) | Humanoid with 29 joints: the bodies, joints, inertias, motors and sensors (and their names) are those of the Unitree G1, with generic shapes; floating base `pelvis`, end effectors `left_foot`, `right_foot`, `left_hand`, `right_hand`, keyframe `home`. It is driven by torques, so it needs a controller to stand (e.g., `set_joint_motor_commands`). `kinematics()` returns one `DQ_SerialManipulatorDH` per leg, in the pelvis frame, and one per arm, in the frame of `torso_link` |
+| `GenericDifferentialRobot` | [`GenericDifferentialRobot.h`](robots/include/dqrobotics_extensions/interfaces/mujoco/robots/GenericDifferentialRobot.h) | Mobile base with two wheels and two casters, built from primitive shapes, with velocity actuators; floating base `base` (its frame is on the ground, between the wheels), site `mount` on its top (e.g., for an arm), keyframe `home`, an IMU (`imu`) and a distance sensor that looks forward (`rangefinder`). `kinematics()` returns its `DQ_DifferentialDriveRobot` |
 
 Robots can also provide their DQ Robotics kinematic model, which matches the MuJoCo model (a test checks that
 `fkm(q)` equals the pose of the end-effector site), so a controller and the simulation share the same geometry:
@@ -610,6 +613,23 @@ const VectorXd q_FL = mi.get_joint_positions({robot.joint_names.at(0), robot.joi
 
 DQ x_foot = x_trunk*legs.at(0).fkm(q_FL);                       // = mi.get_site_pose("FL_foot")
 ```
+
+`GenericDifferentialRobot::kinematics()` relates the velocities of the wheels (right and left, as in `joint_names`) to
+the velocity of the base:
+
+```cpp
+#include <dqrobotics/utils/DQ_LinearAlgebra.h>  // pinv()
+
+const DQ_MujocoRobotDescription robot = GenericDifferentialRobot::description();
+DQ_DifferentialDriveRobot base = GenericDifferentialRobot::kinematics();
+const MatrixXd J = base.constraint_jacobian(0);                 // from the wheels to (x, y, phi), in the base frame
+const VectorXd velocity = (VectorXd(3) << 0.3, 0, 0.5).finished();  // 0.3 m/s forward, turning at 0.5 rad/s
+mi.set_joint_target_velocities(robot.joint_names, pinv(J)*velocity);
+```
+
+The model assumes that the wheels do not slip, and in the simulation they slip a little, as in a real robot: read the
+pose of the base with `get_base_pose()`. The [`mobile_manipulator`](examples/mobile_manipulator.cpp) example mounts an
+arm on it and moves both with a single controller.
 
 The models live in [`robots/models`](robots/models). At build time, `dq_mujoco_embed_model()`
 ([`cmake/DQMujocoEmbedModel.cmake`](cmake/DQMujocoEmbedModel.cmake)) turns each model directory (the XML and its
