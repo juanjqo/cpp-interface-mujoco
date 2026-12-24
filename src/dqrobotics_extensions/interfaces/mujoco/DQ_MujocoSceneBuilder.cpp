@@ -12,6 +12,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -1314,6 +1315,73 @@ void DQ_MujocoSceneBuilder::add_plane(const std::string& name, const DQ& pose, c
     // The third size is the distance between the lines of its grid
     const double size[3] = {half_sizes(0), half_sizes(1), 0.05};
     impl_->add_primitive(name, pose, mjGEOM_PLANE, size, body, rgba, 0, "");
+}
+
+/**
+ * @brief Add an uneven terrain, given by its heights on a grid (a MuJoCo height field)
+ * @param name Name of the object (its body and its geometry).
+ * @param pose Pose in the world of the center of the grid, at height zero. The heights are along its z axis.
+ * @param heights The heights, in meters: heights(i, j) is that of the point i of the grid along the x axis and j
+ *        along the y axis, both growing with the axes. At least 2x2.
+ * @param resolution Distance between two consecutive points of the grid, in meters. The terrain measures
+ *        (heights.rows() - 1)*resolution along x and (heights.cols() - 1)*resolution along y.
+ * @param rgba Color, with each component between 0 and 1.
+ *
+ * Between the points, the surface is made of triangles. It is solid down to 0.1 m below its lowest point, so an
+ * object that goes further inside falls through.
+ *
+ * Example, waves of 5 cm in a terrain of 4x4 m:
+ * @code
+ * MatrixXd heights(81, 81);
+ * for (int i = 0; i < 81; i++)
+ *     for (int j = 0; j < 81; j++)
+ *         heights(i, j) = 0.05*sin(0.05*i*M_PI)*sin(0.05*j*M_PI);
+ * scene.add_terrain("terrain", DQ(1), heights, 0.05);
+ * @endcode
+ *
+ * @note A terrain is FIXED. It does not collide with the planes nor with other terrains, which never move by
+ *       themselves. DQ_MujocoInterface::get_distance() does not support it.
+ * @throws std::invalid_argument If the name is in use, the pose is not a unit dual quaternion, there are
+ *         fewer than 2x2 heights, one is not finite, or the resolution is not positive
+ */
+void DQ_MujocoSceneBuilder::add_terrain(const std::string& name, const DQ& pose, const MatrixXd& heights,
+                                        const double& resolution, const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "add_terrain";
+    if (heights.rows() < 2 || heights.cols() < 2)
+        throw std::invalid_argument(function_name + ". At least 2x2 heights are needed.");
+    if (!heights.allFinite())
+        throw std::invalid_argument(function_name + ". The heights must be finite.");
+    if (!std::isfinite(resolution) || resolution <= 0)
+        throw std::invalid_argument(function_name + ". The resolution must be positive.");
+    impl_->check_name_is_free(mjOBJ_HFIELD, name);
+    const double size[3] = {0, 0, 0};  // that of the height field
+    impl_->add_primitive(name, pose, mjGEOM_HFIELD, size, BODY::FIXED, rgba, 0, "");
+
+    // MuJoCo stores the heights from 0 (the lowest point) to 1 (the highest one). In its files: the number of rows
+    // (along y) and of columns (along x), and the heights by rows, which is the order of Eigen (by columns) here.
+    const double lowest = heights.minCoeff();
+    const double range = heights.maxCoeff() - lowest;
+    const MatrixXf elevation = ((heights.array() - lowest)/(range > 0 ? range : 1.0)).cast<float>();
+    const std::int32_t dimensions[2] = {static_cast<std::int32_t>(heights.cols()),
+                                        static_cast<std::int32_t>(heights.rows())};
+    std::vector<unsigned char> content(sizeof(dimensions) + elevation.size()*sizeof(float));
+    std::memcpy(content.data(), dimensions, sizeof(dimensions));
+    std::memcpy(content.data() + sizeof(dimensions), elevation.data(), elevation.size()*sizeof(float));
+    const std::string path = scene_path("terrain.hfield", content);
+    impl_->assets_.emplace(path, content);
+
+    mjsHField* hfield = mjs_addHField(impl_->spec_);
+    mjs_setName(hfield->element, name.c_str());
+    mjs_setString(hfield->file, path.c_str());
+    hfield->size[0] = 0.5*resolution*static_cast<double>(heights.rows() - 1);
+    hfield->size[1] = 0.5*resolution*static_cast<double>(heights.cols() - 1);
+    hfield->size[2] = range > 0 ? range : 0.001;  // it must be positive, also if the terrain is flat
+    hfield->size[3] = 0.1;                        // below the lowest point
+
+    mjsGeom* geom = mjs_asGeom(mjs_findElement(impl_->spec_, mjOBJ_GEOM, name.c_str()));
+    mjs_setString(geom->hfieldname, name.c_str());
+    geom->pos[2] = lowest;
 }
 
 /**

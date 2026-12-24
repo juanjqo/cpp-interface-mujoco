@@ -135,6 +135,12 @@ public:
                    const Eigen::Vector2d& half_sizes = Eigen::Vector2d(0, 0),
                    const BODY& body = BODY::FIXED,
                    const Eigen::Vector4d& rgba = Eigen::Vector4d(0.7, 0.7, 0.7, 1.0));
+    // An uneven terrain: heights(i, j) is the height of the point i along x and j along y of a grid centered at the
+    // pose, whose points are at a distance resolution. All in meters. FIXED
+    void add_terrain(const std::string& name, const DQ_robotics::DQ& pose,
+                     const Eigen::MatrixXd& heights,
+                     const double& resolution,
+                     const Eigen::Vector4d& rgba = Eigen::Vector4d(0.5, 0.5, 0.45, 1.0));
 
     // A site in the world: a frame without physics, e.g., a target moved with set_site_pose()
     void add_site(const std::string& name, const DQ_robotics::DQ& pose,

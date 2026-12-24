@@ -3400,6 +3400,71 @@ static void scene_builder_planes()
     CHECK(mi.get_base_pose("ball").translation().q(3) < 0);  // it falls
 }
 
+static void scene_builder_terrain()
+{
+    // Different sizes along x (3 m) and y (1 m), heights below zero, and nothing symmetric
+    const double resolution = 0.1;
+    MatrixXd heights(31, 11);
+    for (int i = 0; i < heights.rows(); i++)
+        for (int j = 0; j < heights.cols(); j++)
+            heights(i, j) = 0.02*i - 0.03*j + 0.1*sin(0.5*i) - 0.2;
+    const DQ r = cos(M_PI/6) + k_*sin(M_PI/6);  // 60 degrees about z
+    const DQ x = r + 0.5*E_*(1.0*i_ - 2.0*j_ + 0.7*k_)*r;
+    auto point = [&](const int& i, const int& j) {  // in the frame of the terrain, at height zero
+        return (resolution*i - 1.5)*i_ + (resolution*j - 0.5)*j_;
+    };
+
+    DQ_MujocoSceneBuilder builder;
+    builder.add_terrain("terrain", x, heights, resolution);
+    const std::vector<std::pair<int, int>> indexes = {{1, 1}, {29, 1}, {1, 9}, {29, 9}, {7, 4}, {20, 6}};
+    for (std::size_t k = 0; k < indexes.size(); k++)
+        builder.add_rangefinder("range" + std::to_string(k),  // 2 m above the height zero, looking down
+                                x*(1 + 0.5*E_*(point(indexes.at(k).first, indexes.at(k).second) + 2.0*k_))*i_);
+    CHECK_THROWS(std::invalid_argument, builder.add_terrain("terrain", x, heights, resolution));  // name in use
+    CHECK_THROWS(std::invalid_argument, builder.add_terrain("t", 2*x, heights, resolution));
+    CHECK_THROWS(std::invalid_argument, builder.add_terrain("t", x, heights, 0));
+    CHECK_THROWS(std::invalid_argument, builder.add_terrain("t", x, MatrixXd::Zero(1, 5), resolution));
+    MatrixXd infinite = heights;
+    infinite(3, 3) = std::numeric_limits<double>::infinity();
+    CHECK_THROWS(std::invalid_argument, builder.add_terrain("t", x, infinite, resolution));
+    CHECK(builder.build().assets.size() == 1);
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    for (std::size_t k = 0; k < indexes.size(); k++)
+        CHECK_NEAR(mi.get_range("range" + std::to_string(k)), 2 - heights(indexes.at(k).first, indexes.at(k).second));
+
+    // A ball rolls down a V-shaped valley along y, at x = 0.2, and stops at its bottom
+    MatrixXd valley(21, 5);
+    for (int i = 0; i < valley.rows(); i++)
+        valley.row(i).setConstant(0.5*std::abs(0.1*i - 1.2));
+    DQ_MujocoSceneBuilder valley_scene;
+    valley_scene.add_terrain("valley", DQ(1), valley, 0.1);
+    valley_scene.add_sphere("ball", 1 + 0.5*E_*(-0.6*i_ + 0.6*k_), 0.05, BODY::FREE);
+    valley_scene.set_friction("valley", 0.8);
+    mi.load_model(valley_scene.build());
+    for (int i = 0; i < 3000; i++)
+        mi.trigger_next_simulation_step();
+    const DQ p = mi.get_base_pose("ball").translation();
+    CHECK(std::abs(p.q(1) - 0.2) < 0.02 && std::abs(p.q(3) - 0.05*sqrt(1.25)) < 0.005);
+    const auto contacts = mi.get_contacts("ball");
+    CHECK(!contacts.empty() && contacts.at(0).other_body == "valley");
+    CHECK_THROWS(std::runtime_error, mi.get_distance("ball", "valley"));
+
+    // Replaced by a flat one while it runs, which has another file. Without it, the ball falls
+    mi.start_simulation();
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.remove("valley");
+        scene.add_terrain("valley", 1 + 0.5*E_*(-0.5*k_), MatrixXd::Constant(9, 9, 0.2), 0.5);
+        CHECK(scene.build().assets.size() == 1);
+    });
+    sleep_for(1.0);
+    CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - (-0.3 + 0.05)) < 0.005);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("valley"); });
+    sleep_for(0.5);
+    CHECK(mi.get_base_pose("ball").translation().q(3) < -0.5);
+}
+
 static void kinematic_body_while_running()
 {
     DQ_MujocoInterface mi(HEADLESS);
@@ -4293,6 +4358,7 @@ int main(int argc, char** argv)
         {"scene_builder_object_on_a_body_with_a_class", scene_builder_object_on_a_body_with_a_class},
         {"scene_builder_friction", scene_builder_friction},
         {"scene_builder_planes", scene_builder_planes},
+        {"scene_builder_terrain", scene_builder_terrain},
         {"scene_builder_meshes", scene_builder_meshes},
         {"edit_scene_meshes", edit_scene_meshes},
         {"weld_grasp_and_release", weld_grasp_and_release},

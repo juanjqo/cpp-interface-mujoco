@@ -87,6 +87,7 @@ set(TESTS
     scene_builder_object_on_a_body_with_a_class
     scene_builder_friction
     scene_builder_planes
+    scene_builder_terrain
     scene_builder_meshes
     edit_scene_meshes
     weld_grasp_and_release
