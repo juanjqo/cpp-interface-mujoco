@@ -16,6 +16,8 @@ set_target_properties(test_interface PROPERTIES CXX_STANDARD 17)
 # GLFW is linked directly because one test checks the GLFW error state
 target_link_libraries(test_interface PRIVATE dqrobotics_extensions::interface-mujoco-generic-robots glfw)
 add_dependencies(test_interface copy_test_models)
+# The internal classes of the plots are tested too
+target_include_directories(test_interface PRIVATE ${PROJECT_SOURCE_DIR}/src/dqrobotics_extensions/interfaces/mujoco)
 target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}")
 
 # Embeds tests/models/embedded, to test dq_mujoco_embed_model (DQ_MUJOCO_BUILD_ROBOTS includes it)
@@ -136,6 +138,11 @@ set(TESTS
     camera_windows
     window_screenshots
     window_recording
+    plot_samples
+    plot_history
+    plots_in_a_file
+    plots_api
+    plots_in_window
     shadows_and_reflections
     shadows_and_reflections_in_window_mode
 )

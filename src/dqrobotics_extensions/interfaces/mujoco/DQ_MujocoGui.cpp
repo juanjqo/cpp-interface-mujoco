@@ -17,6 +17,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include "imgui_impl_opengl3.h"
 #include "ImGuizmo.h"
 #include "imoguizmo.hpp"
+#include "implot.h"
 #include "GLFW/glfw3.h"  // key codes and the OpenGL 1.1 functions (glClear, ...)
 #include <algorithm>
 #include <cctype>
@@ -27,9 +28,11 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <functional>
 #include <iostream>
 #include <map>
+#include <memory>
 
-// The current ImGui context of each thread (see dq_mujoco_imconfig.h)
+// The current ImGui and ImPlot contexts of each thread (see dq_mujoco_imconfig.h)
 thread_local ImGuiContext* DQMujocoImGuiContext = nullptr;
+thread_local ImPlotContext* DQMujocoImPlotContext = nullptr;
 
 // The font of the GUI, embedded by CMakeLists.txt
 extern const unsigned char dq_mujoco_gui_font[];
@@ -658,6 +661,9 @@ MujocoGui::MujocoGui(const float& content_scale)
     ImGuiContext* previous = ImGui::GetCurrentContext();
     context_ = ImGui::CreateContext();
     ImGui::SetCurrentContext(context_);
+    ImPlotContext* previous_plot = ImPlot::GetCurrentContext();
+    plot_context_ = ImPlot::CreateContext();
+    ImPlot::SetCurrentContext(plot_context_);
 
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;  // the library writes no files: the layout starts as the default one
@@ -672,6 +678,7 @@ MujocoGui::MujocoGui(const float& content_scale)
                                    static_cast<int>(dq_mujoco_gui_font_size), FONT_SIZE, &font);
     _apply_style();
 
+    ImPlot::SetCurrentContext(previous_plot);
     ImGui::SetCurrentContext(previous);
 }
 
@@ -686,6 +693,7 @@ MujocoGui::~MujocoGui()
             if (window.texture)
                 glDeleteTextures(1, &window.texture);
     }
+    ImPlot::DestroyContext(plot_context_);
     ImGui::DestroyContext(context_);
 }
 
@@ -783,6 +791,25 @@ void MujocoGui::_apply_style()
     c[ImGuiCol_NavCursor]                 = color(ACCENT);
     c[ImGuiCol_ModalWindowDimBg]          = color(0x000000, 0.5f);
 
+    // The plots: the first line is what is measured, and the second one, the command
+    ImPlotStyle& plot = ImPlot::GetStyle();
+    const ImVec4 lines[] = {color(ACCENT), color(SELECTION), color(0x5FBE6E), color(0xE0645C), color(0xB48AE0),
+                            color(0x4FC9C4), color(0xE58AB8), color(0xC9C36A)};
+    plot.Colormap = ImPlot::AddColormap("cpp-interface-mujoco", lines, IM_ARRAYSIZE(lines));
+    plot.Colors[ImPlotCol_FrameBg] = color(BACKGROUND, 0.0f);
+    plot.Colors[ImPlotCol_PlotBg] = color(0x2A2D32);
+    plot.Colors[ImPlotCol_PlotBorder] = color(0x33363C);
+    plot.Colors[ImPlotCol_LegendBg] = color(0x2A2D32, 0.7f);
+    plot.Colors[ImPlotCol_LegendBorder] = color(0x000000, 0.0f);
+    plot.Colors[ImPlotCol_AxisText] = color(0x9BA0A8);
+    plot.PlotPadding = ImVec2(12, 2) * content_scale_;  // the last time fits
+    plot.LabelPadding = ImVec2(4, 3) * content_scale_;
+    plot.LegendPadding = ImVec2(4, 4) * content_scale_;
+    plot.LegendInnerPadding = ImVec2(3, 2) * content_scale_;
+    plot.LegendSpacing = ImVec2(6, 0) * content_scale_;
+    plot.PlotMinSize = ImVec2(60, 40) * content_scale_;
+    plot.MajorTickLen = plot.MinorTickLen = ImVec2(0, 0);
+
     // High-DPI displays: larger fonts and sizes
     style.ScaleAllSizes(content_scale_);
     style.FontScaleDpi = content_scale_;
@@ -855,10 +882,11 @@ void MujocoGui::show_message(const std::string& text, const std::string& details
     message_ = {text, details, is_error, std::chrono::steady_clock::now()};
 }
 
-void MujocoGui::_request_capture(const CaptureRequest::Action& action)
+void MujocoGui::_request_capture(const CaptureRequest::Action& action,
+                                 const std::function<void(const std::string&)>& save)
 {
     std::lock_guard<std::mutex> lock(requests_mutex_);
-    capture_request_ = {action, capture_only_view_};
+    capture_request_ = {action, capture_only_view_, save};
     message_ = Message();  // of the previous one
 }
 
@@ -940,6 +968,7 @@ void MujocoGui::_process_events()
 mjrRect MujocoGui::begin_frame(const Frame& frame)
 {
     ImGui::SetCurrentContext(context_);
+    ImPlot::SetCurrentContext(plot_context_);
     std::unique_lock<std::mutex> backend_lock(opengl_backend_mutex());
     if (!renderer_initialized_)
     {
@@ -994,6 +1023,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _sensors_panel(frame);
     _visualization_panel(frame);
     _profiler_panel(frame);
+    _plots_panel(frame);
     _about_window();
     wants_mouse_ = io.WantCaptureMouse;
 
@@ -1329,6 +1359,8 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     const float left_ratio = std::clamp(300.0f * content_scale_ / width, 0.15f, 0.28f);
     const float right_ratio = std::clamp(340.0f * content_scale_ / (width * (1 - left_ratio)), 0.2f, 0.4f);
     ImGuiID center = dockspace_id;
+    // The plots, below all of them: without plots, the others take their place
+    const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.36f, nullptr, &center);
     const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, left_ratio, nullptr, &center);
     const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, right_ratio, nullptr, &center);
     ImGuiID left_top = left;
@@ -1341,6 +1373,7 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     ImGui::DockBuilderDockWindow("Joints", left_top);
     ImGui::DockBuilderDockWindow("Sensors", left_top);
     ImGui::DockBuilderDockWindow("Profiler", right_bottom);
+    ImGui::DockBuilderDockWindow("Plots", bottom);
     ImGui::DockBuilderFinish(dockspace_id);
 }
 
@@ -1422,6 +1455,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::MenuItem("Sensors", nullptr, &show_sensors_);
         ImGui::MenuItem("Visualization", nullptr, &show_visualization_);
         ImGui::MenuItem("Profiler", nullptr, &show_profiler_);
+        ImGui::MenuItem("Plots", nullptr, &show_plots_);
         if (ImGui::BeginMenu("Camera windows", m->ncam > 0))
         {
             for (int i = 0; i < m->ncam; i++)
@@ -2174,6 +2208,12 @@ void MujocoGui::_joints_panel(const Frame& frame)
                 if (ImGui::Selectable(object_label(m, mjOBJ_JOINT, j, "joint").c_str(), m->jnt_bodyid[j] == selected_body_,
                                       ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap))
                     selected_body_ = m->jnt_bodyid[j];
+                if (ImGui::BeginPopupContextItem("##plot"))
+                {
+                    _joint_plot_menu(m, j);
+                    ImGui::EndPopup();
+                }
+                ImGui::SetItemTooltip("Right click: plot it");
                 ImGui::TableNextColumn();
 
                 // The slider of the joint (within its limits): moves it (as set_joint_positions())
@@ -2314,7 +2354,17 @@ void MujocoGui::_sensors_panel(const Frame& frame)
                             continue;
                         ImGui::TableNextRow();
                         ImGui::TableNextColumn();
-                        ImGui::TextUnformatted(object_label(m, mjOBJ_SENSOR, i, "sensor").c_str());
+                        ImGui::PushID(i);
+                        ImGui::Selectable(object_label(m, mjOBJ_SENSOR, i, "sensor").c_str(), false,
+                                          ImGuiSelectableFlags_SpanAllColumns);
+                        if (ImGui::BeginPopupContextItem("##plot"))
+                        {
+                            if (ImGui::MenuItem("Plot"))
+                                _add_plot(m, PlotSource::Kind::SENSOR, i);
+                            ImGui::EndPopup();
+                        }
+                        ImGui::SetItemTooltip("Right click: plot it");
+                        ImGui::PopID();
                         ImGui::TableNextColumn();
                         std::string values;
                         char value[32];
@@ -2687,6 +2737,489 @@ void MujocoGui::_profiler_panel(const Frame& frame)
     ImGui::End();
 }
 
+
+//--------------------------------------------------------------------------------------------------
+// Plots
+//--------------------------------------------------------------------------------------------------
+
+namespace
+{
+using PlotKind = MujocoGui::PlotSource::Kind;
+
+/**
+ * @brief plot_title returns the title of the plot of a joint or a sensor, with the unit of a joint.
+ */
+std::string plot_title(const mjModel* m, const PlotKind& kind, const int& object, const std::string& name)
+{
+    if (kind == PlotKind::SENSOR)
+        return name;
+    const bool hinge = m->jnt_type[object] == mjJNT_HINGE;
+    switch (kind)
+    {
+    case PlotKind::JOINT_POSITION: return name + ": position " + (hinge ? "(rad)" : "(m)");
+    case PlotKind::JOINT_VELOCITY: return name + ": velocity " + (hinge ? "(rad/s)" : "(m/s)");
+    default:                       return name + ": actuator force " + (hinge ? "(N m)" : "(N)");
+    }
+}
+
+/**
+ * @brief plot_line_names returns the names of the lines of a plot, for the legend. A single line has none.
+ */
+std::vector<std::string> plot_line_names(const bool& is_joint, const bool& is_sensor, const std::size_t& lines)
+{
+    if (is_joint)
+        return lines == 2 ? std::vector<std::string>{"measured", "command"} : std::vector<std::string>{""};
+    if (lines == 1)
+        return {""};
+    if (is_sensor && lines == 3)
+        return {"x", "y", "z"};
+    if (is_sensor && lines == 4)
+        return {"w", "x", "y", "z"};  // a quaternion
+    std::vector<std::string> names;
+    for (std::size_t i = 0; i < lines; i++)
+        names.push_back(std::to_string(i));
+    return names;
+}
+
+/**
+ * @brief plot_limits returns the limits of a joint, or of the force of its actuator, if it has them.
+ */
+bool plot_limits(const mjModel* m, const MujocoGui::PlotSource& source, double limits[2])
+{
+    const int j = source.object;
+    const int a = source.actuator;
+    auto set = [&](const mjtNum* range, const double& scale) {
+        limits[0] = std::min(range[0] * scale, range[1] * scale);
+        limits[1] = std::max(range[0] * scale, range[1] * scale);
+        return limits[1] > limits[0];
+    };
+    if (source.kind == PlotKind::JOINT_POSITION)
+        return m->jnt_limited[j] && set(m->jnt_range + 2 * j, 1);
+    if (source.kind != PlotKind::JOINT_FORCE)
+        return false;
+    if (m->jnt_actfrclimited[j])
+        return set(m->jnt_actfrcrange + 2 * j, 1);
+    if (a < 0)
+        return false;
+    const double gear = m->actuator_gear[6 * a];
+    if (m->actuator_forcelimited[a])
+        return set(m->actuator_forcerange + 2 * a, gear);
+    // A motor, by the limits of its control
+    if (m->actuator_ctrllimited[a] && m->actuator_biastype[a] == mjBIAS_NONE && m->actuator_gaintype[a] == mjGAIN_FIXED)
+        return set(m->actuator_ctrlrange + 2 * a, gear * m->actuator_gainprm[mjNGAIN * a]);
+    return false;
+}
+}  // namespace
+
+void MujocoGui::clear_plots()
+{
+    plots_.clear();
+    plots_changed_ = false;
+    plots_frozen_ = false;
+}
+
+std::vector<MujocoGui::PlotSource> MujocoGui::update_plots(const mjModel* m)
+{
+    std::vector<PlotSource> sources;
+    std::erase_if(plots_, [&](Plot& plot) {
+        if (plot.of_program)
+            return false;
+        PlotSource& source = plot.source;
+        const bool is_sensor = source.kind == PlotKind::SENSOR;
+        const mjtObj type = is_sensor ? mjOBJ_SENSOR : mjOBJ_JOINT;
+        if (!plot.name.empty())
+            source.object = mj_name2id(m, type, plot.name.c_str());
+        else if (source.object >= (is_sensor ? m->nsensor : m->njnt) || mj_id2name(m, type, source.object))
+            source.object = -1;  // without a name, only its place identifies it
+        if (source.object < 0 || (!is_sensor && !has_single_dof(m, source.object)))
+            return true;
+        source.actuator = -1;
+        for (int i = 0; i < m->nu && !is_sensor && source.actuator < 0; i++)
+            if ((m->actuator_trntype[i] == mjTRN_JOINT || m->actuator_trntype[i] == mjTRN_JOINTINPARENT)
+                && m->actuator_trnid[2 * i] == source.object)
+                source.actuator = i;
+        sources.push_back(source);
+        return false;
+    });
+    plots_changed_ = false;
+    return sources;
+}
+
+void MujocoGui::add_samples(const SignalBuffer::Samples& samples,
+                            const std::function<std::string(const int&)>& program_name)
+{
+    for (std::size_t i = 0; i + 3 <= samples.size();)
+    {
+        const int id = static_cast<int>(samples[i]);
+        const std::size_t n = static_cast<std::size_t>(samples[i + 2]);
+        if (id == SignalBuffer::CLEAR)
+        {
+            for (Plot& plot : plots_)
+                plot.history.clear();
+        }
+        else
+        {
+            auto plot = std::find_if(plots_.begin(), plots_.end(), [&](const Plot& p) { return p.source.id == id; });
+            if (plot == plots_.end() && id < 0)  // a new signal of the program
+            {
+                plot = plots_.insert(plots_.end(), Plot());
+                plot->of_program = true;
+                plot->source.id = id;
+                plot->name = program_name(id);
+                show_plots_ = true;
+            }
+            if (plot != plots_.end())  // or it was just closed
+                plot->history.add(samples[i + 1], samples.data() + i + 3, n);
+        }
+        i += 3 + n;
+    }
+}
+
+void MujocoGui::_add_plot(const mjModel* m, const PlotSource::Kind& kind, const int& object)
+{
+    show_plots_ = true;
+    for (const Plot& plot : plots_)
+        if (!plot.of_program && plot.source.kind == kind && plot.source.object == object)
+            return;
+    Plot plot;
+    const char* name = mj_id2name(m, kind == PlotKind::SENSOR ? mjOBJ_SENSOR : mjOBJ_JOINT, object);
+    plot.name = name ? name : "";
+    plot.source.kind = kind;
+    plot.source.object = object;
+    plot.source.id = ++plots_added_;
+    plots_.push_back(std::move(plot));
+    plots_changed_ = true;
+}
+
+void MujocoGui::_joint_plot_menu(const mjModel* m, const int& joint)
+{
+    if (ImGui::MenuItem("Plot the position"))
+        _add_plot(m, PlotKind::JOINT_POSITION, joint);
+    if (ImGui::MenuItem("Plot the velocity"))
+        _add_plot(m, PlotKind::JOINT_VELOCITY, joint);
+    if (ImGui::MenuItem("Plot the actuator force"))
+        _add_plot(m, PlotKind::JOINT_FORCE, joint);
+}
+
+void MujocoGui::_add_plot_menu(const mjModel* m)
+{
+    if (ImGui::BeginMenu("Joint", m->njnt > 0))
+    {
+        const std::vector<Robot> robots = joints_by_robot(m);
+        for (const Robot& robot : robots)
+        {
+            ImGui::PushID(robot.root);
+            if (robots.size() == 1 || ImGui::BeginMenu(body_label(m, robot.root).c_str()))
+            {
+                for (const Limb& limb : robot.limbs)
+                    for (const int& j : limb.joints)
+                    {
+                        ImGui::PushID(j);
+                        if (ImGui::BeginMenu(object_label(m, mjOBJ_JOINT, j, "joint").c_str()))
+                        {
+                            _joint_plot_menu(m, j);
+                            ImGui::EndMenu();
+                        }
+                        ImGui::PopID();
+                    }
+                if (robots.size() > 1)
+                    ImGui::EndMenu();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Sensor", m->nsensor > 0))
+    {
+        for (int i = 0; i < m->nsensor; i++)
+        {
+            ImGui::PushID(i);
+            if (ImGui::MenuItem(object_label(m, mjOBJ_SENSOR, i, "sensor").c_str()))
+                _add_plot(m, PlotKind::SENSOR, i);
+            ImGui::PopID();
+        }
+        ImGui::EndMenu();
+    }
+    // Those of the program that were closed
+    const bool has_closed = std::any_of(plots_.begin(), plots_.end(), [](const Plot& p) { return !p.shown; });
+    if (ImGui::BeginMenu("Signal of the program", has_closed))
+    {
+        for (Plot& plot : plots_)
+            if (!plot.shown && ImGui::MenuItem(plot.name.c_str()))
+                plot.shown = true;
+        ImGui::EndMenu();
+    }
+}
+
+/**
+ * @brief _save_plots asks to save what the plots show, with all their samples, in a CSV file.
+ */
+void MujocoGui::_save_plots()
+{
+    auto signals = std::make_shared<std::vector<SignalColumns>>();
+    for (const Plot& plot : plots_)
+    {
+        const SignalHistory& history = plots_frozen_ ? plot.frozen : plot.history;
+        if (!plot.shown || history.size() == 0)
+            continue;
+        const bool is_sensor = !plot.of_program && plot.source.kind == PlotKind::SENSOR;
+        const bool is_joint = !plot.of_program && !is_sensor;
+        std::string name = !plot.name.empty() ? plot.name
+                                              : (is_joint ? "joint" : "sensor") + std::to_string(plot.source.object);
+        if (is_joint)
+            name += plot.source.kind == PlotKind::JOINT_POSITION ? ".position"
+                    : plot.source.kind == PlotKind::JOINT_VELOCITY ? ".velocity" : ".force";
+        SignalColumns columns;
+        for (const std::string& line : plot_line_names(is_joint, is_sensor, history.lines()))
+            columns.names.push_back(line.empty() || line == "measured" ? name : name + "." + line);
+        columns.history = history;
+        signals->push_back(std::move(columns));
+    }
+    const double a = plot_time_[0], b = plot_time_[1];
+    _request_capture(CaptureRequest::Action::SAVE_PLOTS,
+                     [signals, a, b](const std::string& file) { write_signals(file, *signals, a, b); });
+}
+
+void MujocoGui::_plots_bar(const Frame& frame)
+{
+    const bool has_plots = std::any_of(plots_.begin(), plots_.end(), [](const Plot& p) { return p.shown; });
+    if (ImGui::Button("Add"))
+        ImGui::OpenPopup("##add");
+    if (ImGui::BeginPopup("##add"))
+    {
+        _add_plot_menu(frame.m);
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!has_plots);
+    if (ImGui::Button(plots_frozen_ ? "Resume" : "Freeze"))
+    {
+        plots_frozen_ = !plots_frozen_;
+        for (Plot& plot : plots_)
+            plot.frozen = plots_frozen_ ? plot.history : SignalHistory();
+    }
+    ImGui::SetItemTooltip("%s", plots_frozen_ ? "Show the last values again"
+                                              : "Stop the plots to look at them, while the simulation goes on:\n"
+                                                "drag to move, scroll to zoom, double-click to fit");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(frame.capture_busy);
+    if (ImGui::Button("Save CSV"))
+        _save_plots();
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Save the values of the times shown, in the folder captures");
+    ImGui::SameLine();
+    if (ImGui::Button("Remove all"))
+    {
+        std::erase_if(plots_, [](const Plot& plot) { return !plot.of_program; });
+        for (Plot& plot : plots_)
+            plot.shown = false;
+        plots_changed_ = true;
+        plots_frozen_ = false;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(plots_frozen_);
+    ImGui::SetNextItemWidth(5 * ImGui::GetFontSize());
+    if (ImGui::BeginCombo("##seconds", (std::to_string(plot_seconds_) + " s").c_str()))
+    {
+        for (const int seconds : {1, 2, 5, 10, 30, 60})
+            if (ImGui::Selectable((std::to_string(seconds) + " s").c_str(), seconds == plot_seconds_))
+                plot_seconds_ = seconds;
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Time shown, in seconds of the simulation");
+}
+
+void MujocoGui::_plots_panel(const Frame& frame)
+{
+    if (!show_plots_)
+        return;
+    ImGui::SetNextWindowSize(ImVec2(40, 20) * ImGui::GetFontSize(), ImGuiCond_FirstUseEver);  // if it is not docked
+    if (ImGui::Begin("Plots", &show_plots_, ImGuiWindowFlags_NoFocusOnAppearing))
+    {
+        _plots_bar(frame);
+        if (!plots_frozen_)
+        {
+            plot_time_[1] = std::max(frame.state.time, static_cast<double>(plot_seconds_));
+            plot_time_[0] = plot_time_[1] - plot_seconds_;
+        }
+        const int shown = static_cast<int>(std::count_if(plots_.begin(), plots_.end(),
+                                                         [](const Plot& p) { return p.shown; }));
+        const ImVec2 area = ImGui::GetContentRegionAvail();
+        const float font = ImGui::GetFontSize();
+        const int columns = std::clamp(static_cast<int>(area.x / (22 * font)), 1, std::max(1, shown));
+        const int rows = (shown + columns - 1) / columns;
+        bool hovered = false;
+        if (shown == 0)
+        {
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextDisabled("Add a joint or a sensor here, or with a right click in their panels. "
+                                "The program adds its signals with plot().");
+            ImGui::PopTextWrapPos();
+        }
+        else if (ImGui::BeginTable("##plots", columns, ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchSame, area))
+        {
+            const float title = ImGui::GetTextLineHeightWithSpacing();
+            const float padding = 2 * ImGui::GetStyle().CellPadding.y + ImGui::GetStyle().ItemSpacing.y;
+            const float height = std::max(6 * font, area.y / static_cast<float>(rows) - title - padding);
+            int closed = 0;
+            for (const Plot& plot : plots_)
+            {
+                if (!plot.shown)
+                    continue;
+                ImGui::TableNextColumn();
+                ImGui::PushID(plot.source.id);
+                if (_draw_plot(frame.m, plot, ImGui::GetContentRegionAvail().x, height, hovered))
+                    closed = plot.source.id;
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+            if (closed < 0)
+            {
+                for (Plot& plot : plots_)  // one of the program: its samples keep coming
+                    plot.shown = plot.shown && plot.source.id != closed;
+            }
+            else if (closed > 0)
+            {
+                std::erase_if(plots_, [&](const Plot& plot) { return plot.source.id == closed; });
+                plots_changed_ = true;
+            }
+        }
+        plot_hover_ = hovered ? plot_next_hover_ : -DBL_MAX;
+    }
+    ImGui::End();
+}
+
+bool MujocoGui::_draw_plot(const mjModel* m, const Plot& plot, const float& width, const float& height, bool& hovered)
+{
+    const bool is_sensor = !plot.of_program && plot.source.kind == PlotKind::SENSOR;
+    const bool is_joint = !plot.of_program && !is_sensor;
+
+    std::string title = plot.name;
+    if (!plot.of_program)
+        title = plot_title(m, plot.source.kind, plot.source.object,
+                           is_sensor ? object_label(m, mjOBJ_SENSOR, plot.source.object, "sensor")
+                                     : object_label(m, mjOBJ_JOINT, plot.source.object, "joint"));
+    const float left = ImGui::GetCursorPosX();
+    ImGui::TextUnformatted(title.c_str());
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(left + width - 1.2f * ImGui::GetFontSize());
+    const bool closed = ImGui::SmallButton("\u00D7");
+    ImGui::SetItemTooltip("Close this plot");
+
+    // The points of each line, and their range
+    const SignalHistory& history = plots_frozen_ ? plot.frozen : plot.history;
+    const std::vector<std::string> names = plot_line_names(is_joint, is_sensor, history.lines());
+    std::vector<std::vector<double>> times(history.lines()), values(history.lines());
+    double low = DBL_MAX, high = -DBL_MAX;
+    int drawn = 0;
+    for (std::size_t line = 0; line < history.lines(); line++)
+    {
+        history.points(line, plot_time_[0], plot_time_[1],
+                       static_cast<int>(width * ImGui::GetIO().DisplayFramebufferScale.x), times[line], values[line]);
+        for (const double& v : values[line])
+        {
+            low = std::min(low, v);
+            high = std::max(high, v);
+        }
+        if (!values[line].empty())
+            drawn++;
+    }
+    double limits[2];
+    const bool has_limits = is_joint && plot_limits(m, plot.source, limits);
+    if (drawn == 0)
+    {
+        low = -1;
+        high = 1;
+    }
+    else
+    {
+        // The limits are shown when the signal gets close to them
+        if (has_limits && high > limits[0] + 0.75 * (limits[1] - limits[0]))
+            high = std::max(high, limits[1]);
+        if (has_limits && low < limits[1] - 0.75 * (limits[1] - limits[0]))
+            low = std::min(low, limits[0]);
+        // The noise of a constant signal is not enlarged
+        const double least = std::max(1e-6, 1e-3 * std::max(std::abs(low), std::abs(high)));
+        const double margin = 0.08 * (high - low) + std::max(0.0, 0.5 * (least - (high - low)));
+        low -= margin;
+        high += margin;
+        if (drawn > 1)  // the legend is over the lines, not on them
+        {
+            const float line = ImGui::GetTextLineHeight();
+            const float legend = std::min(0.4f, 1.6f * line / std::max(line, height - 1.5f * line));
+            high += (high - low) * legend / (1 - legend);
+        }
+    }
+
+    ImPlotFlags flags = ImPlotFlags_NoTitle | ImPlotFlags_NoMouseText | ImPlotFlags_NoMenus;
+    if (drawn < 2)
+        flags |= ImPlotFlags_NoLegend;
+    if (!plots_frozen_)
+        flags |= ImPlotFlags_NoBoxSelect;
+    if (!ImPlot::BeginPlot("##plot", ImVec2(width, height), flags))
+        return closed;
+    ImPlot::SetupAxis(ImAxis_X1, nullptr, plots_frozen_ ? ImPlotAxisFlags_None : ImPlotAxisFlags_Lock);
+    ImPlot::SetupAxisFormat(ImAxis_X1, "%g s");
+    ImPlot::SetupAxisLinks(ImAxis_X1, &plot_time_[0], &plot_time_[1]);
+    ImPlot::SetupAxisZoomConstraints(ImAxis_X1, 1e-3, 1e6);
+    if (!plots_frozen_)
+        ImPlot::SetupAxisLimits(ImAxis_Y1, low, high, ImPlotCond_Always);
+    ImPlot::SetupLegend(ImPlotLocation_NorthWest, ImPlotLegendFlags_Horizontal | ImPlotLegendFlags_NoMenus
+                                                         | ImPlotLegendFlags_Reverse);  // as they are drawn
+
+    if (has_limits)
+    {
+        ImPlotSpec spec;
+        spec.LineColor = color(0xE0645C, 0.8f);
+        spec.LineWeight = content_scale_;
+        spec.Flags = static_cast<int>(ImPlotInfLinesFlags_Horizontal) | static_cast<int>(ImPlotItemFlags_NoFit)
+                     | static_cast<int>(ImPlotItemFlags_NoLegend);
+        ImPlot::PlotInfLines("##limits", limits, 2, spec);
+    }
+    // The first line (what is measured) over the others
+    for (std::size_t i = history.lines(); i-- > 0;)
+    {
+        if (values[i].empty())
+            continue;
+        ImPlotSpec spec;
+        spec.LineColor = ImPlot::GetColormapColor(static_cast<int>(i));
+        spec.LineWeight = 1.5f * content_scale_;
+        ImPlot::PlotLine(names[i].empty() ? "##line" : names[i].c_str(), times[i].data(), values[i].data(),
+                         static_cast<int>(times[i].size()), spec);
+    }
+
+    // The values at the time under the mouse, which is marked in all the plots
+    if (plot_hover_ >= plot_time_[0] && plot_hover_ <= plot_time_[1])
+    {
+        ImPlotSpec spec;
+        spec.LineColor = color(0xD5D8DC, 0.5f);
+        spec.LineWeight = content_scale_;
+        spec.Flags = static_cast<int>(ImPlotItemFlags_NoFit) | static_cast<int>(ImPlotItemFlags_NoLegend);
+        ImPlot::PlotInfLines("##mouse", &plot_hover_, 1, spec);
+    }
+    if (ImPlot::IsPlotHovered())
+    {
+        hovered = true;
+        plot_next_hover_ = ImPlot::GetPlotMousePos().x;
+        if (history.size() > 0)
+        {
+            const std::size_t i = history.nearest(plot_next_hover_);
+            plot_next_hover_ = history.time(i);
+            ImGui::BeginTooltip();
+            ImGui::Text("t = %.3f s", history.time(i));
+            for (std::size_t line = 0; line < history.lines(); line++)
+                if (std::isfinite(history.value(i, line)))
+                    ImGui::TextColored(ImPlot::GetColormapColor(static_cast<int>(line)), "%s%s%.5g", names[line].c_str(),
+                                       names[line].empty() ? "" : "  ", history.value(i, line));
+            ImGui::EndTooltip();
+        }
+    }
+    ImPlot::EndPlot();
+    return closed;
+}
+
 /**
  * @brief _draw_logo draws the logo of the library. Its pixels are added to the texture of the fonts the
  *        first time, so that ImGui's backend manages it.
@@ -2752,6 +3285,7 @@ void MujocoGui::_about_window()
             library("Dear ImGui " IMGUI_VERSION, "https://github.com/ocornut/imgui");
             library("ImGuizmo", "https://github.com/CedricGuillemet/ImGuizmo");
             library("ImOGuizmo", "https://github.com/fknfilewalker/imoguizmo");
+            library("ImPlot " IMPLOT_VERSION, "https://github.com/epezent/implot");
             ImGui::EndTable();
         }
     }

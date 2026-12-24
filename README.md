@@ -42,6 +42,8 @@ The programs that use it can be in C++17.
   mouse (Ctrl + drag, MuJoCo's perturbation), or place them with a gizmo, and turn the camera with a navigation gizmo
   that shows the axes of the world. Floating windows show what the cameras of the model see, and
   bodies and sites can leave trails. Built with [Dear ImGui](https://github.com/ocornut/imgui)
+- Plots of the joints, the sensors and the signals of your program (e.g., the error of a controller), while the
+  simulation runs
 - Screenshots and videos (MP4 or GIF) of the window, from the program or from the GUI
 - Simulation reset, to the initial configuration or to a keyframe of the model
 - Headless mode (no window) for automated tests, CI and batch experiments
@@ -71,7 +73,7 @@ The programs that use it can be in C++17.
 | Eigen3, GLFW, OpenGL | System packages |
 | EGL (optional, Linux) | System package. It renders the cameras in HEADLESS mode (no display needed); without it, cameras need WINDOW mode |
 | [ffmpeg](https://ffmpeg.org) (optional) | System package (`sudo apt install ffmpeg` or `brew install ffmpeg`). It is only needed to [record videos](#screenshots-and-videos), not to build the library |
-| [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) and [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) | For the GUI (`DQ_MUJOCO_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
+| [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) and [ImPlot](https://github.com/epezent/implot) 1.1 | For the GUI (`DQ_MUJOCO_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
 
 Ubuntu:
 
@@ -367,7 +369,8 @@ or by clicking it in the 3D view, and it is highlighted with its children; Escap
 within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections, wireframe, joint axes,
 contact forces, frames, labels, groups, ...). The **Profiler** shows what takes the time of a simulation step
 (collisions, constraints, solver and the rest), the slowest step of the last 10 s, and the number of contacts,
-constraints and solver iterations. It measures the physics, not the program. The panels can be moved, docked elsewhere
+constraints and solver iterations. It measures the physics, not the program. **Plots** draws joints, sensors and signals
+of the program (see [Plots](#plots)). The panels can be moved, docked elsewhere
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
 [Cameras](#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About cpp-interface-mujoco), and
@@ -411,6 +414,26 @@ the program". Reset, selection, the gizmos and Ctrl + drag still work. They are 
 The GUI is off by default, and has no effect in headless mode. `DQ_MujocoInterface::is_gui_available()` is `false`
 if the library was built with `-DDQ_MUJOCO_BUILD_GUI=OFF`; `set_gui_enabled(true)` then throws. The API is the same
 in both builds.
+
+### Plots
+
+The **Plots** panel of the GUI draws signals against the simulation time. Add the values of your program with `plot()`,
+e.g., in the control loop. Each name has its own plot, which appears with its first value:
+
+```cpp
+mi.plot("error", vec8(x - xd).norm());   // a number
+mi.plot("q_dot", q_dot);                 // a vector: a line per element
+```
+
+To plot the position, the velocity or the actuator force of a joint, right-click it in the **Joints** panel, and to plot
+a sensor, in the **Sensors** panel (or use the **Add** button). They are sampled at every simulation step. The position and
+the velocity are drawn with their command, if the actuator has one, and the red lines are the limits.
+
+Place the mouse over a plot to read the values. **Freeze** stops the plots, not the simulation, to move and zoom them with
+the mouse. **Save CSV** saves the values of the times shown in the folder `captures` of the working directory.
+
+The plots keep the last 60 s. `reset_simulation()` empties them, and `load_model()` removes them. Without the GUI,
+`plot()` does nothing, so the same program works in headless mode.
 
 ### Screenshots and videos
 
@@ -1074,6 +1097,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `set_weld_enabled(name, flag)` / `is_weld_enabled(name)` / `get_weld_names()` | Hold the bodies of a weld as they are now, or release them / whether they are held / names of the welds |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Visualization toggles |
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show the [GUI](#gui) of the viewer (off by default) / whether it is shown / (static) whether the library has it |
+| `plot(name, value)` | Plot a number or a vector of the program in the [Plots](#plots) panel of the GUI |
 | `save_screenshot(file, area)` | Save an image of the window, or only of the 3D view (`.png`) |
 | `start_recording(file, fps, area)` / `stop_recording()` / `is_recording()` | Record the window in a video (`.mp4` or `.gif`, with ffmpeg) / complete it / whether it is being recorded |
 

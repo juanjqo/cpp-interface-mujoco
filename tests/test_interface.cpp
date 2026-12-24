@@ -20,7 +20,7 @@ Most tests run in HEADLESS mode. The ones that check the window (load_model_twic
 two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window,
 center_of_mass_in_window, support_polygon_in_window, camera_tracking,
 viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode, shadows_and_reflections_in_window_mode,
-window_screenshots, window_recording) need a display; on a headless machine, use xvfb-run. window_recording needs
+window_screenshots, window_recording, plots_in_window) need a display; on a headless machine, use xvfb-run. window_recording needs
 ffmpeg (it is skipped without it).
 */
 
@@ -30,6 +30,7 @@ ffmpeg (it is skipped without it).
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
+#include "DQ_MujocoSignals.h"  // internal: the samples of the plots
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
@@ -4215,6 +4216,208 @@ static void window_screenshots()
     std::filesystem::remove_all(folder);
 }
 
+/*********************************************
+ * PLOTS
+ * *******************************************/
+
+static void plot_samples()
+{
+    SignalBuffer buffer;
+    SignalBuffer::Samples samples;
+    const double values[2] = {1.5, -2};
+    buffer.add(3, 0.1, values, 2);  // disabled: nothing is kept
+    buffer.add("error", 0.1, values, 1);
+    buffer.take(samples);
+    CHECK(samples.empty());
+
+    buffer.set_enabled(true);
+    buffer.add(3, 0.1, values, 2);
+    buffer.add("error", 0.2, values, 1);
+    buffer.add("q", 0.3, values, 2);
+    buffer.add("error", 0.4, values + 1, 1);
+    buffer.take(samples);
+    CHECK((samples == std::vector<double>{3, 0.1, 2, 1.5, -2, -1, 0.2, 1, 1.5, -2, 0.3, 2, 1.5, -2, -1, 0.4, 1, -2}));
+    CHECK(buffer.program_name(-1) == "error" && buffer.program_name(-2) == "q");
+    buffer.take(samples);
+    CHECK(samples.empty());
+
+    // The samples before clear() are not given
+    buffer.add(3, 0.5, values, 2);
+    buffer.clear();
+    buffer.add("q", 0, values, 1);
+    buffer.take(samples);
+    CHECK((samples == std::vector<double>{SignalBuffer::CLEAR, 0, 0, -2, 0, 1, 1.5}));
+
+    // Several threads
+    std::vector<std::thread> threads;
+    for (int i = 1; i <= 4; i++)
+        threads.emplace_back([&buffer, i]() {
+            for (int k = 0; k < 5000; k++)
+            {
+                const double value = i;
+                buffer.add(i, k, &value, 1);
+            }
+        });
+    std::map<int, int> next;
+    auto check_samples = [&]() {
+        buffer.take(samples);
+        for (std::size_t i = 0; i < samples.size(); i += 4)
+        {
+            const int id = static_cast<int>(samples[i]);
+            CHECK(samples[i + 1] == next[id]++ && samples[i + 2] == 1 && samples[i + 3] == id);
+        }
+    };
+    for (int i = 0; i < 20; i++)
+    {
+        check_samples();
+        sleep_for(0.0002);
+    }
+    for (std::thread& thread : threads)
+        thread.join();
+    check_samples();
+    for (int i = 1; i <= 4; i++)
+        CHECK(next[i] == 5000);
+}
+
+static void plot_history()
+{
+    SignalHistory history;
+    auto add = [&](const double& time, const double& a, const double& b) {
+        const double values[2] = {a, b};
+        history.add(time, values, 2);
+    };
+    add(1, 10, 20);
+    add(2, 11, 21);
+    add(2, 12, 22);  // the same time: it replaces the last one
+    add(3, 13, 23);
+    CHECK(history.size() == 3 && history.lines() == 2);
+    CHECK(history.time(1) == 2 && history.value(1, 0) == 12 && history.value(1, 1) == 22);
+    CHECK(history.range(1.5, 3) == std::make_pair(std::size_t(1), std::size_t(3)));
+    CHECK(history.range(5, 6) == std::make_pair(std::size_t(3), std::size_t(3)));
+    CHECK(history.nearest(-1) == 0 && history.nearest(1.4) == 0 && history.nearest(1.6) == 1 && history.nearest(9) == 2);
+    add(0.5, 1, 2);  // the time went back
+    CHECK(history.size() == 1 && history.value(0, 1) == 2);
+    const double one = 7;
+    history.add(0.6, &one, 1);  // another number of lines
+    CHECK(history.size() == 1 && history.lines() == 1);
+
+    // Only the last minute is kept. The peak of a single sample is drawn, with few points
+    history.clear();
+    CHECK(history.size() == 0);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (int i = 0; i <= 100000; i++)
+        add(0.001*i, i == 95001 ? 5 : std::sin(0.001*i), i < 50000 ? nan : 1);
+    CHECK_NEAR(history.time(0), 100 - SignalHistory::MAX_TIME);
+    CHECK(history.size() >= 60000 && history.size() <= 60001);
+    std::vector<double> times, values;
+    history.points(0, 90, 100, 500, times, values);
+    CHECK(times.size() == values.size() && times.size() > 500 && times.size() < 1100);
+    CHECK(std::is_sorted(times.begin(), times.end()));
+    CHECK(*std::max_element(values.begin(), values.end()) == 5);
+    CHECK(times.front() < 90.03 && times.back() == history.time(history.size() - 1));
+    history.points(0, 99.95, 99.96, 500, times, values);  // few samples: all of them, and one more at each side
+    CHECK(times.size() >= 11 && times.size() <= 13 && times.front() < 99.95 && times.back() > 99.96);
+    history.points(1, 40, 100, 500, times, values);  // without the values that are not numbers
+    CHECK(!times.empty() && times.front() >= 50 && *std::min_element(values.begin(), values.end()) == 1);
+}
+
+static void plots_in_a_file()
+{
+    const std::filesystem::path folder = empty_folder("plots_in_a_file");
+    SignalColumns q{{"q.position", "q.position.command"}, {}};
+    SignalColumns error{{"error, \"norm\""}, {}};
+    for (int i = 0; i < 5; i++)
+    {
+        const double values[2] = {i + 0.5, i == 2 ? std::numeric_limits<double>::quiet_NaN() : i};
+        q.history.add(0.5*i, values, 2);
+        if (i % 2 == 1)
+            error.history.add(0.5*i + 0.25, values, 1);
+    }
+    write_signals((folder / "plots.csv").string(), {q, error}, 0.5, 1.5);
+    CHECK(read_binary(folder / "plots.csv") == "\"time\",\"q.position\",\"q.position.command\",\"error, \"\"norm\"\"\"\n"
+                                               "0.5,1.5,1,\n0.75,,,1.5\n1,2.5,,\n1.5,3.5,3,\n");
+    CHECK_THROWS(std::runtime_error, write_signals((folder / "nowhere/plots.csv").string(), {q}, 0, 1));
+    std::filesystem::remove_all(folder);
+}
+
+static void plots_api()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.plot("error", 1));  // no model
+    mi.load_model("test_scene.xml");
+    // Without the GUI it does nothing, but the errors are the same
+    mi.plot("error", 0.5);
+    mi.plot("q", vec({1, 2, 3}));
+    CHECK_THROWS(std::invalid_argument, mi.plot("", 1));
+    CHECK_THROWS(std::invalid_argument, mi.plot("", vec({1})));
+    CHECK_THROWS(std::invalid_argument, mi.plot("q", VectorXd()));
+}
+
+static void plots_in_window()
+{
+    if (!DQ_MujocoInterface::is_gui_available())
+    {
+        std::cout << "SKIPPED: the library was built without the GUI" << std::endl;
+        return;
+    }
+    const std::filesystem::path folder = empty_folder("plots_in_window");
+    auto view_height = [&](DQ_MujocoInterface& mi) {
+        mi.save_screenshot((folder / "view.png").string(), CAPTURE_AREA::VIEW_3D);
+        return png_size(folder / "view.png")[1];
+    };
+    DQ_MujocoSceneBuilder scene("scene");
+    const auto arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_");
+    DQ_MujocoInterface mi;
+    mi.load_model(scene.build());
+    mi.plot("before the GUI", 1);
+    mi.set_gui_enabled(true);
+    const int height = view_height(mi);
+    CHECK(view_height(mi) == height);
+
+    // The panel is opened by the first signal, and takes its place from the 3D view
+    mi.plot("error", 1);
+    show_for(mi, 0.1);
+    const int height_with_plots = view_height(mi);
+    CHECK(height_with_plots < 0.8*height);
+
+    // Signals from several threads, while the simulation runs, is reset, and its scene changes
+    mi.start_simulation();
+    std::atomic<bool> stop{false};
+    std::thread other([&]() {
+        for (int i = 0; !stop; i++)
+        {
+            mi.plot("sine", std::sin(0.01*i));
+            sleep_for(0.001);
+        }
+    });
+    auto run = [&](const double& seconds) {
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < std::chrono::duration<double>(seconds))
+        {
+            mi.plot("q", mi.get_joint_positions(arm.joint_names));
+            mi.plot("lines", VectorXd(VectorXd::Random(1 + std::rand() % 5)));  // it can change
+            mi.plot("not a number", std::numeric_limits<double>::quiet_NaN());
+            show_for(mi, 0.002);
+        }
+    };
+    run(0.3);
+    mi.reset_simulation();
+    run(0.1);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& builder) { builder.add_floor("floor"); });
+    run(0.1);
+    mi.set_gui_enabled(false);
+    run(0.05);
+    mi.set_gui_enabled(true);
+    run(0.1);
+    stop = true;
+    other.join();
+    mi.stop_simulation();
+    CHECK(view_height(mi) == height_with_plots);
+    mi.load_model(scene.build());
+    show_for(mi, 0.1);
+    std::filesystem::remove_all(folder);
+}
+
 // The number of frames of a video, counted by ffprobe, which is installed with ffmpeg
 static int count_frames(const std::string& file)
 {
@@ -4577,6 +4780,11 @@ int main(int argc, char** argv)
         {"camera_windows", camera_windows},
         {"window_screenshots", window_screenshots},
         {"window_recording", window_recording},
+        {"plot_samples", plot_samples},
+        {"plot_history", plot_history},
+        {"plots_in_a_file", plots_in_a_file},
+        {"plots_api", plots_api},
+        {"plots_in_window", plots_in_window},
         {"shadows_and_reflections", shadows_and_reflections},
         {"shadows_and_reflections_in_window_mode", shadows_and_reflections_in_window_mode},
     };

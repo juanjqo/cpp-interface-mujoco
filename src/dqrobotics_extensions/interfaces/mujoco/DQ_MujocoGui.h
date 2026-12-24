@@ -18,8 +18,10 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <string>
 #include <vector>
 #include "mujoco/mujoco.h"
+#include "DQ_MujocoSignals.h"
 
 struct ImGuiContext;
+struct ImPlotContext;
 
 namespace DQ_robotics_extensions
 {
@@ -28,7 +30,7 @@ class CameraRenderer;
 
 /**
  * @brief MujocoGui draws the GUI of the viewer (Dear ImGui): docked panels around the 3D view
- *        (scene tree, properties of the selected body, joints, sensors, visualization options, profiler),
+ *        (scene tree, properties of the selected body, joints, sensors, visualization options, profiler, plots),
  *        a menu bar with the simulation controls, a status bar, and floating windows with the images of the
  *        cameras.
  *
@@ -162,13 +164,26 @@ public:
     };
 
     /**
-     * @brief A screenshot or a video asked in the GUI, run by the main thread.
+     * @brief A screenshot, a video or the saving of the plots asked in the GUI, run by the main thread.
      */
     struct CaptureRequest
     {
-        enum class Action { NONE, SCREENSHOT, RECORD_MP4, RECORD_GIF, STOP_RECORDING };
+        enum class Action { NONE, SCREENSHOT, RECORD_MP4, RECORD_GIF, STOP_RECORDING, SAVE_PLOTS };
         Action action = Action::NONE;
         bool only_view = false;  // the 3D view, instead of the window
+        std::function<void(const std::string&)> save;  // SAVE_PLOTS: writes them in the given file
+    };
+
+    /**
+     * @brief A signal of the simulation in the Plots panel, sampled at each step.
+     */
+    struct PlotSource
+    {
+        enum class Kind { JOINT_POSITION, JOINT_VELOCITY, JOINT_FORCE, SENSOR };
+        Kind kind = Kind::SENSOR;
+        int object = -1;    // the joint or the sensor
+        int actuator = -1;  // of the joint, if it has one: positions and velocities have a second line, its command
+        int id = 0;         // of its samples
     };
 
     /**
@@ -302,6 +317,13 @@ public:
     // The body ids changed (the scene was edited): new_id gives the new id of a body, or -1 if it is gone
     void update_body_ids(const std::function<int(const int&)>& new_id);
     void clear_profiler();  // another model was loaded
+    void clear_plots();
+    // The samples of the plots since the last frame, and the names of those of the program
+    void add_samples(const SignalBuffer::Samples& samples, const std::function<std::string(const int&)>& program_name);
+    bool plots_changed() const { return plots_changed_; }
+    // Finds the joints and the sensors of the plots again, by name, in the model (the scene was edited): the plots of
+    // those that are gone are removed. Returns what must be sampled.
+    std::vector<PlotSource> update_plots(const mjModel* m);
     void show_camera_window(const std::string& camera, const bool& show);
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
@@ -325,6 +347,7 @@ private:
     };
 
     ImGuiContext* context_ = nullptr;
+    ImPlotContext* plot_context_ = nullptr;
     bool renderer_initialized_ = false;
     float content_scale_ = 1;
     std::chrono::steady_clock::time_point last_frame_;
@@ -413,6 +436,26 @@ private:
     ProfilerPoint profiler_next_;  // being filled
     std::chrono::steady_clock::time_point profiler_last_update_;
 
+    // The Plots panel: the signals chosen in the GUI, and those of the program
+    struct Plot
+    {
+        bool of_program = false;
+        PlotSource source;  // only its id, if it is of the program
+        std::string name;   // of the joint, the sensor or the signal of the program
+        bool shown = true;  // those of the program can be hidden, and shown again
+        SignalHistory history;
+        SignalHistory frozen;  // a copy of the history when the plots were frozen
+    };
+    std::vector<Plot> plots_;
+    int plots_added_ = 0;  // gives the ids
+    bool plots_changed_ = false;  // the signals to sample
+    bool show_plots_ = false;     // it is opened with the first plot
+    bool plots_frozen_ = false;
+    int plot_seconds_ = 10;       // shown while they are not frozen
+    double plot_time_[2] = {0, 10};  // the times shown (s), the same in all of them
+    double plot_hover_ = -1;         // the time under the mouse, marked in all of them (if it is one of those shown)
+    double plot_next_hover_ = 0;     // that of this frame, for the next one
+
     // The windows of the cameras, by the name of the camera
     struct CameraWindow
     {
@@ -440,7 +483,8 @@ private:
     void _process_events();
     void _apply_style();
     void _request(const Requests& request);
-    void _request_capture(const CaptureRequest::Action& action);
+    void _request_capture(const CaptureRequest::Action& action,
+                          const std::function<void(const std::string&)>& save = nullptr);
 
     void _menu_bar(const Frame& frame);
     void _status_bar(const Frame& frame);
@@ -452,6 +496,14 @@ private:
     void _visualization_panel(const Frame& frame);
     void _update_profiler(const State& state);
     void _profiler_panel(const Frame& frame);
+    void _add_plot(const mjModel* m, const PlotSource::Kind& kind, const int& object);
+    void _joint_plot_menu(const mjModel* m, const int& joint);
+    void _plots_panel(const Frame& frame);
+    void _plots_bar(const Frame& frame);
+    void _add_plot_menu(const mjModel* m);
+    // Draws a plot, and returns whether it was closed. Sets hovered if the mouse is over it.
+    bool _draw_plot(const mjModel* m, const Plot& plot, const float& width, const float& height, bool& hovered);
+    void _save_plots();
     void _profiler_chart(const float& height);
     void _about_window();
     void _draw_logo(const float& size);

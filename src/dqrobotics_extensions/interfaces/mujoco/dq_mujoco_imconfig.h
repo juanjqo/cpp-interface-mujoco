@@ -16,6 +16,10 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 struct ImGuiContext;
 extern thread_local ImGuiContext* DQMujocoImGuiContext;
 #define GImGui DQMujocoImGuiContext
+// And that of ImPlot
+struct ImPlotContext;
+extern thread_local ImPlotContext* DQMujocoImPlotContext;
+#define GImPlot DQMujocoImPlotContext
 
 // The library never writes files on its own (imgui.ini, imgui_log.txt), and ImGui does not open URLs:
 // the links of the About window use open_url() (DQ_MujocoOpenUrl.h)

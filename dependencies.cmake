@@ -70,6 +70,15 @@ if(DQ_MUJOCO_BUILD_GUI)
                       -P ${CMAKE_CURRENT_LIST_DIR}/cmake/PatchThreadLocal.cmake
     )
     FetchContent_MakeAvailable(imoguizmo)
+
+    # ImPlot, the charts of the Plots panel. It has no CMakeLists.txt. Its context is per thread, as that of ImGui
+    # (dq_mujoco_imconfig.h).
+    set(IMPLOT_VERSION "1.1")
+    FetchContent_Declare(
+        implot
+        URL https://github.com/epezent/implot/archive/refs/tags/v${IMPLOT_VERSION}.tar.gz
+    )
+    FetchContent_MakeAvailable(implot)
 endif()
 
 set(MUJOCO_INCLUDE_DIR ${mujoco_SOURCE_DIR}/include)

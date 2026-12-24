@@ -18,6 +18,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoCenterOfMass.h"
 #include "DQ_MujocoContacts.h"
 #include "DQ_MujocoDistance.h"
+#include "DQ_MujocoSignals.h"
 #include "DQ_MujocoSupportPolygon.h"
 #include "DQ_MujocoLogo.h"
 #ifdef DQ_MUJOCO_HAS_GUI
@@ -390,6 +391,13 @@ public:
     std::atomic<int> screen_width_{0};   // size of the window in screen coordinates (for the GUI)
     std::atomic<int> screen_height_{0};
     steady_clock::time_point last_event_poll_;
+
+    // The samples of the signals that the Plots panel of the GUI shows
+    SignalBuffer signals_;
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::vector<MujocoGui::PlotSource> plot_sources_;  // sampled at each step, protected by physics_mutex_
+    SignalBuffer::Samples signal_samples_;  // only used by the viewer thread
+#endif
 
     // Screenshots and videos of the window (save_screenshot(), start_recording()). The viewer thread reads the
     // pixels of the frames that it draws, for the screenshots that wait for one and for the recorder.
@@ -825,10 +833,13 @@ public:
         gizmo_moved_fixed_bodies_.clear();
         joint_hold_ = JointHold();
         step_times_ = MujocoGui::StepTimes();
+        plot_sources_.clear();
+        signals_.clear();
         if (gui_)
         {
             gui_->update_body_ids([](const int&) { return -1; });  // nothing is selected
             gui_->clear_profiler();
+            gui_->clear_plots();
             gui_->close_camera_windows();
         }
 #endif
@@ -903,6 +914,7 @@ public:
             // update body/site poses, etc. to match the reset state
             mj_forward(m_, d_);
             _clear_trails();  // without a line from the last positions to the initial ones
+            signals_.clear();
             // The reset sets the time and the controls: keep real time from the new time, and drop
             // the commands written before the reset
             _anchor_real_time();
@@ -1092,6 +1104,9 @@ public:
 #ifdef DQ_MUJOCO_HAS_GUI
         gizmo_hold_ = GizmoHold();
         joint_hold_ = JointHold();
+        plot_sources_.clear();
+        if (gui_)
+            plot_sources_ = gui_->update_plots(m_);
 #endif
 
         // The sizes of the model changed
@@ -1764,6 +1779,8 @@ public:
                                                        real_time_factor_.load(), fps_,
                                                        avg_computation_time_microseconds_.load()};
                 const std::vector<MujocoGui::Harness> gui_harnesses = _gui_harnesses(harnesses, harness_points);
+                signals_.take(signal_samples_);
+                gui->add_samples(signal_samples_, [this](const int& id) { return signals_.program_name(id); });
                 viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_, camera_tracking_body_,
                                              center_of_mass_projection_, support_polygon_view_, statistics,
                                              screen_width_.load(), screen_height_.load(),
@@ -1796,6 +1813,11 @@ public:
                 _joint(gui->joint_input());
                 _harness(gui->harness_input());
                 _trajectory_input(gui->trajectory_input());
+                if (gui->plots_changed())
+                {
+                    std::lock_guard<std::mutex> physics_lock(physics_mutex_);
+                    plot_sources_ = gui->update_plots(m_);
+                }
                 mjr_render(viewport, &scn_, &con_);
                 _draw_polylines(polylines);
                 draw_support_polygons(scn_, support_polygons);
@@ -2002,8 +2024,8 @@ public:
 
 #ifdef DQ_MUJOCO_HAS_GUI
     /**
-     * @brief _capture_file returns the file of a screenshot or a video of the GUI: in the folder captures of the
-     *        working directory, with the name of the model and the time.
+     * @brief _capture_file returns the file of a screenshot, a video or the plots of the GUI: in the folder captures
+     *        of the working directory, with the name of the model and the time.
      */
     std::string _capture_file(const std::string& extension) const
     {
@@ -2026,8 +2048,8 @@ public:
     }
 
     /**
-     * @brief _run_gui_capture runs a screenshot or a recording asked in the GUI, in its thread, and shows the result
-     *        in the status bar. Main thread only.
+     * @brief _run_gui_capture runs a screenshot, a recording or the saving of the plots asked in the GUI, in its thread,
+     *        and shows the result in the status bar. Main thread only.
      */
     void _run_gui_capture(const MujocoGui::CaptureRequest& request)
     {
@@ -2054,6 +2076,11 @@ public:
                 }
                 else if (request.action == Action::STOP_RECORDING)
                     file = _stop_recording();
+                else if (request.action == Action::SAVE_PLOTS)
+                {
+                    file = _capture_file(".csv");
+                    request.save(file);
+                }
                 else
                     _start_recording(_capture_file(request.action == Action::RECORD_GIF ? ".gif" : ".mp4"),
                                      request.action == Action::RECORD_GIF ? 20 : 30, area);
@@ -2064,7 +2091,8 @@ public:
             {
                 std::cerr << "DQ_MujocoInterface: " << e.what() << std::endl;
                 gui_->show_message(request.action == Action::SCREENSHOT ? "The screenshot failed"
-                                                                         : "The recording failed", e.what(), true);
+                                   : request.action == Action::SAVE_PLOTS ? "The plots were not saved"
+                                                                          : "The recording failed", e.what(), true);
             }
             capture_busy_ = false;
         });
@@ -2524,6 +2552,7 @@ public:
         auto gui = std::make_unique<MujocoGui>(scale_x / std::max(1.0f, framebuffer_scale));
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         gui_ = std::move(gui);
+        signals_.set_enabled(gui_enabled_);
     }
 
     /**
@@ -2864,11 +2893,15 @@ public:
         std::array<mjTimerStat, mjNTIMER> timers;
         std::copy(d_->timer, d_->timer + mjNTIMER, timers.begin());
 #endif
+        const double time_before = d_->time;
         const auto start = std::chrono::high_resolution_clock::now();
         mj_step(m_, d_);
         const auto end = std::chrono::high_resolution_clock::now();
 #ifdef DQ_MUJOCO_HAS_GUI
         step_times_.add(std::chrono::duration<double, std::micro>(end - start).count(), timers.data(), d_->timer);
+        _sample_signals(time_before);
+#else
+        (void)time_before;
 #endif
         _remove_harnesses();
         _update_trails();
@@ -2876,6 +2909,70 @@ public:
         const double& N = computation_time_samples_;
         avg_computation_time_microseconds_ = (1.0/N)*computation_time_ + ((N-1.0)/N)*avg_computation_time_microseconds_;
     }
+
+#ifdef DQ_MUJOCO_HAS_GUI
+    /**
+     * @brief _sample_signals gives the viewer the values of the signals of the Plots panel after a step. The caller
+     *        must hold physics_mutex_.
+     * @param time_before The simulation time before the step: mj_step() computes the sensors and the forces with the
+     *        state before it, and then the new positions and velocities.
+     */
+    void _sample_signals(const double& time_before)
+    {
+        if (plot_sources_.empty() || !signals_.is_enabled())
+            return;
+        using Kind = MujocoGui::PlotSource::Kind;
+        for (const MujocoGui::PlotSource& source : plot_sources_)
+        {
+            if (source.kind == Kind::SENSOR)
+            {
+                signals_.add(source.id, time_before, d_->sensordata + m_->sensor_adr[source.object],
+                             static_cast<std::size_t>(m_->sensor_dim[source.object]));
+                continue;
+            }
+            const int dof = m_->jnt_dofadr[source.object];
+            if (source.kind == Kind::JOINT_FORCE)
+            {
+                signals_.add(source.id, time_before, d_->qfrc_actuator + dof, 1);
+                continue;
+            }
+            const bool is_position = source.kind == Kind::JOINT_POSITION;
+            const double values[2] = {is_position ? d_->qpos[m_->jnt_qposadr[source.object]] : d_->qvel[dof],
+                                      _joint_command(source.actuator, is_position)};
+            signals_.add(source.id, d_->time, values, 2);
+        }
+    }
+
+    /**
+     * @brief _joint_command returns the position, or the velocity, that an actuator moves its joint to, or NaN if it
+     *        has none. The caller must hold physics_mutex_.
+     *
+     * The force of an actuator is gain*ctrl + bias, with the bias b0 + b1*length + b2*velocity, where the length is the
+     * position of the joint times the gear (as those of <position> and <velocity>). The position is that of a
+     * zero force at rest, and the velocity, that of a zero force.
+     */
+    double _joint_command(const int& actuator, const bool& is_position)
+    {
+        const double none = std::numeric_limits<double>::quiet_NaN();
+        if (actuator < 0)
+            return none;
+        {
+            std::lock_guard<std::mutex> lock(command_mutex_);
+            if (motor_command_active_[actuator])
+            {
+                const MotorCommand& c = motor_commands_[actuator];
+                return is_position ? (c.kp > 0 ? c.position : none) : (c.kd > 0 ? c.velocity : none);
+            }
+        }
+        if (m_->actuator_biastype[actuator] != mjBIAS_AFFINE || m_->actuator_gaintype[actuator] != mjGAIN_FIXED)
+            return none;
+        const double force = m_->actuator_gainprm[mjNGAIN * actuator] * d_->ctrl[actuator];
+        const mjtNum* bias = m_->actuator_biasprm + mjNBIAS * actuator;
+        const double gear = m_->actuator_gear[6 * actuator];
+        const double feedback = gear * (is_position ? bias[1] : (bias[1] == 0 ? bias[2] : 0));
+        return feedback != 0 ? -(force + bias[0]) / feedback : none;
+    }
+#endif
 
     /**
      * @brief _physics_tick runs in the physics thread, every timestep. It steps until the
@@ -5646,6 +5743,45 @@ void DQ_MujocoInterface::set_camera_tracking(const std::string& bodyname)
 }
 
 /**
+ * @brief Plot a value of the program in the Plots panel of the GUI, against the simulation time
+ * @param name Name of the signal, e.g., "error". Each signal has its own plot, which appears with its first value.
+ * @param value The value now. Call it as often as needed, e.g., in every iteration of the control loop: it only copies
+ *        the value, and the window draws it later. If the simulation time does not advance (e.g., it is paused), only
+ *        the last value is kept.
+ *
+ * It can be called from any thread. Without the GUI (see set_gui_enabled()) it does nothing, so the same program
+ * works in HEADLESS mode. The panel keeps the last 60 s. reset_simulation() empties the plots, and load_model()
+ * removes them.
+ *
+ * @throws std::invalid_argument If the name is empty
+ */
+void DQ_MujocoInterface::plot(const std::string& name, const double& value)
+{
+    _check_model();
+    if (name.empty())
+        throw std::invalid_argument(error_msg_layout_ + "plot. The name of the signal cannot be empty.");
+    if (impl_->signals_.is_enabled())
+        impl_->signals_.add(name, get_simulation_time(), &value, 1);
+}
+
+/**
+ * @brief Plot a vector of the program in the Plots panel of the GUI, with a line per element (see the other plot())
+ * @param name Name of the signal, e.g., "q_dot"
+ * @param values The values now, e.g., of the joints, or vec4() or vec8() of a DQ
+ * @throws std::invalid_argument If the name or the vector is empty
+ */
+void DQ_MujocoInterface::plot(const std::string& name, const VectorXd& values)
+{
+    _check_model();
+    if (name.empty())
+        throw std::invalid_argument(error_msg_layout_ + "plot. The name of the signal cannot be empty.");
+    if (values.size() == 0)
+        throw std::invalid_argument(error_msg_layout_ + "plot. The signal \"" + name + "\" has no values.");
+    if (impl_->signals_.is_enabled())
+        impl_->signals_.add(name, get_simulation_time(), values.data(), static_cast<std::size_t>(values.size()));
+}
+
+/**
  * @brief Save an image of the window in a PNG file
  * @param file The file, which must end in .png and is overwritten if it exists. Its folder must exist.
  * @param area CAPTURE_AREA::WINDOW (default), as it is shown, or CAPTURE_AREA::VIEW_3D: without the panels of the
@@ -5751,6 +5887,7 @@ void DQ_MujocoInterface::set_gui_enabled(const bool& flag)
     impl_->gui_enabled_ = flag;
     if (flag)
         impl_->_create_gui();
+    impl_->signals_.set_enabled(flag && impl_->gui_);
     // The windows of the cameras are hidden and shown with the GUI
     if (flag && impl_->gui_)
         impl_->gui_->request_camera_windows();

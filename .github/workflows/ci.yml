@@ -66,12 +66,13 @@ jobs:
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/imgui/LICENSE.txt"
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/imguizmo/LICENSE"
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/imoguizmo/LICENSE"
+          test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/implot/LICENSE"
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/roboto/NOTICE"
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/unitree_mujoco/LICENSE"
           test -f "${{ runner.temp }}/install/share/applications/cpp-interface-mujoco.desktop"
           test -f "${{ runner.temp }}/install/share/icons/hicolor/scalable/apps/cpp-interface-mujoco.svg"
-          # Dear ImGui and the gizmos are built into the library: no headers installed, no symbols exported
+          # Dear ImGui, the gizmos and ImPlot are built into the library: no headers installed, no symbols exported
           test ! -e "${{ runner.temp }}/install/include/imgui.h"
-          if nm -D --defined-only "${{ runner.temp }}"/install/lib/libdqrobotics-interface-mujoco.so | c++filt | grep -q "ImGui::\|ImGuizmo::"; then
-            echo "libdqrobotics-interface-mujoco.so exports ImGui or ImGuizmo symbols"; exit 1
+          if nm -D --defined-only "${{ runner.temp }}"/install/lib/libdqrobotics-interface-mujoco.so | c++filt | grep -q "ImGui::\|ImGuizmo::\|ImPlot::"; then
+            echo "libdqrobotics-interface-mujoco.so exports ImGui, ImGuizmo or ImPlot symbols"; exit 1
           fi

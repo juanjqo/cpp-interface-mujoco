@@ -76,6 +76,7 @@ add_library(${PROJECT_NAME}
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoCenterOfMass.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoContacts.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoDistance.cpp
+    src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSignals.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSupportPolygon.cpp
 )
 add_library(dqrobotics_extensions::interface-mujoco ALIAS ${PROJECT_NAME})
@@ -139,11 +140,11 @@ if(NOT WIN32)
     set_source_files_properties(${lodepng_SOURCE_DIR}/lodepng.cpp PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden;-w")
 endif()
 
-# GUI of the viewer (set_gui_enabled()). Dear ImGui, ImGuizmo and ImOGuizmo are implementation details, like
+# GUI of the viewer (set_gui_enabled()). Dear ImGui, ImGuizmo, ImOGuizmo and ImPlot are implementation details, like
 # MuJoCo's tinyxml2: their sources are built into this library (a separate static target would have
 # to be exported in static builds), and their symbols are hidden, so that the programs that load
 # this library and use their own ImGui do not bind to this copy. Each viewer thread has its own
-# ImGui, ImGuizmo and ImOGuizmo states (dq_mujoco_imconfig.h, cmake/PatchThreadLocal.cmake).
+# ImGui, ImGuizmo, ImOGuizmo and ImPlot states (dq_mujoco_imconfig.h, cmake/PatchThreadLocal.cmake).
 # Without the GUI, the public API is the same.
 if(DQ_MUJOCO_BUILD_GUI)
     set(IMGUI_SOURCES
@@ -153,6 +154,8 @@ if(DQ_MUJOCO_BUILD_GUI)
         ${imgui_SOURCE_DIR}/imgui_widgets.cpp
         ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
         ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp
+        ${implot_SOURCE_DIR}/implot.cpp
+        ${implot_SOURCE_DIR}/implot_items.cpp
     )
     set(GUI_SOURCES
         src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoGui.cpp
@@ -172,11 +175,13 @@ if(DQ_MUJOCO_BUILD_GUI)
         $<BUILD_INTERFACE:${imgui_SOURCE_DIR}/backends>
         $<BUILD_INTERFACE:${imguizmo_SOURCE_DIR}/src>
         $<BUILD_INTERFACE:${imoguizmo_SOURCE_DIR}>
+        $<BUILD_INTERFACE:${implot_SOURCE_DIR}>
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/dqrobotics_extensions/interfaces/mujoco>
     )
     target_compile_definitions(${PROJECT_NAME} PRIVATE
         DQ_MUJOCO_HAS_GUI
         IMGUI_USER_CONFIG="dq_mujoco_imconfig.h"
+        "IMPLOT_CUSTOM_NUMERIC_TYPES=(double)"  # the only type used here: it compiles faster
     )
 endif()
 
@@ -217,7 +222,8 @@ set(BUNDLED_LICENSES  # <fetched dependency> <its license file>
     tinyxml2        LICENSE.txt
     imgui           LICENSE.txt
     imguizmo        LICENSE
-    imoguizmo       LICENSE)
+    imoguizmo       LICENSE
+    implot          LICENSE)
 while(BUNDLED_LICENSES)
     list(POP_FRONT BUNDLED_LICENSES dependency license_file)
     FetchContent_GetProperties(${dependency} SOURCE_DIR source_dir)

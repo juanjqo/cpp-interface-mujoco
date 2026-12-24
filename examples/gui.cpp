@@ -23,6 +23,8 @@ library, a quadruped (with the IMU of its model), a rangefinder, a camera, and a
     the world: click an axis to look along it, or drag it to turn the camera.
   - Joints and Sensors panels: the joint positions within their limits, and the values of the
     IMU of the quadruped and of the rangefinder.
+  - Plots panel: the tracking error of the arm, given by the program with plot(). Right-click a joint
+    or a sensor in its panel to plot it too.
   - Visualization panel: contact forces, joint axes, frames, labels, ...
   - Menu bar: pause, step and reset the simulation (or Space, Right and Backspace), and look
     through the camera of the scene (Camera menu), or see its images in a window (View > Camera windows).
@@ -115,6 +117,7 @@ int main()
         q_arm(0) = 0.8*sin(0.5*t);
         q_arm(1) = q_arm_home(1) + 0.3*sin(0.7*t);
         mi.set_joint_target_positions(arm.joint_names, q_arm);
+        mi.plot("tracking error of the arm (rad)", q_arm - mi.get_joint_positions(arm.joint_names));
         const double front_hip = 0.6 + 0.25*sin(2.0*t);
         const double rear_hip  = 0.6 - 0.25*sin(2.0*t);
         VectorXd q_dog(8);

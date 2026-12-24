@@ -6,8 +6,9 @@ Comment: The binary package also contains MuJoCo
  (https://github.com/google-deepmind/mujoco, Apache-2.0) and the libraries
  MuJoCo builds in, downloaded at build time. The library also has built in
  Dear ImGui (https://github.com/ocornut/imgui, MIT), ImGuizmo
- (https://github.com/CedricGuillemet/ImGuizmo, MIT) and ImOGuizmo
- (https://github.com/fknfilewalker/imoguizmo, MIT), downloaded at build
+ (https://github.com/CedricGuillemet/ImGuizmo, MIT), ImOGuizmo
+ (https://github.com/fknfilewalker/imoguizmo, MIT) and ImPlot
+ (https://github.com/epezent/implot, MIT), downloaded at build
  time, and the Roboto font from ImGui's sources (Apache-2.0). The model of the
  generic humanoid has the data of the Unitree G1 model of unitree_mujoco
  (https://github.com/unitreerobotics/unitree_mujoco, BSD-3-Clause). Their

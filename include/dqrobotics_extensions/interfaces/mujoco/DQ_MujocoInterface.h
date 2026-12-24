@@ -221,6 +221,11 @@ public:
     void set_gui_enabled(const bool& flag);
     bool is_gui_enabled() const;
 
+    // Signals of the program (e.g., the error of the controller) in the Plots panel of the GUI, which can also show the
+    // joints and the sensors
+    void plot(const std::string& name, const double& value);
+    void plot(const std::string& name, const VectorXd& values);
+
     // Screenshots (.png) and videos (.mp4 or .gif, with ffmpeg) of the window
     void save_screenshot(const std::string& file, const CAPTURE_AREA& area = CAPTURE_AREA::WINDOW);
     void start_recording(const std::string& file, const double& fps = 30,
