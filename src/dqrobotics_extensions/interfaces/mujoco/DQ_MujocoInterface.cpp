@@ -464,6 +464,7 @@ public:
 
     // Site poses defined in the XML. set_site_pose() modifies the model, so these are
     // used to restore the original poses in reset().
+    std::vector<mjtNum> eq_data0_;  // the relative poses of the welds in the model (set_weld_enabled() changes them)
     std::vector<mjtNum> site_pos0_;
     std::vector<mjtNum> site_quat0_;
     std::vector<mjtByte> site_sameframe0_;
@@ -829,6 +830,7 @@ public:
         // Catch up at most 50 ms of simulation per wake-up of the physics thread
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         xml_model_ = xml_model;
+        eq_data0_.assign(m_->eq_data, m_->eq_data + mjNEQDATA * m_->neq);
         site_pos0_.assign(m_->site_pos, m_->site_pos + 3 * m_->nsite);
         site_quat0_.assign(m_->site_quat, m_->site_quat + 4 * m_->nsite);
         site_sameframe0_.assign(m_->site_sameframe, m_->site_sameframe + m_->nsite);
@@ -853,7 +855,7 @@ public:
     }
 
     /**
-     * @brief reset resets the simulation state and the site poses to those defined in the XML.
+     * @brief reset resets the simulation state, the welds and the site poses to those defined in the XML.
      * @param keyframe_id Keyframe to reset the state to, or -1 for the initial configuration
      *        of the model (qpos0).
      */
@@ -864,6 +866,7 @@ public:
                 mj_resetData(m_, d_);
             else
                 mj_resetDataKeyframe(m_, d_, keyframe_id);
+            std::copy(eq_data0_.begin(), eq_data0_.end(), m_->eq_data);
             std::copy(site_pos0_.begin(), site_pos0_.end(), m_->site_pos);
             std::copy(site_quat0_.begin(), site_quat0_.end(), m_->site_quat);
             std::copy(site_sameframe0_.begin(), site_sameframe0_.end(), m_->site_sameframe);
@@ -998,6 +1001,11 @@ public:
                 site_poses[name] = {{m_->site_pos + 3 * i, m_->site_pos + 3 * i + 3},
                                     {m_->site_quat + 4 * i, m_->site_quat + 4 * i + 4},
                                     m_->site_sameframe[i]};
+        // The relative poses of the welds, set with set_weld_enabled(). MuJoCo keeps which ones are enabled.
+        std::map<std::string, std::vector<mjtNum>> weld_data;
+        for (int i = 0; i < m_->neq; i++)
+            if (const char* name = mj_id2name(m_, mjOBJ_EQUALITY, i); name && _is_body_weld(i))
+                weld_data[name].assign(m_->eq_data + mjNEQDATA * i, m_->eq_data + mjNEQDATA * (i + 1));
         const double old_timestep = m_->opt.timestep;
         // The joint of each actuator (the commands are given by joint), and its new actuator
         auto joint_of_actuator = [this](const int& i) -> std::string {
@@ -1138,6 +1146,16 @@ public:
             std::lock_guard<std::mutex> lookup_lock(lookup_mutex_);
             handles_map_.clear();
             actuator_map_.clear();
+        }
+
+        // Reset values of the welds, and their relative poses
+        eq_data0_.assign(m_->eq_data, m_->eq_data + mjNEQDATA * m_->neq);
+        for (int i = 0; i < m_->neq; i++)
+        {
+            const char* name = mj_id2name(m_, mjOBJ_EQUALITY, i);
+            const auto it = name ? weld_data.find(name) : weld_data.end();
+            if (it != weld_data.end() && _is_body_weld(i) && !scene.was_removed(mjOBJ_EQUALITY, name))
+                std::copy(it->second.begin(), it->second.end(), m_->eq_data + mjNEQDATA * i);
         }
 
         // Reset values of the sites, and the poses set with set_site_pose()
@@ -2268,6 +2286,7 @@ public:
         mju_copy(snapshot_->site_xpos, d_->site_xpos, 3 * m_->nsite);
         mju_copy(snapshot_->site_xmat, d_->site_xmat, 9 * m_->nsite);
         mju_copy(snapshot_->sensordata, d_->sensordata, m_->nsensordata);
+        std::copy(d_->eq_active, d_->eq_active + m_->neq, snapshot_->eq_active);
         find_support_contacts(m_, d_, snapshot_support_contacts_);
     }
 
@@ -2437,6 +2456,57 @@ public:
     void _remove_harnesses()
     {
         mju_copy(d_->xfrc_applied, xfrc_without_harnesses_.data(), 6 * m_->nbody);
+    }
+
+    /**
+     * @brief _is_body_weld checks if an equality constraint of the model is a weld between bodies. (Those
+     *        between sites always hold one site at the other one.)
+     */
+    bool _is_body_weld(const int& id) const
+    {
+        return m_->eq_type[id] == mjEQ_WELD && m_->eq_objtype[id] == mjOBJ_BODY;
+    }
+
+    /**
+     * @brief _weld_id returns the id of a weld. The caller must hold physics_mutex_ or state_mutex_.
+     * @throws std::runtime_error if there is no weld with that name.
+     */
+    int _weld_id(const std::string& weldname) const
+    {
+        const int id = mj_name2id(m_, mjOBJ_EQUALITY, weldname.c_str());
+        if (id < 0 || m_->eq_type[id] != mjEQ_WELD)
+            throw std::runtime_error("There is no weld \"" + weldname + "\" in the model (see "
+                                     "DQ_MujocoSceneBuilder::add_weld())");
+        return id;
+    }
+
+    /**
+     * @brief _set_weld_enabled enables a weld, with the current relative pose of its bodies, or disables it.
+     *        The caller must hold physics_mutex_.
+     */
+    void _set_weld_enabled(const std::string& weldname, const bool& flag)
+    {
+        const int id = _weld_id(weldname);
+        if (flag && !d_->eq_active[id] && _is_body_weld(id))
+        {
+            // After a step, the poses of the bodies are those before it
+            mj_kinematics(m_, d_);
+            mj_comPos(m_, d_);
+            // The pose of the second body in the frame of the first one. The position is that of the anchor,
+            // a point of the second body (its origin by default).
+            const int body = m_->eq_obj1id[id], other_body = m_->eq_obj2id[id];
+            mjtNum* anchor = m_->eq_data + mjNEQDATA * id;
+            mjtNum* position = anchor + 3;
+            mjtNum* rotation = anchor + 6;
+            mjtNum p[3], conjugate[4];
+            mju_mulMatVec3(p, d_->xmat + 9 * other_body, anchor);
+            mju_addTo3(p, d_->xpos + 3 * other_body);
+            mju_subFrom3(p, d_->xpos + 3 * body);
+            mju_mulMatTVec3(position, d_->xmat + 9 * body, p);
+            mju_negQuat(conjugate, d_->xquat + 4 * body);
+            mju_mulQuat(rotation, conjugate, d_->xquat + 4 * other_body);
+        }
+        d_->eq_active[id] = flag ? 1 : 0;
     }
 
     /**
@@ -4839,6 +4909,54 @@ void DQ_MujocoInterface::remove_harness(const std::string& bodyname)
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     impl_->_harness(bodyname);
     impl_->harnesses_.erase(bodyname);
+}
+
+/**
+ * @brief The names of the welds of the model (those added with DQ_MujocoSceneBuilder::add_weld(), and the
+ *        MuJoCo `<weld>` elements), in the order of the model
+ */
+std::vector<std::string> DQ_MujocoInterface::get_weld_names() const
+{
+    _check_model();
+    std::vector<std::string> names;
+    for (int i = 0; i < impl_->m_->neq; i++)
+        if (const char* name = mj_id2name(impl_->m_, mjOBJ_EQUALITY, i); name && impl_->m_->eq_type[i] == mjEQ_WELD)
+            names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief Enable or disable a weld, e.g., to grasp and release an object, also while the simulation runs
+ * @param weldname Name of the weld (see DQ_MujocoSceneBuilder::add_weld()).
+ * @param flag True: from now on, its bodies keep the relative pose that they have now, whether they touch or
+ *        not. If it was already enabled, nothing changes. False: they are released.
+ *
+ * reset_simulation() leaves the welds as they start (those of add_weld(), disabled), and edit_scene()
+ * keeps them as they are.
+ *
+ * @note It is a constraint of MuJoCo, which is a bit soft: the relative pose can change slightly under load.
+ * @note The bodies still collide with each other. Do not enable a weld while they are pressed together.
+ * @note To teleport a welded object (e.g., set_base_pose()), disable the weld first: otherwise, it pulls it
+ *       back.
+ * @note The object does not become part of the robot: get_center_of_mass() and get_joint_gravity_forces() do
+ *       not include it.
+ * @note For a MuJoCo `<weld>` between sites, it holds one site at the other one.
+ * @throws std::runtime_error If there is no weld with that name
+ */
+void DQ_MujocoInterface::set_weld_enabled(const std::string& weldname, const bool& flag)
+{
+    _check_model();
+    impl_->modify_state([&]() { impl_->_set_weld_enabled(weldname, flag); });
+}
+
+/**
+ * @brief Check if a weld is enabled (see set_weld_enabled())
+ * @throws std::runtime_error If there is no weld with that name
+ */
+bool DQ_MujocoInterface::is_weld_enabled(const std::string& weldname) const
+{
+    _check_model();
+    return impl_->read_state([&](const mjData* d) { return d->eq_active[impl_->_weld_id(weldname)] != 0; });
 }
 
 

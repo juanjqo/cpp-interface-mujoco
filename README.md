@@ -28,6 +28,7 @@ The programs that use it can be in C++17.
   (orientations, wrenches), also while the simulation runs; add them to scenes in code
 - Cameras: render cameras offscreen at their own rates, with RGB and depth, in WINDOW and HEADLESS mode (EGL), as
   images with the layout of a ROS `sensor_msgs/Image`; add them to scenes in code, on robots or in the world
+- Grasping: weld an object to a robot, and release it, while the simulation runs
 - Reference frames: draw named frames at runtime from dual quaternion poses, without editing the XML model
 - Center of mass: read it, and draw it with its projection onto the ground
 - Support polygon of legged robots: read it, with the static stability margin, and draw it
@@ -758,6 +759,16 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 - **Planes:** `add_plane()` adds, e.g., a wall or a slope, `FIXED` or `KINEMATIC`. Its normal is the z axis of its pose,
   and it is solid behind. In MuJoCo the contacts of a plane are always infinite: its half sizes only change how it is
   drawn. For a surface that ends, e.g., a ramp, use a thin box.
+- **Welds:** `add_weld()` adds a weld between two bodies, or between a body and the `"world"`, which the program turns on
+  and off, e.g., to grasp an object without depending on the friction:
+  ```cpp
+  scene.add_weld("grasp", "arm_link6", "crate");  // disabled at first, and after a reset
+  ...
+  mi.set_weld_enabled("grasp", true);             // the arm holds the crate as it is now, also at a distance
+  mi.set_weld_enabled("grasp", false);            // and releases it
+  ```
+  It is a bit soft, as all the constraints of MuJoCo: an object can move about 1 mm when the arm accelerates. The object
+  does not become part of the robot: `get_center_of_mass()` and `get_joint_gravity_forces()` do not include it.
 - **Friction:** `scene.set_friction("crate", 0.05)` sets the sliding friction of the contacts of an object, a body of a
   robot or the floor (default: 1). It is used whatever the friction of the other body: by default MuJoCo uses the greatest
   of both, so a slippery object would not slide on a normal floor. If both were set with it, the greatest is used.
@@ -951,6 +962,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `get_support_polygon(body)` | Support polygon of a robot, given its floating base: its vertices in the world (pure quaternions) |
 | `get_stability_margin(body)` | Horizontal distance from the center of mass to the border of the support polygon, negative outside |
 | `add_support_polygon(body, opacity)` / `remove_support_polygon(body)` | Draw it / stop drawing it |
+| `set_weld_enabled(name, flag)` / `is_weld_enabled(name)` / `get_weld_names()` | Hold the bodies of a weld as they are now, or release them / whether they are held / names of the welds |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Visualization toggles |
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show the [GUI](#gui) of the viewer (off by default) / whether it is shown / (static) whether the library has it |
 
@@ -965,6 +977,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `add_box/sphere/cylinder/capsule(name, x, sizes..., body, rgba, mass, parent)` | A primitive object, `FIXED`, `KINEMATIC` or `FREE`, or `FIXED` to the body `parent` |
 | `add_mesh(name, x, file, body, rgba, mass, scale, parent)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull) |
 | `add_plane(name, x, half_sizes, body, rgba)` | A plane, `FIXED` or `KINEMATIC`, with its normal along the z axis of `x` (its contacts are infinite) |
+| `add_weld(name, body, other_body)` | A weld between two bodies, disabled at first (see `set_weld_enabled()`) |
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
 | `add_site(name, x, size, rgba)` | A site in the world (a frame without physics) |
 | `add_imu(name, x, parent)` / `add_rangefinder(name, x, parent)` | An IMU / a rangefinder (along its z axis), on a body (or in the world) |
@@ -973,7 +986,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `look_at(position, target, up)` | (static) The pose of a camera at `position` that looks at `target` |
 | `add_touch_sensor(name, x, half_sizes, parent)` | A touch sensor: the normal force of the contacts inside a box, on a body (or in the world) |
 | `add_robot(robot, prefix, x, parent)` | A robot (e.g., of the robots library), placed at `x` in the world, or mounted at `x` on the body `parent`; returns its description in the scene |
-| `remove(name)` | Remove an object, site, sensor (by its site), camera, light, the floor, or a robot (by its prefixed root body) |
+| `remove(name)` | Remove an object, site, sensor (by its site), camera, light, weld, the floor, or a robot (by its prefixed root body) |
 | `build()` | The scene as a `DQ_MujocoModel`, with a "home" keyframe |
 
 ## Documentation

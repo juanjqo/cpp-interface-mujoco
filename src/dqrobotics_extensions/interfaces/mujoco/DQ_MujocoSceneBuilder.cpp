@@ -691,13 +691,13 @@ void DQ_MujocoSceneBuilder::Impl::remove(const std::string& name)
 {
     if (name.empty() || name == "world")
         throw std::invalid_argument("Bad call in DQ_MujocoSceneBuilder::remove. Invalid name \"" + name + "\".");
-    for (const mjtObj& type : {mjOBJ_BODY, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_GEOM})
+    for (const mjtObj& type : {mjOBJ_BODY, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_GEOM, mjOBJ_EQUALITY})
     {
         if (mjsElement* element = mjs_findElement(spec_, type, name.c_str()))
         {
             const std::set<mjsElement*> assets_before = used_assets(spec_);
             std::map<mjtObj, std::set<std::string>> names_before;
-            for (const mjtObj& named_type : {mjOBJ_BODY, mjOBJ_JOINT, mjOBJ_SITE, mjOBJ_ACTUATOR})
+            for (const mjtObj& named_type : {mjOBJ_BODY, mjOBJ_JOINT, mjOBJ_SITE, mjOBJ_ACTUATOR, mjOBJ_EQUALITY})
                 names_before[named_type] = names_of(spec_, named_type);
 
             // The sensors of a site go with it (those of the sites of a body are removed with it)
@@ -749,8 +749,8 @@ void DQ_MujocoSceneBuilder::Impl::remove(const std::string& name)
             return;
         }
     }
-    throw std::invalid_argument("Bad call in DQ_MujocoSceneBuilder::remove. There is no object, site or "
-                                "light \"" + name + "\" in the scene.");
+    throw std::invalid_argument("Bad call in DQ_MujocoSceneBuilder::remove. There is no object, site, "
+                                "light or weld \"" + name + "\" in the scene.");
 }
 
 bool DQ_MujocoSceneBuilder::Impl::was_removed(const mjtObj& type, const std::string& name) const
@@ -1411,11 +1411,11 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::add_robot(const DQ_MujocoRobotD
 }
 
 /**
- * @brief Remove an object, a site, a sensor, a camera, a light, the floor, or a robot
+ * @brief Remove an object, a site, a sensor, a camera, a light, a weld, the floor, or a robot
  * @param name Its name. For a sensor, the name of its site (e.g., of an IMU added with add_imu()). For
  *        a robot, the name of its root body with the prefix (e.g., "arm_base" or, for a
  *        floating-base robot, its floating base, e.g., "dog_trunk"): its joints, actuators and
- *        sensors are removed with it.
+ *        sensors are removed with it. The welds of a removed body are removed too.
  *
  * The meshes, textures and materials that only it used are removed too, so the same names can be used
  * again (e.g., to add the robot again with the same prefix).
@@ -1424,6 +1424,51 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::add_robot(const DQ_MujocoRobotD
 void DQ_MujocoSceneBuilder::remove(const std::string& name)
 {
     impl_->remove(name);
+}
+
+/**
+ * @brief Add a weld: a joint without motion between two bodies, that the program turns on and off, e.g., to
+ *        simulate a gripper or a suction cup without depending on the friction
+ * @param name Name of the weld.
+ * @param body,other_body The bodies (of the scene or of a robot, with the prefixed name), e.g., the last
+ *        link of an arm and a FREE object. One of them can be "world", to hold a body where it is.
+ *
+ * It starts disabled, and it is disabled again when the simulation is reset. While it is enabled with
+ * DQ_MujocoInterface::set_weld_enabled(), the bodies keep the relative pose that they had when it was
+ * enabled, also at a distance.
+ *
+ * @code
+ * scene.add_weld("grasp", "arm_link6", "crate");
+ * ...
+ * mi.set_weld_enabled("grasp", true);   // the arm holds the crate
+ * mi.set_weld_enabled("grasp", false);  // and releases it
+ * @endcode
+ *
+ * @throws std::invalid_argument If the name is in use, there is no body with one of the names, or both are
+ *         the same
+ */
+void DQ_MujocoSceneBuilder::add_weld(const std::string& name, const std::string& body, const std::string& other_body)
+{
+    const std::string function_name = error_msg_layout_ + "add_weld";
+    impl_->check_name_is_free(mjOBJ_EQUALITY, name);
+    if (body.empty() || other_body.empty())
+        throw std::invalid_argument(function_name + ". The name of a body is empty.");
+    if (impl_->body_or_world(body, function_name) == impl_->body_or_world(other_body, function_name))
+        throw std::invalid_argument(function_name + ". The body \"" + body + "\" cannot be welded to itself.");
+    mjsEquality* weld = mjs_addEquality(impl_->spec_, nullptr);
+    mjs_setName(weld->element, name.c_str());
+    weld->type = mjEQ_WELD;
+    weld->objtype = mjOBJ_BODY;
+    mjs_setString(weld->name1, body.c_str());
+    mjs_setString(weld->name2, other_body.c_str());
+    // The anchor, at the origin of the second body (by default, MuJoCo puts it 1 m away along y, which makes
+    // the weld much softer), no relative pose, and the scale of the torque
+    std::fill(weld->data, weld->data + mjNEQDATA, 0.0);
+    weld->data[10] = 1;
+    // Stiffer than by default (0.02 s): the bodies move apart 4 times less when the robot accelerates. MuJoCo
+    // uses at least two timesteps.
+    weld->solref[0] = 0.005;
+    weld->active = 0;
 }
 
 /**

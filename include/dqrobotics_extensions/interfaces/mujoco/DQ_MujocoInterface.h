@@ -319,6 +319,13 @@ public:
     void set_harness_enabled(const std::string& bodyname, const bool& flag);
     void remove_harness(const std::string& bodyname);
 
+    // Welds (added with DQ_MujocoSceneBuilder::add_weld(), or MuJoCo <weld> elements), also while the
+    // simulation runs: while a weld is enabled, its bodies keep the relative pose they had when it was
+    // enabled, e.g., to grasp and release an object. A reset puts them as they start
+    std::vector<std::string> get_weld_names() const;
+    void set_weld_enabled(const std::string& weldname, const bool& flag);
+    bool is_weld_enabled(const std::string& weldname) const;
+
 
     virtual ~DQ_MujocoInterface();
 private:

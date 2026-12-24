@@ -170,8 +170,12 @@ public:
                                         const DQ_robotics::DQ& pose = DQ_robotics::DQ(1),
                                         const std::string& parent_body = "");
 
-    // Remove an object, a site, a sensor (by its site), a camera, a light, the floor, or a robot (by
-    // the prefixed name of its root body)
+    // A weld between two bodies (or a body and the "world"), e.g., of a gripper and an object. It starts
+    // disabled: DQ_MujocoInterface::set_weld_enabled() holds the bodies as they are, and releases them
+    void add_weld(const std::string& name, const std::string& body, const std::string& other_body);
+
+    // Remove an object, a site, a sensor (by its site), a camera, a light, a weld, the floor, or a robot
+    // (by the prefixed name of its root body)
     void remove(const std::string& name);
 
     // Whether the geometries of a body collide (e.g., false for a KINEMATIC handle that is only seen

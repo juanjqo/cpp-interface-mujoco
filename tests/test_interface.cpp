@@ -1940,6 +1940,225 @@ static void edit_scene_sensors_while_running()
 // A camera 1 m above the ground (at x = 0) that looks along x, 160x120 pixels, 60 degrees of vertical
 // field of view; a red box whose front face is 1.8 m away, in the middle of the image; and a green box
 // above it, in the upper part of the image. No floor: the background is the sky.
+// An arm, a crate in front of it (without touching it), and a weld between them
+static void add_grasp(DQ_MujocoSceneBuilder& builder)
+{
+    builder.add_floor();
+    builder.add_robot(GenericManipulatorRobot::description(), "arm_");
+    builder.add_box("crate", 1 + 0.5*E_*(0.8*i_ + 0.5*k_), {0.03, 0.03, 0.03}, BODY::FREE, {1, 0, 0, 1}, 0.3);
+    builder.add_weld("grasp", "arm_link6", "crate");
+}
+
+static std::vector<std::string> grasp_joints()
+{
+    std::vector<std::string> names = GenericManipulatorRobot::description().joint_names;
+    for (auto& name : names)
+        name = "arm_" + name;
+    return names;
+}
+
+// The pose of a body in the frame of another one
+static DQ relative_pose(const DQ_MujocoInterface& mi, const std::string& body, const std::string& other_body)
+{
+    return conj(mi.get_body_pose(body))*mi.get_body_pose(other_body);
+}
+
+static void weld_grasp_and_release()
+{
+    DQ_MujocoSceneBuilder builder;
+    add_grasp(builder);
+    builder.add_weld("pin", "world", "crate");
+    CHECK_THROWS(std::invalid_argument, builder.add_weld("grasp", "arm_link5", "crate"));  // name in use
+    CHECK_THROWS(std::invalid_argument, builder.add_weld("", "arm_link5", "crate"));
+    CHECK_THROWS(std::invalid_argument, builder.add_weld("w", "arm_link5", "unknown"));
+    CHECK_THROWS(std::invalid_argument, builder.add_weld("w", "", "crate"));
+    CHECK_THROWS(std::invalid_argument, builder.add_weld("w", "crate", "crate"));
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.reset_simulation("home");
+    CHECK((mi.get_weld_names() == std::vector<std::string>{"grasp", "pin"}));
+    CHECK(!mi.is_weld_enabled("grasp") && !mi.is_weld_enabled("pin"));
+    CHECK_THROWS(std::runtime_error, mi.set_weld_enabled("unknown", true));
+    CHECK_THROWS(std::runtime_error, mi.is_weld_enabled("unknown"));
+    auto steps = [&](const int& n) {
+        for (int i = 0; i < n; i++)
+            mi.trigger_next_simulation_step();
+    };
+    const std::vector<std::string> joints = grasp_joints();
+    const VectorXd q_home = mi.get_joint_positions(joints);
+
+    // The crate, while it falls, is held where it is
+    steps(50);
+    mi.set_weld_enabled("grasp", true);
+    CHECK(mi.is_weld_enabled("grasp"));
+    const DQ x = relative_pose(mi, "arm_link6", "crate");
+    mi.set_joint_target_positions(joints, q_home + vec({0.8, 0.2, -0.3, 0.5, 0.3, 1.0}));
+    double error = 0;
+    for (int i = 0; i < 1000; i++)
+    {
+        steps(1);
+        error = std::max(error, pose_error(relative_pose(mi, "arm_link6", "crate"), x));
+    }
+    CHECK(error < 0.01);
+    CHECK(mi.get_body_pose("crate").translation().q(3) > 0.2);
+    // Enabling it again does not change the pose that it keeps
+    mi.set_weld_enabled("grasp", true);
+    steps(500);
+    CHECK(pose_error(relative_pose(mi, "arm_link6", "crate"), x) < 0.002);
+
+    // It falls when it is released, and it can be held again, now in the world
+    mi.set_weld_enabled("grasp", false);
+    CHECK(!mi.is_weld_enabled("grasp"));
+    const double z = mi.get_base_pose("crate").translation().q(3);
+    steps(50);
+    CHECK(mi.get_base_pose("crate").translation().q(3) < z - 0.03);
+    mi.set_weld_enabled("pin", true);
+    const DQ x_pin = mi.get_base_pose("crate");
+    steps(1000);
+    CHECK(pose_error(mi.get_base_pose("crate"), x_pin) < 0.002);
+
+    // A reset disables them
+    mi.reset_simulation("home");
+    CHECK(!mi.is_weld_enabled("grasp") && !mi.is_weld_enabled("pin"));
+    steps(1000);
+    CHECK(std::abs(mi.get_base_pose("crate").translation().q(3) - 0.03) < 0.002);
+}
+
+static void weld_while_running()
+{
+    // A kinematic hand lifts a crate and leaves it, in real time
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    builder.add_box("hand", 1 + 0.5*E_*(0.2*k_), {0.05, 0.05, 0.01}, BODY::KINEMATIC);
+    builder.add_box("crate", 1 + 0.5*E_*(0.05*k_), {0.05, 0.05, 0.05}, BODY::FREE, {1, 0, 0, 1}, 1.0);
+    builder.add_weld("grasp", "hand", "crate");
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.start_simulation();
+    sleep_for(0.05);
+    mi.set_weld_enabled("grasp", true);
+    CHECK(mi.is_weld_enabled("grasp"));
+    for (int i = 1; i <= 100; i++)
+    {
+        mi.set_body_pose("hand", 1 + 0.5*E_*((0.2 + 0.005*i)*k_));
+        sleep_for(0.002);
+    }
+    sleep_for(0.3);
+    CHECK(std::abs(mi.get_base_pose("crate").translation().q(3) - 0.55) < 0.005);
+    mi.set_weld_enabled("grasp", false);
+    CHECK(!mi.is_weld_enabled("grasp"));
+    sleep_for(0.5);
+    CHECK(mi.get_base_pose("crate").translation().q(3) < 0.1);
+}
+
+static void weld_after_edits()
+{
+    DQ_MujocoSceneBuilder builder;
+    add_grasp(builder);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.reset_simulation("home");
+    auto steps = [&](const int& n) {
+        for (int i = 0; i < n; i++)
+            mi.trigger_next_simulation_step();
+    };
+    steps(50);
+    mi.set_weld_enabled("grasp", true);
+    const DQ x = relative_pose(mi, "arm_link6", "crate");
+    auto check_held = [&]() {
+        CHECK(mi.is_weld_enabled("grasp"));
+        steps(500);
+        CHECK(pose_error(relative_pose(mi, "arm_link6", "crate"), x) < 0.002);
+    };
+
+    // An edit keeps it, also after one that fails, and if its id changes
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.add_sphere("ball", 1 + 0.5*E_*(-1.0*i_ + 0.1*k_), 0.05, BODY::FREE);
+        scene.add_weld("other", "ball", "world");
+    });
+    CHECK(!mi.is_weld_enabled("other"));
+    check_held();
+    CHECK_THROWS(std::runtime_error, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.remove("grasp");
+        throw std::runtime_error("cancelled");
+    }));
+    check_held();
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_site("s", DQ(1)); });
+    check_held();
+
+    // One that is removed and added again is new
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.remove("grasp");
+        scene.add_weld("grasp", "arm_link6", "crate");
+    });
+    CHECK(!mi.is_weld_enabled("grasp"));
+    CHECK((mi.get_weld_names() == std::vector<std::string>{"other", "grasp"}));
+
+    // It goes with its body, and its name can be used again
+    mi.set_weld_enabled("grasp", true);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.remove("crate");
+        scene.add_weld("grasp", "arm_link6", "ball");
+    });
+    CHECK(!mi.is_weld_enabled("grasp"));
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("arm_base"); });
+    CHECK((mi.get_weld_names() == std::vector<std::string>{"other"}));
+}
+
+static void weld_of_a_model()
+{
+    // Welds of the XML, enabled from the start: one with a relative pose and an anchor, and one of sites, which
+    // brings its body from 10 cm away. Without gravity, since the weld with an anchor is soft
+    DQ_MujocoModel model;
+    model.name = "welds.xml";
+    model.xml = R"(<mujoco>
+      <option gravity="0 0 0"/>
+      <worldbody>
+        <site name="hook" pos="1 0 2"/>
+        <body name="a" pos="0 0 1"><freejoint/><geom size="0.05"/></body>
+        <body name="b" pos="0 0 1.5"><freejoint/><geom size="0.05"/></body>
+        <body name="c" pos="1 0 1.9"><freejoint/><geom size="0.05"/><site name="ring"/></body>
+      </worldbody>
+      <equality>
+        <weld name="pin" body1="world" body2="a" anchor="0.1 0 0.2" relpose="0.1 0 1.2 1 0 0 0"/>
+        <weld name="pair" body1="a" body2="b"/>
+        <weld name="hang" site1="hook" site2="ring"/>
+        <connect name="not_a_weld" body1="c" anchor="0 0 0" active="false"/>
+      </equality>
+    </mujoco>)";
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(model);
+    CHECK((mi.get_weld_names() == std::vector<std::string>{"pin", "pair", "hang"}));
+    CHECK_THROWS(std::runtime_error, mi.set_weld_enabled("not_a_weld", false));
+    auto check_at = [&](const DQ& x) {
+        for (int i = 0; i < 1000; i++)
+            mi.trigger_next_simulation_step();
+        CHECK(pose_error(mi.get_base_pose("a"), x) < 0.005);
+        CHECK(pose_error(mi.get_base_pose("b"), x*(1 + 0.5*E_*(0.5*k_))) < 0.005);
+        CHECK(error_of(mi.get_base_pose("c").translation() - (1.0*i_ + 2.0*k_)) < 0.005);
+    };
+    check_at(1 + 0.5*E_*(1.0*k_));
+
+    // Enabled again with "a" somewhere else, turned: its anchor is used too
+    mi.set_weld_enabled("pin", false);
+    mi.set_weld_enabled("pair", false);
+    const DQ x = test_pose();
+    mi.set_base_twist("a", DQ(0));
+    mi.set_base_twist("b", DQ(0));
+    mi.set_base_pose("a", x);
+    mi.set_base_pose("b", x*(1 + 0.5*E_*(0.5*k_)));
+    mi.set_weld_enabled("pin", true);
+    mi.set_weld_enabled("pair", true);
+    check_at(x);
+
+    // A reset puts it as in the model
+    mi.set_weld_enabled("pair", false);
+    mi.reset_simulation();
+    CHECK(mi.is_weld_enabled("pin") && mi.is_weld_enabled("pair"));
+    check_at(1 + 0.5*E_*(1.0*k_));
+}
+
 static void add_camera_test_objects(DQ_MujocoSceneBuilder& builder)
 {
     builder.add_box("red", 1 + 0.5*E_*(2.0*i_ + 1.0*k_), {0.2, 0.2, 0.2}, BODY::FIXED, {1, 0, 0, 1});
@@ -3746,6 +3965,10 @@ int main(int argc, char** argv)
         {"scene_builder_planes", scene_builder_planes},
         {"scene_builder_meshes", scene_builder_meshes},
         {"edit_scene_meshes", edit_scene_meshes},
+        {"weld_grasp_and_release", weld_grasp_and_release},
+        {"weld_while_running", weld_while_running},
+        {"weld_after_edits", weld_after_edits},
+        {"weld_of_a_model", weld_of_a_model},
         {"real_time_simulation", real_time_simulation},
         {"commands_and_teleports_while_running", commands_and_teleports_while_running},
         {"motor_commands", motor_commands},

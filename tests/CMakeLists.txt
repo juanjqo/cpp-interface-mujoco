@@ -85,6 +85,10 @@ set(TESTS
     scene_builder_planes
     scene_builder_meshes
     edit_scene_meshes
+    weld_grasp_and_release
+    weld_while_running
+    weld_after_edits
+    weld_of_a_model
     real_time_simulation
     commands_and_teleports_while_running
     motor_commands
