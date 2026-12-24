@@ -190,6 +190,8 @@ docker compose -f compose.macos.yaml up --build
 and open the window in the browser, at <http://localhost:6080/vnc.html?autoconnect=true&resize=scale>. It is drawn in
 software, because Docker has no access to the GPU of the Mac.
 
+Without a GPU, the window is faster if you turn off Shadow and Reflection in the Visualization panel.
+
 To run another example, give its name, e.g., `docker compose run --rm demo ./gui` (with the same `-f` file).
 
 ### Debian package
