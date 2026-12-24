@@ -183,17 +183,13 @@ void project_on_ground(const mjModel* m, const mjData* d, const int& root, const
         mju_scl3(normal, normal, -1);
 }
 
-void draw_centers_of_mass(const mjvScene& scn, const std::vector<CenterOfMassMarker>& markers)
+void draw_over_scene(const mjvScene& scn, const std::function<void(const double& factor)>& draw)
 {
     // Those views replace the colors of the scene
-    if (markers.empty() || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
+    if (scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
-    float eye[3];
-    for (int k = 0; k < 3; k++)
-        eye[k] = 0.5f * (scn.camera[0].pos[k] + scn.camera[1].pos[k]);
-
     glPushAttrib(GL_ENABLE_BIT | GL_LINE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT
-                 | GL_POLYGON_BIT | GL_LIGHTING_BIT);
+                 | GL_POLYGON_BIT | GL_LIGHTING_BIT | GL_POINT_BIT);
     glDisable(GL_LIGHTING);
     glDisable(GL_FOG);
     glDisable(GL_TEXTURE_2D);
@@ -209,15 +205,26 @@ void draw_centers_of_mass(const mjvScene& scn, const std::vector<CenterOfMassMar
     for (const bool visible : {false, true})
     {
         glDepthFunc(visible ? GL_GEQUAL : GL_LESS);
-        const double factor = visible ? 1.0 : 0.5;
+        draw(visible ? 1.0 : 0.5);
+    }
+    glPopAttrib();
+}
+
+void draw_centers_of_mass(const mjvScene& scn, const std::vector<CenterOfMassMarker>& markers)
+{
+    if (markers.empty())
+        return;
+    float eye[3];
+    for (int k = 0; k < 3; k++)
+        eye[k] = 0.5f * (scn.camera[0].pos[k] + scn.camera[1].pos[k]);
+    draw_over_scene(scn, [&](const double& factor) {
         for (const CenterOfMassMarker& marker : markers)
         {
             if (marker.projected)
                 draw_projection(marker, factor);
             draw_sphere(marker, eye, factor * marker.opacity);
         }
-    }
-    glPopAttrib();
+    });
 }
 
 }  // namespace DQ_robotics_extensions

@@ -15,6 +15,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoSceneBuilderImpl.h"
 #include "DQ_MujocoCameras.h"
 #include "DQ_MujocoCenterOfMass.h"
+#include "DQ_MujocoSupportPolygon.h"
 #include "DQ_MujocoLogo.h"
 #ifdef DQ_MUJOCO_HAS_GUI
 #include "DQ_MujocoGui.h"
@@ -301,8 +302,8 @@ public:
     //   commands go to a buffer applied before each step, so the user never waits for mj_step().
     //
     // Locks, always taken in this order: viewer_mutex_ -> physics_mutex_ -> {state_mutex_,
-    // command_mutex_}. reference_frames_mutex_, trajectories_mutex_, centers_of_mass_mutex_ and
-    // lookup_mutex_ are leaves: no other lock is taken while holding them.
+    // command_mutex_}. reference_frames_mutex_, trajectories_mutex_, centers_of_mass_mutex_,
+    // support_polygons_mutex_ and lookup_mutex_ are leaves: no other lock is taken while holding them.
     //----------------------------------------------------------------------------------------------
     using ThreadManager = marinholab::sas::core::ThreadManager;
     using steady_clock = std::chrono::steady_clock;
@@ -331,6 +332,7 @@ public:
 
     // State published by the physics thread after each step, read by the getters while running
     mjData* snapshot_ = nullptr;
+    std::vector<SupportContact> snapshot_support_contacts_;  // snapshot_ has no contacts
     std::mutex state_mutex_;
 
     // Data where the gravity forces are computed (get_joint_gravity_forces()), made on first use.
@@ -542,6 +544,17 @@ public:
     std::mutex centers_of_mass_mutex_;
     bool center_of_mass_projection_{true};  // of set_center_of_mass_view(), with viewer_mutex_
 
+    // Support polygons drawn in the viewer (add_support_polygon()), by body
+    struct SupportPolygon
+    {
+        int body;
+        double opacity;
+    };
+    static constexpr double SUPPORT_POLYGON_OPACITY = 0.35;  // the default of add_support_polygon()
+    std::map<std::string, SupportPolygon> support_polygons_;
+    std::mutex support_polygons_mutex_;
+    bool support_polygon_view_{false};  // of set_support_polygon_view(), with viewer_mutex_
+
     std::mutex trajectories_mutex_;  // the trails grow in the physics thread while the viewer draws them
 
     /**
@@ -743,6 +756,7 @@ public:
         m_ = m;
         d_ = d;
         snapshot_ = snapshot;
+        snapshot_support_contacts_.clear();
         mjv_defaultPerturb(&pert_);  // the bodies of the previous model
         perturb_force_applied_ = false;
 #ifdef DQ_MUJOCO_HAS_GUI
@@ -763,6 +777,10 @@ public:
         {
             std::lock_guard<std::mutex> lock(centers_of_mass_mutex_);
             centers_of_mass_.clear();
+        }
+        {
+            std::lock_guard<std::mutex> lock(support_polygons_mutex_);
+            support_polygons_.clear();
         }
         {
             // The trails of the bodies and sites of the previous model
@@ -871,6 +889,7 @@ public:
         // (<statistic center/extent> and <visual><global azimuth/elevation>).
         mjv_defaultFreeCamera(m_, &cam_);
         mjv_defaultOption(&opt_);
+        support_polygon_view_ = false;  // as the options
         mjv_defaultScene(&scn_);
         mjr_defaultContext(&con_);
 
@@ -1006,6 +1025,7 @@ public:
             std::lock_guard<std::mutex> state_lock(state_mutex_);
             mj_deleteData(snapshot_);
             snapshot_ = mj_makeData(m_);
+            snapshot_support_contacts_.clear();
         }
         _free_gravity_data();
         {
@@ -1046,14 +1066,21 @@ public:
             xfrc_without_harnesses_.assign(6 * m_->nbody, 0);
         }
         {
-            // The same with the centers of mass
-            std::lock_guard<std::mutex> centers_lock(centers_of_mass_mutex_);
-            for (auto it = centers_of_mass_.begin(); it != centers_of_mass_.end();)
+            // The same with the centers of mass and the support polygons
+            auto update_bodies = [&](auto& items) {
+                for (auto it = items.begin(); it != items.end();)
+                {
+                    it->second.body = mj_name2id(m_, mjOBJ_BODY, it->first.c_str());
+                    const bool keep = it->second.body > 0 && !scene.was_removed(mjOBJ_BODY, it->first);
+                    it = keep ? std::next(it) : items.erase(it);
+                }
+            };
             {
-                it->second.body = mj_name2id(m_, mjOBJ_BODY, it->first.c_str());
-                const bool keep = it->second.body > 0 && !scene.was_removed(mjOBJ_BODY, it->first);
-                it = keep ? std::next(it) : centers_of_mass_.erase(it);
+                std::lock_guard<std::mutex> centers_lock(centers_of_mass_mutex_);
+                update_bodies(centers_of_mass_);
             }
+            std::lock_guard<std::mutex> polygons_lock(support_polygons_mutex_);
+            update_bodies(support_polygons_);
         }
         {
             // The body and site ids can change. The trails whose source was removed stay as they are.
@@ -1293,6 +1320,56 @@ public:
     }
 
     /**
+     * @brief _get_support_polygon_markers returns the support polygons to draw: those of
+     *        add_support_polygon() and, with set_support_polygon_view(), those of all the robots with a
+     *        floating base. The caller must hold viewer_mutex_ and physics_mutex_.
+     */
+    std::vector<SupportPolygonMarker> _get_support_polygon_markers()
+    {
+        std::vector<SupportPolygonMarker> markers;
+        std::map<int, double> opacities;  // by body
+        {
+            std::lock_guard<std::mutex> lock(support_polygons_mutex_);
+            for (const auto& [name, p] : support_polygons_)
+                opacities[p.body] = p.opacity;
+        }
+        if (support_polygon_view_)
+            for (int j = 0; j < m_->njnt; j++)
+            {
+                const int root = m_->body_rootid[m_->jnt_bodyid[j]];
+                const bool is_floating = m_->body_jntnum[root] > 0
+                                         && m_->jnt_type[m_->body_jntadr[root]] == mjJNT_FREE;
+                if (m_->jnt_type[j] != mjJNT_FREE && is_floating)
+                    opacities.try_emplace(root, SUPPORT_POLYGON_OPACITY);
+            }
+        if (opacities.empty())
+            return markers;
+        std::vector<SupportContact> contacts;
+        find_support_contacts(m_, d_, contacts);
+        for (const auto& [body, opacity] : opacities)
+        {
+            SupportPolygonMarker marker{support_polygon(m_, contacts, body), opacity, false};
+            marker.stable = stability_margin(marker.vertices, d_->subtree_com + 3 * body) >= 0;
+            if (!marker.vertices.empty())
+                markers.push_back(std::move(marker));
+        }
+        return markers;
+    }
+
+    /**
+     * @brief _get_support_polygon returns the support polygon of a body, with the data that read_state()
+     *        gives.
+     */
+    std::vector<Point> _get_support_polygon(const mjData* d, const int& body) const
+    {
+        if (d == snapshot_)
+            return support_polygon(m_, snapshot_support_contacts_, body);
+        std::vector<SupportContact> contacts;
+        find_support_contacts(m_, d, contacts);
+        return support_polygon(m_, contacts, body);
+    }
+
+    /**
      * @brief _update_trails adds the current positions of the bodies and sites to their trails. The
      *        caller must hold physics_mutex_. (Those of the reference frames grow in
      *        set_reference_frame_pose().)
@@ -1502,9 +1579,11 @@ public:
             double simulation_time;
             std::vector<mjtNum> harness_points(3 * harnesses.size(), 0);
             std::vector<CenterOfMassMarker> centers_of_mass;
+            std::vector<SupportPolygonMarker> support_polygons;
             {
                 std::lock_guard<std::mutex> physics_lock(physics_mutex_);
                 centers_of_mass = _get_center_of_mass_markers();
+                support_polygons = _get_support_polygon_markers();
                 mjvOption options = opt_;
                 options.flags[mjVIS_COM] = 0;  // the markers replace the spheres of MuJoCo
                 mjv_updateScene(m_, d_, &options, &pert_, &cam_, mjCAT_ALL, &scn_);
@@ -1538,7 +1617,7 @@ public:
                                                        avg_computation_time_microseconds_.load()};
                 const std::vector<MujocoGui::Harness> gui_harnesses = _gui_harnesses(harnesses, harness_points);
                 viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_, camera_tracking_body_,
-                                             center_of_mass_projection_, statistics,
+                                             center_of_mass_projection_, support_polygon_view_, statistics,
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
@@ -1568,6 +1647,7 @@ public:
                 _harness(gui->harness_input());
                 mjr_render(viewport, &scn_, &con_);
                 _draw_polylines(polylines);
+                draw_support_polygons(scn_, support_polygons);
                 draw_centers_of_mass(scn_, centers_of_mass);
                 gui->render();
                 gui_drawn = true;
@@ -1577,6 +1657,7 @@ public:
             {
                 mjr_render(viewport, &scn_, &con_);
                 _draw_polylines(polylines);
+                draw_support_polygons(scn_, support_polygons);
                 draw_centers_of_mass(scn_, centers_of_mass);
             }
 
@@ -2021,6 +2102,7 @@ public:
         mju_copy(snapshot_->site_xpos, d_->site_xpos, 3 * m_->nsite);
         mju_copy(snapshot_->site_xmat, d_->site_xmat, 9 * m_->nsite);
         mju_copy(snapshot_->sensordata, d_->sensordata, m_->nsensordata);
+        find_support_contacts(m_, d_, snapshot_support_contacts_);
     }
 
     /**
@@ -3429,6 +3511,19 @@ void DQ_MujocoInterface::set_center_of_mass_view(const bool &flag)
 }
 
 /**
+ * @brief Show or hide the support polygon of all the robots of the scene with a floating base
+ *
+ * They are the kinematic trees with a free joint and hinge, slide or ball joints: loose objects and robots
+ * fixed to the world are not included. The polygons of add_support_polygon() are always shown.
+ */
+void DQ_MujocoInterface::set_support_polygon_view(const bool& flag)
+{
+    _check_model();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->support_polygon_view_ = flag;
+}
+
+/**
  * @brief Show or hide the frames of the sites defined in the XML model
  * @param flag true to show the site frames (default), false to hide them
  *
@@ -4352,6 +4447,102 @@ void DQ_MujocoInterface::remove_center_of_mass(const std::string& bodyname)
 }
 
 /**
+ * @brief Get the support polygon of a robot: the convex hull, seen from above, of its contacts with the
+ *        environment
+ * @param bodyname Name of the body: the floating base for the whole robot. As in get_center_of_mass(), it
+ *        includes everything attached below it.
+ * @return The vertices in the world (pure quaternions), counterclockwise from above. Each one is a contact
+ *         point, with its own height. There are two if the support is a line (e.g., the trot of a quadruped),
+ *         one if it is a point, and none in the air.
+ *
+ * Only the contacts that hold the robot from below count: those whose normal is at most 60 degrees from the
+ * vertical (e.g., not a hand on a wall), and that are not of the robot with itself. A foot that carries less
+ * than 1% of the weight does not count either, so that the polygon does not flicker when it grazes the ground.
+ *
+ * @note The contacts are those that MuJoCo computed in the last step, or when the robot was last moved.
+ * @throws std::runtime_error If the body does not exist
+ * @throws std::invalid_argument If the body is the world
+ */
+std::vector<DQ> DQ_MujocoInterface::get_support_polygon(const std::string& bodyname) const
+{
+    _check_model();
+    const int body = impl_->_get_body_handle(bodyname);
+    if (body == 0)
+        throw std::invalid_argument(error_msg_layout_ + "get_support_polygon. The body is the world.");
+    const std::vector<Point> polygon = impl_->read_state([&](const mjData* d) {
+        return impl_->_get_support_polygon(d, body);
+    });
+    std::vector<DQ> vertices;
+    for (const Point& p : polygon)
+        vertices.push_back(DQ(0, p[0], p[1], p[2]));
+    return vertices;
+}
+
+/**
+ * @brief Get the static stability margin of a robot: the horizontal distance from its center of mass to the
+ *        border of its support polygon (see get_center_of_mass() and get_support_polygon())
+ * @param bodyname Name of the body, e.g., the floating base of a robot.
+ * @return Distance in meters: positive if the center of mass is above the polygon, negative if it is outside
+ *         or the support is a line or a point, and -infinity if there is no support.
+ *
+ * @note It tells if the robot is balanced when it is still or moves slowly. A robot that walks fast can have a
+ *       negative margin without falling. The polygon is horizontal, so on stairs and steep slopes it is an
+ *       approximation.
+ * @throws std::runtime_error If the body does not exist
+ * @throws std::invalid_argument If the body is the world
+ */
+double DQ_MujocoInterface::get_stability_margin(const std::string& bodyname) const
+{
+    _check_model();
+    const int body = impl_->_get_body_handle(bodyname);
+    if (body == 0)
+        throw std::invalid_argument(error_msg_layout_ + "get_stability_margin. The body is the world.");
+    return impl_->read_state([&](const mjData* d) {
+        return stability_margin(impl_->_get_support_polygon(d, body), d->subtree_com + 3 * body);
+    });
+}
+
+/**
+ * @brief Draw the support polygon of a robot (see get_support_polygon())
+ * @param bodyname Name of the body, e.g., the floating base of a robot.
+ * @param opacity Of the area, between 0 (only the border) and 1 (opaque).
+ *
+ * It is green if the center of mass is above it, and red otherwise. It is only drawn in the viewer, and
+ * also seen through the robot, fainter. With add_center_of_mass(), the projection of the center of mass is
+ * drawn too.
+ *
+ * Calling it again for the same body replaces its opacity. It is removed with its body, and by
+ * load_model(). In HEADLESS mode it is stored but not drawn.
+ *
+ * @throws std::runtime_error If the body does not exist
+ * @throws std::invalid_argument If the body is the world, or the opacity is out of range
+ */
+void DQ_MujocoInterface::add_support_polygon(const std::string& bodyname, const double& opacity)
+{
+    const std::string function_name = error_msg_layout_ + "add_support_polygon";
+    _check_model();
+    const int body = impl_->_get_body_handle(bodyname);
+    if (body == 0)
+        throw std::invalid_argument(function_name + ". The body is the world.");
+    if (!(opacity >= 0 && opacity <= 1))
+        throw std::invalid_argument(function_name + ". The opacity must be between 0 and 1.");
+    std::lock_guard<std::mutex> lock(impl_->support_polygons_mutex_);
+    impl_->support_polygons_[bodyname] = {body, opacity};
+}
+
+/**
+ * @brief Remove the drawing of a support polygon added with add_support_polygon()
+ * @throws std::runtime_error If it was not added
+ */
+void DQ_MujocoInterface::remove_support_polygon(const std::string& bodyname)
+{
+    std::lock_guard<std::mutex> lock(impl_->support_polygons_mutex_);
+    if (impl_->support_polygons_.erase(bodyname) == 0)
+        throw std::runtime_error(error_msg_layout_ + "remove_support_polygon. The support polygon of \"" + bodyname
+                                 + "\" was not added.");
+}
+
+/**
  * @brief add_harness holds a body towards an anchor point in the world, as the harness a robot
  *        hangs from while it is tested
  * @param bodyname The body
@@ -4733,7 +4924,7 @@ void DQ_MujocoInterface::set_camera_tracking(const std::string& bodyname)
 
 /**
  * @brief The version of this library
- * @return The version, as major.minor.patch (e.g., "1.3.0"). It is that of the library the program
+ * @return The version, as major.minor.patch (e.g., "1.3.1"). It is that of the library the program
  *         runs with, which can be other than the one it was compiled with.
  */
 std::string DQ_MujocoInterface::get_version()

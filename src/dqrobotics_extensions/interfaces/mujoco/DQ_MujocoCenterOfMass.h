@@ -9,6 +9,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 
 #pragma once
 #include "mujoco/mujoco.h"
+#include <functional>
 #include <vector>
 
 namespace DQ_robotics_extensions
@@ -40,8 +41,15 @@ void project_on_ground(const mjModel* m, const mjData* d, const int& root, const
                        mjtNum ground[3], mjtNum normal[3]);
 
 /**
- * @brief draw_centers_of_mass draws the markers on the scene that mjr_render() just drew, with OpenGL:
+ * @brief draw_over_scene draws markers on the scene that mjr_render() just drew, with OpenGL:
  *        mjr_render() leaves the matrices of the camera loaded, and the depth buffer of the scene.
+ * @param draw Draws the markers, with their opacity multiplied by factor. It is called twice: for their
+ *        parts behind the scene, fainter, and for the visible ones.
+ */
+void draw_over_scene(const mjvScene& scn, const std::function<void(const double& factor)>& draw);
+
+/**
+ * @brief draw_centers_of_mass draws the markers with draw_over_scene().
  *
  * The center of mass is usually inside the robot, so the parts of a marker behind the scene are
  * drawn too, but fainter.

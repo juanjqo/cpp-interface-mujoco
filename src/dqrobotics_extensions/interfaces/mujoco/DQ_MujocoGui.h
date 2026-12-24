@@ -89,6 +89,7 @@ public:
         mjvCamera& cam;
         std::string& tracking_body;  // body followed by the camera (empty: none)
         bool& center_of_mass_projection;  // with the centers of mass (mjVIS_COM)
+        bool& support_polygons;  // of the robots with a floating base
         Statistics statistics;
         int window_width, window_height;            // screen coordinates (mouse, layout)
         int framebuffer_width, framebuffer_height;  // pixels (rendering)

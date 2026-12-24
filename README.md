@@ -28,6 +28,7 @@ The programs that use it can be in C++17.
   images with the layout of a ROS `sensor_msgs/Image`; add them to scenes in code, on robots or in the world
 - Reference frames: draw named frames at runtime from dual quaternion poses, without editing the XML model
 - Center of mass: read it, and draw it with its projection onto the ground
+- Support polygon of legged robots: read it, with the static stability margin, and draw it
 - Trajectories: draw paths, and the trails that bodies, sites and reference frames leave as they move
 - Visualization toggles: wireframe, joint axes, contact forces, center of mass, site frames
 - GUI (optional): docked panels around the 3D view, in the style of the editors of 3D tools: the tree of bodies,
@@ -770,6 +771,31 @@ through it, fainter. The projection is a vertical line to the first surface belo
 there is none), with a disc where it lands. Without its radius, the disc is 0.6 times as big as the sphere.
 `set_center_of_mass_view(true)`, or "Center of Mass" in the GUI, shows those of all the robots.
 
+### Support polygon
+
+```cpp
+//                      body      opacity of the area
+mi.add_support_polygon("pelvis",  0.35);  // the default
+std::vector<DQ> vertices = mi.get_support_polygon("pelvis");  // in the world, counterclockwise from above
+double margin = mi.get_stability_margin("pelvis");  // in meters, negative outside the polygon
+mi.remove_support_polygon("pelvis");
+```
+
+It is the convex hull, seen from above, of the contacts of the robot with its environment. MuJoCo computes them, so
+there is nothing to configure, and it works with any number of legs. It is a line if the support is on two points
+(e.g., the trot of a quadruped), and empty in the air. It is drawn on the ground, green if the center of mass is above
+it and red otherwise.
+
+Only the contacts that hold the robot from below count (e.g., not a hand on a wall), and only the feet that carry at
+least 1% of the weight, so that the polygon does not flicker when a foot grazes the ground.
+
+`get_stability_margin()` is the horizontal distance from the center of mass to the border of the polygon. It is a
+static criterion: it tells if the robot is balanced when it is still or moves slowly, but a robot that walks fast can
+have a negative margin without falling. On stairs and steep slopes it is an approximation. In the air it is
+`-infinity`.
+
+`set_support_polygon_view(true)`, or "Support Polygon" in the GUI, shows those of all the robots with a floating base.
+
 ## API
 
 | Method | Description |
@@ -781,7 +807,7 @@ there is none), with a disc where it lands. Without its radius, the disc is 0.6 
 | `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
 | `get_real_time_factor()` | Simulated time per wall-clock time over the last 0.5 s (0 when not running) |
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
-| `get_version()` | (static) Version of the library, e.g., `"1.3.0"` |
+| `get_version()` | (static) Version of the library, e.g., `"1.3.1"` |
 | `get_simulation_time()` | Simulation time in seconds |
 | `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless) |
 | `reset_simulation()` / `reset_simulation(keyframe)` | Reset the state to the model's initial configuration or to a keyframe |
@@ -808,7 +834,10 @@ there is none), with a disc where it lands. Without its radius, the disc is 0.6 
 | `get_trajectory(name)` / `clear_trajectory(name)` / `remove_trajectory(name)` | Points of a trajectory or a trail / remove its points / remove it |
 | `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
 | `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |
-| `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_site_frame_view` | Visualization toggles |
+| `get_support_polygon(body)` | Support polygon of a robot, given its floating base: its vertices in the world (pure quaternions) |
+| `get_stability_margin(body)` | Horizontal distance from the center of mass to the border of the support polygon, negative outside |
+| `add_support_polygon(body, opacity)` / `remove_support_polygon(body)` | Draw it / stop drawing it |
+| `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Visualization toggles |
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show the [GUI](#gui) of the viewer (off by default) / whether it is shown / (static) whether the library has it |
 
 `DQ_MujocoSceneBuilder`:

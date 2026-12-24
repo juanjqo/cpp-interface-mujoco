@@ -2028,6 +2028,7 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         ImGui::Checkbox("Ground Projection", &frame.center_of_mass_projection);
         ImGui::EndDisabled();
         ImGui::Unindent();
+        ImGui::Checkbox("Support Polygon", &frame.support_polygons);
         static const int elements[] = {mjVIS_JOINT, mjVIS_ACTUATOR, mjVIS_INERTIA, mjVIS_CONTACTPOINT,
                                        mjVIS_CONTACTFORCE, mjVIS_TRANSPARENT, mjVIS_CONVEXHULL, mjVIS_CAMERA,
                                        mjVIS_LIGHT, mjVIS_TENDON, mjVIS_RANGEFINDER, mjVIS_CONSTRAINT,

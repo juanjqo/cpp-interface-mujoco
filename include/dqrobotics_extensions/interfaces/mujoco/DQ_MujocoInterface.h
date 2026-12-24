@@ -137,7 +137,7 @@ public:
     DQ_MujocoInterface(const DQ_MujocoInterface&) = delete;
     DQ_MujocoInterface& operator= (const DQ_MujocoInterface&) = delete;
 
-    static std::string get_version();  // of this library, e.g., "1.3.0"
+    static std::string get_version();  // of this library, e.g., "1.3.1"
 
     void load_model(const std::string& xml_model);
     void load_model(const DQ_MujocoModel& model);
@@ -167,6 +167,7 @@ public:
     void set_joint_view(const bool& flag);
     void set_contact_view(const bool &flag);
     void set_center_of_mass_view(const bool& flag);
+    void set_support_polygon_view(const bool& flag);
     void set_site_frame_view(const bool& flag);
     void set_camera_tracking(const std::string& bodyname);
     // Shadows and reflections of the window, as the checkboxes of the GUI. Turning them off makes the
@@ -291,6 +292,15 @@ public:
                             const bool& project_on_ground = true,
                             const double& projection_radius = 0.0);
     void remove_center_of_mass(const std::string& bodyname);
+
+    // Support polygon of a robot, given its floating base: the convex hull, seen from above, of its contacts
+    // with the environment (pure quaternions in the world, counterclockwise; empty in the air)
+    std::vector<DQ_robotics::DQ> get_support_polygon(const std::string& bodyname) const;
+    // Horizontal distance from the center of mass to the border of the polygon, negative outside
+    double get_stability_margin(const std::string& bodyname) const;
+    // Draws the polygon in the viewer: green if the center of mass is above it, and red otherwise
+    void add_support_polygon(const std::string& bodyname, const double& opacity = 0.35);
+    void remove_support_polygon(const std::string& bodyname);
 
     // Harnesses: hold a body (from a point in its frame, by default its origin) towards an anchor
     // point in the world, as the one a robot hangs from, with

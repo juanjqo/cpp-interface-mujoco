@@ -18,7 +18,7 @@ or a single one (this is how CTest calls them) with
 The tests must run from the directory that contains the test models (CTest does this).
 Most tests run in HEADLESS mode. The ones that check the window (load_model_twice,
 two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window,
-center_of_mass_in_window, camera_tracking,
+center_of_mass_in_window, support_polygon_in_window, camera_tracking,
 viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode, shadows_and_reflections_in_window_mode) need a
 display; on a headless machine, use
 xvfb-run.
@@ -29,6 +29,7 @@ xvfb-run.
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
 #include <GLFW/glfw3.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -625,6 +626,174 @@ static void center_of_mass_in_window()
         mi.add_center_of_mass("link", 0.1, 0.5, true, 0.2);
         show_for(mi, 0.2);
         mi.remove_center_of_mass("base");
+    }
+    CHECK(glfw_errors == 0);
+}
+
+// A robot with two flat feet, which stands with its center of mass 4 cm in front of its center, and a wall
+// in front of its arm. A box lies on its trunk.
+static DQ_MujocoModel biped()
+{
+    DQ_MujocoModel model;
+    model.name = "biped.xml";
+    model.xml = R"(<mujoco>
+      <worldbody>
+        <geom name="floor" type="plane" size="0 0 1"/>
+        <geom name="wall" type="box" size="0.1 1 1" pos="1.4 0 1"/>
+        <body name="pelvis" pos="0 0 0.5">
+          <freejoint/>
+          <geom type="box" size="0.1 0.2 0.1" mass="10" pos="0.044 0 0"/>
+          <geom type="capsule" size="0.02" fromto="0 0 0 0.28 0 0" mass="0"/>
+          <body name="left_foot" pos="0 0.15 -0.48">
+            <joint name="left_leg" type="slide" axis="0 0 1" range="0 0.2" stiffness="1e5" damping="1e3" armature="10"/>
+            <geom type="box" size="0.1 0.05 0.02" mass="0.5"/>
+          </body>
+          <body name="right_foot" pos="0 -0.15 -0.48">
+            <joint name="right_leg" type="slide" axis="0 0 1" range="0 0.2" stiffness="1e5" damping="1e3" armature="10"/>
+            <geom type="box" size="0.1 0.05 0.02" mass="0.5"/>
+          </body>
+        </body>
+        <body name="cargo" pos="0.04 0 0.62">
+          <freejoint/>
+          <geom type="box" size="0.02 0.03 0.02" mass="0.1"/>
+        </body>
+      </worldbody>
+    </mujoco>)";
+    return model;
+}
+
+static void support_polygon()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(biped());
+    // The vertices, within 2 mm, counterclockwise
+    auto check = [&mi](const std::string& body, const std::vector<DQ>& expected) {
+        const std::vector<DQ> polygon = mi.get_support_polygon(body);
+        CHECK(polygon.size() == expected.size());
+        for (std::size_t i = 0; i < polygon.size(); i++)
+        {
+            double smallest = std::numeric_limits<double>::infinity();
+            for (const DQ& p : expected)
+                smallest = std::min(smallest, vec8(polygon[i] - p).norm());
+            CHECK(smallest < 2e-3);
+            const DQ a = polygon[(i + 1) % polygon.size()] - polygon[i];
+            const DQ b = polygon[(i + 2) % polygon.size()] - polygon[(i + 1) % polygon.size()];
+            CHECK(polygon.size() < 3 || a.q(1)*b.q(2) - a.q(2)*b.q(1) > 0);
+        }
+    };
+    auto check_margin = [&mi](const std::string& body, const double& expected) {
+        CHECK(std::abs(mi.get_stability_margin(body) - expected) < 2e-3);
+    };
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+
+    // The outer corners of both feet, and not the inner ones
+    const std::vector<DQ> both_feet = {-0.1*i_ - 0.2*j_, 0.1*i_ - 0.2*j_, 0.1*i_ + 0.2*j_, -0.1*i_ + 0.2*j_};
+    check("pelvis", both_feet);
+    check_margin("pelvis", 0.06);
+    // Only the contacts of the body and what is below it
+    check("left_foot", {-0.1*i_ + 0.1*j_, 0.1*i_ + 0.1*j_, 0.1*i_ + 0.2*j_, -0.1*i_ + 0.2*j_});
+    // The robot is the environment of what it carries, which does not support the robot
+    check("cargo", {0.02*i_ - 0.03*j_ + 0.6*k_, 0.06*i_ - 0.03*j_ + 0.6*k_,
+                    0.06*i_ + 0.03*j_ + 0.6*k_, 0.02*i_ + 0.03*j_ + 0.6*k_});
+    check_margin("cargo", 0.02);
+
+    // The same while it runs
+    mi.start_simulation();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    check("pelvis", both_feet);
+    check_margin("pelvis", 0.06);
+    mi.stop_simulation();
+
+    // The arm pushes the wall, whose contact is not a support
+    const DQ x = mi.get_base_pose("pelvis");
+    mi.set_base_pose("pelvis", (1 + 0.5*E_*(1.001*i_))*x);
+    check("pelvis", {0.901*i_ - 0.2*j_, 1.101*i_ - 0.2*j_, 1.101*i_ + 0.2*j_, 0.901*i_ + 0.2*j_});
+    mi.set_base_pose("pelvis", x);
+
+    // On one foot, the whole sole counts, and the center of mass is outside
+    mi.set_joint_positions({"left_leg"}, vec({0.1}));
+    check("pelvis", {-0.1*i_ - 0.2*j_, 0.1*i_ - 0.2*j_, 0.1*i_ - 0.1*j_, -0.1*i_ - 0.1*j_});
+    check_margin("pelvis", -0.1);
+
+    // In the air
+    mi.set_base_pose("pelvis", (1 + 0.5*E_*(2*k_))*x);
+    CHECK(mi.get_support_polygon("pelvis").empty());
+    CHECK(mi.get_stability_margin("pelvis") == -std::numeric_limits<double>::infinity());
+
+    CHECK_THROWS(std::runtime_error, mi.get_support_polygon("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.get_support_polygon("world"));
+    CHECK_THROWS(std::invalid_argument, mi.get_stability_margin("world"));
+    mi.add_support_polygon("pelvis");
+    mi.add_support_polygon("pelvis", 1.0);  // replaces its opacity
+    CHECK_THROWS(std::runtime_error, mi.add_support_polygon("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.add_support_polygon("world"));
+    CHECK_THROWS(std::invalid_argument, mi.add_support_polygon("pelvis", 1.5));
+    CHECK_THROWS(std::runtime_error, mi.remove_support_polygon("cargo"));  // not added
+    mi.remove_support_polygon("pelvis");
+    CHECK_THROWS(std::runtime_error, mi.remove_support_polygon("pelvis"));
+}
+
+static void support_polygon_of_a_quadruped()
+{
+    const DQ_MujocoRobotDescription robot = GenericQuadrupedRobot::description();
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(robot.model);
+    mi.reset_simulation(robot.home_keyframe);
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    const std::vector<DQ> polygon = mi.get_support_polygon(robot.floating_base);
+    CHECK(polygon.size() == 4);
+    for (const std::string site : {"FL_foot", "FR_foot", "RL_foot", "RR_foot"})
+    {
+        const DQ foot = mi.get_site_pose(site).translation();
+        CHECK(std::any_of(polygon.begin(), polygon.end(), [&foot](const DQ& p) {
+            return std::hypot(p.q(1) - foot.q(1), p.q(2) - foot.q(2)) < 2e-3 && std::abs(p.q(3)) < 1e-6;
+        }));
+    }
+    CHECK(mi.get_stability_margin(robot.floating_base) > 0.1);
+}
+
+static void support_polygon_after_edits_and_loads()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    DQ_MujocoSceneBuilder scene("supports");
+    scene.add_sphere("a", 1 + 0.5*E_*k_, 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
+    scene.add_sphere("b", 1 + 0.5*E_*(j_ + k_), 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
+    mi.load_model(scene.build());
+    mi.add_support_polygon("a");
+    mi.add_support_polygon("b");
+    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.remove("a"); });
+    CHECK_THROWS(std::runtime_error, mi.remove_support_polygon("a"));  // removed with its body
+    mi.remove_support_polygon("b");  // it was kept
+
+    mi.add_support_polygon("b");
+    mi.load_model(biped());
+    CHECK_THROWS(std::runtime_error, mi.remove_support_polygon("b"));
+}
+
+static void support_polygon_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    DQ_MujocoInterface mi;
+    mi.load_model(biped());
+    mi.start_simulation();
+    for (const bool gui : {false, true})
+    {
+        if (gui && !DQ_MujocoInterface::is_gui_available())
+            continue;
+        mi.set_gui_enabled(gui);
+        mi.add_support_polygon("pelvis");
+        mi.add_support_polygon("cargo", 0.0);
+        show_for(mi, 0.2);
+        mi.set_base_pose("pelvis", 1 + 0.5*E_*(2*k_));  // in the air
+        show_for(mi, 0.2);
+        mi.remove_support_polygon("pelvis");
+        // Those of all the robots
+        mi.reset_simulation();
+        mi.set_support_polygon_view(true);
+        show_for(mi, 0.2);
+        mi.set_support_polygon_view(false);
     }
     CHECK(glfw_errors == 0);
 }
@@ -2983,6 +3152,10 @@ int main(int argc, char** argv)
         {"center_of_mass", center_of_mass},
         {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
         {"center_of_mass_in_window", center_of_mass_in_window},
+        {"support_polygon", support_polygon},
+        {"support_polygon_of_a_quadruped", support_polygon_of_a_quadruped},
+        {"support_polygon_after_edits_and_loads", support_polygon_after_edits_and_loads},
+        {"support_polygon_in_window", support_polygon_in_window},
         {"base_pose_set_and_get", base_pose_set_and_get},
         {"base_twist_matches_motion", base_twist_matches_motion},
         {"base_twist_reference_frames", base_twist_reference_frames},
