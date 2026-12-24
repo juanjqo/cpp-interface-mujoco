@@ -1925,16 +1925,19 @@ static void cameras_while_running()
     DQ_MujocoInterface mi(HEADLESS);
     mi.load_model(builder.build());
     mi.start_simulation();
+    const auto start = std::chrono::steady_clock::now();
     mi.start_camera("cam", 40.0, true);
     mi.start_camera("world_cam", 10.0);
 
-    // Each camera at its own rate
+    // Each camera at its own rate, or slower if the computer cannot render that fast (e.g., a CI runner,
+    // without a GPU): the late images are skipped. So there is no lower limit for the rate.
     const auto first = mi.get_camera_image("cam");
     sleep_for(1.0);
-    const auto image = mi.get_camera_image("cam");
-    const auto world_image = mi.get_camera_image("world_cam");
-    CHECK(image.count - first.count >= 30 && image.count - first.count <= 45);
-    CHECK(world_image.count >= 7 && world_image.count <= 12);
+    const auto image = wait_for_image(mi, "cam", first.count + 5);
+    const auto world_image = wait_for_image(mi, "world_cam", 2);
+    const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    CHECK(image.count <= 40.0*elapsed + 2);
+    CHECK(world_image.count <= 10.0*elapsed + 2);
     CHECK(image.time > first.time);  // the simulation time of the state in the image
     check_test_image(image);
     check_test_image(world_image);
