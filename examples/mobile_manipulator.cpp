@@ -78,6 +78,13 @@ static DQ nearest(const DQ& x, const DQ& reference)
     return vec8(x).dot(vec8(reference)) < 0 ? -1*x : x;
 }
 
+/// The targets of the joints, at most 0.3 rad from their positions. The controller adds small steps to the targets, so
+/// without this limit they would run away while something blocks the joints (e.g., the arm hits an object)
+static VectorXd limit_targets(const VectorXd& q_target, const VectorXd& q)
+{
+    return q_target.cwiseMax((q.array() - 0.3).matrix()).cwiseMin((q.array() + 0.3).matrix());
+}
+
 /*********************************************
  * DESIRED POSE OF THE HAND
  * *******************************************/
@@ -131,6 +138,14 @@ public:
     {
     }
 
+    /// Folds the arm and forgets the previous motion: to call when the simulation is reset
+    void restart()
+    {
+        q_target_ = q_folded_;
+        mi_.set_joint_positions(arm_.joint_names, q_target_);
+        mi_.set_joint_target_positions(arm_.joint_names, q_target_);
+    }
+
     /// The configuration: x, y and phi of the base, and the joints of the arm
     VectorXd get_configuration() const
     {
@@ -179,7 +194,7 @@ public:
         u /= std::max(1.0, u.cwiseQuotient(limits).cwiseAbs().maxCoeff());
 
         mi_.set_joint_target_velocities(base_.joint_names, u.head(2));
-        q_target_ += SAMPLING_TIME*u.tail(6);  // the arm has position actuators
+        q_target_ = limit_targets(q_target_ + SAMPLING_TIME*u.tail(6), q.tail(6));  // the arm has position actuators
         mi_.set_joint_target_positions(arm_.joint_names, q_target_);
     }
 
@@ -250,12 +265,19 @@ int main()
     //--------------------------------------------------------------------------------------------
     MobileManipulator robot(mi, base, arm, x_mount);
     mi.start_simulation();
-    double next_print_time = 1.0;
+    double next_print_time = 1.0, previous_time = 0.0;
     Clock clock(SAMPLING_TIME);
     clock.init();
     while (!mi.should_close_window() && !kill_this_process)
     {
         const double t = mi.get_simulation_time();
+        if (t < previous_time)  // the simulation was reset (e.g., in the GUI): the controller also starts again
+        {
+            robot.restart();
+            next_print_time = 1.0;
+        }
+        previous_time = t;
+
         const DQ x_desired = desired_pose(t);
         robot.update(x_desired, desired_pose_derivative(t));
 

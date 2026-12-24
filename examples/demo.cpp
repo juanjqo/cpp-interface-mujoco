@@ -18,8 +18,8 @@ Several robots of the robots library in the same scene, each one with its own co
     their end effectors, with DQ Robotics
   - two quadrupeds trot around them, in opposite directions
   - a mobile manipulator (an arm on a differential-drive base) drives at their side while its hand follows a figure of
-    eight. A single controller moves the wheels and the arm (see the mobile_manipulator example). The long yellow line is
-    its distance sensor
+    eight. A single controller moves the wheels and the arm (see the mobile_manipulator example). The long yellow line
+    is its distance sensor
 
 It also shows reference frames (the desired and the current poses), the desired paths (add_trajectory) and the
 trails of the hands, the end effectors, the quadrupeds and the mobile base (add_trail_trajectory).
@@ -94,6 +94,13 @@ static VectorXd damped_solution(const MatrixXd& J, const VectorXd& v, const doub
     return J.transpose()*A.ldlt().solve(v);
 }
 
+/// The targets of the joints, at most 0.3 rad from their positions. The controllers add small steps to the targets, so
+/// without this limit they would run away while something blocks the joints (e.g., the robot fell on its arm)
+static VectorXd limit_targets(const VectorXd& q_target, const VectorXd& q)
+{
+    return q_target.cwiseMax((q.array() - 0.3).matrix()).cwiseMin((q.array() + 0.3).matrix());
+}
+
 /*********************************************
  * MANIPULATOR: KINEMATIC CONTROL OF THE POSE
  * *******************************************/
@@ -105,14 +112,21 @@ public:
     Manipulator(DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& robot, const std::string& name,
                 const DQ& x_base, const std::function<DQ(double)>& path)
         : mi_(mi), robot_(robot), name_(name), x_base_(x_base), path_(path),
-          kinematics_(GenericManipulatorRobot::kinematics()), q_target_(mi.get_joint_positions(robot.joint_names))
+          kinematics_(GenericManipulatorRobot::kinematics())
     {
+        restart();
         kinematics_.set_reference_frame(x_base*kinematics_.get_reference_frame());
         mi.add_trajectory(name + " path", sample_path(x_base, path), {0.2, 0.8, 1.0, 0.5});
         mi.add_trail_trajectory(name + " trail", robot.end_effector_sites.at(0), TRAIL_SOURCE::SITE, 400, 0.002,
                                 {1.0, 0.8, 0.1, 1.0});
         mi.add_reference_frame(name + " desired", 0.18, 0.008, 0.4, false);
         mi.add_reference_frame(name, 0.14, 0.005);
+    }
+
+    /// Forgets the previous motion: to call when the simulation is reset
+    void restart()
+    {
+        q_target_ = mi_.get_joint_positions(robot_.joint_names);
     }
 
     void update(const double& t)
@@ -127,7 +141,7 @@ public:
         if (vec8(x_desired).dot(vec8(x)) < 0)
             x_desired = -1*x_desired;  // x and -x are the same pose: the nearest one
         const VectorXd q_dot = damped_solution(kinematics_.pose_jacobian(q), 10.0*vec8(x_desired - x));
-        q_target_ += SAMPLING_TIME*q_dot.cwiseMax(-2.0).cwiseMin(2.0);
+        q_target_ = limit_targets(q_target_ + SAMPLING_TIME*q_dot.cwiseMax(-2.0).cwiseMin(2.0), q);
         mi_.set_joint_target_positions(robot_.joint_names, q_target_);
 
         mi_.set_reference_frame_pose(name_ + " desired", x_desired);
@@ -175,10 +189,9 @@ public:
     MobileManipulator(DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& base,
                       const DQ_MujocoRobotDescription& arm, const DQ& center)
         : mi_(mi), base_(base), arm_(arm), center_(center), wheels_(GenericDifferentialRobot::kinematics()),
-          body_(whole_body()), q_target_(folded_arm())
+          body_(whole_body())
     {
-        mi.set_joint_positions(arm.joint_names, q_target_);
-        mi.set_joint_target_positions(arm.joint_names, q_target_);
+        restart();
         mi.add_trajectory("mobile path", sample_path(pose(DQ(1), center), position), {0.2, 0.8, 1.0, 0.5});
         mi.add_trail_trajectory("mobile hand trail", arm.end_effector_sites.at(0), TRAIL_SOURCE::SITE, 1200, 0.005,
                                 {1.0, 0.8, 0.1, 1.0});
@@ -186,6 +199,14 @@ public:
                                 {0.9, 0.6, 0.3, 0.8});
         mi.add_reference_frame("mobile desired", 0.18, 0.008, 0.4, false);
         mi.add_reference_frame("mobile hand", 0.14, 0.005);
+    }
+
+    /// Folds the arm and forgets the previous motion: to call when the simulation is reset
+    void restart()
+    {
+        q_target_ = folded_arm();
+        mi_.set_joint_positions(arm_.joint_names, q_target_);
+        mi_.set_joint_target_positions(arm_.joint_names, q_target_);
     }
 
     void update(const double& t)
@@ -219,7 +240,7 @@ public:
         const VectorXd u = to_folded + scale.cwiseProduct(damped_solution(J*scale.asDiagonal(), v));
 
         mi_.set_joint_target_velocities(base_.joint_names, u.head(2).cwiseMax(-12.0).cwiseMin(12.0));
-        q_target_ += SAMPLING_TIME*u.tail(6).cwiseMax(-2.0).cwiseMin(2.0);
+        q_target_ = limit_targets(q_target_ + SAMPLING_TIME*u.tail(6).cwiseMax(-2.0).cwiseMin(2.0), q.tail(6));
         mi_.set_joint_target_positions(arm_.joint_names, q_target_);
 
         mi_.set_reference_frame_pose("mobile desired", x_desired);
@@ -351,6 +372,12 @@ public:
         }
     }
 
+    /// Forgets the previous motion: to call when the simulation is reset
+    void restart()
+    {
+        q_target_ = q_home_;
+    }
+
     void update(const double& t)
     {
         const VectorXd q = mi_.get_joint_positions(robot_.joint_names);
@@ -382,7 +409,8 @@ public:
             // The arm has more joints than needed for a position: the rest stay near the initial configuration
             const VectorXd to_home = 1.0*(q_home_.segment(first, 7) - q_arm);
             q_dot += to_home - damped_solution(J, J*to_home, 0.05);
-            q_target_.segment(first, 7) += SAMPLING_TIME*start*q_dot.cwiseMax(-2.0).cwiseMin(2.0);
+            const VectorXd step = SAMPLING_TIME*start*q_dot.cwiseMax(-2.0).cwiseMin(2.0);
+            q_target_.segment(first, 7) = limit_targets(q_target_.segment(first, 7) + step, q_arm);
 
             mi_.set_reference_frame_pose(robot_.end_effector_sites.at(hand), x_torso*x);
         }
@@ -463,12 +491,25 @@ int main()
     // Run it in real time
     //--------------------------------------------------------------------------------------------
     mi.start_simulation();
-    double next_print_time = 0.0;
+    double next_print_time = 0.0, previous_time = 0.0;
     Clock clock(SAMPLING_TIME);
     clock.init();
     while (!mi.should_close_window() && !kill_this_process)
     {
         const double t = mi.get_simulation_time();
+        if (t < previous_time)  // the simulation was reset (e.g., in the GUI): the controllers also start again
+        {
+            mi.reset_simulation("home");  // a reset without a keyframe leaves the joints at zero
+            humanoid_control.restart();
+            circle.restart();
+            eight.restart();
+            mobile_control.restart();
+            next_print_time = 0.0;
+            previous_time = 0.0;
+            continue;
+        }
+        previous_time = t;
+
         humanoid_control.update(t);
         circle.update(t);
         eight.update(t);
