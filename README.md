@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/logo.svg" alt="Logo: a capybara" width="160"></p>
+
 
 # cpp-interface-mujoco
 
@@ -9,6 +9,8 @@
 
 An unofficial [DQ Robotics](https://dqrobotics.github.io) interface for C++20 to interact with [MuJoCo](https://mujoco.org).
 The programs that use it can be in C++17.
+
+<p align="center"><img src="docs/images/logo.svg" alt="Logo: a capybara" width="160"></p>
 
 ## Features
 
