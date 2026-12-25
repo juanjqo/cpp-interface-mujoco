@@ -43,7 +43,7 @@ The programs that use it can be in C++17.
   mouse (Ctrl + drag, MuJoCo's perturbation), or place them with a gizmo, and turn the camera with a navigation gizmo
   that shows the axes of the world. Floating windows show what the cameras of the model see, and
   bodies and sites can leave trails. Built with [Dear ImGui](https://github.com/ocornut/imgui)
-- Editor of models, `mujoco_editor`: open an MJCF file, add sites, sensors, cameras and objects in the window, copy
+- Editor of models, `mujoco_editor`: open an MJCF file, add sites, sensors, cameras, lights and objects in the window, copy
   them, place them and save it. A program can also save its scene, with `save_model()`
 - Plots of the joints, the sensors and the signals of your program (e.g., the error of a controller), while the
   simulation runs
@@ -395,8 +395,8 @@ once. The force is only applied while dragging.
 The **gizmo**, as in Omniverse, moves (W) and rotates (E) the selected body with handles, in the world or body axes
 (toolbar in the top-left corner of the 3D view; Q hides it). It moves free bodies (objects, floating bases),
 kinematic bodies, and fixed bodies attached to the world, such as the base of a fixed robot, which moves the whole
-robot, and sites and cameras; bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
-simulation runs (free bodies are released with zero velocity). Fixed bodies, sites and cameras keep their new pose, also in `edit_scene()`;
+robot, and sites, cameras and lights; bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
+simulation runs (free bodies are released with zero velocity). Fixed bodies, sites, cameras and lights keep their new pose, also in `edit_scene()`;
 `reset_simulation()` puts free and kinematic bodies back, unless they were moved before the simulation started (at time
 0): then they start where they were placed. The **navigation gizmo**, in the top-right corner, shows the
 axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or drag the gizmo to turn the camera.
@@ -412,7 +412,7 @@ The menu also adds **objects with physics**: a box, a sphere, a cylinder or a ca
 name, shape, size, color, mass and friction, whether they collide, and their type: free, fixed or kinematic (it moves and
 pushes the others, but nothing moves it). The mass stays the same when the size changes.
 
-**Duplicate** (Ctrl+D, or a right click in the Scene panel) copies the selected site or camera, or a body of the world with
+**Duplicate** (Ctrl+D, or a right click in the Scene panel) copies the selected site, camera or light, or a body of the world with
 everything on it: an object, or a whole robot with its joints, actuators and sensors, in the posture that it has now. The
 copy is placed beside the original one, and the names of what it has end in a number: `box_2`, `joint1_2`, ...
 
@@ -421,6 +421,12 @@ copy is placed beside the original one, and the names of what it has end in a nu
 what a sensor measures (right click: plot it). A camera added in the world sees what the 3D view shows; **Align with the
 view** does the same later, and its field of view can be changed. The program reads them by their names, e.g., with
 `get_wrench()` or `start_camera()`.
+
+**Add > Light** adds a spot light (a cone, as a lamp) or a directional one (as the sun). In the world, it shines down on what
+the 3D view looks at; on a body, along its x axis and without shadows, since the body would cover it. Place it as the
+others, with its direction instead of a rotation, or with **Align with the view**. The Properties panel also turns it on and
+off, and changes its type, its color, the angle of its cone and whether it casts shadows. A light of the model without a name
+needs one to be changed: the panel gives it. MuJoCo draws at most 8 lights, with the headlight.
 
 What was added in the window can be deleted (Del) and changed, but not what the program or the model has, since the program
 can be using it. Each of these changes recompiles the scene as
@@ -468,7 +474,7 @@ The simulation is paused, so the model is edited as it starts. Add what you need
 gizmo or in the Properties panel, and save it with **File > Save** (Ctrl+S). The first time, it asks for the name of a new
 file, so that the original is not replaced by accident. Play the simulation to try the model, and reset it to go on.
 
-In the editor, the sites and cameras of the model can also be changed, moved to another body and deleted, and the bodies of
+In the editor, the sites, cameras and lights of the model can also be changed, moved to another body and deleted, and the bodies of
 the world (e.g., an object or a whole robot) renamed and deleted. The shape, the mass, etc. can be changed only in objects with
 one geometry, without joints other than a free one. The **File** menu can also open another model or make a
 new scene, and the window asks before it loses changes that are not saved.
@@ -1196,7 +1202,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `DQ_MujocoSceneBuilder(name)` | An empty scene with a sky and a headlight (timestep 0.002 s, `IMPLICITFAST` integrator) |
 | `set_timestep(dt)` / `set_integrator(integrator)` / `set_gravity(g)` | Physics options of the scene |
 | `add_floor(name)` | An infinite checkered floor at z = 0 |
-| `add_light(name, position, direction, directional)` | A spot or directional light |
+| `add_light(name, position, direction, directional, parent)` | A spot or directional light, on a body (or in the world) |
 | `add_box/sphere/cylinder/capsule(name, x, sizes..., body, rgba, mass, parent)` | A primitive object, `FIXED`, `KINEMATIC` or `FREE`, or `FIXED` to the body `parent` |
 | `add_mesh(name, x, file, body, rgba, mass, scale, parent)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull) |
 | `add_plane(name, x, half_sizes, body, rgba)` | A plane, `FIXED` or `KINEMATIC`, with its normal along the z axis of `x` (its contacts are infinite) |
@@ -1206,6 +1212,7 @@ have a negative margin without falling. On stairs and steep slopes it is an appr
 | `add_site(name, x, size, rgba, parent)` | A site (a frame without physics), on a body (or in the world), shown as a sphere |
 | `add_site(name, x, shape, size, rgba, parent)` | A site shown as a capsule, a cylinder, an ellipsoid or a box |
 | `attach_site(name, x, parent)` / `attach_camera(name, x, parent)` | Move a site, with its sensors, or a camera to another body |
+| `attach_light(name, position, direction, parent)` | Move a light to another body |
 | `add_imu(name, x, parent)` / `add_rangefinder(name, x, parent)` | An IMU / a rangefinder (along its z axis), on a body (or in the world) |
 | `add_force_torque_sensor(name, x, body)` | A force/torque sensor on a body, which measures the wrench from its parent body |
 | `add_camera(name, x, parent, fovy, width, height)` | A camera on a body (or in the world), looking along the -z axis of its pose |

@@ -3107,6 +3107,44 @@ static void sites_on_bodies()
     CHECK(pose_error(mi.get_site_pose("sphere"), mi.get_body_pose("arm_link6")*x_site) < 1e-9);
 }
 
+static void lights_on_bodies()
+{
+    using Edit = std::function<void(DQ_MujocoSceneBuilder&)>;
+    auto xml = [](const Edit& edit) {
+        DQ_MujocoSceneBuilder builder;
+        builder.add_robot(GenericManipulatorRobot::description(), "arm_");
+        edit(builder);
+        std::string text = builder.build().xml;
+        // As in sensors_on_other_bodies()
+        const std::string default_class = " class=\"main\"";
+        for (size_t at; (at = text.find(default_class)) != std::string::npos;)
+            text.erase(at, default_class.size());
+        return text;
+    };
+    // A light moved to another body is the same as one added there
+    const DQ p_1 = 0.05*i_ + 0.1*k_, p_2 = 0.2*j_;
+    CHECK(xml([&](auto& b) { b.add_light("lamp", p_1); b.attach_light("lamp", p_2, i_, "arm_link6"); })
+          == xml([&](auto& b) { b.add_light("lamp", p_2, i_, false, "arm_link6"); }));
+    CHECK(xml([&](auto& b) { b.add_light("lamp", p_1, i_, true, "arm_link3"); b.attach_light("lamp", p_2, -1.0*k_); })
+          == xml([&](auto& b) { b.add_light("lamp", p_2, -1.0*k_, true); }));
+    CHECK(xml([&](auto& b) { b.add_light("lamp", p_1, i_, true, "arm_link3"); })
+          != xml([&](auto& b) { b.add_light("lamp", p_1, i_, true); }));
+
+    DQ_MujocoSceneBuilder builder;
+    builder.add_robot(GenericManipulatorRobot::description(), "arm_");
+    builder.add_light("lamp", p_1);
+    const std::string before = builder.build().xml;
+    CHECK_THROWS(std::invalid_argument, builder.add_light("lamp", p_1));  // name in use
+    CHECK_THROWS(std::invalid_argument, builder.add_light("lamp2", p_1, DQ(0)));
+    CHECK_THROWS(std::invalid_argument, builder.add_light("lamp2", p_1, i_, false, "no_body"));
+    CHECK_THROWS(std::invalid_argument, builder.attach_light("no_light", p_1, i_));
+    CHECK_THROWS(std::invalid_argument, builder.attach_light("lamp", p_1, DQ(0)));
+    CHECK_THROWS(std::invalid_argument, builder.attach_light("lamp", p_1, i_, "no_body"));
+    CHECK(builder.build().xml == before);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+}
+
 static void sensors_on_other_bodies()
 {
     // A camera or a sensor moved to another body is the same as one added there
@@ -5140,6 +5178,7 @@ int main(int argc, char** argv)
         {"edit_scene_sensors_while_running", edit_scene_sensors_while_running},
         {"sites_on_bodies", sites_on_bodies},
         {"sensors_on_other_bodies", sensors_on_other_bodies},
+        {"lights_on_bodies", lights_on_bodies},
         {"scene_builder_robot_with_meshes", scene_builder_robot_with_meshes},
         {"save_model", save_model},
         {"save_model_from_memory", save_model_from_memory},

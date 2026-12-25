@@ -90,14 +90,21 @@ public:
     mjsBody* own_body(const std::string& site) const;
     void attach_camera(const std::string& name, const DQ_robotics::DQ& pose, const std::string& parent_body);
     void rename_camera(const std::string& name, const std::string& new_name);
+    // Copies a light, except its name, its position and its direction
+    static void copy_light(const mjsLight* from, mjsLight* to);
+    // The position and the direction of a light, as pure quaternions
+    static void set_light_pose(mjsLight* light, const DQ_robotics::DQ& position, const DQ_robotics::DQ& direction);
+    // A light without a name is found by its id, to give it one (and without new_name, it has none again)
+    void rename_light(const std::string& name, const std::string& new_name, const int& id = -1);
     // Changes the name of a site, and of its sensors that are named after it
     void rename_site(const std::string& name, const std::string& new_name);
 
     // Changes the name of a body, and of its geometry if it has the same one
     void rename_body(const std::string& name, const std::string& new_name);
 
-    // Adds a copy of a site or a camera, on the same body, or of a body of the world with everything on it (e.g., an object
-    // or a robot), with their sensors, actuators, ... Returns its name: box_2 for a copy of box, box_3 for the next one.
+    // Adds a copy of a site, a camera or a light, on the same body, or of a body of the world with everything on it (e.g.,
+    // an object or a robot), with their sensors, actuators, ... Returns its name: box_2 for a copy of box, box_3 for the
+    // next one. A light shines along the -z axis of its pose, as a camera looks.
     std::string duplicate(const mjtObj& type, const std::string& name, const DQ_robotics::DQ& pose);
     // The geometry of an object: a body with only one, fixed, free or kinematic, without others on it. Otherwise nullptr.
     mjsGeom* object_geom(const std::string& name) const;

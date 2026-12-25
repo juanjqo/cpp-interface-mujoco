@@ -646,6 +646,18 @@ MujocoGui::Movable MujocoGui::movable(const mjModel* m, const int& body)
     return Movable::NONE;
 }
 
+void MujocoGui::light_quat(const mjtNum dir[3], mjtNum quat[4])
+{
+    const mjtNum z[3] = {-dir[0], -dir[1], -dir[2]};
+    mju_quatZ2Vec(quat, z);
+}
+
+void MujocoGui::light_direction(const mjtNum quat[4], mjtNum dir[3])
+{
+    const mjtNum forward[3] = {0, 0, -1};
+    mju_rotVecQuat(dir, forward, quat);
+}
+
 void MujocoGui::State::copy(const mjModel* m, const mjData* d)
 {
     time = d->time;
@@ -666,6 +678,8 @@ void MujocoGui::State::copy(const mjModel* m, const mjData* d)
     camera_mat.assign(d->cam_xmat, d->cam_xmat + 9 * m->ncam);
     light_pos.assign(d->light_xpos, d->light_xpos + 3 * m->nlight);
     light_dir.assign(d->light_xdir, d->light_xdir + 3 * m->nlight);
+    light_local_pos.assign(m->light_pos, m->light_pos + 3 * m->nlight);
+    light_local_dir.assign(m->light_dir, m->light_dir + 3 * m->nlight);
     contacts = d->ncon;
     constraints = static_cast<int>(d->nefc);
     solver_iterations = 0;
@@ -1492,23 +1506,28 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
         gizmo_hovered_ = ImGuizmo::IsOver() || dragging;
         ImGuizmo::PopID();
     }
-    // Or that of the selected site or camera
+    // Or that of the selected site, camera or light
     const int i = object_.id;
     const bool is_camera = object_.type == mjOBJ_CAMERA;
-    const std::vector<mjtNum>& positions = is_camera ? frame.state.camera_pos : frame.state.site_pos;
+    const bool is_light = object_.type == mjOBJ_LIGHT;
+    const std::vector<mjtNum>& positions = is_camera ? frame.state.camera_pos : is_light ? frame.state.light_pos
+                                                                                         : frame.state.site_pos;
     const std::vector<mjtNum>& rotations = is_camera ? frame.state.camera_mat : frame.state.site_mat;
     // Not through the camera itself, nor with one that moves by itself to look at a body
-    const bool can_move = object_.type == mjOBJ_SITE
+    const bool can_move = object_.type == mjOBJ_SITE || (is_light && m->light_mode[i] == mjCAMLIGHT_FIXED)
                           || (is_camera && m->cam_mode[i] == mjCAMLIGHT_FIXED
                               && !(frame.cam.type == mjCAMERA_FIXED && frame.cam.fixedcamid == i));
     if (tool_ != Tool::SELECT && can_move && !object_.name.empty() && 3 * i + 2 < static_cast<int>(positions.size()))
     {
         const int body = object_body(m, object_.type, i);
         mjtNum pos[3], quat[4], inverse_pos[3], inverse_quat[4];
-        mju_mat2Quat(quat, rotations.data() + 9 * i);
+        if (is_light)
+            light_quat(frame.state.light_dir.data() + 3 * i, quat);
+        else
+            mju_mat2Quat(quat, rotations.data() + 9 * i);
         float matrix[16];
         pose_to_matrix(positions.data() + 3 * i, quat, matrix);
-        ImGuizmo::PushID(m->nbody + i + (is_camera ? m->nsite : 0));
+        ImGuizmo::PushID(m->nbody + i + (is_camera ? m->nsite : is_light ? m->nsite + m->ncam : 0));
         if (ImGuizmo::Manipulate(view, projection, tool_ == Tool::MOVE ? ImGuizmo::TRANSLATE : ImGuizmo::ROTATE,
                                  gizmo_local_ ? ImGuizmo::LOCAL : ImGuizmo::WORLD, matrix))
         {
@@ -2132,6 +2151,11 @@ void MujocoGui::_menu_bar(const Frame& frame)
             _add_sensor_menu(frame, body);
             ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu("Light"))
+        {
+            _add_light_menu(frame, body);
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Object (with physics)"))
         {
             _add_object_menu(frame.cam);
@@ -2520,7 +2544,7 @@ bool MujocoGui::_was_added(const mjModel* m, const int& type, const int& id) con
 {
     const char* name = id >= 0 && id < object_count(m, type) ? mj_id2name(m, type, id) : nullptr;
     // In the editor there is no program that uses the others
-    if (name && is_editor_ && (type == mjOBJ_SITE || type == mjOBJ_CAMERA
+    if (name && is_editor_ && (type == mjOBJ_SITE || type == mjOBJ_CAMERA || type == mjOBJ_LIGHT
                                || (type == mjOBJ_BODY && id > 0 && m->body_parentid[id] == 0)))
         return true;
     return name && added_.count({type, name}) > 0;
@@ -2543,7 +2567,8 @@ bool MujocoGui::_can_duplicate(const mjModel* m, const int& type, const int& id)
 {
     if (id < 0 || id >= object_count(m, type) || !mj_id2name(m, type, id))
         return false;
-    return type == mjOBJ_SITE || type == mjOBJ_CAMERA || (type == mjOBJ_BODY && id > 0 && m->body_parentid[id] == 0);
+    return type == mjOBJ_SITE || type == mjOBJ_CAMERA || type == mjOBJ_LIGHT
+           || (type == mjOBJ_BODY && id > 0 && m->body_parentid[id] == 0);
 }
 
 void MujocoGui::_duplicate_selection(const mjModel* m)
@@ -2651,6 +2676,49 @@ void MujocoGui::_add_sensor_menu(const Frame& frame, const int& body)
 }
 
 /**
+ * @brief _add_light_menu adds a light to a body, or to the world, above where the camera looks. MuJoCo does not draw the
+ *        other types of lights.
+ */
+void MujocoGui::_add_light_menu(const Frame& frame, const int& body)
+{
+    const mjModel* m = frame.m;
+    const char* name = mj_id2name(m, mjOBJ_BODY, body);
+    ImGui::TextDisabled("On %s", body_label(m, body).c_str());
+    if (!name)
+    {
+        ImGui::TextDisabled("(the body has no name in the model)");
+        return;
+    }
+    const struct { const char *label, *name, *help; bool directional; double height; } lights[] = {
+        {"Spot", "spot", "A cone of light from a point, as a lamp", false, 2},
+        {"Directional", "sun", "Light from far away in one direction, as the sun", true, 3}};
+    for (const auto& l : lights)
+    {
+        if (ImGui::MenuItem(l.label))
+        {
+            SceneEdit edit;
+            edit.type = mjOBJ_LIGHT;
+            edit.name = l.name;
+            edit.parent = name;
+            edit.directional = l.directional;
+            if (body == 0)
+            {
+                mju_copy3(edit.pos, frame.cam.lookat);  // it shines down
+                edit.pos[2] += l.height;
+            }
+            else
+            {
+                const mjtNum x_axis[3] = {1, 0, 0};
+                light_quat(x_axis, edit.quat);
+            }
+            _request_edit(edit);
+        }
+        ImGui::SetItemTooltip("%s.\n%s", l.help, body == 0 ? "It shines down on what the 3D view looks at"
+                                                          : "It shines along the x axis of the body, without shadows");
+    }
+}
+
+/**
  * @brief _add_object_menu adds a free object to the world, where the camera looks.
  */
 void MujocoGui::_add_object_menu(const mjvCamera& cam)
@@ -2753,11 +2821,11 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     }
     draw_object_icon(m, type, id, corner + ImVec2(ImGui::GetTreeNodeToLabelSpacing(),
                                                   0.5f * (ImGui::GetTextLineHeight() - icon)), icon);
-    // A site or a camera added in the GUI can be dropped on a body, or on the joint that moves it
+    // A site, a camera or a light added in the GUI can be dropped on a body, or on the joint that moves it
     const bool added = _was_added(m, type, id);
     if (added && type != mjOBJ_BODY && ImGui::BeginDragDropSource())
     {
-        ImGui::SetDragDropPayload(type == mjOBJ_CAMERA ? "DQ_CAMERA" : "DQ_SITE", label.c_str(), label.size() + 1);
+        ImGui::SetDragDropPayload(type == mjOBJ_CAMERA ? "DQ_CAMERA" : type == mjOBJ_LIGHT ? "DQ_LIGHT" : "DQ_SITE", label.c_str(), label.size() + 1);
         ImGui::Text("Move %s to a body or a joint", label.c_str());
         ImGui::EndDragDropSource();
     }
@@ -2765,7 +2833,8 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     const char* body_name = body >= 0 ? mj_id2name(m, mjOBJ_BODY, body) : nullptr;
     if (body_name && ImGui::BeginDragDropTarget())
     {
-        for (const auto& [id, dropped_type] : {std::make_pair("DQ_SITE", mjOBJ_SITE), std::make_pair("DQ_CAMERA", mjOBJ_CAMERA)})
+        for (const auto& [id, dropped_type] : {std::make_pair("DQ_SITE", mjOBJ_SITE), std::make_pair("DQ_CAMERA", mjOBJ_CAMERA),
+                                              std::make_pair("DQ_LIGHT", mjOBJ_LIGHT)})
             if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(id))
             {
                 SceneEdit edit;
@@ -2790,6 +2859,11 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
         if (body_name && ImGui::BeginMenu("Add a sensor"))
         {
             _add_sensor_menu(frame, body);
+            ImGui::EndMenu();
+        }
+        if (body_name && ImGui::BeginMenu("Add a light"))
+        {
+            _add_light_menu(frame, body);
             ImGui::EndMenu();
         }
         if (type == mjOBJ_JOINT && plots)
@@ -3196,27 +3270,8 @@ void MujocoGui::_object_properties(const Frame& frame)
             }
         }
     }
-    else if (type == mjOBJ_SITE)
-    {
+    else if (type == mjOBJ_SITE || type == mjOBJ_CAMERA || type == mjOBJ_LIGHT)
         _site_properties(frame, type, i);
-    }
-    else if (type == mjOBJ_CAMERA)
-        _site_properties(frame, type, i);
-    else if (type == mjOBJ_LIGHT)
-    {
-        if (ImGui::BeginTable("##light", 2, flags))
-        {
-            body_row("On", m->light_bodyid[i]);
-            row("Type", "%s", m->light_type[i] == mjLIGHT_DIRECTIONAL ? "directional" : "spot");
-            if (3 * i + 2 < static_cast<int>(s.light_pos.size()))
-            {
-                const mjtNum *pos = s.light_pos.data() + 3 * i, *dir = s.light_dir.data() + 3 * i;
-                row("Position (m)", "%.4f  %.4f  %.4f", pos[0], pos[1], pos[2]);
-                row("Direction", "%.4f  %.4f  %.4f", dir[0], dir[1], dir[2]);
-            }
-            ImGui::EndTable();
-        }
-    }
     else if (type == mjOBJ_SENSOR)
     {
         if (ImGui::BeginTable("##sensor", 2, flags))
@@ -3391,17 +3446,18 @@ void MujocoGui::_finish_object_edit()
 }
 
 /**
- * @brief _site_properties edits a site or a camera: its pose, and its shape or its field of view, and also its name and its
- *        body if it was added in the GUI.
+ * @brief _site_properties edits a site, a camera or a light: its pose, and its shape, its field of view or how it shines,
+ *        and also its name and its body if it was added in the GUI.
  */
 void MujocoGui::_site_properties(const Frame& frame, const int& type, const int& i)
 {
     const mjModel* m = frame.m;
     const State& s = frame.state;
     const bool is_site = type == mjOBJ_SITE;
+    const bool is_light = type == mjOBJ_LIGHT;
     const int body = object_body(m, type, i);
     const char* name = mj_id2name(m, type, i);
-    const std::vector<mjtNum>& positions = is_site ? s.site_pos : s.camera_pos;
+    const std::vector<mjtNum>& positions = is_site ? s.site_pos : is_light ? s.light_pos : s.camera_pos;
     const std::vector<mjtNum>& rotations = is_site ? s.site_mat : s.camera_mat;
     const char* body_name = mj_id2name(m, mjOBJ_BODY, body);
     if (3 * i + 2 >= static_cast<int>(positions.size()))
@@ -3416,6 +3472,22 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     const bool added = _was_added(m, type, i) && body_name;
     if (added)
         _name_field(type, name, body_name);
+    // Many models have lights without a name, by which a change finds its object
+    if (is_light && !name)
+    {
+        if (ImGui::Button("Name it to change it", ImVec2(-FLT_MIN, 0)))
+        {
+            SceneEdit edit;
+            edit.action = SceneEdit::Action::RENAME;
+            edit.type = mjOBJ_LIGHT;
+            edit.id = i;
+            edit.new_name = "light";
+            for (int k = 2; mj_name2id(m, mjOBJ_LIGHT, edit.new_name.c_str()) >= 0; k++)
+                edit.new_name = "light_" + std::to_string(k);
+            _request_edit(edit);
+        }
+        ImGui::SetItemTooltip("It has no name in the model");
+    }
     label("On");
     if (!added)
     {
@@ -3445,8 +3517,8 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     if (added)
         ImGui::SetItemTooltip("The body that carries it. It can also be dropped on a body or a joint of the Scene panel");
 
-    // The pose, in the world or in the frame of the body. Some cameras move by themselves to look at a body
-    const bool can_move = name && (is_site || m->cam_mode[i] == mjCAMLIGHT_FIXED);
+    // The pose, in the world or in the frame of the body. Some cameras and lights move by themselves to look at a body
+    const bool can_move = name && (is_site || (is_light ? m->light_mode : m->cam_mode)[i] == mjCAMLIGHT_FIXED);
     ImGui::SeparatorText("Pose");
     label("Relative to");
     int in_body = site_in_body_ && body > 0 ? 1 : 0;
@@ -3461,16 +3533,24 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     const mjtNum *body_pos = s.xpos.data() + 3 * body, *body_quat = s.xquat.data() + 4 * body;
     mjtNum pos[3], quat[4], inverse_pos[3], inverse_quat[4], new_pos[3], new_quat[4];
     mju_copy3(pos, positions.data() + 3 * i);
-    mju_mat2Quat(quat, rotations.data() + 9 * i);
     mju_negPose(inverse_pos, inverse_quat, body_pos, body_quat);
     if (in_body)
+        mju_copy3(pos, (is_site ? s.site_local_pos : is_light ? s.light_local_pos : s.camera_local_pos).data() + 3 * i);
+    bool moved = false;
+    if (is_light)
+        moved = _light_pose_fields(i, pos, (in_body ? s.light_local_dir : s.light_dir).data() + 3 * i, can_move, new_pos,
+                                   new_quat);
+    else
     {
-        mju_copy3(pos, (is_site ? s.site_local_pos : s.camera_local_pos).data() + 3 * i);
-        mju_copy4(quat, (is_site ? s.site_local_quat : s.camera_local_quat).data() + 4 * i);
+        if (in_body)
+            mju_copy4(quat, (is_site ? s.site_local_quat : s.camera_local_quat).data() + 4 * i);
+        else
+            mju_mat2Quat(quat, rotations.data() + 9 * i);
+        if (quat[0] < 0)
+            mju_scl(quat, quat, -1, 4);
+        moved = _pose_fields(type, i, pos, quat, can_move, new_pos, new_quat);
     }
-    if (quat[0] < 0)
-        mju_scl(quat, quat, -1, 4);
-    if (_pose_fields(type, i, pos, quat, can_move, new_pos, new_quat))
+    if (moved)
     {
         site_.moved = true;
         site_.type = static_cast<mjtObj>(type);
@@ -3484,23 +3564,26 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
             mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, new_pos, new_quat);
     }
 
-    if (!is_site)
+    if (!is_site && can_move)
     {
-        if (can_move)
+        // Not to the view of a camera
+        ImGui::BeginDisabled(frame.cam.type == mjCAMERA_FIXED);
+        if (ImGui::Button("Align with the view", ImVec2(-FLT_MIN, 0)))
         {
-            // Not to the view of a camera
-            ImGui::BeginDisabled(frame.cam.type == mjCAMERA_FIXED);
-            if (ImGui::Button("Align with the view", ImVec2(-FLT_MIN, 0)))
-            {
-                view_pose(frame.scn, pos, quat);
-                mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, pos, quat);
-                site_.moved = true;
-                site_.type = mjOBJ_CAMERA;
-                site_.id = i;
-            }
-            ImGui::EndDisabled();
-            ImGui::SetItemTooltip("It will see what the 3D view shows now");
+            view_pose(frame.scn, pos, quat);
+            mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, pos, quat);
+            site_.moved = true;
+            site_.type = static_cast<mjtObj>(type);
+            site_.id = i;
         }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip(is_light ? "It will shine from where the 3D view looks now, in the same direction"
+                                       : "It will see what the 3D view shows now");
+    }
+    if (is_light)
+        _light_properties(m, i);
+    else if (!is_site)
+    {
         ImGui::SeparatorText("Image");
         ImGui::Text("%d x %d pixels", m->cam_resolution[2 * i], m->cam_resolution[2 * i + 1]);
         // Some models give the size of the sensor and the focal length instead
@@ -3525,6 +3608,9 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
             if (ImGui::Checkbox("Show its images", &open))
                 show_camera_window(name, open);
         }
+    }
+    if (!is_site)
+    {
         ImGui::Spacing();
         if (name && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))
             _duplicate_selection(m);
@@ -3618,6 +3704,64 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     {
         if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
             _remove_selection(m);
+    }
+}
+
+/**
+ * @brief _light_properties edits how a light shines, if it has a name.
+ */
+void MujocoGui::_light_properties(const mjModel* m, const int& i)
+{
+    auto label = [](const char* text) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+    };
+    ImGui::SeparatorText("Light");
+    ImGui::BeginDisabled(!mj_id2name(m, mjOBJ_LIGHT, i));
+    int light_type = m->light_type[i];
+    bool active = m->light_active[i], shadows = m->light_castshadow[i];
+    float cutoff = m->light_cutoff[i], rgb[3];
+    std::copy(m->light_diffuse + 3 * i, m->light_diffuse + 3 * i + 3, rgb);
+
+    bool changed = ImGui::Checkbox("Turned on", &active);
+    changed |= ImGui::Checkbox("Casts shadows", &shadows);
+    label("Type");
+    static_assert(mjLIGHT_SPOT == 0 && mjLIGHT_DIRECTIONAL == 1);
+    if (light_type <= mjLIGHT_DIRECTIONAL)
+        changed |= ImGui::Combo("##type", &light_type, "Spot\0Directional\0");
+    else
+        ImGui::TextUnformatted(light_type == mjLIGHT_POINT ? "point (MuJoCo does not draw it)"
+                                                           : "image (MuJoCo does not draw it)");
+    label("Color");
+    changed |= ImGui::ColorEdit3("##color", rgb);
+    ImGui::SetItemTooltip("A darker color gives less light");
+    if (light_type == mjLIGHT_SPOT)
+    {
+        label("Half angle");
+        changed |= ImGui::SliderFloat("##cutoff", &cutoff, 1, 90, "%.1f\u00b0", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("Of its cone, from its axis");
+    }
+    ImGui::EndDisabled();
+
+    // Those of OpenGL
+    int before = m->vis.headlight.active ? 1 : 0;
+    for (int k = 0; k < i; k++)
+        before += m->light_active[k] ? 1 : 0;
+    if (active && before >= 8)
+        ImGui::TextWrapped("It is not drawn: MuJoCo only draws the first 8 lights that are turned on, with the headlight.");
+
+    if (changed)
+    {
+        site_.new_shape = true;
+        site_.type = mjOBJ_LIGHT;
+        site_.id = i;
+        site_.light_type = light_type;
+        site_.active = active;
+        site_.shadows = shadows;
+        site_.cutoff = cutoff;
+        std::copy(rgb, rgb + 3, site_.rgba);
     }
 }
 
@@ -3950,6 +4094,38 @@ bool MujocoGui::_pose_fields(const int& type, const int& id, const mjtNum p[3], 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Euler XYZ: rotations about the world X, then Y, then Z axes (roll, pitch, yaw)");
     return moved;
+}
+
+bool MujocoGui::_light_pose_fields(const int& id, const mjtNum p[3], const mjtNum d[3], const bool& editable,
+                                   mjtNum new_pos[3], mjtNum new_quat[4])
+{
+    static const char* const xyz[3] = {"X", "Y", "Z"};
+    // While they are edited, the direction is as it is typed: its length does not matter
+    if (!transform_editing_ || transform_type_ != mjOBJ_LIGHT || id != transform_body_)
+        for (int k = 0; k < 3; k++)
+        {
+            transform_pos_[k] = std::abs(p[k]) < 1e-9 ? 0 : p[k];
+            transform_dir_[k] = std::abs(d[k]) < 1e-9 ? 0 : d[k];
+        }
+    transform_type_ = mjOBJ_LIGHT;
+    transform_body_ = id;
+    if (!editable)
+    {
+        vector_row("Position", p, 3, xyz, AXIS_COLORS);
+        vector_row("Direction", d, 3, xyz, AXIS_COLORS);
+        return false;
+    }
+    EditState state;
+    edit_row("Position", transform_pos_, 3, xyz, AXIS_COLORS, 0.001f, "%.4f", state);
+    edit_row("Direction", transform_dir_, 3, xyz, AXIS_COLORS, 0.005f, "%.4f", state);
+    transform_editing_ = state.active;
+    mjtNum direction[3];
+    mju_copy3(direction, transform_dir_);
+    if (!state.edited || mju_normalize3(direction) < 1e-6)  // zero is no direction
+        return false;
+    mju_copy3(new_pos, transform_pos_);
+    light_quat(direction, new_quat);
+    return true;
 }
 
 void MujocoGui::_joints_panel(const Frame& frame)

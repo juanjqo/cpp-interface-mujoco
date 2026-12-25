@@ -78,7 +78,8 @@ public:
         std::vector<mjtNum> qpos, qvel, xpos, xquat, sensordata;
         std::vector<mjtNum> joint_anchor, joint_axis, site_pos, site_mat, camera_pos, camera_mat, light_pos, light_dir;
         // In the frames of their bodies
-        std::vector<mjtNum> site_local_pos, site_local_quat, camera_local_pos, camera_local_quat;
+        std::vector<mjtNum> site_local_pos, site_local_quat, camera_local_pos, camera_local_quat, light_local_pos,
+            light_local_dir;
         int contacts = 0;
         int constraints = 0;        // the scalar ones (mjData.nefc)
         int solver_iterations = 0;  // of the constraint island with the most iterations
@@ -248,6 +249,13 @@ public:
     static Movable movable(const mjModel* m, const int& body);
 
     /**
+     * @brief A light has a direction, instead of a rotation. To move it as the others, it has the rotation of a frame that
+     *        looks along the light, as the cameras: along its -z axis. Its turn about that axis has no effect.
+     */
+    static void light_quat(const mjtNum dir[3], mjtNum quat[4]);
+    static void light_direction(const mjtNum quat[4], mjtNum dir[3]);
+
+    /**
      * @brief The pose given to a body with the gizmo in the last frame. While the gizmo is dragged,
      *        the body is held at that pose.
      */
@@ -262,20 +270,25 @@ public:
 
     /**
      * @brief The pose (in the frame of its body) and the shape given to a site in the last frame, with the gizmo or in
-     *        the Properties panel. Or those of a camera, whose shape is its field of view.
+     *        the Properties panel. Or those of a camera, whose shape is its field of view, or a light (see light_quat()).
      */
     struct SiteInput
     {
         bool moved = false;
         bool new_shape = false;
-        mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA
+        mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA or mjOBJ_LIGHT
         int id = -1;
         mjtNum pos[3] = {0, 0, 0};
         mjtNum quat[4] = {1, 0, 0, 0};
         int shape = mjGEOM_SPHERE;
         mjtNum size[3] = {0, 0, 0};
-        float rgba[4] = {0, 0, 0, 1};
+        float rgba[4] = {0, 0, 0, 1};  // also of a light (its diffuse color)
         mjtNum fovy = 45;  // degrees
+        // Of a light
+        int light_type = mjLIGHT_SPOT;
+        bool active = true;
+        bool shadows = true;
+        float cutoff = 45;  // half of the angle of the cone of a spot light, in degrees
     };
 
     /**
@@ -287,7 +300,9 @@ public:
         enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
-        mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, or mjOBJ_BODY: an object with physics
+        mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, or mjOBJ_BODY: an object with physics
+        int id = -1;               // RENAME: finds a light without a name
+        bool directional = false;  // the added light
         Sensor sensor = Sensor::NONE;  // of the added site
         std::string name;          // ADD: the wanted one, which gets a number if it is used
         std::string new_name;      // RENAME
@@ -545,6 +560,7 @@ private:
     mjtNum transform_pos_[3] = {0, 0, 0};
     mjtNum transform_euler_[3] = {0, 0, 0};
     mjtNum transform_quat_[4] = {1, 0, 0, 0};
+    mjtNum transform_dir_[3] = {0, 0, -1};  // of a light
     mjtNum transform_shown_quat_[4] = {1, 0, 0, 0};  // the orientation the fields show
     bool transform_editing_ = false;  // a field is being edited
     bool transform_holding_ = false;  // an edit holds the body
@@ -655,11 +671,15 @@ private:
     void _update_object(const mjModel* m);
     void _properties_panel(const Frame& frame);
     void _object_properties(const Frame& frame);
-    // Those of a site or a camera, which can be moved
+    // Those of a site, a camera or a light, which can be moved
     void _site_properties(const Frame& frame, const int& type, const int& i);
     // The Pose fields. Returns whether new_pos and new_quat have a new pose
     bool _pose_fields(const int& type, const int& id, const mjtNum pos[3], const mjtNum quat[4], const bool& editable,
                       mjtNum new_pos[3], mjtNum new_quat[4]);
+    // The same for a light, with its direction
+    bool _light_pose_fields(const int& id, const mjtNum pos[3], const mjtNum dir[3], const bool& editable,
+                            mjtNum new_pos[3], mjtNum new_quat[4]);
+    void _light_properties(const mjModel* m, const int& i);
     // The field to rename an object, on the body with name body_name
     void _name_field(const int& type, const char* name, const char* body_name);
     void _object_section(const mjModel* m, const int& body);
@@ -667,6 +687,7 @@ private:
     void _request_edit(const SceneEdit& edit);
     void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);
     void _add_sensor_menu(const Frame& frame, const int& body);
+    void _add_light_menu(const Frame& frame, const int& body);
     void _add_object_menu(const mjvCamera& cam);
     bool _was_added(const mjModel* m, const int& type, const int& id) const;
     void _remove_selection(const mjModel* m);

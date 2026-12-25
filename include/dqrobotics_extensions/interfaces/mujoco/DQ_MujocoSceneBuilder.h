@@ -108,7 +108,11 @@ public:
     void add_light(const std::string& name,
                    const DQ_robotics::DQ& position,
                    const DQ_robotics::DQ& direction = DQ_robotics::DQ(0, 0, 0, -1),
-                   const bool& directional = false);
+                   const bool& directional = false,
+                   const std::string& parent_body = "");
+    // Moves a light to another body (the world if it is empty)
+    void attach_light(const std::string& name, const DQ_robotics::DQ& position, const DQ_robotics::DQ& direction,
+                      const std::string& parent_body = "");
 
     // Objects: a body with a single geometry, named name (the body and the geometry), in the world, or
     // FIXED to a body of the scene that carries it (e.g., a tool on a robot, or an object made of

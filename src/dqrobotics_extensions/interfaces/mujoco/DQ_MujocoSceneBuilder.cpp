@@ -574,6 +574,52 @@ void DQ_MujocoSceneBuilder::Impl::copy_camera(const mjsCamera* old, mjsCamera* c
         mjs_setDouble(camera->userdata, userdata, size);
 }
 
+void DQ_MujocoSceneBuilder::Impl::copy_light(const mjsLight* old, mjsLight* light)
+{
+    light->mode = old->mode;
+    mjs_setString(light->targetbody, mjs_getString(old->targetbody));
+    light->active = old->active;
+    light->type = old->type;
+    mjs_setString(light->texture, mjs_getString(old->texture));
+    light->castshadow = old->castshadow;
+    light->bulbradius = old->bulbradius;
+    light->intensity = old->intensity;
+    light->range = old->range;
+    std::copy(old->attenuation, old->attenuation + 3, light->attenuation);
+    light->cutoff = old->cutoff;
+    light->softness = old->softness;
+    light->exponent = old->exponent;
+    std::copy(old->ambient, old->ambient + 3, light->ambient);
+    std::copy(old->diffuse, old->diffuse + 3, light->diffuse);
+    std::copy(old->specular, old->specular + 3, light->specular);
+}
+
+void DQ_MujocoSceneBuilder::Impl::set_light_pose(mjsLight* light, const DQ& position, const DQ& direction)
+{
+    const VectorXd p = position.vec3();
+    const VectorXd d = direction.vec3();
+    for (int k = 0; k < 3; k++)
+    {
+        light->pos[k] = p(k);
+        light->dir[k] = d(k);
+    }
+}
+
+void DQ_MujocoSceneBuilder::Impl::rename_light(const std::string& name, const std::string& new_name, const int& id)
+{
+    if (name == new_name)
+        return;
+    if (!new_name.empty())
+        check_name_is_free(mjOBJ_LIGHT, new_name);
+    mjsElement* element = name.empty() ? mjs_firstElement(spec_, mjOBJ_LIGHT)
+                                       : mjs_findElement(spec_, mjOBJ_LIGHT, name.c_str());
+    while (name.empty() && element && mjs_getId(element) != id)
+        element = mjs_nextElement(spec_, element);
+    if (!element)
+        throw std::invalid_argument("There is no light \"" + name + "\" in the scene.");
+    mjs_setName(element, new_name.c_str());
+}
+
 void DQ_MujocoSceneBuilder::Impl::rename_body(const std::string& name, const std::string& new_name)
 {
     if (name == new_name)
@@ -711,6 +757,15 @@ std::string DQ_MujocoSceneBuilder::Impl::duplicate(const mjtObj& type, const std
             set_pose(camera->pos, camera->quat, pose, function_name);
             copy_camera(mjs_asCamera(element), camera);
             mjs_setName(camera->element, copy_name.c_str());
+            return copy_name;
+        }
+        if (type == mjOBJ_LIGHT)
+        {
+            const DQ r = rotation(pose);
+            mjsLight* light = mjs_addLight(parent, mjs_getSpecDefault(spec_));
+            set_light_pose(light, translation(pose), r*(-1.0*k_)*conj(r));
+            copy_light(mjs_asLight(element), light);
+            mjs_setName(light->element, copy_name.c_str());
             return copy_name;
         }
         DQ site_pose = pose;
@@ -1878,32 +1933,54 @@ void DQ_MujocoSceneBuilder::add_floor(const std::string& name)
 /**
  * @brief Add a light
  * @param name Name of the light.
- * @param position Position of the light in the world, as a pure quaternion.
- * @param direction Direction of the light in the world, as a pure quaternion (default: down).
+ * @param position Position of the light in the frame of parent_body (in the world if it is empty), as a pure quaternion.
+ * @param direction Direction of the light in the same frame, as a pure quaternion (default: down).
  * @param directional If true, a directional light (like the sun, from far away); otherwise a spot
  *        light at the position.
+ * @param parent_body The body that carries the light (e.g., the head of a robot, with its prefixed name).
  *
  * To tilt a directional light, tilt it along x or along y, e.g., DQ(0, 0.36, 0, -1), but not along both.
  * Otherwise, MuJoCo may draw black dots on a part of the floor: the shadow map is shifted by up to one
  * pixel, so the floor casts shadows on itself. They do not affect the simulation.
  */
 void DQ_MujocoSceneBuilder::add_light(const std::string& name, const DQ& position, const DQ& direction,
-                                      const bool& directional)
+                                      const bool& directional, const std::string& parent_body)
 {
+    const std::string function_name = error_msg_layout_ + "add_light";
     impl_->check_name_is_free(mjOBJ_LIGHT, name);
-    const VectorXd p = position.vec3();
-    const VectorXd d = direction.vec3();
-    if (d.norm() == 0)
-        throw std::invalid_argument(error_msg_layout_ + "add_light. The direction cannot be zero.");
-    mjsLight* light = mjs_addLight(impl_->world(), nullptr);
+    mjsBody* parent = impl_->body_or_world(parent_body, function_name);
+    if (direction.vec3().norm() == 0)
+        throw std::invalid_argument(function_name + ". The direction cannot be zero.");
+    mjsLight* light = mjs_addLight(parent, nullptr);
     mjs_setName(light->element, name.c_str());
-    for (int k = 0; k < 3; k++)
-    {
-        light->pos[k] = p(k);
-        light->dir[k] = d(k);
-    }
+    Impl::set_light_pose(light, position, direction);
     light->type = directional ? mjLIGHT_DIRECTIONAL : mjLIGHT_SPOT;
     light->castshadow = 1;
+}
+
+/**
+ * @brief Move a light to another body, which carries it from then on. It keeps its name and its properties.
+ * @param name Name of the light.
+ * @param position,direction Its new position and direction, in the frame of parent_body, as in add_light().
+ * @param parent_body The body that carries it (the world if it is empty).
+ * @throws std::invalid_argument If there is no such light or body, or the direction is zero.
+ */
+void DQ_MujocoSceneBuilder::attach_light(const std::string& name, const DQ& position, const DQ& direction,
+                                         const std::string& parent_body)
+{
+    const std::string function_name = error_msg_layout_ + "attach_light";
+    mjsElement* element = mjs_findElement(impl_->spec_, mjOBJ_LIGHT, name.c_str());
+    if (!element)
+        throw std::invalid_argument(function_name + ". There is no light \"" + name + "\" in the scene.");
+    mjsBody* parent = impl_->body_or_world(parent_body, function_name);
+    if (direction.vec3().norm() == 0)
+        throw std::invalid_argument(function_name + ". The direction cannot be zero.");
+    // As with the sites, a copy takes its place
+    mjsLight* light = mjs_addLight(parent, mjs_getSpecDefault(impl_->spec_));
+    Impl::set_light_pose(light, position, direction);
+    Impl::copy_light(mjs_asLight(element), light);
+    mjs_delete(impl_->spec_, element);
+    mjs_setName(light->element, name.c_str());
 }
 
 /**
