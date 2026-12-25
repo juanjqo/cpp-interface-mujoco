@@ -404,6 +404,15 @@ bool CameraRenderer::get_window_image(const std::string& name, const std::uint64
     return true;
 }
 
+void CameraRenderer::set_filament(FilamentRenderer* filament)
+{
+    if (filament == filament_)
+        return;
+    _stop_thread();
+    filament_ = filament;
+    _start_thread();  // if there are cameras
+}
+
 void CameraRenderer::pause()
 {
     _stop_thread();
@@ -499,15 +508,42 @@ void CameraRenderer::_tick()
 void CameraRenderer::_render(const std::string& name, Camera& camera)
 {
     double time;
+    const bool with_opengl = !filament_ || camera.settings.with_depth;
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+    std::unique_ptr<FilamentRenderer::Shot> shot;
+#endif
     {
         std::lock_guard<std::mutex> lock(physics_mutex_);
-        mjv_updateScene(m_, d_, &option_, nullptr, &camera.camera, mjCAT_ALL, &camera.scene);
+        if (with_opengl)
+            mjv_updateScene(m_, d_, &option_, nullptr, &camera.camera, mjCAT_ALL, &camera.scene);
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+        if (filament_)
+            shot = filament_->take_shot(d_, option_, camera.camera);
+#endif
         time = d_->time;
     }
-    const mjrRect viewport = {0, 0, camera.width, camera.height};
-    mjr_setBuffer(mjFB_OFFSCREEN, &gpu_);
-    mjr_render(viewport, &camera.scene, &gpu_);
-    mjr_readPixels(camera.rgb.data(), camera.settings.with_depth ? camera.depth.data() : nullptr, viewport, &gpu_);
+    std::vector<unsigned char> filament_rgb;  // rows from top to bottom
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+    if (filament_)
+    {
+        if (!shot)
+            return;
+        shot->width = camera.width;
+        shot->height = camera.height;
+        shot->shadows = shot->reflections = shot->skybox = camera.settings.quality == CAMERA_QUALITY::FULL;
+        filament_rgb = filament_->render_now(std::move(shot));
+        if (filament_rgb.empty())
+            return;
+    }
+#endif
+    if (with_opengl)
+    {
+        const mjrRect viewport = {0, 0, camera.width, camera.height};
+        mjr_setBuffer(mjFB_OFFSCREEN, &gpu_);
+        mjr_render(viewport, &camera.scene, &gpu_);
+        mjr_readPixels(filament_ ? nullptr : camera.rgb.data(),
+                       camera.settings.with_depth ? camera.depth.data() : nullptr, viewport, &gpu_);
+    }
 
     // OpenGL rows go from bottom to top; images from top to bottom. The depth buffer holds values in
     // [0, 1]; the distances along the optical axis follow from the near and far clipping planes.
@@ -516,9 +552,14 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
     image.width = w;
     image.height = h;
     image.time = time;
-    image.rgb.resize(3*w*h);
-    for (int row = 0; row < h; row++)
-        std::memcpy(&image.rgb[3*w*row], &camera.rgb[3*w*(h - 1 - row)], 3*w);
+    if (filament_)
+        image.rgb = std::move(filament_rgb);
+    else
+    {
+        image.rgb.resize(3*w*h);
+        for (int row = 0; row < h; row++)
+            std::memcpy(&image.rgb[3*w*row], &camera.rgb[3*w*(h - 1 - row)], 3*w);
+    }
     if (camera.settings.with_depth)
     {
         const double extent = m_->stat.extent;

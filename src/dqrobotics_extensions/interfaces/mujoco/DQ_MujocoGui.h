@@ -180,6 +180,7 @@ public:
         bool preview_environment;  // the light, floor and background that are only drawn
         bool preview_floor;        // the model has no floor, so one of those is drawn
         Replay replay;
+        bool filament;  // the images are rendered with Filament (set_image_renderer())
     };
 
     /**

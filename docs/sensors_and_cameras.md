@@ -80,6 +80,8 @@ program, and they are rendered only once.
 - **Quality:** `CAMERA_QUALITY::FULL` (default) renders as the viewer, with shadows, reflections and the skybox;
   `CAMERA_QUALITY::FAST` renders without them, about 2 times faster on a GPU and 3 times faster with software
   rendering.
+- **Realistic images:** `set_image_renderer(RENDERER::FILAMENT)` renders the colors with [Filament](gui.md#realistic-images),
+  also in HEADLESS mode. The depth is the same.
 - **Performance:** the camera thread holds the physics lock only to copy the state (a few microseconds), so cameras
   do not delay the simulation. On a GPU an image takes about 1 ms (640x480, with depth), almost whatever its
   resolution; with software rendering, tens of milliseconds. If an image is not ready in time, it is skipped (the

@@ -17,8 +17,10 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <locale>
 #include <mutex>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 
 // The precision of the numbers in the XML that MuJoCo writes: 6 significant digits by default, and
@@ -955,6 +957,26 @@ std::string DQ_MujocoSceneBuilder::Impl::duplicate(const mjtObj& type, const std
         renamed_bodies_.erase(copy_name);  // it is new
     }
     return copy_name;
+}
+
+std::vector<mjsGeom*> DQ_MujocoSceneBuilder::Impl::geoms_of(const std::string& bodyname, const std::string& function_name) const
+{
+    if (bodyname.empty())
+        throw std::invalid_argument(function_name + ". The name of the body is empty.");
+    std::vector<mjsGeom*> geoms;
+    if (mjsBody* body = mjs_findBody(spec_, bodyname.c_str()))
+    {
+        for (mjsElement* element = mjs_firstChild(body, mjOBJ_GEOM, 0); element;
+             element = mjs_nextChild(body, element, 0))
+            geoms.push_back(mjs_asGeom(element));
+        if (geoms.empty())
+            throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" has no geometries.");
+    }
+    else if (mjsElement* element = mjs_findElement(spec_, mjOBJ_GEOM, bodyname.c_str()))
+        geoms.push_back(mjs_asGeom(element));  // the floor, which is a geometry of the world
+    else
+        throw std::invalid_argument(function_name + ". There is no body \"" + bodyname + "\" in the scene.");
+    return geoms;
 }
 
 mjsGeom* DQ_MujocoSceneBuilder::Impl::object_geom(const std::string& name) const
@@ -2848,32 +2870,78 @@ void DQ_MujocoSceneBuilder::set_collisions(const std::string& bodyname, const bo
 void DQ_MujocoSceneBuilder::set_friction(const std::string& bodyname, const double& friction)
 {
     const std::string function_name = error_msg_layout_ + "set_friction";
-    if (bodyname.empty())
-        throw std::invalid_argument(function_name + ". The name of the body is empty.");
     if (!std::isfinite(friction) || friction < 0)
         throw std::invalid_argument(function_name + ". The friction must be non-negative.");
 
-    std::vector<mjsGeom*> geoms;
-    if (mjsBody* body = mjs_findBody(impl_->spec_, bodyname.c_str()))
-    {
-        for (mjsElement* element = mjs_firstChild(body, mjOBJ_GEOM, 0); element;
-             element = mjs_nextChild(body, element, 0))
-            geoms.push_back(mjs_asGeom(element));
-        if (geoms.empty())
-            throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" has no geometries.");
-    }
-    else if (mjsElement* element = mjs_findElement(impl_->spec_, mjOBJ_GEOM, bodyname.c_str()))
-        geoms.push_back(mjs_asGeom(element));  // the floor, which is a geometry of the world
-    else
-        throw std::invalid_argument(function_name + ". There is no body \"" + bodyname + "\" in the scene.");
-
-    for (mjsGeom* geom : geoms)
+    for (mjsGeom* geom : impl_->geoms_of(bodyname, function_name))
     {
         geom->friction[0] = friction;
         geom->condim = std::max(geom->condim, 3);  // 1 is without friction
         // Greater than that of the feet of some robots (1), and lower than that of the casters of
         // GenericDifferentialRobot (100), which never have friction
         geom->priority = 10;
+    }
+}
+
+/**
+ * @brief Set what a body looks made of, in the images rendered with Filament (see DQ_MujocoInterface::set_image_renderer())
+ * @param bodyname The body (an object, or a body of the scene or of a robot), or the floor. Its children are not changed.
+ * @param metallic 1 for a metal (its color is that of its reflections), and 0 for anything else, e.g., plastic or rubber.
+ * @param roughness From 0 (polished: it reflects as a mirror) to 1 (matte). About 0.3 for machined aluminium or glossy
+ *        plastic, and 0.8 for rubber or fabric.
+ *
+ * It keeps its color and its textures. The window, and the images of the classic renderer, do not change.
+ *
+ * Example usage:
+ * @code
+ * scene.add_sphere("ball", 1 + 0.5*E_*(0.1*k_), 0.1, DQ_MujocoSceneBuilder::BODY::FREE, Vector4d(0.9, 0.7, 0.3, 1));
+ * scene.set_material("ball", 1.0, 0.2);  // gold
+ * @endcode
+ *
+ * @throws std::invalid_argument If there is no body with that name, it has no geometries, or a value is not between 0 and 1
+ */
+void DQ_MujocoSceneBuilder::set_material(const std::string& bodyname, const double& metallic, const double& roughness)
+{
+    const std::string function_name = error_msg_layout_ + "set_material";
+    if (!(metallic >= 0 && metallic <= 1 && roughness >= 0 && roughness <= 1))
+        throw std::invalid_argument(function_name + ". The values must be between 0 and 1.");
+    // The materials are shared (also by other bodies), so each combination is another material: a copy of the one that
+    // the geometry has
+    const std::string suffix_start = " metallic=";
+    std::ostringstream suffix;
+    suffix.imbue(std::locale::classic());
+    suffix << suffix_start << metallic << " roughness=" << roughness;
+    for (mjsGeom* geom : impl_->geoms_of(bodyname, function_name))
+    {
+        const std::string old_name = *geom->material;
+        const std::string new_name = old_name.substr(0, old_name.find(suffix_start)) + suffix.str();
+        if (!mjs_findElement(impl_->spec_, mjOBJ_MATERIAL, new_name.c_str()))
+        {
+            mjsMaterial* material = mjs_addMaterial(impl_->spec_, nullptr);
+            mjs_setName(material->element, new_name.c_str());
+            mjsElement* element = old_name.empty() ? nullptr
+                                                   : mjs_findElement(impl_->spec_, mjOBJ_MATERIAL, old_name.c_str());
+            if (element)
+            {
+                const mjsMaterial* old = mjs_asMaterial(element);
+                *material->textures = *old->textures;
+                material->texuniform = old->texuniform;
+                std::copy(old->texrepeat, old->texrepeat + 2, material->texrepeat);
+                material->emission = old->emission;
+                material->specular = old->specular;
+                material->shininess = old->shininess;
+                material->reflectance = old->reflectance;
+                std::copy(old->rgba, old->rgba + 4, material->rgba);
+            }
+            else  // the default color of the geometries, which MuJoCo replaces with that of the material
+            {
+                const float rgba[4] = {0.5f, 0.5f, 0.5f, 1.0f};
+                std::copy(rgba, rgba + 4, material->rgba);
+            }
+            material->metallic = static_cast<float>(metallic);
+            material->roughness = static_cast<float>(roughness);
+        }
+        mjs_setString(geom->material, new_name.c_str());
     }
 }
 

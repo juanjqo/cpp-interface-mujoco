@@ -79,6 +79,8 @@ The documentation of each class and method, with all its details, is at
 | `plot_joint(name, signal)` / `plot_sensor(name)` | Plot the position, the velocity or the force of a joint / a sensor, at every step |
 | `remove_plot(name)` / `remove_plots()` / `set_plot_time(seconds)` / `set_plots_frozen(flag)` / `save_plots(file)` | Remove plots / the time that they show / freeze them / save them in a `.csv` file |
 | `save_screenshot(file, area)` | Save an image of the window, or only of the 3D view (`.png`) |
+| `set_image_renderer(renderer)` / `get_image_renderer()` | Render the screenshots, the videos and the cameras as the window (`CLASSIC`) or with [Filament](gui.md#realistic-images) (`FILAMENT`) |
+| `is_renderer_available(renderer)` | (static) Whether the library and the computer have it |
 | `start_recording(file, fps, area)` / `stop_recording()` / `is_recording()` | Record the window in a video (`.mp4` or `.gif`, with ffmpeg) / complete it / whether it is being recorded |
 
 `DQ_MujocoSceneBuilder`:
@@ -95,6 +97,7 @@ The documentation of each class and method, with all its details, is at
 | `add_terrain(name, x, heights, resolution, rgba)` | An uneven terrain, from a matrix with its heights on a grid centered at `x` |
 | `add_weld(name, body, other_body)` | A weld between two bodies, disabled at first (see `set_weld_enabled()`) |
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
+| `set_material(body, metallic, roughness)` | What a body, or the floor, looks made of in the [images of Filament](gui.md#realistic-images) |
 | `add_site(name, x, size, rgba, parent)` | A site (a frame without physics), on a body (or in the world), shown as a sphere |
 | `add_site(name, x, shape, size, rgba, parent)` | A site shown as a capsule, a cylinder, an ellipsoid or a box |
 | `attach_site(name, x, parent)` / `attach_camera(name, x, parent)` | Move a site, with its sensors, or a camera to another body |

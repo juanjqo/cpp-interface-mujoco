@@ -3166,7 +3166,19 @@ void MujocoGui::_menu_bar(const Frame& frame)
                 _request_capture(CaptureRequest::Action::RECORD_GIF);
         }
         ImGui::Separator();
+        ImGui::BeginDisabled(frame.filament);  // it always renders only the 3D view
         ImGui::MenuItem("Only the 3D view", nullptr, &capture_only_view_, !frame.recording);
+        ImGui::EndDisabled();
+        using RENDERER = DQ_MujocoInterface::RENDERER;
+        const bool available = DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT);
+        if (ImGui::MenuItem("Realistic images (Filament)", nullptr, frame.filament, available && !frame.recording))
+            _call([renderer = frame.filament ? RENDERER::CLASSIC : RENDERER::FILAMENT](DQ_MujocoInterface& mi) {
+                mi.set_image_renderer(renderer);
+            }, "The renderer was not changed");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", available ? "The screenshots, the videos and the cameras, with a physically based renderer.\n"
+                                                "The window does not change"
+                                              : "It needs Vulkan, and a library built with DQ_MUJOCO_BUILD_FILAMENT");
         ImGui::Separator();
         if (frame.replay.recording)
         {

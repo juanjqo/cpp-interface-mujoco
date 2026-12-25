@@ -119,6 +119,8 @@ public:
     std::string duplicate(const mjtObj& type, const std::string& name, const DQ_robotics::DQ& pose);
     // The geometry of an object: a body with only one, fixed, free or kinematic, without others on it. Otherwise nullptr.
     mjsGeom* object_geom(const std::string& name) const;
+    // The geometries of a body, or the floor (a geometry of the world). It throws if there are none
+    std::vector<mjsGeom*> geoms_of(const std::string& bodyname, const std::string& function_name) const;
     struct ObjectEdit
     {
         bool new_shape = false, new_color = false, new_mass = false, new_friction = false, new_collisions = false,

@@ -88,6 +88,7 @@ set(TESTS
     scene_builder_objects_on_bodies
     scene_builder_object_on_a_body_with_a_class
     scene_builder_friction
+    scene_builder_materials
     scene_builder_planes
     scene_builder_terrain
     scene_builder_meshes
@@ -145,6 +146,8 @@ set(TESTS
     gui_in_window_mode
     camera_windows
     window_screenshots
+    image_renderer
+    image_renderer_in_window
     window_recording
     plot_samples
     plot_history

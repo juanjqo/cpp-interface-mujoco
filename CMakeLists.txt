@@ -6,6 +6,7 @@
 #      To build only the library, add: -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
 #      To skip the robots library (embedded robot models), add: -DDQ_MUJOCO_BUILD_ROBOTS=OFF
 #      To build without the GUI of the viewer (Dear ImGui), add: -DDQ_MUJOCO_BUILD_GUI=OFF
+#      For photorealistic images with Filament (Linux, a download of 30 MB), add: -DDQ_MUJOCO_BUILD_FILAMENT=ON
 #
 #   2. Build the library, examples and tests
 #        cmake --build build -j$(nproc)
@@ -61,6 +62,7 @@ option(DQ_MUJOCO_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(DQ_MUJOCO_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 option(DQ_MUJOCO_BUILD_ROBOTS "Build the generic robots library (generic robot models embedded in the library)" ON)
 option(DQ_MUJOCO_BUILD_GUI "Build the GUI of the viewer (Dear ImGui, built into the library)" ON)
+option(DQ_MUJOCO_BUILD_FILAMENT "Build the images of Filament, a physically based renderer (Linux)" OFF)
 option(DQ_MUJOCO_BUILD_EDITOR "Build the editor of models (needs the GUI)" ${PROJECT_IS_TOP_LEVEL})
 
 include(dependencies.cmake)
@@ -191,9 +193,23 @@ if(DQ_MUJOCO_BUILD_GUI)
     )
 endif()
 
+# Images rendered with Filament (set_image_renderer()). Without it, the public API is the same.
+if(DQ_MUJOCO_BUILD_FILAMENT)
+    include(cmake/Filament.cmake)
+    target_sources(${PROJECT_NAME} PRIVATE $<TARGET_OBJECTS:dq_mujoco_filament>)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE DQ_MUJOCO_HAS_FILAMENT)
+    target_link_libraries(${PROJECT_NAME} PRIVATE $<BUILD_INTERFACE:${FILAMENT_LIBRARY}> ${CMAKE_DL_LIBS})
+    install(FILES ${FILAMENT_LIBRARY} DESTINATION ${CMAKE_INSTALL_LIBDIR}/${FILAMENT_LIBRARY_DIR})
+    install(FILES ${FILAMENT_ASSETS} DESTINATION ${CMAKE_INSTALL_LIBDIR}/${FILAMENT_LIBRARY_DIR}/assets)
+    install(FILES ${FILAMENT_MATH_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR}/third_party/filament)
+    install(FILES ${mujoco_release_SOURCE_DIR}/THIRD_PARTY_NOTICES DESTINATION ${CMAKE_INSTALL_DOCDIR}/third_party/filament)
+endif()
+
 # Find the MuJoCo library installed next to this one
 if(APPLE)
     set_target_properties(${PROJECT_NAME} PROPERTIES INSTALL_RPATH "@loader_path")
+elseif(DQ_MUJOCO_BUILD_FILAMENT)
+    set_target_properties(${PROJECT_NAME} PROPERTIES INSTALL_RPATH "$ORIGIN:$ORIGIN/${FILAMENT_LIBRARY_DIR}")
 elseif(UNIX)
     set_target_properties(${PROJECT_NAME} PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()

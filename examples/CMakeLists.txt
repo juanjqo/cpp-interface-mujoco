@@ -25,6 +25,7 @@ set(ROBOT_EXAMPLES
     demo
     stress_demo
     christmas
+    realistic_images
 )
 if(DQ_MUJOCO_BUILD_GUI)
     list(APPEND ROBOT_EXAMPLES gui)

@@ -16,6 +16,7 @@
 | EGL (optional, Linux) | System package. It renders the cameras in HEADLESS mode (no display needed); without it, cameras need WINDOW mode |
 | [ffmpeg](https://ffmpeg.org) (optional) | System package (`sudo apt install ffmpeg` or `brew install ffmpeg`). It is only needed to [record videos](gui.md#screenshots-and-videos), not to build the library |
 | [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) and [ImPlot](https://github.com/epezent/implot) 1.1 | For the GUI (`DQ_MUJOCO_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
+| [Filament](https://github.com/google/filament) (optional, Linux) | For the [realistic images](gui.md#realistic-images) (`DQ_MUJOCO_BUILD_FILAMENT`, OFF by default). CMake downloads the library of the official release of MuJoCo (30 MB), which is installed with this one. It needs Vulkan: the drivers of the GPU, or `sudo apt install mesa-vulkan-drivers` to render without one |
 
 Ubuntu:
 
@@ -53,6 +54,7 @@ cd ~/git/cpp-interface-mujoco
 #    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
 #    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
+#    For the realistic images of Filament (Linux), add -DDQ_MUJOCO_BUILD_FILAMENT=ON
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr/local
@@ -76,6 +78,7 @@ sudo ldconfig
 #    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
 #    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
+#    For the realistic images of Filament (Linux), add -DDQ_MUJOCO_BUILD_FILAMENT=ON
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=$HOME/opt
