@@ -6370,6 +6370,64 @@ static void replay_in_window()
     std::filesystem::remove_all(folder);
 }
 
+static void recent_files()
+{
+    const TestDirectory folder("dq_mujoco_test_recent_files");
+    auto path = [&](const std::string& name) { return (folder.path / name).lexically_normal().string(); };
+    const std::string history = path("settings/files.txt");
+    using Files = std::vector<std::string>;
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene_to_record().build());
+    CHECK(mi.get_recent_files().empty());  // it is not in a file
+
+    // What is opened and saved, from the last one, once each
+    mi.save_model(path("a.xml"));
+    mi.save_model(path("b"));  // b.xml
+    CHECK((mi.get_recent_files() == Files{path("b.xml"), path("a.xml")}));
+    mi.load_model(path("a.xml"));
+    CHECK((mi.get_recent_files() == Files{path("a.xml"), path("b.xml")}));
+    CHECK_THROWS(std::runtime_error, mi.load_model(path("none.xml")));
+    CHECK(mi.get_recent_files().size() == 2);
+    mi.start_state_recording(path("c.mjrec"));
+    mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    mi.load_state_recording(path("c.mjrec"));
+    CHECK(mi.get_recent_files().front() == path("c.mjrec"));
+    mi.set_favorite_folder(folder.path.string(), true);
+    mi.set_favorite_folder(folder.path.string() + "/", true);
+    CHECK(mi.get_favorite_folders().size() == 1);
+    CHECK_THROWS(std::invalid_argument, mi.set_favorite_folder("", true));
+    CHECK(!std::filesystem::exists(history));  // nothing is written unless it is asked
+
+    // Kept in a file, which two programs can use at the same time
+    DQ_MujocoInterface first(HEADLESS), second(HEADLESS);
+    first.set_file_history(history);
+    second.set_file_history(history);
+    first.load_model(path("a.xml"));
+    second.load_model(path("b.xml"));
+    second.set_favorite_folder(path("my models"), true);
+    first.set_favorite_folder(folder.path.string(), true);
+    {
+        DQ_MujocoInterface third(HEADLESS);
+        third.set_file_history(history);
+        CHECK((third.get_recent_files() == Files{path("b.xml"), path("a.xml")}));
+        CHECK(third.get_favorite_folders().size() == 2 && third.get_favorite_folders()[0] == path("my models"));
+        third.clear_recent_files();
+        third.set_favorite_folder(path("my models"), false);
+    }
+    second.set_file_history(history);
+    CHECK(second.get_recent_files().empty());
+    CHECK(second.get_favorite_folders().size() == 1);
+
+    // At most 12, and a file that cannot be written is not an error
+    for (int i = 0; i < 15; i++)
+        second.save_model(path("model_" + std::to_string(i) + ".xml"));
+    CHECK(second.get_recent_files().size() == 12 && second.get_recent_files().front() == path("model_14.xml"));
+    mi.set_file_history(path("a.xml/files.txt"));
+    mi.load_model(path("b.xml"));
+    CHECK(mi.get_recent_files().front() == path("b.xml"));
+}
+
 static void recording_from_several_threads()
 {
     // The program plots, draws, writes messages and commands from its threads
@@ -6905,6 +6963,7 @@ int main(int argc, char** argv)
         {"recordings_of_files", recordings_of_files},
         {"recordings_of_the_program", recordings_of_the_program},
         {"replay_in_real_time", replay_in_real_time},
+        {"recent_files", recent_files},
         {"recording_from_several_threads", recording_from_several_threads},
         {"replay_in_window", replay_in_window},
         {"initial_poses", initial_poses},

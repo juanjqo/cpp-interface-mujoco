@@ -501,6 +501,12 @@ public:
     // The GUI as an editor of models (as the program mujoco_editor), which can also open other ones
     void set_editor_enabled(const bool& flag);
     bool is_editor_enabled() const;
+    // The files opened or saved last, and the favorite folders, of its File menu
+    std::vector<std::string> get_recent_files() const;
+    void clear_recent_files();
+    void set_favorite_folder(const std::string& folder, const bool& flag);
+    std::vector<std::string> get_favorite_folders() const;
+    void set_file_history(const std::string& file);  // keeps both between programs
     // The panels, as its View menu, and what is selected
     void set_panel_visible(const PANEL& panel, const bool& flag);
     bool is_panel_visible(const PANEL& panel) const;

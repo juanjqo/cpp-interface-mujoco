@@ -17,6 +17,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h>
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h>
 #include <chrono>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -24,6 +25,27 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <thread>
 
 using namespace DQ_robotics_extensions;
+
+/// Where the recent files and the favorite folders are kept, in the folder of the user for that. Empty if there is none.
+static std::string history_file()
+{
+    auto folder_of = [](const char* variable) {
+        const char* value = std::getenv(variable);
+        return std::filesystem::path(value ? value : "");
+    };
+#if defined(_WIN32)
+    std::filesystem::path folder = folder_of("APPDATA");
+#elif defined(__APPLE__)
+    std::filesystem::path folder = folder_of("HOME");
+    if (!folder.empty())
+        folder /= "Library/Application Support";
+#else
+    std::filesystem::path folder = folder_of("XDG_CONFIG_HOME");
+    if (folder.empty() && !folder_of("HOME").empty())
+        folder = folder_of("HOME") / ".config";
+#endif
+    return folder.empty() ? "" : (folder / "mujoco_editor" / "files.txt").string();
+}
 
 int main(int argc, char** argv)
 {
@@ -39,6 +61,7 @@ int main(int argc, char** argv)
     {
         DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "mujoco_editor");
         mi.set_editor_enabled(true);
+        mi.set_file_history(history_file());
         if (file.empty())
         {
             DQ_MujocoSceneBuilder scene("scene");

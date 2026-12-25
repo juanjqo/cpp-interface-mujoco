@@ -20,6 +20,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoDistance.h"
 #include "DQ_MujocoElementValues.h"
 #include "DQ_MujocoSignals.h"
+#include "DQ_MujocoFileHistory.h"
 #include "DQ_MujocoMessages.h"
 #include "DQ_MujocoPreview.h"
 #include "DQ_MujocoRecording.h"
@@ -330,6 +331,7 @@ public:
     using steady_clock = std::chrono::steady_clock;
 
     MessageLog messages_;  // the first member, since the others can write in it
+    FileHistory file_history_;
 
     std::mutex physics_mutex_;  // protects d_ and the mutable parts of m_ (site poses)
     std::mutex viewer_mutex_;   // protects cam_, opt_, scn_
@@ -3872,6 +3874,7 @@ public:
             fs::remove(unfinished, error);
             throw std::runtime_error(function_name + ". Failed to write the file \"" + file.string() + "\": " + reason);
         }
+        file_history_.add_recent((folder / file.filename()).string());
     }
 
 #ifdef DQ_MUJOCO_HAS_GUI
@@ -4432,7 +4435,7 @@ public:
         glfwGetWindowContentScale(window_, &scale_x, &scale_y);
         const float framebuffer_scale = screen_width_ > 0
                                         ? static_cast<float>(framebuffer_width_) / screen_width_ : 1.0f;
-        auto gui = std::make_unique<MujocoGui>(scale_x / std::max(1.0f, framebuffer_scale), messages_);
+        auto gui = std::make_unique<MujocoGui>(scale_x / std::max(1.0f, framebuffer_scale), messages_, file_history_);
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         gui_ = std::move(gui);
         signals_.set_enabled(gui_enabled_);
@@ -6564,6 +6567,7 @@ void DQ_MujocoInterface::_check_model() const
 void DQ_MujocoInterface::load_model(const std::string &xml_model)
 {
     impl_->load_model(xml_model);
+    impl_->file_history_.add_recent(xml_model);
 }
 
 /**
@@ -8783,6 +8787,7 @@ bool DQ_MujocoInterface::is_state_recording() const
 void DQ_MujocoInterface::load_state_recording(const std::string& file)
 {
     impl_->_load_state_recording(file);
+    impl_->file_history_.add_recent(file);
 }
 
 /**
@@ -9677,6 +9682,57 @@ void DQ_MujocoInterface::set_editor_enabled(const bool& flag)
 bool DQ_MujocoInterface::is_editor_enabled() const
 {
     return impl_->editor_enabled_;
+}
+
+/**
+ * @brief The models and the recordings that were opened or saved, as File > Open recent, from the last one
+ * @return Their absolute paths, at most 12. Some may not exist any more.
+ */
+std::vector<std::string> DQ_MujocoInterface::get_recent_files() const
+{
+    return impl_->file_history_.recent();
+}
+
+/**
+ * @brief Forget the recent files (see get_recent_files())
+ */
+void DQ_MujocoInterface::clear_recent_files()
+{
+    impl_->file_history_.clear_recent();
+}
+
+/**
+ * @brief Add a folder to the favorites of the dialog that opens and saves files, or remove it, as its star
+ * @param folder The folder. It does not need to exist.
+ * @param flag true to add it.
+ */
+void DQ_MujocoInterface::set_favorite_folder(const std::string& folder, const bool& flag)
+{
+    if (folder.empty())
+        throw std::invalid_argument("Bad call in DQ_MujocoInterface::set_favorite_folder. The folder is empty.");
+    impl_->file_history_.set_favorite(folder, flag);
+}
+
+/**
+ * @brief The favorite folders of the dialog that opens and saves files (see set_favorite_folder())
+ */
+std::vector<std::string> DQ_MujocoInterface::get_favorite_folders() const
+{
+    return impl_->file_history_.favorites();
+}
+
+/**
+ * @brief Keep the recent files and the favorite folders in a file, to have them again the next time
+ * @param file A text file, which only this function uses. It is created, with its folder, when there is something to keep.
+ *        Empty: from now on, they are not written.
+ *
+ * By default they are forgotten when the program ends, since the library writes no files on its own. The program
+ * mujoco_editor calls it. What the file has replaces the lists of this object. If it cannot be written, they are only kept
+ * while the program runs.
+ */
+void DQ_MujocoInterface::set_file_history(const std::string& file)
+{
+    impl_->file_history_.set_file(file);
 }
 
 /**

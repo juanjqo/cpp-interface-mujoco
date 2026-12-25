@@ -11,6 +11,8 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <atomic>
 #include <array>
 #include <chrono>
+#include <cstdint>
+#include <ctime>
 #include <deque>
 #include <functional>
 #include <map>
@@ -21,6 +23,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <vector>
 #include "mujoco/mujoco.h"
 #include "DQ_MujocoElementValues.h"
+#include "DQ_MujocoFileHistory.h"
 #include "DQ_MujocoMessages.h"
 #include "DQ_MujocoSignals.h"
 #include "DQ_MujocoViewMode.h"
@@ -363,7 +366,7 @@ public:
      * @param content_scale Scale of the contents of the window (e.g., 2 on a high-DPI display).
      * @param messages Those of the Messages panel, where the window writes too.
      */
-    MujocoGui(const float& content_scale, MessageLog& messages);
+    MujocoGui(const float& content_scale, MessageLog& messages, const FileHistory& file_history);
     // Needs the OpenGL context current in the calling thread if the GUI was drawn
     ~MujocoGui();
     MujocoGui(const MujocoGui&) = delete;
@@ -505,18 +508,39 @@ private:
     // The dialogs of the File menu (viewer thread only)
     struct FileDialog
     {
-        struct Entry { std::string name; bool is_folder; };
+        struct Entry
+        {
+            std::string name, path;
+            bool is_folder;
+            std::time_t time;  // of its last change (0: unknown)
+            std::uintmax_t size;
+        };
+        struct Place
+        {
+            std::string name, folder;  // an empty folder: the recent files
+            int icon;
+        };
         FileRequest::Action action = FileRequest::Action::NONE;  // OPEN, SAVE, or NONE: closed
         std::string folder;
+        bool recent = false;  // it shows the recent files, instead of the folder
         std::vector<Entry> entries;
+        std::vector<std::size_t> shown;  // those that the search finds, in order
+        bool shown_changed = true;
+        std::string selected;  // its path
+        bool scroll_to_selected = false;
+        std::vector<Place> places;
+        std::vector<std::string> back, forward;  // folders (empty: the recent files)
+        bool type_folder = false;  // the path is written, instead of its parts
         char folder_text[1024] = "";
+        char search[128] = "";
         char name[256] = "";
         std::string error;
         std::string replace;  // the existing file that it asks to replace
         bool open_popup = false;
-        bool focus_name = false;
+        bool focus_name = false, focus_folder = false, focus_search = false;
     };
     FileDialog file_dialog_;
+    std::vector<std::string> recent_files_;  // of the menu, while it is open
     bool clicked_ = false;  // in the last frame
     int interaction_ = 0;
     unsigned int active_item_ = 0;  // of ImGui
@@ -634,6 +658,7 @@ private:
     bool plots_changed_ = false;  // the signals to sample
     // The Messages panel (viewer thread only)
     MessageLog& messages_;
+    const FileHistory& file_history_;
     std::vector<MessageLog::Entry> entries_;  // a copy, made when they change
     long messages_version_ = 0;
     long seen_message_ = 0;       // the last one that was in the panel
@@ -696,7 +721,18 @@ private:
     void _continue_pending();
     void _save(const Frame& frame, const bool& as);
     void _open_file_dialog(const FileRequest::Action& action, const std::string& folder, const std::string& name);
-    void _read_folder(const std::string& folder);
+    void _recent_menu();
+    void _file_dialog();
+    std::string _folder_bar(const float& width);
+    void _type_folder();
+    void _file_places(std::optional<std::string>& go_to);
+    const FileDialog::Entry* _file_table(const float& height);
+    void _select_file(const FileDialog::Entry& entry);
+    bool _read_folder(const std::string& folder);
+    bool _read_recent();
+    void _folder_changed();
+    void _go_to(const std::string& folder);
+    void _go_back(const bool& forward);
     void _request_file(const FileRequest::Action& action, const std::string& file = "");
     void _file_windows(const Frame& frame);
     void _status_bar(const Frame& frame);

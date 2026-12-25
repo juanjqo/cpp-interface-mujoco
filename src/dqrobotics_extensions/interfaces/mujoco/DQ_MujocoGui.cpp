@@ -24,6 +24,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -31,6 +32,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 
 // The current ImGui and ImPlot contexts of each thread (see dq_mujoco_imconfig.h)
@@ -292,6 +294,26 @@ int sensor_robot(const mjModel* m, const int& sensor)
     return m->body_rootid[body];
 }
 
+std::string home_folder()
+{
+#ifdef _WIN32
+    const char* home = std::getenv("USERPROFILE");
+#else
+    const char* home = std::getenv("HOME");
+#endif
+    return home ? home : "";
+}
+
+/// The folder as it is usually written: ~/models
+std::string short_folder(const std::string& folder)
+{
+    const std::string home = home_folder();
+    if (home.size() > 1 && folder.rfind(home, 0) == 0
+        && (folder.size() == home.size() || folder[home.size()] == '/' || folder[home.size()] == '\\'))
+        return "~" + folder.substr(home.size());
+    return folder;
+}
+
 /**
  * @brief can_open checks whether a file has the extension of the models, or that of the recordings of a simulation.
  */
@@ -304,9 +326,23 @@ bool can_open(const std::filesystem::path& file)
 }
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING,
-                  VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION };
+                  BACK, FORWARD, UP, STAR, STAR_ON, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
+
+void draw_star(const ImVec2& center, const float& radius, const ImU32& col, const bool& filled)
+{
+    ImVec2 points[10];
+    for (int i = 0; i < 10; i++)
+    {
+        const float angle = IM_PI * (0.2f * static_cast<float>(i) - 0.5f);
+        points[i] = center + ImVec2(std::cos(angle), std::sin(angle)) * (i % 2 == 0 ? radius : 0.45f * radius);
+    }
+    if (filled)
+        ImGui::GetWindowDrawList()->AddConcavePolyFilled(points, 10, col);
+    else
+        ImGui::GetWindowDrawList()->AddPolyline(points, 10, col, std::max(1.0f, 0.13f * radius), ImDrawFlags_Closed);
+}
 
 /**
  * @brief icon_button draws a button with a vector icon (the font has no icons).
@@ -421,6 +457,24 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
                                 tip + ImVec2(-0.15f * r, 0.32f * r), col);
         break;
     }
+    case Icon::BACK:
+    case Icon::FORWARD:
+    case Icon::UP:  // an arrow
+    {
+        const float t = std::max(1.5f, 0.22f * r);
+        const ImVec2 along = icon == Icon::BACK ? ImVec2(-r, 0) : (icon == Icon::FORWARD ? ImVec2(r, 0) : ImVec2(0, -r));
+        const ImVec2 side(-along.y, along.x);
+        const ImVec2 head[3] = {c + along * 0.1f + side * 0.75f, c + along * 0.9f, c + along * 0.1f - side * 0.75f};
+        draw->AddLine(c - along * 0.9f, c + along * 0.85f, col, t);
+        draw->AddPolyline(head, 3, col, t);
+        break;
+    }
+    case Icon::STAR:
+        draw_star(c, 1.2f * r, col, false);
+        break;
+    case Icon::STAR_ON:
+        draw_star(c, 1.2f * r, ImGui::GetColorU32(color(SELECTION)), true);
+        break;
     case Icon::VIEW_WIREFRAME:  // a globe
     {
         const float t = std::max(1.0f, 0.16f * r);
@@ -763,10 +817,11 @@ void MujocoGui::StepTimes::add(const StepTimes& other)
 // Construction
 //--------------------------------------------------------------------------------------------------
 
-MujocoGui::MujocoGui(const float& content_scale, MessageLog& messages)
+MujocoGui::MujocoGui(const float& content_scale, MessageLog& messages, const FileHistory& file_history)
     : content_scale_(content_scale > 0 ? content_scale : 1.0f),
       last_frame_(std::chrono::steady_clock::now()),
-      messages_(messages)
+      messages_(messages),
+      file_history_(file_history)
 {
     IMGUI_CHECKVERSION();
     ImGuiContext* previous = ImGui::GetCurrentContext();
@@ -1954,6 +2009,7 @@ void MujocoGui::_file_menu(const Frame& frame)
             _leave_model(Action::NEW);
         if (ImGui::MenuItem("Open...", "Ctrl+O"))
             _leave_model(Action::OPEN);
+        _recent_menu();
         ImGui::Separator();
     }
     if (ImGui::MenuItem("Save", "Ctrl+S"))
@@ -1966,6 +2022,35 @@ void MujocoGui::_file_menu(const Frame& frame)
         if (ImGui::MenuItem("Quit"))
             _leave_model(Action::QUIT);
     }
+}
+
+void MujocoGui::_recent_menu()
+{
+    if (!ImGui::BeginMenu("Open recent", !file_history_.recent().empty()))
+        return;
+    if (ImGui::IsWindowAppearing())
+    {
+        // Those that still exist
+        recent_files_ = file_history_.recent();
+        std::erase_if(recent_files_, [](const std::string& file) {
+            std::error_code error;
+            return !std::filesystem::exists(file, error);
+        });
+    }
+    for (const std::string& file : recent_files_)
+    {
+        const std::filesystem::path path(file);
+        ImGui::PushID(file.c_str());
+        if (ImGui::MenuItem(path.filename().string().c_str(), short_folder(path.parent_path().string()).c_str()))
+            _leave_model(FileRequest::Action::OPEN, file);
+        ImGui::PopID();
+    }
+    if (recent_files_.empty())
+        ImGui::TextDisabled("They do not exist any more");
+    ImGui::Separator();
+    if (ImGui::MenuItem("Clear the list"))
+        _call([](DQ_MujocoInterface& mi) { mi.clear_recent_files(); }, "The list was not cleared");
+    ImGui::EndMenu();
 }
 
 void MujocoGui::_file_shortcuts(const Frame& frame)
@@ -2046,59 +2131,6 @@ void MujocoGui::_save(const Frame& frame, const bool& as)
     _open_file_dialog(FileRequest::Action::SAVE, file.parent_path().string(), name);
 }
 
-void MujocoGui::_open_file_dialog(const FileRequest::Action& action, const std::string& folder, const std::string& name)
-{
-    std::error_code error;
-    // The folder of the model, or the last one, or that of the program
-    std::string start = folder.empty() ? file_dialog_.folder : folder;
-    if (start.empty())
-        start = std::filesystem::current_path(error).string();
-    file_dialog_ = FileDialog();
-    file_dialog_.action = action;
-    file_dialog_.open_popup = true;
-    file_dialog_.focus_name = action == FileRequest::Action::SAVE;
-    std::snprintf(file_dialog_.name, sizeof(file_dialog_.name), "%s", name.c_str());
-    _read_folder(start);
-}
-
-void MujocoGui::_read_folder(const std::string& folder)
-{
-    namespace fs = std::filesystem;
-    FileDialog& dialog = file_dialog_;
-    std::error_code error;
-    const fs::path path = fs::weakly_canonical(folder, error);
-    std::vector<FileDialog::Entry> entries;
-    fs::directory_iterator it(path, fs::directory_options::skip_permission_denied, error);
-    for (; !error && it != fs::directory_iterator(); it.increment(error))
-    {
-        std::error_code ignored;
-        const std::string name = it->path().filename().string();
-        const bool is_folder = it->is_directory(ignored);
-        if (name.empty() || name[0] == '.' || (!is_folder && (!can_open(it->path())
-                                                        || (dialog.action == FileRequest::Action::SAVE
-                                                            && it->path().extension() == ".mjrec"))))
-            continue;
-        entries.push_back({name, is_folder});
-    }
-    if (error)
-    {
-        dialog.error = "The folder cannot be read: " + error.message();
-        return;  // it stays in the previous one
-    }
-    auto lower = [](std::string text) {
-        for (char& c : text)
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return text;
-    };
-    std::sort(entries.begin(), entries.end(), [&](const FileDialog::Entry& a, const FileDialog::Entry& b) {
-        return a.is_folder != b.is_folder ? a.is_folder : lower(a.name) < lower(b.name);
-    });
-    dialog.folder = path.string();
-    dialog.entries = std::move(entries);
-    dialog.error.clear();
-    std::snprintf(dialog.folder_text, sizeof(dialog.folder_text), "%s", dialog.folder.c_str());
-}
-
 /**
  * @brief _file_windows draws the dialogs of the File menu: to choose a file, and to ask about the changes that are not
  *        saved.
@@ -2167,137 +2199,790 @@ void MujocoGui::_file_windows(const Frame& frame)
     if (std::exchange(save_asked_, false))
         _save(frame, false);
 
+    _file_dialog();
+}
+
+
+//--------------------------------------------------------------------------------------------------
+// The dialog to choose a file
+//--------------------------------------------------------------------------------------------------
+
+namespace
+{
+enum class FileIcon { FOLDER, MODEL, RECORDING, RECENT, HOME, PROGRAM, FAVORITE };
+
+/**
+ * @brief draw_file_icon draws an icon in a square, as those of the Scene panel (the font has no icons).
+ */
+void draw_file_icon(const FileIcon& icon, const ImVec2& corner, const float& size)
+{
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 c = corner + ImVec2(0.5f * size, 0.5f * size);
+    auto at = [&](const float& x, const float& y) { return c + ImVec2(x * size, y * size); };
+    const float line = std::max(1.0f, 0.075f * size);
+    const ImU32 gray = ImGui::GetColorU32(ImGuiCol_Text, 0.75f);
+    const ImU32 blue = ImGui::GetColorU32(color(ACCENT));
+    switch (icon)
+    {
+    case FileIcon::FOLDER:
+        draw->AddRectFilled(at(-0.42f, -0.34f), at(0.0f, 0.0f), blue, 0.08f * size);
+        draw->AddRectFilled(at(-0.42f, -0.22f), at(0.42f, 0.34f), blue, 0.08f * size);
+        break;
+    case FileIcon::MODEL:  // a cube
+    {
+        ImVec2 hexagon[6];
+        for (int i = 0; i < 6; i++)
+            hexagon[i] = at(0.42f * std::cos(IM_PI * (0.5f + i / 3.0f)), 0.42f * std::sin(IM_PI * (0.5f + i / 3.0f)));
+        draw->AddPolyline(hexagon, 6, gray, line, ImDrawFlags_Closed);
+        for (const int i : {0, 2, 4})
+            draw->AddLine(c, hexagon[i], gray, line);
+        break;
+    }
+    case FileIcon::RECORDING:
+        draw->AddCircle(c, 0.42f * size, RECORDING, 0, line);
+        draw->AddTriangleFilled(at(-0.13f, -0.2f), at(-0.13f, 0.2f), at(0.22f, 0), RECORDING);
+        break;
+    case FileIcon::RECENT:  // a clock
+        draw->AddCircle(c, 0.4f * size, gray, 0, line);
+        draw->AddLine(c, at(0, -0.26f), gray, line);
+        draw->AddLine(c, at(0.18f, 0.08f), gray, line);
+        break;
+    case FileIcon::HOME:
+        draw->AddTriangleFilled(at(-0.46f, 0.0f), at(0, -0.42f), at(0.46f, 0.0f), gray);
+        draw->AddRectFilled(at(-0.3f, -0.02f), at(-0.09f, 0.38f), gray);
+        draw->AddRectFilled(at(0.09f, -0.02f), at(0.3f, 0.38f), gray);
+        draw->AddRectFilled(at(-0.1f, -0.02f), at(0.1f, 0.1f), gray);
+        break;
+    case FileIcon::PROGRAM:  // a terminal
+        draw->AddRect(at(-0.42f, -0.34f), at(0.42f, 0.34f), gray, 0.08f * size, line);
+        draw->AddLine(at(-0.24f, -0.14f), at(-0.08f, 0), gray, line);
+        draw->AddLine(at(-0.08f, 0), at(-0.24f, 0.14f), gray, line);
+        draw->AddLine(at(0.02f, 0.16f), at(0.24f, 0.16f), gray, line);
+        break;
+    case FileIcon::FAVORITE:
+        draw_star(c, 0.46f * size, ImGui::GetColorU32(color(SELECTION)), true);
+        break;
+    }
+}
+
+FileIcon icon_of(const std::string& file)
+{
+    return std::filesystem::path(file).extension() == ".xml" ? FileIcon::MODEL : FileIcon::RECORDING;
+}
+
+std::string lower_case(std::string text)
+{
+    for (char& c : text)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+std::string size_text(const std::uintmax_t& size)
+{
+    const double bytes = static_cast<double>(size);
+    char text[32];
+    if (size < 1000)
+        std::snprintf(text, sizeof(text), "%d B", static_cast<int>(size));
+    else if (bytes < 1e6)
+        std::snprintf(text, sizeof(text), "%.0f kB", bytes / 1e3);
+    else if (bytes < 1e9)
+        std::snprintf(text, sizeof(text), "%.1f MB", bytes / 1e6);
+    else
+        std::snprintf(text, sizeof(text), "%.1f GB", bytes / 1e9);
+    return text;
+}
+
+std::string date_text(const std::time_t& time)
+{
+    auto local_time = [](const std::time_t& t) {
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &t);
+#else
+        localtime_r(&t, &local);
+#endif
+        return local;
+    };
+    const std::tm date = local_time(time);
+    const std::time_t now = std::time(nullptr);
+    const std::tm today = local_time(now), yesterday = local_time(now - 24 * 3600);
+    auto same_day = [&](const std::tm& day) { return day.tm_year == date.tm_year && day.tm_yday == date.tm_yday; };
+    char text[32];
+    std::strftime(text, sizeof(text),
+                  same_day(today) ? "Today %H:%M" : (same_day(yesterday) ? "Yesterday %H:%M" : "%d %b %Y"), &date);
+    return text;
+}
+
+std::time_t modification_time(const std::filesystem::path& file)
+{
+    // The clock of the files is another one, and not all the compilers have std::chrono::clock_cast()
+    using FileClock = std::filesystem::file_time_type::clock;
+    std::error_code error;
+    const auto time = std::filesystem::last_write_time(file, error);
+    if (error)
+        return 0;
+    return std::chrono::system_clock::to_time_t(
+        std::chrono::system_clock::now()
+        + std::chrono::duration_cast<std::chrono::system_clock::duration>(time - FileClock::now()));
+}
+}  // namespace
+
+void MujocoGui::_open_file_dialog(const FileRequest::Action& action, const std::string& folder, const std::string& name)
+{
+    const bool saving = action == FileRequest::Action::SAVE;
+    const std::string last_folder = file_dialog_.folder;
+    file_dialog_ = FileDialog();
+    FileDialog& dialog = file_dialog_;
+    dialog.action = action;
+    dialog.open_popup = true;
+    dialog.focus_name = saving;
+    dialog.focus_search = !saving;
+    std::snprintf(dialog.name, sizeof(dialog.name), "%s", name.c_str());
+
+    std::error_code error;
+    const std::filesystem::path program = std::filesystem::current_path(error);
+    if (!saving)
+        dialog.places.push_back({"Recent", "", static_cast<int>(FileIcon::RECENT)});
+    if (!home_folder().empty())
+        dialog.places.push_back({"Home", home_folder(), static_cast<int>(FileIcon::HOME)});
+    if (!program.empty())
+    {
+        dialog.places.push_back({"Working folder", program.string(), static_cast<int>(FileIcon::PROGRAM)});
+        if (std::filesystem::is_directory(program / "captures", error))
+            dialog.places.push_back({"Captures", (program / "captures").string(), static_cast<int>(FileIcon::RECORDING)});
+    }
+
+    // The folder of the model, or the last one, or the recent files, or the folder of the program
+    for (const std::string& start : {folder, last_folder})
+        if (!start.empty() && _read_folder(start))
+            return;
+    if (saving || !_read_recent())
+        _read_folder(program.string());
+}
+
+/**
+ * @brief _read_folder shows a folder in the dialog: its folders, and the files that can be opened.
+ * @return false if it cannot be read. The dialog then stays in the previous one, and says why.
+ */
+bool MujocoGui::_read_folder(const std::string& folder)
+{
+    namespace fs = std::filesystem;
+    FileDialog& dialog = file_dialog_;
+    std::error_code error;
+    const fs::path path = fs::weakly_canonical(folder, error);
+    std::vector<FileDialog::Entry> entries;
+    fs::directory_iterator it(path, fs::directory_options::skip_permission_denied, error);
+    for (; !error && it != fs::directory_iterator(); it.increment(error))
+    {
+        std::error_code ignored;
+        const std::string name = it->path().filename().string();
+        const bool is_folder = it->is_directory(ignored);
+        if (name.empty() || name[0] == '.' || (!is_folder && (!can_open(it->path())
+                                                        || (dialog.action == FileRequest::Action::SAVE
+                                                            && it->path().extension() == ".mjrec"))))
+            continue;
+        const std::uintmax_t size = is_folder ? 0 : it->file_size(ignored);
+        entries.push_back({name, it->path().string(), is_folder, modification_time(it->path()), ignored ? 0 : size});
+    }
+    if (error)
+    {
+        dialog.error = "The folder cannot be read: " + error.message();
+        return false;
+    }
+    dialog.folder = path.string();
+    dialog.recent = false;
+    dialog.entries = std::move(entries);
+    _folder_changed();
+    return true;
+}
+
+/**
+ * @brief _read_recent shows the recent files in the dialog.
+ * @return false if there are none.
+ */
+bool MujocoGui::_read_recent()
+{
+    namespace fs = std::filesystem;
+    FileDialog& dialog = file_dialog_;
+    std::vector<FileDialog::Entry> entries;
+    for (const std::string& file : file_history_.recent())
+    {
+        std::error_code error;
+        const fs::path path(file);
+        const std::uintmax_t size = fs::file_size(path, error);
+        if (!error)
+            entries.push_back({path.filename().string(), file, false, modification_time(path), size});
+    }
+    if (entries.empty())
+        return false;
+    dialog.recent = true;
+    dialog.entries = std::move(entries);
+    _folder_changed();
+    return true;
+}
+
+void MujocoGui::_folder_changed()
+{
+    FileDialog& dialog = file_dialog_;
+    dialog.shown_changed = true;
+    dialog.selected.clear();
+    dialog.search[0] = 0;
+    dialog.type_folder = false;
+    dialog.error.clear();
+    dialog.replace.clear();
+}
+
+/**
+ * @brief _go_to shows another folder in the dialog (empty: the recent files), which can go back to this one.
+ */
+void MujocoGui::_go_to(const std::string& folder)
+{
+    FileDialog& dialog = file_dialog_;
+    const std::string previous = dialog.recent ? "" : dialog.folder;
+    if (!(folder.empty() ? _read_recent() : _read_folder(folder)))
+    {
+        if (folder.empty())
+            dialog.error = "There are no recent files";
+        return;
+    }
+    if (previous != (dialog.recent ? "" : dialog.folder))
+    {
+        dialog.back.push_back(previous);
+        dialog.forward.clear();
+    }
+    dialog.focus_search = dialog.action == FileRequest::Action::OPEN;
+}
+
+/**
+ * @brief _go_back goes to the folder before this one, or to the one after it if it went back.
+ */
+void MujocoGui::_go_back(const bool& forward)
+{
+    FileDialog& dialog = file_dialog_;
+    std::vector<std::string>& from = forward ? dialog.forward : dialog.back;
+    std::vector<std::string>& to = forward ? dialog.back : dialog.forward;
+    if (from.empty())
+        return;
+    const std::string previous = dialog.recent ? "" : dialog.folder;
+    const std::string folder = from.back();
+    from.pop_back();
+    if (folder.empty() ? _read_recent() : _read_folder(folder))
+        to.push_back(previous);
+    dialog.focus_search = dialog.action == FileRequest::Action::OPEN;
+}
+
+/**
+ * @brief _folder_bar draws the folder of the dialog: each part goes to its folder, and a click in the rest writes the path.
+ * @return The folder or the file where it was asked to go (empty: none).
+ */
+std::string MujocoGui::_folder_bar(const float& width)
+{
+    namespace fs = std::filesystem;
+    FileDialog& dialog = file_dialog_;
+    const ImGuiStyle& style = ImGui::GetStyle();
+    std::string go_to;
+    if (dialog.type_folder)
+    {
+        ImGui::SetNextItemWidth(width);
+        const bool focus = std::exchange(dialog.focus_folder, false);
+        if (focus)
+            ImGui::SetKeyboardFocusHere();
+        if (ImGui::InputText("##folder", dialog.folder_text, sizeof(dialog.folder_text),
+                             ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll))
+        {
+            go_to = dialog.folder_text;
+            if (go_to == "~" || go_to.rfind("~/", 0) == 0)
+                go_to = home_folder() + go_to.substr(1);
+            else if (!go_to.empty())
+                go_to = (fs::path(dialog.folder) / go_to).string();
+        }
+        else if (!focus && ImGui::IsItemDeactivated())
+            dialog.type_folder = false;
+        return go_to;
+    }
+
+    // The parts, from the home folder if it is there
+    std::vector<std::pair<std::string, std::string>> parts;  // name, path
+    if (dialog.recent)
+        parts.push_back({"Recent files", ""});
+    else
+    {
+        const std::string home = home_folder();
+        const bool in_home = short_folder(dialog.folder) != dialog.folder;
+        const fs::path folder(dialog.folder);
+        fs::path path = in_home ? fs::path(home) : folder.root_path();
+        parts.push_back({in_home ? "Home" : path.string(), path.string()});
+        for (const fs::path& name : in_home ? folder.lexically_relative(home) : folder.relative_path())
+            if (!name.empty() && name != ".")
+            {
+                path /= name;
+                parts.push_back({name.string(), path.string()});
+            }
+    }
+    const float separator = 0.9f * ImGui::GetFontSize();
+    auto width_of = [&](const std::string& name) {
+        return ImGui::CalcTextSize(name.c_str()).x + 2 * style.FramePadding.x + separator;
+    };
+    // The last ones that fit, with some room to click
+    std::size_t first = parts.size() - 1;
+    float used = width_of(parts[first].first) + 2 * ImGui::GetFontSize();
+    while (first > 0 && used + width_of(parts[first - 1].first) + (first > 1 ? width_of("...") : 0) < width)
+        used += width_of(parts[--first].first);
+
+    const float height = ImGui::GetFrameHeight();
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, style.FrameRounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    const bool visible = ImGui::BeginChild("##parts", ImVec2(width, height), ImGuiChildFlags_None,
+                                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+    if (visible)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(0, 0, 0, 0));
+        for (std::size_t i = first > 0 ? first - 1 : 0; i < parts.size(); i++)
+        {
+            const bool hidden_ones = i < first;  // the last one of those that do not fit
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::Button(hidden_ones ? "..." : parts[i].first.c_str()) && !dialog.recent)
+                go_to = parts[i].second;
+            if (hidden_ones)
+                ImGui::SetItemTooltip("%s", parts[i].second.c_str());
+            ImGui::PopID();
+            ImGui::SameLine(0, 0);
+            if (i + 1 < parts.size())
+            {
+                const ImVec2 p = ImGui::GetCursorScreenPos() + ImVec2(0.5f * separator, 0.5f * height);
+                const float r = 0.2f * ImGui::GetFontSize();
+                const ImVec2 arrow[3] = {p + ImVec2(-0.5f * r, -r), p + ImVec2(0.5f * r, 0), p + ImVec2(-0.5f * r, r)};
+                ImGui::GetWindowDrawList()->AddPolyline(arrow, 3, ImGui::GetColorU32(ImGuiCol_TextDisabled), 1.5f);
+                ImGui::Dummy(ImVec2(separator, height));
+                ImGui::SameLine(0, 0);
+            }
+        }
+        ImGui::PopStyleColor();
+        const float rest = ImGui::GetContentRegionAvail().x;
+        if (rest > 1 && ImGui::InvisibleButton("##type", ImVec2(rest, height)))
+            _type_folder();
+        if (rest > 1)
+        {
+            if (ImGui::IsItemHovered())
+                ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+            ImGui::SetItemTooltip("Write the path (Ctrl+L)");
+        }
+    }
+    ImGui::EndChild();
+    return go_to;
+}
+
+void MujocoGui::_type_folder()
+{
+    FileDialog& dialog = file_dialog_;
+    dialog.type_folder = dialog.focus_folder = true;
+    std::snprintf(dialog.folder_text, sizeof(dialog.folder_text), "%s", dialog.folder.c_str());
+}
+
+/**
+ * @brief _file_places draws the places at the left of the dialog.
+ */
+void MujocoGui::_file_places(std::optional<std::string>& go_to)
+{
+    const FileDialog& dialog = file_dialog_;
+    const float size = ImGui::GetTextLineHeight();
+    auto place = [&](const std::string& name, const std::string& folder, const FileIcon& icon, const bool& selected) {
+        const ImVec2 corner = ImGui::GetCursorScreenPos();
+        ImGui::PushID(folder.c_str());
+        ImGui::PushID(name.c_str());
+        if (ImGui::Selectable("##place", selected))
+            go_to = folder;
+        ImGui::PopID();
+        ImGui::PopID();
+        if (!folder.empty())
+            ImGui::SetItemTooltip("%s", folder.c_str());
+        draw_file_icon(icon, corner, size);
+        ImGui::GetWindowDrawList()->AddText(corner + ImVec2(1.5f * size, 0), ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+    };
+    for (const FileDialog::Place& p : dialog.places)
+        place(p.name, p.folder, static_cast<FileIcon>(p.icon),
+              p.folder.empty() ? dialog.recent : !dialog.recent && p.folder == dialog.folder);
+
+    const std::vector<std::string> favorites = file_history_.favorites();
+    if (favorites.empty())
+        return;
+    ImGui::Spacing();
+    ImGui::TextDisabled("Favorites");
+    for (const std::string& folder : favorites)
+    {
+        const std::string name = std::filesystem::path(folder).filename().string();
+        place(name.empty() ? folder : name, folder, FileIcon::FAVORITE, !dialog.recent && folder == dialog.folder);
+        ImGui::PushID(folder.c_str());
+        if (ImGui::BeginPopupContextItem("##favorite", ImGuiPopupFlags_MouseButtonRight))
+        {
+            if (ImGui::MenuItem("Remove from the favorites"))
+                _call([folder](DQ_MujocoInterface& mi) { mi.set_favorite_folder(folder, false); }, "It was not removed");
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+    }
+}
+
+/**
+ * @brief _file_table draws the files of the dialog.
+ * @return The one that was opened with a double click (nullptr: none).
+ */
+const MujocoGui::FileDialog::Entry* MujocoGui::_file_table(const float& height)
+{
+    FileDialog& dialog = file_dialog_;
+    const float em = ImGui::GetFontSize();
+    const bool narrow = ImGui::GetContentRegionAvail().x < 26 * em;
+    const FileDialog::Entry* opened = nullptr;
+    const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_Hideable
+                                  | ImGuiTableFlags_NoSavedSettings | ImGuiTableFlags_Resizable
+                                  | (dialog.recent ? ImGuiTableFlags_None : ImGuiTableFlags_Sortable);
+    if (!ImGui::BeginTable(dialog.recent ? "##recent" : "##files", 3, flags, ImVec2(0, height)))
+        return nullptr;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide
+                                        | ImGuiTableColumnFlags_DefaultSort, 1.0f);
+    if (dialog.recent)
+        ImGui::TableSetupColumn("Folder", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+    else
+        ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortDescending, 5 * em);
+    ImGui::TableSetupColumn("Modified", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortDescending, 8 * em);
+    if (!dialog.recent)
+        ImGui::TableSetColumnEnabled(1, !narrow);
+    ImGui::TableSetColumnEnabled(2, !narrow);
+    ImGui::TableHeadersRow();
+
+    // What the search finds, in order. The recent files are from the last one.
+    ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs();
+    if (std::exchange(dialog.shown_changed, false) || (sort && sort->SpecsDirty))
+    {
+        dialog.shown.clear();
+        const std::string search = lower_case(dialog.search);
+        for (std::size_t i = 0; i < dialog.entries.size(); i++)
+            if (lower_case(dialog.entries[i].name).find(search) != std::string::npos)
+                dialog.shown.push_back(i);
+        if (sort && sort->SpecsCount > 0)
+        {
+            const int column = sort->Specs[0].ColumnIndex;
+            const bool descending = sort->Specs[0].SortDirection == ImGuiSortDirection_Descending;
+            std::stable_sort(dialog.shown.begin(), dialog.shown.end(), [&](const std::size_t& i, const std::size_t& j) {
+                const FileDialog::Entry& a = dialog.entries[i];
+                const FileDialog::Entry& b = dialog.entries[j];
+                if (a.is_folder != b.is_folder)
+                    return a.is_folder;
+                const std::string name_a = lower_case(a.name), name_b = lower_case(b.name);
+                if (column == 1 && a.size != b.size)
+                    return descending ? a.size > b.size : a.size < b.size;
+                if (column == 2 && a.time != b.time)
+                    return descending ? a.time > b.time : a.time < b.time;
+                return descending && column == 0 ? name_a > name_b : name_a < name_b;
+            });
+        }
+        if (sort)
+            sort->SpecsDirty = false;
+    }
+
+    const float size = ImGui::GetTextLineHeight();
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(dialog.shown.size()));
+    if (dialog.scroll_to_selected)
+        for (std::size_t row = 0; row < dialog.shown.size(); row++)
+            if (dialog.entries[dialog.shown[row]].path == dialog.selected)
+                clipper.IncludeItemByIndex(static_cast<int>(row));
+    while (clipper.Step())
+        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
+        {
+            const FileDialog::Entry& entry = dialog.entries[dialog.shown[static_cast<std::size_t>(row)]];
+            const bool selected = entry.path == dialog.selected;
+            ImGui::PushID(entry.path.c_str());
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const ImVec2 corner = ImGui::GetCursorScreenPos();
+            if (ImGui::Selectable("##file", selected, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick))
+            {
+                _select_file(entry);
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                    opened = &entry;
+            }
+            if (selected && std::exchange(dialog.scroll_to_selected, false))
+                ImGui::SetScrollHereY();
+            draw_file_icon(entry.is_folder ? FileIcon::FOLDER : icon_of(entry.name), corner, size);
+            ImGui::GetWindowDrawList()->AddText(corner + ImVec2(1.5f * size, 0), ImGui::GetColorU32(ImGuiCol_Text),
+                                                entry.name.c_str());
+            if (ImGui::TableNextColumn())
+            {
+                if (dialog.recent)
+                    ImGui::TextDisabled("%s", short_folder(std::filesystem::path(entry.path).parent_path().string()).c_str());
+                else if (!entry.is_folder)
+                    ImGui::TextDisabled("%s", size_text(entry.size).c_str());
+            }
+            if (ImGui::TableNextColumn() && entry.time != 0)
+                ImGui::TextDisabled("%s", date_text(entry.time).c_str());
+            ImGui::PopID();
+        }
+    dialog.scroll_to_selected = false;
+    if (dialog.shown.empty())
+    {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("%s", dialog.search[0] ? "Nothing has that name" : "No folders nor models");
+    }
+    ImGui::EndTable();
+    return opened;
+}
+
+void MujocoGui::_select_file(const FileDialog::Entry& entry)
+{
+    FileDialog& dialog = file_dialog_;
+    dialog.selected = entry.path;
+    dialog.replace.clear();
+    dialog.error.clear();
+    if (!entry.is_folder && dialog.action == FileRequest::Action::SAVE)
+        std::snprintf(dialog.name, sizeof(dialog.name), "%s", entry.name.c_str());
+}
+
+/**
+ * @brief _file_dialog draws the dialog to choose the file to open or to save.
+ */
+void MujocoGui::_file_dialog()
+{
+    using Action = FileRequest::Action;
+    namespace fs = std::filesystem;
     FileDialog& dialog = file_dialog_;
     if (dialog.action == Action::NONE)
         return;
     const bool saving = dialog.action == Action::SAVE;
-    const char* title = saving ? "Save the model" : "Open a model";
+    const char* title = saving ? "Save the model" : "Open a model or a recording";
     if (std::exchange(dialog.open_popup, false))
         ImGui::OpenPopup(title);
-    const ImVec2 window = ImGui::GetMainViewport()->WorkSize;
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImGuiStyle& style = ImGui::GetStyle();
     const float em = ImGui::GetFontSize();
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(40 * em, 0.9f * window.x), std::min(30 * em, 0.9f * window.y)),
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(56 * em, 0.9f * viewport->WorkSize.x), std::min(34 * em, 0.9f * viewport->WorkSize.y)),
                              ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(20 * em, 14 * em), ImVec2(FLT_MAX, FLT_MAX));
     if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoCollapse))
         return;
 
-    std::string go_to;    // another folder
-    bool accept = false;  // the file of the name field
-    // The folder: up, or typed
-    const std::filesystem::path folder(dialog.folder);
-    ImGui::BeginDisabled(!folder.has_parent_path() || folder == folder.parent_path());
-    if (ImGui::Button("Up"))
-        go_to = folder.parent_path().string();
-    ImGui::EndDisabled();
+    std::optional<std::string> go_to;  // another folder (empty: the recent files)
+    std::string file;                  // the one to open or to save
+    const fs::path folder(dialog.folder);
+    const std::string parent = dialog.recent || folder == folder.root_path() ? "" : folder.parent_path().string();
+
+    // Back, forward, up, the folder and the search
+    int move = 0;
+    if (icon_button("##back", Icon::BACK, "Back (Alt+Left)", !dialog.back.empty()))
+        move = -1;
+    ImGui::SameLine(0, 0);
+    if (icon_button("##forward", Icon::FORWARD, "Forward (Alt+Right)", !dialog.forward.empty()))
+        move = 1;
+    ImGui::SameLine(0, 0);
+    if (icon_button("##up", Icon::UP, "The folder above (Alt+Up)", !parent.empty()))
+        go_to = parent;
+    ImGui::SameLine();
+    const float star_width = ICON_BUTTON_WIDTH * ImGui::GetFrameHeight();
+    const float available = ImGui::GetContentRegionAvail().x - star_width - 2 * style.ItemSpacing.x;
+    const float search_width = std::min(13 * em, 0.35f * available);
+    const std::string written = _folder_bar(available - search_width);
+    ImGui::SameLine();
+    const std::vector<std::string> favorites = file_history_.favorites();
+    const bool favorite = std::find(favorites.begin(), favorites.end(), dialog.folder) != favorites.end();
+    if (icon_button("##favorite", favorite && !dialog.recent ? Icon::STAR_ON : Icon::STAR,
+                    favorite ? "Remove this folder from the favorites" : "Add this folder to the favorites", !dialog.recent))
+        _call([path = dialog.folder, favorite](DQ_MujocoInterface& mi) { mi.set_favorite_folder(path, !favorite); },
+              "The favorites were not changed");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::InputText("##folder", dialog.folder_text, sizeof(dialog.folder_text), ImGuiInputTextFlags_EnterReturnsTrue))
-        go_to = dialog.folder_text;
-
-    // Its folders and models
-    const float below = 2 * ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing()
-                        + ImGui::GetStyle().ItemSpacing.y;
-    if (ImGui::BeginChild("##files", ImVec2(0, -below), ImGuiChildFlags_Borders))
-    {
-        for (std::size_t i = 0; i < dialog.entries.size(); i++)
-        {
-            const FileDialog::Entry& entry = dialog.entries[i];
-            ImGui::PushID(static_cast<int>(i));
-            const std::string text = entry.is_folder ? entry.name + "/" : entry.name;
-            const bool selected = !entry.is_folder && entry.name == dialog.name;
-            if (entry.is_folder)
-                ImGui::PushStyleColor(ImGuiCol_Text, color(ACCENT));
-            if (ImGui::Selectable(text.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick))
-            {
-                const bool twice = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-                if (entry.is_folder && twice)
-                    go_to = (folder / entry.name).string();
-                else if (!entry.is_folder)
-                {
-                    std::snprintf(dialog.name, sizeof(dialog.name), "%s", entry.name.c_str());
-                    dialog.replace.clear();
-                    accept = twice;
-                }
-            }
-            if (entry.is_folder)
-                ImGui::PopStyleColor();
-            ImGui::PopID();
-        }
-        if (dialog.entries.empty())
-            ImGui::TextDisabled("No folders nor XML files");
-    }
-    ImGui::EndChild();
-
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Name");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if (std::exchange(dialog.focus_name, false))
+    if (std::exchange(dialog.focus_search, false))
         ImGui::SetKeyboardFocusHere();
-    if (ImGui::InputText("##name", dialog.name, sizeof(dialog.name), ImGuiInputTextFlags_EnterReturnsTrue))
-        accept = true;
-    if (ImGui::IsItemEdited())
-        dialog.replace.clear();
+    const bool searching = dialog.search[0] != 0;  // Esc also clears the field
+    if (ImGui::InputTextWithHint("##search", "Search", dialog.search, sizeof(dialog.search)))
+    {
+        dialog.shown_changed = true;
+        dialog.selected.clear();
+    }
+
+    // The places and the files
+    const float below = ImGui::GetFrameHeight() + ImGui::GetTextLineHeight() + 3 * style.ItemSpacing.y
+                        + (saving ? ImGui::GetFrameHeightWithSpacing() : 0);
+    if (ImGui::GetContentRegionAvail().x > 34 * em)
+    {
+        if (ImGui::BeginChild("##places", ImVec2(11 * em, -below)))
+            _file_places(go_to);
+        ImGui::EndChild();
+        ImGui::SameLine();
+    }
+    const FileDialog::Entry* opened = _file_table(-below);
+
+    bool name_entered = false;
+    if (saving)
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Name");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (std::exchange(dialog.focus_name, false))
+            ImGui::SetKeyboardFocusHere();
+        name_entered = ImGui::InputText("##name", dialog.name, sizeof(dialog.name), ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::IsItemEdited())
+        {
+            dialog.replace.clear();
+            dialog.error.clear();
+        }
+    }
+    const auto selected = std::find_if(dialog.entries.begin(), dialog.entries.end(),
+                                       [&](const FileDialog::Entry& e) { return e.path == dialog.selected; });
     if (!dialog.error.empty())
         ImGui::TextColored(color(SELECTION), "%s", dialog.error.c_str());
     else if (!dialog.replace.empty())
-        ImGui::TextColored(color(SELECTION), "%s already exists. Replace it?", dialog.name);
+        ImGui::TextColored(color(SELECTION), "%s already exists. Replace it?", fs::path(dialog.replace).filename().string().c_str());
+    else if (saving)
+        ImGui::TextDisabled("Its meshes and textures are copied next to it");
     else
-        ImGui::TextDisabled("%s", saving ? "Its meshes and textures are copied next to it" : "");
+        ImGui::TextDisabled("%s", selected != dialog.entries.end() ? short_folder(selected->path).c_str()
+                                                                   : "MuJoCo models (.xml) and recordings (.mjrec)");
 
-    // The name can be a path
-    std::filesystem::path file(dialog.name);
-    ImGui::BeginDisabled(file.empty());
-    if (ImGui::Button(!saving ? "Open" : (dialog.replace.empty() ? "Save" : "Replace"), button_size))
-        accept = true;
-    ImGui::EndDisabled();
+    const ImVec2 button_size(7 * em, 0);
+    bool accept = name_entered;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX()
+                         + std::max(0.0f, ImGui::GetContentRegionAvail().x - 2 * button_size.x - style.ItemSpacing.x));
+    bool close = ImGui::Button("Cancel", button_size);
     ImGui::SameLine();
-    bool close = false;
-    if (ImGui::Button("Cancel", button_size) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    ImGui::BeginDisabled(saving ? dialog.name[0] == 0 : selected == dialog.entries.end());
+    ImGui::PushStyleColor(ImGuiCol_Button, color(ACCENT, 0.55f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color(ACCENT, 0.75f));
+    if (ImGui::Button(!saving ? "Open" : (dialog.replace.empty() ? "Save" : "Replace"), button_size))
     {
-        pending_ = Action::NONE;
-        pending_after_save_ = false;
-        close = true;
+        if (saving)
+            accept = true;
+        else
+            opened = &*selected;
     }
-    if (accept && !close && !file.empty())
+    ImGui::PopStyleColor(2);
+    ImGui::EndDisabled();
+
+    // The keys. Those of a text field are only for it: here, it is not being written.
+    const ImGuiIO& io = ImGui::GetIO();
+    if (dialog.type_folder)
+    {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            dialog.type_folder = false;
+    }
+    else if (!close && !accept && !opened)
+    {
+        const int page = std::max(1, static_cast<int>(ImGui::GetWindowHeight() / ImGui::GetTextLineHeightWithSpacing()) - 8);
+        const int rows = static_cast<int>(dialog.shown.size());
+        int step = 0;
+        if (!io.KeyAlt)
+            step = ImGui::IsKeyPressed(ImGuiKey_DownArrow) ? 1 : ImGui::IsKeyPressed(ImGuiKey_UpArrow) ? -1
+                   : ImGui::IsKeyPressed(ImGuiKey_PageDown) ? page : ImGui::IsKeyPressed(ImGuiKey_PageUp) ? -page : 0;
+        int row = -1;
+        for (int i = 0; i < rows; i++)
+            if (dialog.entries[dialog.shown[static_cast<std::size_t>(i)]].path == dialog.selected)
+                row = i;
+        if (step != 0 && rows > 0)
+        {
+            row = row < 0 ? (step > 0 ? 0 : rows - 1) : std::clamp(row + step, 0, rows - 1);
+            _select_file(dialog.entries[dialog.shown[static_cast<std::size_t>(row)]]);
+            dialog.scroll_to_selected = true;
+        }
+        // The selected one, or the only one that the search found
+        if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
+        {
+            if (row < 0 && dialog.search[0] && rows == 1)
+                row = 0;
+            if (row >= 0)
+                opened = &dialog.entries[dialog.shown[static_cast<std::size_t>(row)]];
+        }
+        if (io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false))
+            move = -1;
+        if (io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_RightArrow, false))
+            move = 1;
+        if (io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_UpArrow, false) && !parent.empty())
+            go_to = parent;
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_L, false))
+            _type_folder();
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
+            dialog.focus_search = true;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        {
+            if (searching)
+            {
+                dialog.search[0] = 0;
+                dialog.shown_changed = true;
+                dialog.focus_search = true;
+            }
+            else
+                close = true;
+        }
+    }
+
+    // What was chosen: a folder, or a file
+    if (opened && opened->is_folder)
+        go_to = opened->path;
+    else if (opened && !saving)
+        file = opened->path;
+    else if (opened || accept)
+        file = (folder / dialog.name).string();  // the name can be a path
+    if (!written.empty())
     {
         std::error_code error;
-        file = folder / file;  // or the file, if it is an absolute path
-        if (std::filesystem::is_directory(file, error))
+        if (fs::is_directory(written, error))
+            go_to = written;
+        else if (!saving)
+            file = written;
+        else if (fs::is_directory(fs::path(written).parent_path(), error))
         {
-            go_to = file.string();
+            go_to = fs::path(written).parent_path().string();
+            std::snprintf(dialog.name, sizeof(dialog.name), "%s", fs::path(written).filename().string().c_str());
+        }
+        else
+            dialog.error = "There is no folder " + written;
+        dialog.type_folder = false;
+    }
+    if (!file.empty() && !close)
+    {
+        std::error_code error;
+        fs::path path(file);
+        if (fs::is_directory(path, error))
+        {
+            go_to = file;
             dialog.name[0] = 0;
         }
         else
         {
-            if (file.extension().empty())
-                file += ".xml";
-            const bool exists = std::filesystem::exists(file, error);
+            if (path.extension().empty())
+                path += ".xml";
+            const bool exists = fs::exists(path, error);
             if (!saving && !exists)
-                dialog.error = "There is no file " + file.filename().string();
-            else if (saving && exists && dialog.replace != file.string())
+                dialog.error = "There is no file " + path.string();
+            else if (saving && exists && dialog.replace != path.string())
             {
                 dialog.error.clear();
-                dialog.replace = file.string();  // asks before writing it
+                dialog.replace = path.string();  // asks before writing it
             }
             else
             {
-                _request_file(dialog.action, file.string());
-                close = true;
+                _request_file(dialog.action, path.string());
+                dialog.action = Action::NONE;
+                ImGui::CloseCurrentPopup();
             }
         }
     }
-    if (!go_to.empty())
-    {
-        dialog.replace.clear();
-        _read_folder(go_to);
-    }
     if (close)
     {
+        pending_ = Action::NONE;
+        pending_after_save_ = false;
         dialog.action = Action::NONE;
         ImGui::CloseCurrentPopup();
     }
+    else if (go_to)
+        _go_to(*go_to);
+    else if (move != 0)
+        _go_back(move > 0);
     ImGui::EndPopup();
 }
 

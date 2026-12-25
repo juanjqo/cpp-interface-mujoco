@@ -133,6 +133,7 @@ window does the same as the function in each frame.
 | Play, pause, step, reset | `start_simulation()`, `stop_simulation()`, `trigger_next_simulation_step()`, `reset_simulation()` |
 | Save state, restore state | `get_state()`, `set_state()` |
 | File, Edit | `load_model()`, `save_model()`, `close_window()`, `undo()`, `redo()` |
+| Recent files and favorite folders | `get_recent_files()`, `clear_recent_files()`, `set_favorite_folder()`, `get_favorite_folders()`, `set_file_history()` |
 | Add, delete, duplicate, rename, move to another body, change an object | `edit_scene()` with the [scene builder](scene_builder.md#changing-objects) |
 | Gizmo and Pose fields: free and kinematic bodies | `set_base_pose()`, `set_body_pose()`; before the simulation starts, `set_initial_pose()` |
 | Gizmo and Pose fields: fixed bodies | `set_initial_pose()` |
@@ -202,7 +203,21 @@ In the editor, the sites, cameras and lights of the model can also be changed, m
 the world (e.g., an object or a whole robot) renamed and deleted. The shape, the mass, etc. can be changed only in objects with
 one geometry, without joints other than a free one. The **File** menu can also open another model or make a
 new scene, and the window asks before it loses changes that are not saved. To open a model, you can also drop its XML file on
-the window.
+the window, or use **File > Open recent**.
+
+The dialog to open and save files has at its left the recent files, some folders and your favorites: the star adds the folder
+that it shows, and a right click removes a favorite. Click a part of the path to go there, or next to it to write one. When a
+file is opened, what you type searches in the folder. The keys:
+
+| Key | What it does |
+|---|---|
+| Up, Down, Enter | Select a file or a folder, and open it |
+| Alt+Up, Alt+Left, Alt+Right | The folder above, back, forward |
+| Ctrl+F, Ctrl+L | Search, write the path |
+| Esc | Clear the search, or close the dialog |
+
+`mujoco_editor` keeps the recent files and the favorites for the next time, in `~/.config/mujoco_editor/files.txt` (Linux). Your own
+programs write nothing, unless they call `mi.set_file_history(file)`.
 
 How bright a light is depends on its color, and the lights add up. **Intensity**, in the Properties panel of a light, makes its
 color brighter or darker. **Visualization > Headlight** does it with the light that moves with the camera, and turns it off at 0.

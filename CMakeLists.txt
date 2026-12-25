@@ -77,6 +77,7 @@ add_library(${PROJECT_NAME}
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoCenterOfMass.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoContacts.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoDistance.cpp
+    src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoFileHistory.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoMessages.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoPreview.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoRecording.cpp
