@@ -105,7 +105,12 @@ signals.every = 10;                     // one row every 10 steps
 DQ_MujocoInterface::export_state_recording("experiment.mjrec", "experiment.csv", signals);
 ```
 
-The example [`record_and_replay`](../examples/record_and_replay.cpp) records a simulation, reads the file and replays it.
+What MuJoCo does not have, e.g., the output or the error of a controller, is also saved if the program gives it to `plot()`, with or
+without a window: `mi.plot("u", u)` gives the columns `u[0]`, `u[1]`, ..., with `signals.plots = {"u"}`. The commands of the actuators
+are already in the joints.
+
+Two examples: [`save_signals`](../examples/save_signals.cpp) only saves some data in a `.csv` file, and
+[`record_and_replay`](../examples/record_and_replay.cpp) also reads the recording and shows it in the window.
 
 In the GUI, all this is in the **Capture** menu (see [Replay](gui.md#replay)).
 
