@@ -1,0 +1,156 @@
+# Scene builder
+
+`DQ_MujocoSceneBuilder` builds a scene in code. Everything is posed with unit dual quaternions, and `build()` returns
+a `DQ_MujocoModel` for `load_model()` (its `xml` can also be saved to a file):
+
+```cpp
+#include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h>
+using BODY = DQ_MujocoSceneBuilder::BODY;
+
+DQ_MujocoSceneBuilder scene("pick and place");
+scene.set_timestep(0.002);                                     // physics options belong to the scene
+scene.add_floor();
+scene.add_light("sun", 3*k_, -1.0*k_, true);                   // position, direction, directional
+scene.add_box("table", x_table, {0.25, 0.25, 0.2});            // FIXED: welded to the world
+scene.add_sphere("ball", x_ball, 0.04, BODY::FREE, {1, 0, 0, 1}, 0.1);  // FREE: a floating base
+scene.add_box("pusher", x_pusher, {0.05, 0.05, 0.05}, BODY::KINEMATIC);  // moved by the program
+scene.add_site("target", x_target);                            // movable with set_site_pose()
+
+auto arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_", x_arm);
+auto dog = scene.add_robot(GenericQuadrupedRobot::description(), "dog_", x_dog);
+// arm.joint_names = {"arm_joint1", ...}, dog.floating_base = "dog_trunk", ...
+
+mi.load_model(scene.build());
+mi.reset_simulation("home");   // every robot at its home configuration, where it was placed
+```
+
+- **Robots** are added with a prefix (not empty) for all their names, so a robot can be added several times. `add_robot()`
+  returns the description of the placed robot (prefixed names). Only the robot itself is added: the floor, lights and
+  sky of its model are not, nor its unused materials and textures, and the physics options are those of the scene.
+- **Robots from files:** `add_robot_from_file()` adds a robot from an MJCF file, e.g., of
+  [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), with its meshes and textures:
+  ```cpp
+  auto left  = scene.add_robot_from_file("universal_robots_ur5e/ur5e.xml", "left_",  x_left);
+  auto right = scene.add_robot_from_file("universal_robots_ur5e/ur5e.xml", "right_", x_right);
+  // left.joint_names = {"left_shoulder_pan_joint", ...}, the joints with an actuator, in the order of the actuators
+  ```
+  - The description has what the file tells: the joints (those of a gripper among them), the floating base, and the "home"
+    keyframe, if the file has one. The kinematics for DQ Robotics is not in the file: create it as for any other robot.
+  - If more bodies are attached to the world of the file (e.g., an object, or another robot), choose the robot with the
+    last argument: `scene.add_robot_from_file("aloha/aloha.xml", "left_", x, "", "left/base_link")`.
+  - What is directly in the world of the file is not added, nor the sensors and the contact pairs that use it. Prefer the
+    file of the robot (`ur5e.xml`) to that of its scene (`scene.xml`).
+  - The physics options of the file are not used: MuJoCo prints a warning when they differ from those of the scene.
+  - URDF files are not accepted. Convert them to MJCF first.
+- **Mounting a robot on another one:** pass a body of the scene as the parent, e.g., an arm on the back of a
+  quadruped. The pose is then relative to that body, which carries the robot:
+  ```cpp
+  auto dog = scene.add_robot(GenericQuadrupedRobot::description(), "dog_");
+  auto arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_", x_mount, dog.floating_base);
+  ```
+  Only robots without a floating base can be mounted, since MuJoCo only allows free joints in bodies attached to
+  the world. The reference frame of the arm's kinematics moves with the body:
+  `get_base_pose(dog.floating_base)*x_mount*kinematics.get_reference_frame()`. Removing the quadruped removes the
+  arm with it.
+- **The "home" keyframe** of the scene has each robot at its own home keyframe, moved to where it was placed (MuJoCo
+  does not move the keyframes of attached floating-base robots), and every other element at its initial pose.
+- **How objects move:**
+
+  | `BODY` | Moved by | Use |
+  |---|---|---|
+  | `FIXED` (default) | Nothing: welded to the world, or to the body that carries it | Tables, walls, tools |
+  | `KINEMATIC` | Your program, with `mi.set_body_pose(name, x)` (about 2 µs, also while running) | Moving obstacles, platforms, targets that collide |
+  | `FREE` | The physics: it falls, collides and can be pushed | Objects to push, grasp or throw (floating bases: `get_base_pose`, `set_base_twist`, ...) |
+
+  Kinematic objects are MuJoCo mocap bodies: gravity and contacts do not move them, but they push `FREE` objects and
+  robots. MuJoCo treats them as having zero velocity in the contacts, so an object resting on a moving kinematic
+  platform slides instead of being carried by friction.
+- **Objects on other bodies:** pass a body of the scene as the parent, e.g., a tool on the last link of an arm, or the
+  walls of a bin. The pose is then relative to that body, and the object, which must be `FIXED`, moves with it as a
+  single rigid body, with its mass:
+  ```cpp
+  scene.add_cylinder("tool", x_tool, 0.01, 0.05, BODY::FIXED, gray, 0.1, "arm_link6");
+
+  scene.add_box("bin", x_bin, {0.1, 0.1, 0.005}, BODY::FREE, gray, 0.2);
+  scene.add_box("bin_left",  x_left,  {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
+  scene.add_box("bin_right", x_right, {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
+  ```
+  Objects on the same body do not collide with each other. Removing the body removes them.
+- **Meshes:** `add_mesh()` adds an object from an STL (binary), OBJ or MSH file. The scale turns the units of the file into
+  meters:
+  ```cpp
+  scene.add_mesh("mug", x_mug, "mug.stl", BODY::FREE, {0.9, 0.9, 0.9, 1}, 0.3, 0.001);  // mass (kg), scale (from mm)
+  ```
+  The file is read at that moment and stored in the scene. Its colors and textures are not used. MuJoCo uses the convex
+  hull of the mesh in the contacts, so a mug collides as if it were full. For a hollow object, disable the collisions of
+  the mesh and put simple objects on it:
+  ```cpp
+  scene.set_collisions("mug", false);
+  scene.add_box("mug_bottom", x_bottom, {0.03, 0.03, 0.002}, BODY::FIXED, {1, 1, 1, 0}, 0.0, "mug");  // invisible; the same for its walls
+  ```
+- **Planes:** `add_plane()` adds, e.g., a wall or a slope, `FIXED` or `KINEMATIC`. Its normal is the z axis of its pose,
+  and it is solid behind. In MuJoCo the contacts of a plane are always infinite: its half sizes only change how it is
+  drawn. For a surface that ends, e.g., a ramp, use a thin box.
+- **Terrains:** `add_terrain()` adds an uneven terrain from a matrix with its heights, in meters, on a grid centered at its
+  pose. `heights(i, j)` is that of the point `i` along x and `j` along y:
+  ```cpp
+  MatrixXd heights(81, 81);                      // 4x4 m, with a point every 5 cm
+  for (int i = 0; i < 81; i++)
+      for (int j = 0; j < 81; j++)
+          heights(i, j) = 0.05*sin(0.05*i*M_PI)*sin(0.05*j*M_PI);
+  scene.add_terrain("terrain", DQ(1), heights, 0.05);  // resolution (m)
+  ```
+  It is `FIXED`, and its surface is made of triangles between the points. Use it instead of the floor, or place it above.
+  For ramps and stairs, boxes are simpler and faster. `get_distance()` does not support terrains.
+- **Welds:** `add_weld()` adds a weld between two bodies, or between a body and the `"world"`, which the program turns on
+  and off, e.g., to grasp an object without depending on the friction:
+  ```cpp
+  scene.add_weld("grasp", "arm_link6", "crate");  // disabled at first, and after a reset
+  ...
+  mi.set_weld_enabled("grasp", true);             // the arm holds the crate as it is now, also at a distance
+  mi.set_weld_enabled("grasp", false);            // and releases it
+  ```
+  It is a bit soft, as all the constraints of MuJoCo: an object can move about 1 mm when the arm accelerates. The object
+  does not become part of the robot: `get_center_of_mass()` and `get_joint_gravity_forces()` do not include it.
+- **Friction:** `scene.set_friction("crate", 0.05)` sets the sliding friction of the contacts of an object, a body of a
+  robot or the floor (default: 1). It is used whatever the friction of the other body: by default MuJoCo uses the greatest
+  of both, so a slippery object would not slide on a normal floor. If both were set with it, the greatest is used.
+- **Kinematics** of a placed robot: move its reference frame to where it was placed,
+  `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
+- **Robots with meshes and textures** (e.g., those of cpp-interface-mujoco-robots) must have their files in the
+  assets of their model (`add_robot_from_file()` reads them). The scene keeps them, and those of `add_mesh()` and
+  `add_terrain()`, under `robot_assets/`, with the hash of their content in the name, so a file used several times is
+  stored once. `build()` returns them in its `assets`: to save the scene, write the `xml` and each asset at its path,
+  relative to the XML file.
+
+## Editing a scene while it runs
+
+`edit_scene()` edits the loaded scene with the same methods, also while the simulation runs in real time. The state is
+kept: the scene changes without a reset, and new objects and robots start at their home configuration.
+
+```cpp
+mi.start_simulation();
+...
+mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+    scene.add_sphere("ball_2", x, 0.04, BODY::FREE);
+    scene.remove("ball_1");                                     // objects, sites, lights, the floor
+    scene.add_robot(GenericManipulatorRobot::description(), "arm2_", x_arm2);
+});
+mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("arm2_base"); });  // a robot, by its root body
+```
+
+- It works with any loaded model (from a file, from memory, or built), and keeps its "home" keyframe up to date.
+- Edits are checked before they are applied: if one makes the scene invalid (e.g., a name already in use), or the
+  function throws, the scene is left unchanged and the exception is rethrown.
+- An edit recompiles the whole scene: about 10 ms with the scenes made of primitive shapes, but much longer with large
+  meshes (e.g., about 260 ms to add a Unitree Z1 of cpp-interface-mujoco-robots to a running scene, and about 190 ms to
+  add a ball to a scene with three of them). A real-time simulation keeps running: it waits while the model is recompiled (most of that time) and then
+  catches up. The commands, the site poses set with `set_site_pose()`, the camera and the reference frames are kept.
+- Something that was removed can be added again with the same name or prefix, also in the same edit. It is new: it starts
+  at its home configuration, without the commands and harnesses of the old one.
+- Call it from the main thread.
+
+> **Recommendation:** build the scene before starting the control loop, and do not edit it while the loop runs.
+> Editing on the go is possible, but each edit stalls the simulation while the model is recompiled (longer with
+> meshes), and the controller sees a pause and a jump. Use edits for setup steps, and between experiments. To move
+> objects during the loop, use `KINEMATIC` bodies with `set_body_pose()`, which take microseconds.

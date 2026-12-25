@@ -1,0 +1,190 @@
+# GUI and editor
+
+The viewer can show a GUI around the 3D view. To turn it on:
+
+```cpp
+DQ_MujocoInterface mi;
+mi.set_gui_enabled(true);  // before or after load_model()
+mi.load_model(scene.build());
+```
+
+## Panels
+
+The GUI surrounds the 3D view with docked panels: **Scene** (the tree of the model, with a search box: each joint is
+between the body that it moves and the parent of that body, and the sites, cameras, lights and sensors are on their
+bodies; **Show** chooses what is listed, also the geometries; select a body there or by clicking it in the 3D view, and
+it is highlighted with its children; Escape clears the selection), **Properties** (the pose of the selected body:
+position and rotation; its mass; follow it with the camera; or the data of the selected joint, site, camera, light or
+sensor, e.g., the pose of a site in the world and in its body), **Joints** (positions
+within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections, wireframe, joint axes,
+contact forces, frames, labels, groups, ...). The **Profiler** shows what takes the time of a simulation step
+(collisions, constraints, solver and the rest), the slowest step of the last 10 s, and the number of contacts,
+constraints and solver iterations. It measures the physics, not the program. **Plots** draws joints, sensors and signals
+of the program (see [Plots](#plots)). The panels can be moved, docked elsewhere
+and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
+[Cameras](sensors_and_cameras.md#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
+a body, or a camera of the model) and the version and license of the library (Help > About cpp-interface-mujoco), and
+the status bar shows the simulation time, the real-time factor, the time to compute a step and the timestep, and the
+frame rate (place the mouse over each one to see what it is). On its right are the name of the
+model, and the version and the author of the library (a click opens About), as far as they fit.
+
+## Moving bodies with the mouse
+
+**Ctrl + drag** in the 3D view interacts with the selected body, as in MuJoCo's simulate (MuJoCo's perturbation):
+left drag rotates it, right drag moves it (with Shift: in the horizontal plane). While the simulation steps, a spring
+force pulls the body towards the mouse, so the robot and its controller respond (e.g., push a quadruped to test its
+balance, or lift an object into a gripper); while it does not run, free and kinematic bodies are moved to the mouse at
+once. The force is only applied while dragging.
+
+The **gizmo**, as in Omniverse, moves (W) and rotates (E) the selected body with handles, in the world or body axes
+(toolbar in the top-left corner of the 3D view; Q hides it). It moves free bodies (objects, floating bases),
+kinematic bodies, and fixed bodies attached to the world, such as the base of a fixed robot, which moves the whole
+robot, and sites, cameras and lights; bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
+simulation runs (free bodies are released with zero velocity). Fixed bodies, sites, cameras and lights keep their new pose, also in `edit_scene()`;
+`reset_simulation()` puts free and kinematic bodies back, unless they were moved before the simulation started (at time
+0): then they start where they were placed. The **navigation gizmo**, in the top-right corner, shows the
+axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or drag the gizmo to turn the camera.
+
+## Adding and changing objects
+
+The **Add** menu (or a right click on a body or a joint of the Scene panel) adds a **site** to the selected body: a
+sphere, a capsule, a cylinder, an ellipsoid, a box or a plane (a thin box) that the body carries, without mass or
+collisions, so the robot moves as before. It is useful, e.g., to mark a link with the primitives of a constraint. Place
+it with the gizmo, or with exact values in the Properties panel, relative to the world or to its body, and change its
+name, size and color there. To move it to another body, drop it on that body (or on the joint that moves it) in the
+Scene panel: it stays where it is in the world. The program reads its pose with `get_site_pose()`.
+
+The menu also adds **objects with physics**: a box, a sphere, a cylinder or a capsule. In the Properties panel, change their
+name, shape, size, color, mass and friction, whether they collide, and their type: free, fixed or kinematic (it moves and
+pushes the others, but nothing moves it). The mass stays the same when the size changes.
+
+**Duplicate** (Ctrl+D, or a right click in the Scene panel) copies the selected site, camera or light, or a body of the world with
+everything on it: an object, or a whole robot with its joints, actuators and sensors, in the posture that it has now. The
+copy is placed beside the original one, and the names of what it has end in a number: `box_2`, `joint1_2`, ...
+
+**Add > Sensor** adds an IMU, a force/torque sensor, a touch sensor, a rangefinder or a camera, as the
+[scene builder](sensors_and_cameras.md#sensors) does, and they are placed and moved to another body in the same way. The Properties panel shows
+what a sensor measures (right click: plot it). A camera added in the world sees what the 3D view shows; **Align with the
+view** does the same later, and its field of view can be changed. The program reads them by their names, e.g., with
+`get_wrench()` or `start_camera()`.
+
+**Add > Light** adds a spot light (a cone, as a lamp) or a directional one (as the sun). In the world, it shines down on what
+the 3D view looks at; on a body, along its x axis and without shadows, since the body would cover it. Place it as the
+others, with its direction instead of a rotation, or with **Align with the view**. The Properties panel also turns it on and
+off, and changes its type, its color, the angle of its cone and whether it casts shadows. A light of the model without a name
+needs one to be changed: the panel gives it. MuJoCo draws at most 8 lights, with the headlight.
+
+What was added in the window can be deleted (Del) and changed, but not what the program or the model has, since the program
+can be using it. Each of these changes recompiles the scene as
+`edit_scene()` does, so with large meshes the simulation stops for some tenths of a second. They are lost when the
+program ends, unless they are saved in a file (see [Editor](#editor)).
+
+## Undo and redo
+
+**Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z or Ctrl+Y), in the Edit menu, are for the changes of the scene made in the
+window: what was added, duplicated, deleted, renamed or moved to another body, and the new poses and properties. The simulation goes on, and
+what was deleted comes back as it was. They do not undo the motion of the simulation, nor the joints and the free bodies
+that were moved by hand after it started. When the program changes the scene (`edit_scene()`), the previous changes can
+no longer be undone.
+
+## Trails
+
+The **Trails** of the Properties panel draw the line that the selected body, or one of its sites (e.g., an end effector),
+leaves as it moves, with the color, the width and the length that you choose. They are only of the GUI: the program does
+not see them, and they are removed with their body. **Visualization > Trajectories** lists all the lines, also the
+[trajectories](visualization.md#trajectories) of the program, to hide them or to start the trails again.
+
+## Exact poses and joint positions
+
+For exact values, the **Pose** fields of the Properties panel set the position (m) and the rotation of those bodies,
+as in Blender, CoppeliaSim and Omniverse: drag a value, or double-click it to type one. The rotation is shown as Euler
+XYZ angles in degrees (about the world X, then Y, then Z axes: roll, pitch and yaw, as Blender's and Omniverse's
+default) or as a quaternion. The **Joints** panel has a slider per hinge and slide joint, within its limits: it moves
+the joint as `set_joint_positions()` does, holds it there while dragged, and then its actuator (and the program) move
+it again.
+
+## Controls of the simulation
+
+Play/pause, step and reset (also with Space, Right and Backspace) act as `start_simulation()`/`stop_simulation()`,
+`trigger_next_simulation_step()` and `reset_simulation()`: they run in the main thread, in `should_close_window()`.
+In a program that steps the simulation itself with `trigger_next_simulation_step()`, the program is the clock: play and
+step are disabled in the GUI (playing would make the program's next step throw), and the status bar shows "Stepped by
+the program". Reset, selection, the gizmos and Ctrl + drag still work. They are enabled again if the program calls
+`start_simulation()`.
+
+The GUI is off by default, and has no effect in headless mode. `DQ_MujocoInterface::is_gui_available()` is `false`
+if the library was built with `-DDQ_MUJOCO_BUILD_GUI=OFF`; `set_gui_enabled(true)` then throws. The API is the same
+in both builds.
+
+## Editor
+
+`mujoco_editor` is the same window as a program, to edit models. It is installed with the library:
+
+```shell
+mujoco_editor model.xml   # or without a file, to start with a new scene
+```
+
+The simulation is paused, so the model is edited as it starts. Add what you need (see [above](#adding-and-changing-objects)), place it with the
+gizmo or in the Properties panel, and save it with **File > Save** (Ctrl+S). The first time, it asks for the name of a new
+file, so that the original is not replaced by accident. Play the simulation to try the model, and reset it to go on.
+
+In the editor, the sites, cameras and lights of the model can also be changed, moved to another body and deleted, and the bodies of
+the world (e.g., an object or a whole robot) renamed and deleted. The shape, the mass, etc. can be changed only in objects with
+one geometry, without joints other than a free one. The **File** menu can also open another model or make a
+new scene, and the window asks before it loses changes that are not saved.
+
+Your own programs with the GUI have **File > Save** too, e.g., to place a site by hand while the robot moves, and keep it.
+`mi.save_model("scene.xml")` does the same from the code, and `mi.set_editor_enabled(true)` makes the window an editor.
+
+- The meshes and textures are copied next to the saved file, in the folder `assets`, except those that are already in
+  its folder. The folder can be moved to another computer.
+- What is saved is the model as it starts, not its state: the positions of the joints are not saved, nor are the poses
+  that the program gave to bodies and sites.
+- It is written again by MuJoCo: the simulation is the same, but the comments, the format and the `<include>` files of
+  the original are not kept.
+
+## Plots
+
+The **Plots** panel of the GUI draws signals against the simulation time. Add the values of your program with `plot()`,
+e.g., in the control loop. Each name has its own plot, which appears with its first value:
+
+```cpp
+mi.plot("error", vec8(x - xd).norm());   // a number
+mi.plot("q_dot", q_dot);                 // a vector: a line per element
+```
+
+To plot the position, the velocity or the actuator force of a joint, right-click it in the **Joints** panel, and to plot
+a sensor, in the **Sensors** panel (or use the **Add** button). They are sampled at every simulation step. The position and
+the velocity are drawn with their command, if the actuator has one, and the red lines are the limits.
+
+Place the mouse over a plot to read the values. **Freeze** stops the plots, not the simulation, to move and zoom them with
+the mouse. **Save CSV** saves the values of the times shown in the folder `captures` of the working directory.
+
+The plots keep the last 60 s. `reset_simulation()` empties them, and `load_model()` removes them. Without the GUI,
+`plot()` does nothing, so the same program works in headless mode.
+
+## Screenshots and videos
+
+```cpp
+using CAPTURE_AREA = DQ_MujocoInterface::CAPTURE_AREA;
+
+mi.save_screenshot("robot.png");                                 // the whole window
+mi.save_screenshot("robot.png", CAPTURE_AREA::VIEW_3D);          // without the panels and the gizmos
+
+mi.start_recording("robot.mp4");                                 // 30 frames per second
+mi.start_recording("robot.gif", 20, CAPTURE_AREA::VIEW_3D);      // or a GIF, at most 960 pixels wide
+// ... the control loop ...
+mi.stop_recording();
+```
+
+In the GUI, the buttons next to reset save a screenshot (F12) and start and stop a video (F10). The **Capture** menu can
+also record a GIF, and leave out the panels. The files are saved in the folder `captures` of the working directory, with
+the name of the model and the time.
+
+Videos need [ffmpeg](https://ffmpeg.org), which compresses them in another process, so the simulation does not wait for
+it. A video plays at the speed of the window, also while the simulation is paused. If the computer cannot keep up,
+the video has fewer images, but its speed is right. A GIF has only 256 colors, taken from its first image: record an MP4 if
+other colors appear later.
+
+The images are read as they are drawn, not from the screen: other windows are not seen, and macOS asks for no permission.
+There is no window to record in headless mode: use the [cameras](sensors_and_cameras.md#cameras) there.

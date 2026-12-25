@@ -1,0 +1,84 @@
+# API summary
+
+The documentation of each class and method, with all its details, is at
+[juanjqo.github.io/cpp-interface-mujoco](https://juanjqo.github.io/cpp-interface-mujoco/).
+
+| Method | Description |
+|---|---|
+| `DQ_MujocoInterface(rendering, title, width, height)` | All arguments are optional (default: a 1280x920 window titled with the model name and the version of the library) |
+| `load_model(xml)` | Load an MJCF file and open the viewer window (unless headless). Can be called again to switch models |
+| `load_model(model)` | Same, from a `DQ_MujocoModel` held in memory (e.g., `GenericQuadrupedRobot::description().model` or `DQ_MujocoSceneBuilder::build()`) |
+| `edit_scene(edit)` | Edit the loaded scene with a `DQ_MujocoSceneBuilder` (add/remove objects, lights, sites, robots), also while it runs; the state is kept |
+| `save_model(file)` | Save the loaded scene, with its changes, in an MJCF file, and its meshes and textures next to it (see [Editor](gui.md#editor)) |
+| `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
+| `get_real_time_factor()` | Simulated time per wall-clock time over the last 0.5 s (0 when not running) |
+| `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
+| `get_version()` | (static) Version of the library (major.minor.patch), defined in `CMakeLists.txt` |
+| `get_simulation_time()` | Simulation time in seconds |
+| `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless) |
+| `reset_simulation()` / `reset_simulation(keyframe)` | Reset the state to the model's initial configuration or to a keyframe |
+| `get_joint_names(only_single_dof)` | Names of all joints in the model, or only of the named hinge and slide joints |
+| `get_joint_positions/velocities/forces(names)` | Joint state and actuator forces (`qfrc_actuator`) |
+| `get_mass_matrix(names)` / `get_joint_bias_forces(names)` / `get_joint_gravity_forces(names)` | [Dynamics](simulation.md#dynamics-of-the-joints) of the joints: `M(q)` / `C(q, q_dot)*q_dot + g(q)` / `g(q)` |
+| `set_joint_positions(names, q)` | Teleport joints (no dynamics) |
+| `set_joint_target_positions/velocities/forces(names, u)` | Actuator commands |
+| `get_site_pose(name)` / `set_site_pose(name, x)` | Site pose as a unit dual quaternion |
+| `get_sensor_names()` / `get_sensor_data(name)` | Names of the sensors / values of any sensor, by name |
+| `get_imu_orientation/angular_velocity/linear_acceleration(site)` | An IMU, by its site: unit quaternion, and angular velocity and linear acceleration in its frame |
+| `get_camera_names()` | Names of the cameras of the model |
+| `start_camera(name, rate, with_depth, quality)` / `stop_camera(name)` | Render a camera offscreen, at its rate (also in HEADLESS mode) / stop it |
+| `get_camera_image(name)` | The latest image: RGB (and depth), rows from top to bottom, with its simulation time and count |
+| `set_camera_window(name, flag)` | Show or hide a floating window of the GUI with the images of a camera (colors or depth) |
+| `get_wrench(site)` / `get_touch(site)` / `get_range(site)` | A force/torque sensor (`f + E_*tau`, in its frame), a touch sensor (N), a rangefinder (m, -1: nothing) |
+| `get_body_pose(name)` / `set_body_pose(name, x)` | Body pose as a unit dual quaternion / move a `KINEMATIC` body (a MuJoCo mocap body) |
+| `get_floating_base_names()` | Bodies with a free joint |
+| `get_base_pose(body)` / `set_base_pose(body, x)` | Floating-base pose as a unit dual quaternion (set: teleport) |
+| `get_base_twist(body, frame)` / `set_base_twist(body, xi, frame)` | Floating-base twist in `WORLD_FRAME` (default, reference point at the world origin) or `BODY_FRAME` (reference point at the body origin) (set: teleport) |
+| `set_camera_tracking(body)` | Make the camera follow a body (empty name: free camera) |
+| `add_reference_frame(name, length, width, opacity, label)` / `remove_reference_frame(name)` | Create or remove a frame that is only drawn (no XML needed) |
+| `set_reference_frame_pose(name, x)` / `get_reference_frame_pose(name)` | Pose of a reference frame as a unit dual quaternion |
+| `add_trajectory(name, points, rgba, line_width)` | Draw a line through fixed points (pure quaternions, in the world) |
+| `add_trail_trajectory(name, source_name, source, max_points, min_distance, rgba, line_width)` | Draw the trail of a `BODY`, a `SITE` or a `REFERENCE_FRAME`, with its last `max_points` points |
+| `get_trajectory(name)` / `clear_trajectory(name)` / `remove_trajectory(name)` | Points of a trajectory or a trail / remove its points / remove it |
+| `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
+| `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |
+| `get_contacts(body)` | Contact points of a body and everything attached below it: the other body, the point, the normal, the force and the distance |
+| `get_distance(body, other_body)` | Shortest distance between two bodies and everything attached below them, and their closest points |
+| `get_support_polygon(body)` | Support polygon of a robot, given its floating base: its vertices in the world (pure quaternions) |
+| `get_stability_margin(body)` | Horizontal distance from the center of mass to the border of the support polygon, negative outside |
+| `add_support_polygon(body, opacity)` / `remove_support_polygon(body)` | Draw it / stop drawing it |
+| `set_weld_enabled(name, flag)` / `is_weld_enabled(name)` / `get_weld_names()` | Hold the bodies of a weld as they are now, or release them / whether they are held / names of the welds |
+| `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Visualization toggles |
+| `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show the [GUI](gui.md) of the viewer (off by default) / whether it is shown / (static) whether the library has it |
+| `set_editor_enabled(flag)` / `is_editor_enabled()` | Make the GUI an [editor](gui.md#editor) of models, as `mujoco_editor` (off by default) / whether it is one |
+| `plot(name, value)` | Plot a number or a vector of the program in the [Plots](gui.md#plots) panel of the GUI |
+| `save_screenshot(file, area)` | Save an image of the window, or only of the 3D view (`.png`) |
+| `start_recording(file, fps, area)` / `stop_recording()` / `is_recording()` | Record the window in a video (`.mp4` or `.gif`, with ffmpeg) / complete it / whether it is being recorded |
+
+`DQ_MujocoSceneBuilder`:
+
+| Method | Description |
+|---|---|
+| `DQ_MujocoSceneBuilder(name)` | An empty scene with a sky and a headlight (timestep 0.002 s, `IMPLICITFAST` integrator) |
+| `set_timestep(dt)` / `set_integrator(integrator)` / `set_gravity(g)` | Physics options of the scene |
+| `add_floor(name)` | An infinite checkered floor at z = 0 |
+| `add_light(name, position, direction, directional, parent)` | A spot or directional light, on a body (or in the world) |
+| `add_box/sphere/cylinder/capsule(name, x, sizes..., body, rgba, mass, parent)` | A primitive object, `FIXED`, `KINEMATIC` or `FREE`, or `FIXED` to the body `parent` |
+| `add_mesh(name, x, file, body, rgba, mass, scale, parent)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull) |
+| `add_plane(name, x, half_sizes, body, rgba)` | A plane, `FIXED` or `KINEMATIC`, with its normal along the z axis of `x` (its contacts are infinite) |
+| `add_terrain(name, x, heights, resolution, rgba)` | An uneven terrain, from a matrix with its heights on a grid centered at `x` |
+| `add_weld(name, body, other_body)` | A weld between two bodies, disabled at first (see `set_weld_enabled()`) |
+| `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
+| `add_site(name, x, size, rgba, parent)` | A site (a frame without physics), on a body (or in the world), shown as a sphere |
+| `add_site(name, x, shape, size, rgba, parent)` | A site shown as a capsule, a cylinder, an ellipsoid or a box |
+| `attach_site(name, x, parent)` / `attach_camera(name, x, parent)` | Move a site, with its sensors, or a camera to another body |
+| `attach_light(name, position, direction, parent)` | Move a light to another body |
+| `add_imu(name, x, parent)` / `add_rangefinder(name, x, parent)` | An IMU / a rangefinder (along its z axis), on a body (or in the world) |
+| `add_force_torque_sensor(name, x, body)` | A force/torque sensor on a body, which measures the wrench from its parent body |
+| `add_camera(name, x, parent, fovy, width, height)` | A camera on a body (or in the world), looking along the -z axis of its pose |
+| `look_at(position, target, up)` | (static) The pose of a camera at `position` that looks at `target` |
+| `add_touch_sensor(name, x, half_sizes, parent)` | A touch sensor: the normal force of the contacts inside a box, on a body (or in the world) |
+| `add_robot(robot, prefix, x, parent)` | A robot (e.g., of the robots library), placed at `x` in the world, or mounted at `x` on the body `parent`; returns its description in the scene |
+| `add_robot_from_file(file, prefix, x, parent, root_body)` | A robot from an MJCF file, with its meshes and textures. `root_body` chooses it if the file has more bodies attached to its world |
+| `remove(name)` | Remove an object, site, sensor (by its site), camera, light, weld, the floor, or a robot (by its prefixed root body) |
+| `build()` | The scene as a `DQ_MujocoModel`, with a "home" keyframe |

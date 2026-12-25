@@ -1,0 +1,163 @@
+# Simulation and robot state
+
+How to run a simulation, and to read and command the joints, the sites and the bases of the robots.
+
+## Real time and stepped simulation
+
+There are two ways to run the simulation. In both, a viewer thread draws the window at 60 Hz, so there is nothing to
+render; just call `should_close_window()` regularly from the main thread (e.g., as the loop condition), since GLFW
+only processes the window events (mouse, resize, close) there.
+
+| | Real time: `start_simulation()` ... `stop_simulation()` | Stepped: `trigger_next_simulation_step()` |
+|---|---|---|
+| Who advances the time | A physics thread, which keeps the simulation time equal to the wall-clock time | Your program, one timestep per call |
+| Your loop | Runs at its own rate (e.g., 500 Hz with a sas `Clock`), like the control loop of a real robot | Must pace itself if it should run in real time; otherwise the simulation runs as fast as possible |
+| Getters (`get_*`) | Read the state published after the last step: they never wait for a step (about 1 µs) | Read the current state |
+| Commands (`set_joint_target_*`) | Applied before the next step | Applied at the next `trigger_next_simulation_step()` |
+| Teleports (`set_joint_positions`, `set_base_pose`, `reset_simulation`, ...) | Take effect at once (they wait for the step in progress) | Take effect at once |
+| Use it for | Demos, teleoperation, controllers that will run on a real robot | Deterministic experiments, CI, per-step control |
+
+If the computer cannot keep up, the real-time simulation runs as fast as it can; `get_real_time_factor()` and the
+window overlay show the simulated time per wall-clock time. `trigger_next_simulation_step()` throws while the
+simulation runs in real time, and `load_model()` stops it.
+
+In stepped mode, nothing slows the loop down: without pacing, the simulation runs as fast as the computer allows. To
+step it in real time, pace the loop (e.g., with a sas `Clock`, as in [`twist_open_loop`](../examples/twist_open_loop.cpp)),
+or use `start_simulation()`.
+
+## Window and headless mode
+
+```cpp
+DQ_MujocoInterface windowed;  // opens a 1280x920 window titled with the model name and the version
+DQ_MujocoInterface custom(DQ_MujocoInterface::RENDERING::WINDOW, "My simulation", 1920, 1080);
+DQ_MujocoInterface headless(DQ_MujocoInterface::RENDERING::HEADLESS);  // no window, no display needed
+```
+
+In headless mode, no window is opened and `should_close_window()` always returns `false`, so the same simulation loop
+works in both modes. Real-time and stepped simulation work in both.
+
+## Joint commands and actuators
+
+The `set_joint_target_*` methods write to the MuJoCo actuator (`d->ctrl`) attached to each joint, so their meaning
+depends on the actuator defined in the XML:
+
+| Method | Expected actuator |
+|---|---|
+| `set_joint_target_positions` | `<position>` (as in the example manipulator), or `<general>` with an affine bias |
+| `set_joint_target_velocities` | `<velocity>` |
+| `set_joint_target_forces` | `<motor>` |
+
+`set_joint_positions` is different: it teleports the joints by writing `qpos` directly, bypassing the dynamics. Use it
+for initialization and resets, not for control.
+
+## Dynamics of the joints
+
+```cpp
+const MatrixXd M = mi.get_mass_matrix(joints);           // M(q)
+const VectorXd h = mi.get_joint_bias_forces(joints);     // C(q, q_dot)*q_dot + g(q)
+const VectorXd g = mi.get_joint_gravity_forces(joints);  // g(q)
+```
+
+They are the terms of `M(q)*q_dot_dot + h(q, q_dot) = tau`, computed by MuJoCo for the current state: use them to compare
+with your own dynamic model, or in a controller. For example, with `<motor>` actuators, `tau = M*u + h` gives the joints the
+accelerations `u`.
+
+- `M` includes the `armature` of the joints in the XML model (the inertia of the rotors), which adds to its diagonal.
+- `h` does not include the damping, the friction and the springs of the joints, nor the contacts: they are part of `tau`.
+- The rows and columns are those of the given joints, in the same order. For a floating base, those of the base are not
+  included.
+
+## Sites
+
+`get_site_pose` and `set_site_pose` work with [sites](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-site),
+which are frames with no physics. They are useful as end-effector frames or as visual targets. `set_site_pose` stores
+the pose relative to the site's parent body: a site in the `worldbody` stays fixed in the world, and a site on a robot
+link moves with that link. The generic manipulator of the robots library
+([`generic_manipulator.xml`](../robots/models/generic_manipulator/generic_manipulator.xml)) has both kinds:
+
+```xml
+<worldbody>
+  <!-- a free-standing visual target -->
+  <site name="target" type="sphere" size="0.03" rgba="1 0 0 0.5" pos="0.4 0 0.4"/>
+  ...
+      <body name="link6" pos="0 0 0.10">
+        <!-- a frame attached to the last link -->
+        <site name="end_effector" pos="0 0 0.06" size="0.01"/>
+```
+
+Site frames are drawn in the viewer by default; hide them with `set_site_frame_view(false)`.
+
+## Floating-base robots
+
+Humanoids, quadrupeds and free objects have a floating base: a body with a [free joint](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-freejoint).
+A free joint has 7 positions and 6 velocities, so it is not handled by the joint methods (they throw if you pass it).
+Instead, address the base by the name of its body, which also works for unnamed free joints (`<freejoint/>`, as in most
+[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) robots):
+
+```cpp
+mi.load_model(GenericQuadrupedRobot::description().model);  // see the robots library (robots.md)
+mi.reset_simulation("home");        // most legged robots need a standing keyframe to start
+mi.set_camera_tracking("trunk");    // keep the robot in view
+
+std::vector<std::string> bases = mi.get_floating_base_names();  // {"trunk"}
+std::vector<std::string> joints = mi.get_joint_names(true);     // only the hinge/slide joints of the limbs
+
+DQ x_base = mi.get_base_pose("trunk");     // pose of the base in the world
+DQ xi_base = mi.get_base_twist("trunk");   // twist of the base in the world frame
+VectorXd q = mi.get_joint_positions(joints);
+DQ x_foot = mi.get_body_pose("FL_calf");   // any body, e.g., a foot or a hand
+```
+
+`x_base` and `q` are the full configuration of the robot: for instance, use `x_base` as the reference frame of the
+`DQ_SerialManipulator` of each leg.
+
+`set_base_pose` and `set_base_twist` write the state directly, like `set_joint_positions`. For a robot that moves
+through its own actuators and contacts (a legged robot), use them only for initialization, resets or disturbances.
+A body without dynamics of its own (e.g., a free-flying object with gravity compensation) can be commanded with a
+twist in every step, as in the [`twist_open_loop`](../examples/twist_open_loop.cpp) example.
+
+### Reference frame of the twist
+
+`get_base_twist` and `set_base_twist` take an optional `DQ_MujocoInterface::REFERENCE_FRAME` that sets the frame of
+the twist.
+
+```cpp
+using RF = DQ_MujocoInterface::REFERENCE_FRAME;
+const DQ x = mi.get_base_pose("box");
+const DQ p = x.translation();
+
+// velocities -> twist
+mi.set_base_twist("box", w + E_*(p_dot + cross(p, w)));                  // w, p_dot in the world frame
+mi.set_base_twist("box", w_body + E_*p_dot_body, RF::BODY_FRAME);        // w_body, p_dot_body in the body frame
+
+// twist -> velocities
+const DQ xi = mi.get_base_twist("box");                                  // same as RF::WORLD_FRAME
+const DQ w_measured = xi.P();
+const DQ p_dot_measured = xi.D() - cross(p, w_measured);
+
+const DQ xi_body = mi.get_base_twist("box", RF::BODY_FRAME);             // equals Ad(conj(x), xi)
+const DQ w_body_measured = xi_body.P();
+const DQ p_dot_body_measured = xi_body.D();
+```
+
+MuJoCo stores the velocity of a free joint (`qvel`) in a third, mixed form: the linear velocity of the body origin in
+the world frame, followed by the angular velocity in the body frame. The interface converts it, so you never need to
+handle `qvel` directly.
+
+## Models in memory
+
+`load_model` also accepts a `DQ_MujocoModel`: the XML text plus the files it refers to, keyed by their path relative
+to the XML as MuJoCo resolves it (including `<compiler meshdir>`). Nothing is read from disk, so models can also be
+generated or modified at runtime:
+
+```cpp
+DQ_MujocoModel model;
+model.name = "robot.xml";
+model.xml = R"(<mujoco>
+                 <compiler meshdir="meshes"/>
+                 <asset><mesh file="link.obj"/></asset>
+                 ...
+               </mujoco>)";
+model.assets["meshes/link.obj"] = link_obj_bytes;  // std::vector<unsigned char>
+mi.load_model(model);
+```

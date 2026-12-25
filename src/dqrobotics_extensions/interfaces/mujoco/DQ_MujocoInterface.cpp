@@ -7360,7 +7360,7 @@ bool DQ_MujocoInterface::is_gui_available()
 
 /**
  * @brief Show or hide the GUI of the viewer: panels around the 3D view to inspect and move the bodies
- *        and joints, read the sensors, and control the simulation (see the GUI section of the README)
+ *        and joints, read the sensors, and control the simulation (see docs/gui.md)
  * @param flag true to show the GUI, false to show only the 3D view (default).
  *
  * Call it from the main thread, before or after load_model(). In HEADLESS mode it has no effect.

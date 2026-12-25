@@ -1,0 +1,36 @@
+# Examples
+
+They are built with the library. To run them:
+
+```shell
+cd ~/git/cpp-interface-mujoco/build/examples
+./joint_control
+./site_poses
+./reference_frames
+./floating_base
+./twist_open_loop
+./scene_builder
+./demo
+```
+
+| Example | What it shows |
+|---|---|
+| [`joint_control`](../examples/joint_control.cpp) | Real-time simulation with a 500 Hz control loop: sinusoidal joint references tracked by position actuators; prints joint positions, velocities, torques and the real-time factor |
+| [`site_poses`](../examples/site_poses.cpp) | Moves a free-standing `target` frame with `set_site_pose` and reads the `end_effector` frame with `get_site_pose` |
+| [`reference_frames`](../examples/reference_frames.cpp) | Draws desired, measured and fixed reference frames, the desired path, and the trail of the end effector |
+| [`floating_base`](../examples/floating_base.cpp) | A quadruped starts from its `home` keyframe, rocks its trunk with the leg actuators and gets pushed with `set_base_twist`; the camera follows it |
+| [`sensors`](../examples/sensors.cpp) | Reads sensors in real time: the IMU of a quadruped, touch sensors on its feet and a rangefinder under its trunk while it bobs up and down, and a force/torque sensor on the wrist of an arm |
+| [`cameras`](../examples/cameras.cpp) | Renders two cameras while the simulation runs: one on the trunk of a quadruped (RGB and depth, 30 Hz) and one fixed in the world (FAST quality, 10 Hz); writes their latest images to PPM files once per second. Also in HEADLESS mode (`./cameras headless`) |
+| [`scene_builder`](../examples/scene_builder.cpp) | Builds a scene in code (a table, two quadrupeds, an arm and a kinematic block moved with `set_body_pose`) and edits it while it runs in real time: a ball is dropped every 2 s and the oldest is removed; the arm's kinematics, moved to where it was placed, are drawn on its end effector |
+| [`gui`](../examples/gui.cpp) | The GUI of the viewer with a scene built in code (an arm, a quadruped, a rangefinder, a camera and free objects): select bodies to see their poses, watch the joints and sensors, change the visualization options, and pause, step and reset the simulation from the menu bar |
+| [`mobile_manipulator`](../examples/mobile_manipulator.cpp) | An arm on a differential-drive base: the hand follows a path much larger than the reach of the arm. A single controller, with the whole-body model of DQ Robotics (`DQ_WholeBody`) and the constraint of the wheels, moves the wheels and the joints of the arm |
+| [`demo`](../examples/demo.cpp) | Several robots in one scene, each with its controller: a humanoid driven by torques bends its knees and moves its hands, with its support polygon and center of mass; two arms follow a circle and a figure of eight with kinematic control; two quadrupeds trot around them; a mobile manipulator drives at their side while its hand follows a figure of eight. With reference frames, desired paths, trails and [plots](gui.md#plots) |
+| [`twist_open_loop`](../examples/twist_open_loop.cpp) | Stepped simulation paced by a sas `Clock`: commands a floating box with constant twists (no feedback) in `WORLD_FRAME` and `BODY_FRAME`, before every step: rise, orbit the world z axis, spin in place, drive in a circle, descend |
+
+All the examples show the [GUI](gui.md) (`set_gui_enabled()`), if the library was built with it. The first three
+examples use `GenericManipulatorRobot`, a generic 6-DoF arm, `floating_base` uses
+`GenericQuadrupedRobot`, `scene_builder` and `gui` use both, `mobile_manipulator` uses `GenericManipulatorRobot` on a
+`GenericDifferentialRobot`, and `demo` uses all of them and `GenericHumanoidRobot`. They are from the
+[robots library](robots.md), so they need no model files.
+`twist_open_loop` uses [`examples/models/floating_box.xml`](../examples/models/floating_box.xml), a box with gravity
+compensation, which is copied next to the executables at build time.

@@ -30,6 +30,7 @@ HTML_OUTPUT            = docs
 # The public headers, and the sources with the comments of their methods. The
 # other files in src are implementation details.
 INPUT                  = README.md \
+                         docs \
                          include \
                          src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.cpp \
                          src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.cpp \
@@ -38,7 +39,7 @@ INPUT                  = README.md \
 RECURSIVE              = YES
 FILE_PATTERNS          = *.h *.hpp *.cpp *.md
 USE_MDFILE_AS_MAINPAGE = README.md
-# The links to the sections of the README work as in GitHub
+# The links to the sections of the guides work as in GitHub
 MARKDOWN_ID_STYLE      = GITHUB
 IMAGE_PATH             = docs/images
 STRIP_FROM_PATH        = .
@@ -46,11 +47,11 @@ STRIP_FROM_INC_PATH    = include robots/include
 # The rest of the implementation details is between @cond and @endcond in the sources
 EXCLUDE_SYMBOLS        = *::embedded_models
 
-# README.md: its links to files of the repository go to GitHub, since those
-#            files are not part of the site. Its images are fitted to the page,
-#            and its logo is removed: it is in the header of every page.
+# *.md:      the links of README.md and the guides (docs/) to files of the repository go to GitHub, since
+#            those files are not part of the site. The images are fitted to the page, and the logo of
+#            README.md is removed: it is in the header of every page.
 # *.h, *.cpp: the license at the top of each file is not documentation.
-FILTER_PATTERNS        = "*.md=sed -E 's,\]\((examples|robots|cmake|\.github|LICENSE|COPYING),](https://github.com/juanjqo/cpp-interface-mujoco/blob/main/\1,g; s,\]\(docs/images/[^)]+\),&{width=100%},g; /logo\.svg/s,.*,,'" \
+FILTER_PATTERNS        = "*.md=sed -E 's,\]\((\.\./)?(docker|examples|robots/|cmake|\.github|LICENSE|COPYING),](https://github.com/juanjqo/cpp-interface-mujoco/blob/main/\2,g; s,\]\(docs/images/[^)]+\),&{width=100%},g; /<img.*logo\.svg/s,.*,,'" \
                          "*.h=sed '1s,^/\*\*,/*,'" \
                          "*.cpp=sed '1s,^/\*\*,/*,'"
 

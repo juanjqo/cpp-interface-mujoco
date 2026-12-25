@@ -1,0 +1,165 @@
+# Installation
+
+> [!NOTE]
+> Non-sudo privileges? Create a custom prefix folder (e.g. `~/opt`) to hold `lib/` and `include/` without needing root.
+> See [this guide](https://ros2-tutorial.readthedocs.io/en/latest/cmake/cmake_packages_without_sudo.html) for
+> background.
+
+## Prerequisites
+
+| Dependency | How it is obtained |
+|---|---|
+| [MuJoCo](https://github.com/google-deepmind/mujoco) 3.16.0 | Downloaded and built automatically by CMake (`FetchContent`), and installed together with this library |
+| [sas_cpp](https://github.com/MarinhoLab/sas_cpp) (`marinholab_sas_core`) | Its `ThreadManager` runs the physics, viewer and camera threads. The installed package is used if found (`libmarinholab-sas-core` from the SmartArmStack apt repository); otherwise it is downloaded and built automatically, and installed together with this library |
+| [DQ Robotics C++](https://github.com/dqrobotics/cpp) | Install manually (see below) |
+| Eigen3, GLFW, OpenGL | System packages |
+| EGL (optional, Linux) | System package. It renders the cameras in HEADLESS mode (no display needed); without it, cameras need WINDOW mode |
+| [ffmpeg](https://ffmpeg.org) (optional) | System package (`sudo apt install ffmpeg` or `brew install ffmpeg`). It is only needed to [record videos](gui.md#screenshots-and-videos), not to build the library |
+| [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) and [ImPlot](https://github.com/epezent/implot) 1.1 | For the GUI (`DQ_MUJOCO_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
+
+Ubuntu:
+
+```shell
+sudo apt install build-essential cmake git libeigen3-dev libglfw3-dev libgl1-mesa-dev libegl-dev
+sudo add-apt-repository ppa:dqrobotics-dev/development
+sudo apt update && sudo apt install libdqrobotics
+```
+
+macOS:
+
+```shell
+brew install cmake eigen glfw
+```
+
+Then build and install [DQ Robotics C++](https://github.com/dqrobotics/cpp) from source.
+
+If you're installing any of the above without sudo, install them to the same custom prefix `~/opt`, and see the
+non-sudo instructions below.
+
+## Clone the repository
+
+```shell
+mkdir -p ~/git && cd ~/git
+git clone https://github.com/juanjqo/cpp-interface-mujoco.git
+cd ~/git/cpp-interface-mujoco
+```
+
+## Sudo users
+
+```shell
+# 1. Configure: choose Release, and (optionally) where to install it.
+#    Omit -DCMAKE_INSTALL_PREFIX to use the system default (/usr/local on Linux).
+#    To build only the library, add -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
+#    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
+#    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
+#    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
+cmake -S . -B build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr/local
+
+# 2. Build the library, examples and tests.
+cmake --build build -j$(nproc)
+
+# 3. (Optional) Run the tests.
+ctest --test-dir build --output-on-failure
+
+# 4. Install the headers, the library, MuJoCo, and the exported CMake package, then refresh the linker cache.
+sudo cmake --install build
+sudo ldconfig
+```
+
+## Non-sudo users
+
+```shell
+# 1. Configure: choose Release, and install to your own prefix instead of a system path.
+#    To build only the library, add -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
+#    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
+#    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
+#    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
+cmake -S . -B build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=$HOME/opt
+
+# 2. Build the library, examples and tests.
+cmake --build build -j$(nproc)
+
+# 3. (Optional) Run the tests.
+ctest --test-dir build --output-on-failure
+
+# 4. Install the headers, the library, MuJoCo, and the exported CMake package. No sudo needed.
+cmake --install build
+```
+
+> [!TIP]
+> If you skipped exporting `CMAKE_PREFIX_PATH` (along with `LD_LIBRARY_PATH`, `LIBRARY_PATH`, and `CPATH`) in
+> `~/.bashrc` (see [this guide](https://ros2-tutorial.readthedocs.io/en/latest/cmake/cmake_packages_without_sudo.html)),
+> any project that later does `find_package(dqrobotics-interface-mujoco)` needs to be told where to look, since
+> `$HOME/opt` isn't a default search path:
+>
+> ```shell
+> cmake -S . -B build -DCMAKE_PREFIX_PATH=$HOME/opt
+> ```
+
+On Linux, the icon of the simulator in the dock comes from two files that the installation puts in `share/`. Desktops
+do not look for them in `$HOME/opt`, nor in the build folder. To see the icon there, copy them to your user folder:
+
+```shell
+install -Dm644 resources/cpp-interface-mujoco.desktop -t ~/.local/share/applications
+install -Dm644 docs/images/logo.svg ~/.local/share/icons/hicolor/scalable/apps/cpp-interface-mujoco.svg
+```
+
+The first configure downloads and compiles MuJoCo, so it takes a few minutes. After updating the library (e.g.,
+`git pull`), build and install it again.
+
+## Docker
+
+The compose files of [`docker/`](../docker) build an image with the library installed (Ubuntu 24.04), and run the
+[`demo`](../examples/demo.cpp) example.
+
+Ubuntu, without a GPU (the window is drawn in software):
+
+```shell
+cd ~/git/cpp-interface-mujoco/docker
+docker compose up --build
+```
+
+Ubuntu, with an NVIDIA GPU and the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html):
+
+```shell
+cd ~/git/cpp-interface-mujoco/docker
+docker compose -f compose.gpu.yaml up --build
+```
+
+If the X server refuses the connection, run `xhost +local:root` first.
+
+macOS (Apple silicon), with Docker Desktop:
+
+```shell
+cd ~/git/cpp-interface-mujoco/docker
+docker compose -f compose.macos.yaml up --build
+```
+
+and open the window in the browser, at <http://localhost:6080/vnc.html?autoconnect=true&resize=scale>. It is drawn in
+software, because Docker has no access to the GPU of the Mac.
+
+Without a GPU, the window is faster if you turn off Shadow and Reflection in the Visualization panel.
+
+To run another example, give its name, e.g., `docker compose run --rm demo ./gui` (with the same `-f` file).
+
+The screenshots and videos taken from the GUI are saved in `docker/captures` of this repository.
+
+## Debian package
+
+`debian/` builds the library as the Debian package `libdqrobotics-interface-mujoco` (the library, its headers, the CMake
+package and MuJoCo's `libmujoco.so`), the way the [SmartArmStack](https://github.com/SmartArmStack/smart_arm_stack_ROS2)
+apt repository builds its C++ libraries. With the prerequisites above, `libmarinholab-sas-core` and `devscripts`
+installed:
+
+```shell
+bash tools/bump-changelog.sh   # stamps the rolling version YY.MM.NN (tools/version.sh)
+dpkg-buildpackage -us -uc -b   # the .deb is written to the parent directory
+sudo apt install ../libdqrobotics-interface-mujoco_*.deb
+```
+
+The build downloads MuJoCo, like the CMake build, so it needs network access.
