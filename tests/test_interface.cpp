@@ -30,6 +30,7 @@ ffmpeg (it is skipped without it).
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
+#include "DQ_MujocoPreview.h"  // internal: the light and the floor that are only drawn
 #include "DQ_MujocoSignals.h"  // internal: the samples of the plots
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -4539,6 +4540,14 @@ static void gui_api()
         CHECK(mi.is_editor_enabled() && mi.is_gui_enabled());
         mi.set_editor_enabled(false);
         CHECK(!mi.is_editor_enabled() && mi.is_gui_enabled());
+        // It shows the preview environment, unless the program chooses
+        using OPTION = DQ_MujocoInterface::VIEW_OPTION;
+        CHECK(!mi.get_view_option(OPTION::PREVIEW_ENVIRONMENT));
+        mi.set_editor_enabled(true);
+        CHECK(mi.get_view_option(OPTION::PREVIEW_ENVIRONMENT));
+        mi.set_view_option(OPTION::PREVIEW_ENVIRONMENT, false);
+        mi.set_editor_enabled(true);
+        CHECK(!mi.get_view_option(OPTION::PREVIEW_ENVIRONMENT));
     }
     else
     {
@@ -5040,6 +5049,62 @@ static void dynamic_mode_options()
     }
 }
 
+// The light and the floor that the editor draws with the models that do not have them
+static void preview_environment()
+{
+    auto check = [](const std::string& world, const bool& needs_floor, const double& height, const int& lights) {
+        const std::string xml = "<mujoco><worldbody>" + world + "</worldbody></mujoco>";
+        char error[500] = "";
+        mjSpec* spec = mj_parseXMLString(xml.c_str(), nullptr, error, sizeof(error));
+        CHECK(spec != nullptr);
+        mjModel* m = mj_compile(spec, nullptr);
+        CHECK(m != nullptr);
+
+        PreviewEnvironment preview;
+        preview.update(m);
+        CHECK(preview.needs_floor() == needs_floor);
+        CHECK(std::abs(preview.floor_height() - height) < 1e-6);
+
+        // Without a context, the floor has no tiles
+        mjvScene scene;
+        mjv_defaultScene(&scene);
+        mjv_makeScene(m, &scene, 1);
+        const auto context = std::make_unique<mjrContext>();
+        mjr_defaultContext(context.get());
+        preview.draw(m, scene, *context, false, true, true);
+        CHECK(scene.ngeom == 0 && scene.nlight == 0);
+        preview.draw(m, scene, *context, true, false, true);
+        CHECK(scene.ngeom == 0 && scene.nlight == lights);
+        for (int i = 0; i < 2; i++)  // the second one does not fit
+        {
+            preview.draw(m, scene, *context, true, true, true);
+            CHECK(scene.ngeom == (needs_floor ? 1 : 0));
+        }
+        if (needs_floor)
+            CHECK(scene.geoms[0].type == mjGEOM_PLANE && scene.geoms[0].objid == -1
+                  && std::abs(scene.geoms[0].pos[2] - height) < 0.01 * m->stat.extent);
+        mjv_freeScene(&scene);
+        mj_deleteModel(m);
+        mj_deleteSpec(spec);
+    };
+    const std::string light = "<light pos='0 0 3'/>", plane = "<geom type='plane' size='0 0 1'/>";
+    const std::string standing = "<geom type='box' size='.1 .1 .5' pos='0 0 .5'/>";
+    check(standing, true, 0, 1);
+    check(standing + light, true, 0, 1);  // the light of a robot is usually not enough
+    check(standing + plane, false, 0, 1);
+    check(standing + plane + light, false, 0, 0);
+    check("", true, 0, 1);
+
+    // The feet of many robots start slightly below the floor. If a good part is below, the floor is at the lowest point.
+    check("<geom type='box' size='.1 .1 .5' pos='0 0 .45'/>", true, 0, 1);
+    check("<geom type='sphere' size='.2'/>", true, -0.2, 1);
+    check("<geom type='capsule' size='.1 .3' euler='90 0 0'/>", true, -0.1, 1);
+    check("<geom type='capsule' size='.1 .3'/>", true, -0.4, 1);
+    check("<geom type='cylinder' size='.1 .3' euler='90 0 0'/>", true, -0.1, 1);
+    check("<geom type='ellipsoid' size='.1 .2 .3' euler='90 0 0'/>", true, -0.2, 1);
+    check("<geom type='box' size='.1 .1 .1' euler='45 0 0'/>", true, -0.1 * std::sqrt(2.0), 1);
+}
+
 // What the Visualization panel of the GUI changes
 static void view_options()
 {
@@ -5060,7 +5125,7 @@ static void view_options()
     CHECK(!mi.get_view_option(OPTION::SKYBOX));
 
     // Each one changes only itself
-    const int count = static_cast<int>(OPTION::SUPPORT_POLYGONS) + 1;
+    const int count = static_cast<int>(OPTION::PREVIEW_ENVIRONMENT) + 1;
     auto all = [&]() {
         std::vector<bool> values;
         for (int i = 0; i < count; i++)
@@ -6121,6 +6186,7 @@ int main(int argc, char** argv)
         {"dynamic_mode_options", dynamic_mode_options},
         {"view_modes_in_window", view_modes_in_window},
         {"view_options", view_options},
+        {"preview_environment", preview_environment},
         {"camera_view", camera_view},
         {"trajectory_styles", trajectory_styles},
         {"harness_values", harness_values},

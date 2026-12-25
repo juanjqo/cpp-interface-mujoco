@@ -44,8 +44,27 @@ mi.set_view_group(DQ_MujocoInterface::VIEW_GROUP::GEOMETRIES, 3, true);   // usu
 mi.set_camera_view({0.5*k_, 2.0, 135, -20});                              // 2 m away from (0, 0, 0.5)
 ```
 
-The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`) are kept when another model is loaded. The
-others start again with each model.
+The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`) and `PREVIEW_ENVIRONMENT` are kept when another
+model is loaded. The others start again with each model.
+
+### Models without a light or a floor
+
+The file of a robot usually has no floor, and often no light: these are in the scene that includes it. To see such a model
+well, `PREVIEW_ENVIRONMENT` draws what it does not have:
+
+```cpp
+mi.set_view_option(VIEW_OPTION::PREVIEW_ENVIRONMENT, true);   // also before load_model(). On by default in the editor.
+```
+
+- **A floor**, if the model has no plane or height field. It is at z = 0, or at the lowest point of the model if a good part of
+  it is below (a hand or a drone centered at the origin).
+- **A light**, if the model has no light. If it has one but no floor, a weaker light is added, since most robots only have a
+  spotlight that leaves the rest dark.
+- **A background**, if the model has no skybox.
+
+They are only drawn, in the window and in its screenshots and videos: they are not in the model, in the file that `save_model()`
+writes or in the images of the cameras of the model, and nothing collides with that floor. To hold a robot with a floating base,
+add a real one with `add_floor()` (see [Scene builder](scene_builder.md)).
 
 ## Reference frames
 

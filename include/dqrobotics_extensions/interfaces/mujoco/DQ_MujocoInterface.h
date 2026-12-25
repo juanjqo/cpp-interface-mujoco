@@ -125,6 +125,8 @@ public:
      * - PERTURBED_BODY, PERTURBATION_FORCES: the body dragged with the mouse, and the force on it.
      * - CENTERS_OF_MASS: that of each robot (see set_center_of_mass_view()), and GROUND_PROJECTIONS, their projections.
      * - SUPPORT_POLYGONS: that of each robot with a floating base (see set_support_polygon_view()).
+     * - PREVIEW_ENVIRONMENT: a light, a floor and a background, each one only if the model does not have it, as most files
+     *   of robots. They are only drawn: they are not saved in the model, and nothing collides with that floor.
      */
     enum class VIEW_OPTION
     {
@@ -151,7 +153,8 @@ public:
         PERTURBATION_FORCES,
         CENTERS_OF_MASS,
         GROUND_PROJECTIONS,
-        SUPPORT_POLYGONS
+        SUPPORT_POLYGONS,
+        PREVIEW_ENVIRONMENT
     };
 
     /**

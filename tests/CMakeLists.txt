@@ -14,9 +14,9 @@ add_executable(test_interface test_interface.cpp)
 # The tests are in C++17, to check that the programs that use the library can be
 set_target_properties(test_interface PROPERTIES CXX_STANDARD 17)
 # GLFW is linked directly because one test checks the GLFW error state
-target_link_libraries(test_interface PRIVATE dqrobotics_extensions::interface-mujoco-generic-robots glfw)
+target_link_libraries(test_interface PRIVATE dqrobotics_extensions::interface-mujoco-generic-robots glfw mujoco::mujoco)
 add_dependencies(test_interface copy_test_models)
-# The internal classes of the plots are tested too
+# Some internal classes are tested too (those of the plots and of the preview environment, which uses MuJoCo)
 target_include_directories(test_interface PRIVATE ${PROJECT_SOURCE_DIR}/src/dqrobotics_extensions/interfaces/mujoco)
 target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}")
 
@@ -157,6 +157,7 @@ set(TESTS
     dynamic_mode_options
     view_modes_in_window
     view_options
+    preview_environment
     camera_view
     trajectory_styles
     harness_values

@@ -2540,6 +2540,14 @@ void MujocoGui::_status_bar(const Frame& frame)
                                    perturb_button_ == ImGuiMouseButton_Right ? "Moving" : "Rotating",
                                    body_label(frame.m, selected_body_).c_str());
             }
+            const auto* joints = frame.m->jnt_type;
+            if (s.running && frame.preview_floor && std::find(joints, joints + frame.m->njnt, mjJNT_FREE) != joints + frame.m->njnt)
+            {
+                ImGui::TextDisabled("|");
+                ImGui::TextColored(color(ACCENT), "The floor is only a preview");
+                explain("The model has no floor, so nothing holds what falls. The one in the window is only drawn\n"
+                        "(Visualization > Preview light and floor).");
+            }
             // The result of a screenshot or a video (not in the next ones)
             Message message;
             {
@@ -4595,6 +4603,10 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         ImGui::SeparatorText("Rendering");
         checkboxes("##rendering", {VIEW_OPTION::SHADOWS, VIEW_OPTION::REFLECTIONS, VIEW_OPTION::SKYBOX, VIEW_OPTION::HAZE,
                                    VIEW_OPTION::FOG});
+        checkbox("Preview light and floor", frame.preview_environment, VIEW_OPTION::PREVIEW_ENVIRONMENT);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("A light, a floor and a background for the models that do not have them, as most files\n"
+                              "of robots. They are only drawn: they are not saved, and nothing collides with them.");
 
         ImGui::SeparatorText("Trajectories");
         _trajectories_section(frame);

@@ -169,6 +169,11 @@ one geometry, without joints other than a free one. The **File** menu can also o
 new scene, and the window asks before it loses changes that are not saved. To open a model, you can also drop its XML file on
 the window.
 
+The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a
+light, a floor and a background for those models, so that they can be seen well. They are only a preview: they are not saved,
+and nothing collides with that floor, so a robot with a floating base falls through it (the status bar says so). To hide them,
+use **Visualization > Preview light and floor** (see [Models without a light or a floor](visualization.md#models-without-a-light-or-a-floor)).
+
 Your own programs with the GUI have **File > Save** too, e.g., to place a site by hand while the robot moves, and keep it.
 `mi.save_model("scene.xml")` does the same from the code, and `mi.set_editor_enabled(true)` makes the window an editor.
 

@@ -117,7 +117,8 @@ ViewFlag view_flag(const DQ_MujocoInterface::VIEW_OPTION& option)
     case VIEW_OPTION::PERTURBATION_FORCES: return {false, mjVIS_PERTFORCE};
     case VIEW_OPTION::CENTERS_OF_MASS:     return {false, mjVIS_COM};
     case VIEW_OPTION::GROUND_PROJECTIONS:
-    case VIEW_OPTION::SUPPORT_POLYGONS:    break;
+    case VIEW_OPTION::SUPPORT_POLYGONS:
+    case VIEW_OPTION::PREVIEW_ENVIRONMENT: break;
     }
     return {};
 }

@@ -20,6 +20,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoDistance.h"
 #include "DQ_MujocoElementValues.h"
 #include "DQ_MujocoSignals.h"
+#include "DQ_MujocoPreview.h"
 #include "DQ_MujocoSupportPolygon.h"
 #include "DQ_MujocoViewMode.h"
 #include "DQ_MujocoLogo.h"
@@ -670,6 +671,11 @@ public:
     std::mutex support_polygons_mutex_;
     bool support_polygon_view_{false};  // of set_support_polygon_view(), with viewer_mutex_
 
+    // The light, floor and background of VIEW_OPTION::PREVIEW_ENVIRONMENT, with viewer_mutex_
+    PreviewEnvironment preview_;
+    bool preview_view_{false};
+    bool preview_view_chosen_{false};  // with set_view_option(). Otherwise, it is shown in the editor.
+
     std::mutex trajectories_mutex_;  // the trails grow in the physics thread while the viewer draws them
 
     /**
@@ -1235,6 +1241,8 @@ public:
         // Create scene and context
         mjv_makeScene(m_, &scn_, _scene_capacity());
         mjr_makeContext(m_, &con_, mjFONTSCALE_150);
+        preview_.make_textures(con_);
+        preview_.update(m_);
         std::copy(effects_.begin(), effects_.end(), scn_.flags);
         scn_.flags[mjRND_WIREFRAME] = view_mode_ == VIEW_MODE::WIREFRAME ? 1 : 0;
         _apply_visual_settings();
@@ -1671,7 +1679,9 @@ public:
                 mjr_freeContext(&con_);
                 mjr_defaultContext(&con_);
                 mjr_makeContext(m_, &con_, mjFONTSCALE_150);
+                preview_.make_textures(con_);
             }
+            preview_.update(m_);
             for (const auto& [new_name, old_name] : scene.renamed_bodies_)
                 if (camera_tracking_body_ == old_name)
                 {
@@ -2258,6 +2268,9 @@ public:
                 options.flags[mjVIS_COM] = 0;  // the markers replace the spheres of MuJoCo
                 mjv_updateScene(m_, d_, &options, &pert_, &cam_, mjCAT_ALL, &scn_);
                 apply_view_mode(view_mode_, m_, d_, options, scn_);
+                // COLLISION shows only what collides
+                preview_.draw(m_, scn_, con_, preview_view_, view_mode_ != VIEW_MODE::COLLISION,
+                              options.flags[mjVIS_TEXTURE] != 0);
                 simulation_time = d_->time;
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
@@ -2300,7 +2313,7 @@ public:
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
-                                             view_mode_});
+                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -5925,18 +5938,29 @@ DQ_MujocoInterface::VIEW_MODE DQ_MujocoInterface::get_view_mode() const
  * mi.set_view_option(DQ_MujocoInterface::VIEW_OPTION::FOG, false);
  * @endcode
  *
- * It only changes the drawing. The effects of the rendering (SHADOWS, REFLECTIONS, SKYBOX, HAZE and FOG) can be set before
- * load_model(), and are kept when another model is loaded. The others start again with each model. All of them are kept when
- * the scene is edited.
+ * It only changes the drawing. The effects of the rendering (SHADOWS, REFLECTIONS, SKYBOX, HAZE and FOG) and
+ * PREVIEW_ENVIRONMENT can be set before load_model(), and are kept when another model is loaded. The others start again with
+ * each model. All of them are kept when the scene is edited.
  *
- * @throws std::runtime_error If no model is loaded (except the effects of the rendering)
+ * PREVIEW_ENVIRONMENT is off by default, except in an editor (see set_editor_enabled()). Its floor is at z = 0, or at the
+ * lowest point of the model if a good part of it is below. It is in the screenshots and videos of the window, and not in
+ * the images of the cameras of the model.
+ *
+ * @throws std::runtime_error If no model is loaded (except the effects of the rendering and PREVIEW_ENVIRONMENT)
  */
 void DQ_MujocoInterface::set_view_option(const VIEW_OPTION& option, const bool& flag)
 {
     const ViewFlag place = view_flag(option);
-    if (!place.is_effect)
+    const bool is_preview = option == VIEW_OPTION::PREVIEW_ENVIRONMENT;
+    if (!place.is_effect && !is_preview)
         _check_model();
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (is_preview)
+    {
+        impl_->preview_view_ = flag;
+        impl_->preview_view_chosen_ = true;
+        return;
+    }
     const mjtByte value = flag ? 1 : 0;
     if (place.is_effect)
         impl_->effects_[place.index] = impl_->scn_.flags[place.index] = value;
@@ -5962,6 +5986,8 @@ bool DQ_MujocoInterface::get_view_option(const VIEW_OPTION& option) const
 {
     const ViewFlag place = view_flag(option);
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (option == VIEW_OPTION::PREVIEW_ENVIRONMENT)
+        return impl_->preview_view_;
     if (place.index >= 0)
         return (place.is_effect ? impl_->effects_[place.index] : impl_->opt_.flags[place.index]) != 0;
     return option == VIEW_OPTION::GROUND_PROJECTIONS ? impl_->center_of_mass_projection_ : impl_->support_polygon_view_;
@@ -8520,6 +8546,7 @@ bool DQ_MujocoInterface::is_gui_enabled() const
  * The window can then also open other models (with the File menu, or by dropping their XML file on it) and make new
  * ones, and everything that can be added in the window can be renamed, deleted or moved to another body, also what the
  * model had. The title of the window shows the file, and the window asks before it loses changes that are not saved.
+ * A model without a light or a floor is shown with some that are only drawn (see VIEW_OPTION::PREVIEW_ENVIRONMENT).
  *
  * Enable it only in programs that do not depend on what the model has: the user can change it, or open another one, in
  * should_close_window(). A program that controls a robot can save its scene with File > Save, or with save_model(),
@@ -8532,6 +8559,9 @@ void DQ_MujocoInterface::set_editor_enabled(const bool& flag)
     if (flag)
         set_gui_enabled(true);
     impl_->editor_enabled_ = flag;
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (!impl_->preview_view_chosen_)
+        impl_->preview_view_ = flag;
 }
 
 /**

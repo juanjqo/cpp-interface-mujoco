@@ -159,6 +159,8 @@ public:
         bool capture_busy;   // a screenshot or a video is being started or written
         bool screenshot;     // this frame is a screenshot
         DQ_MujocoInterface::VIEW_MODE view_mode;
+        bool preview_environment;  // the light, floor and background that are only drawn
+        bool preview_floor;        // the model has no floor, so one of those is drawn
     };
 
     /**
