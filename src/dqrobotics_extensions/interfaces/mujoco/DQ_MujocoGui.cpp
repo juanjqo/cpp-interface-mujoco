@@ -291,7 +291,7 @@ int sensor_robot(const mjModel* m, const int& sensor)
     return m->body_rootid[body];
 }
 
-enum class Icon { PLAY, PAUSE, STEP, RESET, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING,
+enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING,
                   VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
@@ -342,6 +342,23 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         const ImVec2 tip = c + ImVec2(std::cos(IM_PI * 0.15f), std::sin(IM_PI * 0.15f)) * (0.85f * r);
         draw->AddTriangleFilled(tip + ImVec2(-0.6f * r, -0.05f * r), tip + ImVec2(0.45f * r, -0.35f * r),
                                 tip + ImVec2(0.25f * r, 0.6f * r), col);
+        break;
+    }
+    case Icon::SAVE_STATE:  // a bookmark
+    case Icon::RESTORE_STATE:  // an arrow back to it
+    {
+        const bool restore = icon == Icon::RESTORE_STATE;
+        const float x = restore ? 0.55f * r : 0;
+        const ImVec2 points[5] = {c + ImVec2(x - 0.6f * r, -r), c + ImVec2(x + 0.6f * r, -r), c + ImVec2(x + 0.6f * r, r),
+                                  c + ImVec2(x, 0.45f * r), c + ImVec2(x - 0.6f * r, r)};
+        if (restore)
+        {
+            draw->AddConcavePolyFilled(points, 5, col);
+            draw->AddTriangleFilled(c + ImVec2(-1.2f * r, -0.2f * r), c + ImVec2(-0.4f * r, -0.75f * r),
+                                    c + ImVec2(-0.4f * r, 0.35f * r), col);
+        }
+        else
+            draw->AddPolyline(points, 5, col, std::max(1.5f, 0.22f * r), ImDrawFlags_Closed);
         break;
     }
     case Icon::SELECT:  // a mouse pointer
@@ -1022,6 +1039,38 @@ void MujocoGui::_request_file(const FileRequest::Action& action, const std::stri
     std::lock_guard<std::mutex> lock(requests_mutex_);
     file_request_ = {action, file};
     message_ = Message();  // of the previous one
+}
+
+void MujocoGui::_save_state()
+{
+    _call([this](DQ_MujocoInterface& mi) {
+        const DQ_MujocoInterface::SimulationState state = mi.get_state();
+        {
+            std::lock_guard<std::mutex> lock(requests_mutex_);
+            saved_state_ = state;
+        }
+        char text[64];
+        std::snprintf(text, sizeof(text), "State saved at t = %.3f s", state.time());
+        show_message(text, "Go back to it with F9, or in the Simulation menu", false);
+    }, "The state was not saved");
+}
+
+void MujocoGui::_restore_state()
+{
+    if (const DQ_MujocoInterface::SimulationState state = _saved_state(); !state.empty())
+        _call([state](DQ_MujocoInterface& mi) { mi.set_state(state); }, "The state was not restored");
+}
+
+DQ_MujocoInterface::SimulationState MujocoGui::_saved_state()
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    return saved_state_;
+}
+
+void MujocoGui::clear_saved_state()
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    saved_state_ = DQ_MujocoInterface::SimulationState();
 }
 
 MujocoGui::Document MujocoGui::_document()
@@ -1805,6 +1854,10 @@ void MujocoGui::_shortcuts(const Frame& frame)
         _request({false, true, false, -1});
     if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
         _request({false, false, true, -1});
+    if (ImGui::IsKeyPressed(ImGuiKey_F5, false))
+        _save_state();
+    if (ImGui::IsKeyPressed(ImGuiKey_F9, false))
+        _restore_state();
     if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
         _remove_selection(frame.m);
     // Not while something is dragged
@@ -2220,6 +2273,14 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::EndMenu();
     }
 
+    const DQ_MujocoInterface::SimulationState saved_state = _saved_state();
+    std::string restore_text = "Restore state";
+    if (!saved_state.empty())
+    {
+        char time[32];
+        std::snprintf(time, sizeof(time), " (t = %.3f s)", saved_state.time());
+        restore_text += time;
+    }
     if (ImGui::BeginMenu("Simulation"))
     {
         if (ImGui::MenuItem(running ? "Pause" : "Play", "Space", false, !stepped))
@@ -2240,6 +2301,11 @@ void MujocoGui::_menu_bar(const Frame& frame)
                     _request({false, false, true, k});
             ImGui::EndMenu();
         }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Save state", "F5"))
+            _save_state();
+        if (ImGui::MenuItem(restore_text.c_str(), "F9", false, !saved_state.empty()))
+            _restore_state();
         ImGui::EndMenu();
     }
 
@@ -2355,7 +2421,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
 
     // Transport controls, in the middle of the bar
     const float h = ImGui::GetFrameHeight();
-    const float width = 5 * h * 1.4f + 4 * ImGui::GetStyle().ItemSpacing.x;
+    const float width = 7 * h * 1.4f + 6 * ImGui::GetStyle().ItemSpacing.x;
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), (ImGui::GetWindowWidth() - width) * 0.5f));
     if (icon_button("##play", running ? Icon::PAUSE : Icon::PLAY,
                     stepped ? STEPPED_BY_PROGRAM : (running ? "Pause (Space)" : "Play (Space)"), !stepped))
@@ -2364,6 +2430,12 @@ void MujocoGui::_menu_bar(const Frame& frame)
         _request({false, true, false, -1});
     if (icon_button("##reset", Icon::RESET, "Reset (Backspace)"))
         _request({false, false, true, -1});
+    if (icon_button("##save_state", Icon::SAVE_STATE, "Save the state of the simulation (F5)"))
+        _save_state();
+    if (icon_button("##restore_state", Icon::RESTORE_STATE,
+                    saved_state.empty() ? "Restore the saved state (F9): there is none yet" : (restore_text + ", F9").c_str(),
+                    !saved_state.empty()))
+        _restore_state();
     // A screenshot does not show the text of its button
     if (icon_button("##screenshot", Icon::SCREENSHOT, frame.screenshot ? nullptr : "Save a screenshot (F12)",
                     !frame.capture_busy))

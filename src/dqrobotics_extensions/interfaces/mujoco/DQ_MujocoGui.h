@@ -389,6 +389,7 @@ public:
     // The body ids changed (the scene was edited): new_id gives the new id of a body, or -1 if it is gone
     void update_body_ids(const std::function<int(const int&)>& new_id);
     void clear_selection();
+    void clear_saved_state();
     void select_site(const mjModel* m, const int& site);  // from the 3D view
     void select_object(const mjModel* m, const mjtObj& type, const int& id);
     // An edit asked in the GUI was applied, to the object with that name: it is selected
@@ -460,6 +461,7 @@ private:
     std::mutex requests_mutex_;
     Requests requests_;
     std::vector<Call> calls_;
+    DQ_MujocoInterface::SimulationState saved_state_;  // Simulation > Save state
     CaptureRequest capture_request_;
     std::vector<SceneEdit> scene_edits_;
     FileRequest file_request_;
@@ -643,6 +645,9 @@ private:
     void _call(std::function<void(DQ_MujocoInterface&)> run, const std::string& error = "The action failed");
     void _undo();
     void _redo();
+    void _save_state();
+    void _restore_state();
+    DQ_MujocoInterface::SimulationState _saved_state();
     void _request_capture(const CaptureRequest::Action& action,
                           const std::function<void(const std::string&)>& save = nullptr);
 

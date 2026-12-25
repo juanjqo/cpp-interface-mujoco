@@ -919,6 +919,7 @@ public:
             gui_->clear_selection();
             gui_->clear_profiler();
             gui_->clear_plots();
+            gui_->clear_saved_state();
             gui_->close_camera_windows();
         }
 #endif
@@ -1012,6 +1013,165 @@ public:
             std::fill(command_pending_.begin(), command_pending_.end(), 0);
             std::fill(motor_command_active_.begin(), motor_command_active_.end(), 0);
             external_wrenches_.clear();
+        });
+    }
+
+    /**
+     * @brief What get_state() keeps. The state is restored exactly in the same scene, and by the names of its elements after
+     *        the scene was edited.
+     */
+    struct SavedState
+    {
+        struct Site
+        {
+            std::string body;  // that it is attached to
+            std::array<mjtNum, 3> pos;
+            std::array<mjtNum, 4> quat;
+            mjtByte sameframe;
+        };
+        std::uint64_t signature = 0;  // of the model, with its names
+        std::string names;
+        std::vector<mjtNum> values;   // mjSTATE_INTEGRATION
+        double time = 0;
+        NamedState elements;
+        NamedState welds;             // their relative poses (eq_data)
+        std::map<std::string, Site> sites;
+        std::vector<MotorCommand> motor_commands;  // one per actuator
+        std::vector<char> motor_command_active;
+        std::map<std::string, int> actuators;      // by their joint
+        std::map<std::string, Harness> harnesses;
+        std::map<std::string, ExternalWrench> external_wrenches;
+    };
+
+    /**
+     * @brief _joint_of_actuator returns the name of the joint that an actuator moves, or an empty string.
+     */
+    std::string _joint_of_actuator(const int& actuator_id) const
+    {
+        if (m_->actuator_trntype[actuator_id] != mjTRN_JOINT && m_->actuator_trntype[actuator_id] != mjTRN_JOINTINPARENT)
+            return "";
+        const char* name = mj_id2name(m_, mjOBJ_JOINT, m_->actuator_trnid[2 * actuator_id]);
+        return name ? name : "";
+    }
+
+    std::string _body_of_site(const int& site_id) const
+    {
+        const char* name = mj_id2name(m_, mjOBJ_BODY, m_->site_bodyid[site_id]);
+        return name ? name : "";
+    }
+
+    SavedState save_state()
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        std::lock_guard<std::mutex> command_lock(command_mutex_);
+        SavedState state;
+        state.signature = m_->signature;
+        state.names.assign(m_->names, m_->nnames);
+        state.time = d_->time;
+
+        // With the commands that wait for the next step, and without the force of the mouse
+        const std::vector<mjtNum> ctrl(d_->ctrl, d_->ctrl + m_->nu);
+        const std::vector<mjtNum> xfrc(d_->xfrc_applied, d_->xfrc_applied + 6 * m_->nbody);
+        if (simulation_running_)
+            for (int i = 0; i < m_->nu; i++)
+                if (command_pending_[i])
+                    d_->ctrl[i] = command_ctrl_[i];
+        if (perturb_force_applied_)
+            mju_zero(d_->xfrc_applied, 6 * m_->nbody);
+        state.values.resize(mj_stateSize(m_, mjSTATE_INTEGRATION));
+        mj_getState(m_, d_, state.values.data(), mjSTATE_INTEGRATION);
+        state.elements = _named_state(m_, d_);
+        std::copy(ctrl.begin(), ctrl.end(), d_->ctrl);
+        std::copy(xfrc.begin(), xfrc.end(), d_->xfrc_applied);
+
+        for (int i = 0; i < m_->neq; i++)
+            if (const char* name = mj_id2name(m_, mjOBJ_EQUALITY, i); name && _is_body_weld(i))
+                state.welds[name].assign(m_->eq_data + mjNEQDATA * i, m_->eq_data + mjNEQDATA * (i + 1));
+        for (int i = 0; i < m_->nsite; i++)
+            if (const char* name = mj_id2name(m_, mjOBJ_SITE, i))
+            {
+                SavedState::Site& site = state.sites[name];
+                site.body = _body_of_site(i);
+                std::copy_n(m_->site_pos + 3 * i, 3, site.pos.begin());
+                std::copy_n(m_->site_quat + 4 * i, 4, site.quat.begin());
+                site.sameframe = m_->site_sameframe[i];
+            }
+        state.motor_commands = motor_commands_;
+        state.motor_command_active = motor_command_active_;
+        for (int i = 0; i < m_->nu; i++)
+            state.actuators.try_emplace(_joint_of_actuator(i), i);  // the first one, as the commands use
+        state.harnesses = harnesses_;
+        state.external_wrenches = external_wrenches_;
+        return state;
+    }
+
+    void restore_state(const SavedState& state, const std::string& function_name)
+    {
+        modify_state([&]() {
+            const bool same_scene = state.signature == m_->signature
+                                    && state.names == std::string(m_->names, m_->nnames)
+                                    && static_cast<int>(state.values.size()) == mj_stateSize(m_, mjSTATE_INTEGRATION);
+            if (same_scene)
+                mj_setState(m_, d_, state.values.data(), mjSTATE_INTEGRATION);
+            else
+            {
+                const NamedState current = _named_state(m_, d_);
+                if (!state.elements.empty() && std::none_of(current.begin(), current.end(), [&](const auto& element) {
+                        return state.elements.count(element.first) > 0; }))
+                    throw std::runtime_error(function_name + ". The state is of another scene.");
+                _set_named_state(m_, d_, state.elements);
+                d_->time = state.time;
+            }
+            for (const auto& [name, data] : state.welds)
+                if (const int id = mj_name2id(m_, mjOBJ_EQUALITY, name.c_str()); id >= 0 && _is_body_weld(id))
+                    std::copy(data.begin(), data.end(), m_->eq_data + mjNEQDATA * id);
+            for (const auto& [name, site] : state.sites)
+            {
+                const int id = mj_name2id(m_, mjOBJ_SITE, name.c_str());
+                if (id < 0 || _body_of_site(id) != site.body)
+                    continue;
+                std::copy(site.pos.begin(), site.pos.end(), m_->site_pos + 3 * id);
+                std::copy(site.quat.begin(), site.quat.end(), m_->site_quat + 4 * id);
+                m_->site_sameframe[id] = site.sameframe;
+            }
+            // Update the body and site poses, etc. to match the state
+            mj_forward(m_, d_);
+            perturb_force_applied_ = false;
+            _clear_trails();  // as in reset(): the time and the positions jump
+            signals_.clear();
+            _anchor_real_time();
+
+            std::lock_guard<std::mutex> lock(command_mutex_);
+            std::fill(command_pending_.begin(), command_pending_.end(), 0);
+            if (same_scene)
+            {
+                motor_commands_ = state.motor_commands;
+                motor_command_active_ = state.motor_command_active;
+            }
+            else
+                for (int i = 0; i < m_->nu; i++)
+                {
+                    const std::string joint = _joint_of_actuator(i);
+                    const auto it = joint.empty() ? state.actuators.end() : state.actuators.find(joint);
+                    if (it == state.actuators.end())
+                        continue;
+                    motor_commands_[i] = state.motor_commands[it->second];
+                    motor_command_active_[i] = state.motor_command_active[it->second];
+                }
+            for (auto& [name, harness] : harnesses_)
+                if (const auto it = state.harnesses.find(name); it != state.harnesses.end())
+                {
+                    const int body = harness.body;
+                    harness = it->second;
+                    harness.body = body;
+                }
+            external_wrenches_.clear();
+            for (const auto& [name, wrench] : state.external_wrenches)
+                if (const int body = mj_name2id(m_, mjOBJ_BODY, name.c_str()); body > 0)
+                {
+                    external_wrenches_[name] = wrench;
+                    external_wrenches_[name].body = body;
+                }
         });
     }
 
@@ -7607,6 +7767,53 @@ void DQ_MujocoInterface::reset_simulation(const std::string& keyframe)
         throw std::runtime_error(error_msg_layout_ + "reset_simulation. The keyframe \"" + keyframe
                                  + "\" does not exist in the XML model.");
     impl_->reset(keyframe_id);
+}
+
+struct DQ_MujocoInterface::SimulationState::Data
+{
+    Impl::SavedState state;
+};
+
+/**
+ * @brief Get the state of the simulation, to go back to it later with set_state()
+ * @return The simulation time; the positions and velocities of the joints and the floating bases, the poses of the kinematic
+ *         bodies and of the sites, which welds are enabled, the commands of the actuators, the external wrenches and
+ *         the harnesses.
+ *
+ * The properties of the scene (masses, colors, lights, etc.) are not part of the state.
+ *
+ * @throws std::runtime_error If no model is loaded
+ */
+DQ_MujocoInterface::SimulationState DQ_MujocoInterface::get_state() const
+{
+    _check_model();
+    SimulationState state;
+    state.data_ = std::make_shared<const SimulationState::Data>(SimulationState::Data{impl_->save_state()});
+    state.time_ = state.data_->state.time;
+    return state;
+}
+
+/**
+ * @brief Go back to a state of the simulation
+ * @param state From get_state(), of this object or of another one with the same scene. It can be used many times.
+ *
+ * In the same scene, the simulation continues exactly as it did from that state if it gets the same commands in
+ * the same steps, which needs the stepped simulation (trigger_next_simulation_step()). In real time, the commands arrive at
+ * slightly different steps each time.
+ *
+ * If the scene was edited in between, the elements are found by their names, and the new ones stay as they are. The harnesses
+ * that were added or removed later are not removed or added. As in reset_simulation(), the plots and the trails start again.
+ *
+ * @throws std::invalid_argument If the state is empty
+ * @throws std::runtime_error If no model is loaded, or the state is of another scene
+ */
+void DQ_MujocoInterface::set_state(const SimulationState& state)
+{
+    _check_model();
+    const std::string function_name = error_msg_layout_ + "set_state";
+    if (state.empty())
+        throw std::invalid_argument(function_name + ". The state is empty: use one from get_state().");
+    impl_->restore_state(state.data_->state, function_name);
 }
 
 

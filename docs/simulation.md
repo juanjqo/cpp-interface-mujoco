@@ -25,6 +25,29 @@ In stepped mode, nothing slows the loop down: without pacing, the simulation run
 step it in real time, pace the loop (e.g., with a sas `Clock`, as in [`twist_open_loop`](../examples/twist_open_loop.cpp)),
 or use `start_simulation()`.
 
+## Save and restore the state
+
+`get_state()` keeps an instant of the simulation, and `set_state()` goes back to it as many times as you want. For example, to
+compare two controllers from just before a grasp:
+
+```cpp
+const auto before_grasp = mi.get_state();
+run(controller_a);
+mi.set_state(before_grasp);
+run(controller_b);
+```
+
+- **What it has:** the time, the joints, the floating bases, the kinematic bodies, the sites, the commands of the actuators, the
+  welds, the external wrenches and the harnesses. The properties of the scene (masses, colors, lights, ...) are not part of it.
+- **Exact repetitions:** in stepped mode, the same commands from the same state give exactly the same motion. In real time, the
+  commands arrive at slightly different steps each time, so the motions are similar but not equal.
+- **After `edit_scene()`:** the state is restored by the names of the elements, and the new ones stay as they are.
+- **In another object:** a second `DQ_MujocoInterface` with the same scene can start from the state, e.g., a headless one to
+  predict the motion.
+- The plots and the trails start again, as after a reset. The state is in memory: it is not saved in a file.
+
+In the GUI, F5 saves the state and F9 goes back to it.
+
 ## Window and headless mode
 
 ```cpp

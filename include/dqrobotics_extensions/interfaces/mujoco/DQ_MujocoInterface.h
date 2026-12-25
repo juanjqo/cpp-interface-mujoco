@@ -330,6 +330,22 @@ public:
     };
 
     /**
+     * @brief The state of the simulation at an instant (see get_state() and set_state()). Its copies are cheap.
+     */
+    class SimulationState
+    {
+    public:
+        bool empty() const { return !data_; }  ///< true if it is not from get_state()
+        double time() const { return time_; }  ///< the simulation time, in seconds
+
+    private:
+        friend class DQ_MujocoInterface;
+        struct Data;
+        std::shared_ptr<const Data> data_;
+        double time_ = 0;
+    };
+
+    /**
      * @brief A contact point between two bodies (see get_contacts()). The vectors are pure quaternions, in the
      *        world.
      */
@@ -475,6 +491,9 @@ public:
 
     void reset_simulation();
     void reset_simulation(const std::string& keyframe);
+    // Go back to an instant of the simulation, e.g., to repeat an experiment from there. Both work also while it runs
+    SimulationState get_state() const;
+    void            set_state(const SimulationState& state);
 
 
 

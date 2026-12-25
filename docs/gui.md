@@ -116,6 +116,9 @@ step are disabled in the GUI (playing would make the program's next step throw),
 the program". Reset, selection, the gizmos and Ctrl + drag still work. They are enabled again if the program calls
 `start_simulation()`.
 
+The two buttons after reset save the state of the simulation (F5) and go back to it (F9), as `get_state()` and `set_state()`. The
+GUI keeps the last state that was saved there, until another model is loaded.
+
 The GUI has no effect in headless mode. `DQ_MujocoInterface::is_gui_available()` is `false` if the library was built with
 `-DDQ_MUJOCO_BUILD_GUI=OFF`: the window then has only the 3D view, and `set_gui_enabled(true)` throws. The API is the same in
 both builds.
@@ -128,6 +131,7 @@ window does the same as the function in each frame.
 | In the GUI | In the code |
 |---|---|
 | Play, pause, step, reset | `start_simulation()`, `stop_simulation()`, `trigger_next_simulation_step()`, `reset_simulation()` |
+| Save state, restore state | `get_state()`, `set_state()` |
 | File, Edit | `load_model()`, `save_model()`, `close_window()`, `undo()`, `redo()` |
 | Add, delete, duplicate, rename, move to another body, change an object | `edit_scene()` with the [scene builder](scene_builder.md#changing-objects) |
 | Gizmo and Pose fields: free and kinematic bodies | `set_base_pose()`, `set_body_pose()`; before the simulation starts, `set_initial_pose()` |
@@ -211,7 +215,7 @@ mi.start_recording("robot.gif", 20, CAPTURE_AREA::VIEW_3D);      // or a GIF, at
 mi.stop_recording();
 ```
 
-In the GUI, the buttons next to reset save a screenshot (F12) and start and stop a video (F10). The **Capture** menu can
+In the GUI, the last two buttons of the menu bar save a screenshot (F12) and start and stop a video (F10). The **Capture** menu can
 also record a GIF, and leave out the panels. The files are saved in the folder `captures` of the working directory, with
 the name of the model and the time.
 

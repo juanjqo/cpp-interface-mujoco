@@ -5278,6 +5278,163 @@ static void external_wrench()
     CHECK_THROWS(std::runtime_error, mi.set_external_wrench("unknown", 1*i_));
 }
 
+// A humanoid that is pushed, a hanging box, a weld, a site and a kinematic body
+static DQ_MujocoSceneBuilder scene_with_states()
+{
+    DQ_MujocoSceneBuilder scene("states");
+    scene.add_floor();
+    scene.add_robot(GenericHumanoidRobot::description(), "robot_");
+    scene.add_box("box", 1 + E_*0.5*(2*i_ + 1*k_), {0.2, 0.2, 0.2}, BODY::FREE);
+    scene.add_box("ball", 1 + E_*0.5*(2*j_ + 1*k_), {0.2, 0.2, 0.2}, BODY::FREE);
+    scene.add_box("hand", 1 + E_*0.5*(2*j_ + 1.5*k_), {0.1, 0.1, 0.1}, BODY::KINEMATIC);
+    scene.add_weld("grasp", "hand", "ball");
+    scene.add_site("target", 1 + E_*0.5*(1*k_));
+    return scene;
+}
+
+static void state_repeats_the_motion()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene_with_states().build());
+    mi.reset_simulation("home");
+    std::vector<std::string> joints = mi.get_joint_names(true);
+    const VectorXd q_home = mi.get_joint_positions(joints);
+    const VectorXd zero = VectorXd::Zero(q_home.size());
+    auto command = [&](const double& offset) {
+        mi.set_joint_motor_commands(joints, q_home + VectorXd::Constant(q_home.size(), offset), zero, zero,
+                                    VectorXd::Constant(q_home.size(), 300), VectorXd::Constant(q_home.size(), 6));
+    };
+    // All that is needed to compare two motions, exactly
+    auto all = [&]() {
+        std::vector<double> values = {mi.get_simulation_time()};
+        auto add = [&](const VectorXd& v) { values.insert(values.end(), v.data(), v.data() + v.size()); };
+        add(mi.get_joint_positions(joints));
+        add(mi.get_joint_velocities(joints));
+        for (const std::string body : {"robot_pelvis", "box", "ball"})
+        {
+            add(mi.get_base_pose(body).vec8());
+            add(mi.get_base_twist(body).vec8());
+        }
+        add(mi.get_body_pose("hand").vec8());
+        add(mi.get_site_pose("target").vec8());
+        return values;
+    };
+    auto steps = [&](const int& n) {
+        for (int k = 0; k < n; k++)
+            mi.trigger_next_simulation_step();
+    };
+
+    command(0.05);
+    mi.add_harness("box", 2*i_ + 2*k_, 0.5, 200, 10);
+    mi.set_weld_enabled("grasp", true);
+    mi.set_external_wrench("robot_pelvis", 15*j_);
+    mi.set_site_pose("target", 1 + E_*0.5*(3*k_));
+    steps(200);
+    const auto state = mi.get_state();
+    CHECK(!state.empty());
+    CHECK_NEAR(state.time(), mi.get_simulation_time());
+    const std::vector<double> start = all();
+    steps(400);  // without other commands: those of the state go on
+    const std::vector<double> end = all();
+    CHECK(start != end);
+
+    // Everything changes, and comes back
+    for (int repetition = 0; repetition < 2; repetition++)
+    {
+        command(-0.1);
+        mi.set_harness_enabled("box", false);
+        mi.set_weld_enabled("grasp", false);
+        mi.set_external_wrench("robot_pelvis", DQ(0));
+        mi.set_external_wrench("box", 5*i_);
+        mi.set_site_pose("target", DQ(1));
+        mi.set_body_pose("hand", 1 + E_*0.5*(5*k_));
+        steps(100);
+        CHECK(all() != start);
+        mi.set_state(state);
+        CHECK(all() == start);
+        CHECK(mi.get_harness("box").enabled);
+        steps(400);
+        CHECK(all() == end);
+    }
+
+    // Also after a reset, and in another simulation of the same scene
+    mi.reset_simulation();
+    mi.set_state(state);
+    steps(400);
+    CHECK(all() == end);
+    DQ_MujocoInterface other(HEADLESS);
+    other.load_model(scene_with_states().build());
+    other.add_harness("box", DQ(0), 0.1);
+    other.set_state(state);
+    for (int k = 0; k < 400; k++)
+        other.trigger_next_simulation_step();
+    CHECK(other.get_joint_positions(joints) == VectorXd(Map<const VectorXd>(end.data() + 1, joints.size())));
+}
+
+static void state_after_edits()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.get_state());
+    mi.load_model(scene_with_states().build());
+    CHECK_THROWS(std::invalid_argument, mi.set_state(DQ_MujocoInterface::SimulationState()));
+    mi.reset_simulation("home");
+    for (int k = 0; k < 50; k++)
+        mi.trigger_next_simulation_step();
+    const std::vector<std::string> joints = mi.get_joint_names(true);
+    const VectorXd tau = VectorXd::Constant(joints.size(), 2);
+    mi.set_joint_target_forces(joints, tau);
+    mi.set_external_wrench("robot_pelvis", 15*j_);
+    const auto state = mi.get_state();
+    const VectorXd q = mi.get_joint_positions(joints), zero = VectorXd::Zero(joints.size());
+    const DQ x = mi.get_base_pose("robot_pelvis"), ball = mi.get_base_pose("ball");
+    const double t = mi.get_simulation_time();
+
+    // The elements are found by their names, and the new ones stay where they are
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.remove("box");
+        scene.add_box("new", 1 + E_*0.5*(-2*i_ + 3*k_), {0.1, 0.1, 0.1}, BODY::FREE);
+    });
+    mi.set_joint_target_forces(joints, zero);
+    for (int k = 0; k < 100; k++)
+        mi.trigger_next_simulation_step();
+    const DQ x_new = mi.get_base_pose("new");
+    CHECK((mi.get_joint_positions(joints) - q).norm() > 1e-6);
+    mi.set_state(state);
+    CHECK_NEAR(mi.get_simulation_time(), t);
+    CHECK((mi.get_joint_positions(joints) - q).norm() < 1e-12);
+    CHECK((mi.get_base_pose("robot_pelvis") - x).q.norm() < 1e-12);
+    CHECK((mi.get_base_pose("ball") - ball).q.norm() < 1e-12);
+    CHECK((mi.get_base_pose("new") - x_new).q.norm() < 1e-12);
+    CHECK((mi.get_joint_forces(joints) - tau).norm() < 1e-9);
+
+    // Another scene
+    DQ_MujocoSceneBuilder another("another");
+    another.add_box("other", DQ(1), {0.1, 0.1, 0.1}, BODY::FREE);
+    mi.load_model(another.build());
+    CHECK_THROWS(std::runtime_error, mi.set_state(state));
+    CHECK_NEAR(mi.get_simulation_time(), 0);
+}
+
+static void state_while_running()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene_with_states().build());
+    mi.reset_simulation("home");
+    mi.start_simulation();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const auto state = mi.get_state();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(mi.get_simulation_time() > state.time() + 0.2);
+    mi.set_state(state);
+    const double t = mi.get_simulation_time();
+    CHECK(mi.is_simulation_running());
+    CHECK(t >= state.time() && t < state.time() + 0.15);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK(mi.get_simulation_time() > t + 0.1);  // it goes on, in real time
+    CHECK(mi.get_simulation_time() < t + 1);
+    mi.stop_simulation();
+}
+
 static void initial_poses()
 {
     DQ_MujocoSceneBuilder scene("start");
@@ -5968,6 +6125,9 @@ int main(int argc, char** argv)
         {"trajectory_styles", trajectory_styles},
         {"harness_values", harness_values},
         {"external_wrench", external_wrench},
+        {"state_repeats_the_motion", state_repeats_the_motion},
+        {"state_after_edits", state_after_edits},
+        {"state_while_running", state_while_running},
         {"initial_poses", initial_poses},
         {"element_properties", element_properties},
         {"change_objects", change_objects},
