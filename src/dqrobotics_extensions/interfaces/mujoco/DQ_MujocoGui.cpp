@@ -291,6 +291,17 @@ int sensor_robot(const mjModel* m, const int& sensor)
     return m->body_rootid[body];
 }
 
+/**
+ * @brief is_xml checks whether a file has the extension of the models.
+ */
+bool is_xml(const std::filesystem::path& file)
+{
+    std::string extension = file.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return extension == ".xml";
+}
+
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING,
                   VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION };
 
@@ -1032,6 +1043,12 @@ void MujocoGui::ask_to_quit()
 {
     std::lock_guard<std::mutex> lock(requests_mutex_);
     quit_asked_ = true;
+}
+
+void MujocoGui::on_drop(const std::vector<std::string>& files)
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    dropped_files_ = files;
 }
 
 void MujocoGui::_request_file(const FileRequest::Action& action, const std::string& file)
@@ -1936,9 +1953,10 @@ void MujocoGui::_file_shortcuts(const Frame& frame)
         _leave_model(FileRequest::Action::NEW);
 }
 
-void MujocoGui::_leave_model(const FileRequest::Action& action)
+void MujocoGui::_leave_model(const FileRequest::Action& action, const std::string& file)
 {
     pending_ = action;
+    pending_file_ = file;
     if (_document().modified)
         ask_changes_ = true;
     else
@@ -1949,10 +1967,27 @@ void MujocoGui::_continue_pending()
 {
     const FileRequest::Action action = std::exchange(pending_, FileRequest::Action::NONE);
     pending_after_save_ = false;
-    if (action == FileRequest::Action::OPEN)
+    if (action == FileRequest::Action::OPEN && !pending_file_.empty())
+        _request_file(action, pending_file_);
+    else if (action == FileRequest::Action::OPEN)
         _open_file_dialog(action, std::filesystem::path(_document().file).parent_path().string(), "");
     else if (action != FileRequest::Action::NONE)
         _request_file(action);
+}
+
+/**
+ * @brief _open_dropped opens the model whose file was dropped on the window. It first asks about the changes that are not saved.
+ */
+void MujocoGui::_open_dropped(const std::vector<std::string>& files)
+{
+    if (ImGui::GetTopMostPopupModal())
+        show_message("Not opened: close the dialog first", "Then drop the file again", true);
+    else if (files.size() > 1)
+        show_message("Not opened: drop only one file", "The editor has one model at a time", true);
+    else if (!is_xml(files[0]))
+        show_message("Not opened: it is not an XML file", "Drop here a model in MuJoCo's format (MJCF)", true);
+    else
+        _leave_model(FileRequest::Action::OPEN, files[0]);
 }
 
 /**
@@ -2008,10 +2043,7 @@ void MujocoGui::_read_folder(const std::string& folder)
         std::error_code ignored;
         const std::string name = it->path().filename().string();
         const bool is_folder = it->is_directory(ignored);
-        std::string extension = it->path().extension().string();
-        std::transform(extension.begin(), extension.end(), extension.begin(),
-                       [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (name.empty() || name[0] == '.' || (!is_folder && extension != ".xml"))
+        if (name.empty() || name[0] == '.' || (!is_folder && !is_xml(it->path())))
             continue;
         entries.push_back({name, is_folder});
     }
@@ -2045,11 +2077,15 @@ void MujocoGui::_file_windows(const Frame& frame)
     is_editor_ = document.editor;
     SaveResult result;
     bool quit_asked;
+    std::vector<std::string> dropped_files;
     {
         std::lock_guard<std::mutex> lock(requests_mutex_);
         result = std::exchange(save_result_, SaveResult::NONE);
         quit_asked = std::exchange(quit_asked_, false);
+        dropped_files = std::exchange(dropped_files_, {});
     }
+    if (!dropped_files.empty())
+        _open_dropped(dropped_files);
     if (quit_asked)
         _leave_model(Action::QUIT);
     if (pending_after_save_ && result == SaveResult::SAVED)

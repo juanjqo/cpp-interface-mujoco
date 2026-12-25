@@ -166,7 +166,8 @@ file, so that the original is not replaced by accident. Play the simulation to t
 In the editor, the sites, cameras and lights of the model can also be changed, moved to another body and deleted, and the bodies of
 the world (e.g., an object or a whole robot) renamed and deleted. The shape, the mass, etc. can be changed only in objects with
 one geometry, without joints other than a free one. The **File** menu can also open another model or make a
-new scene, and the window asks before it loses changes that are not saved.
+new scene, and the window asks before it loses changes that are not saved. To open a model, you can also drop its XML file on
+the window.
 
 Your own programs with the GUI have **File > Save** too, e.g., to place a site by hand while the robot moves, and keep it.
 `mi.save_model("scene.xml")` does the same from the code, and `mi.set_editor_enabled(true)` makes the window an editor.

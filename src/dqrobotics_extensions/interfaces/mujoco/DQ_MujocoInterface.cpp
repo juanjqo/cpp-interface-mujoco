@@ -230,6 +230,13 @@ public:
         if (self && self->_gui_active())
             self->gui_->on_focus(focused == GLFW_TRUE);
     }
+
+    static void drop_callback(GLFWwindow* window, int count, const char** paths) {
+        // Only the editor opens other models: a program expects the one that it loaded
+        Impl* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
+        if (self && self->_gui_active() && self->editor_enabled_ && count > 0)
+            self->gui_->on_drop({paths, paths + count});
+    }
 #endif
 
     // Mouse button handler
@@ -1207,6 +1214,7 @@ public:
             glfwSetKeyCallback(window_, &Impl::key_callback);
             glfwSetCharCallback(window_, &Impl::char_callback);
             glfwSetWindowFocusCallback(window_, &Impl::focus_callback);
+            glfwSetDropCallback(window_, &Impl::drop_callback);
 #endif
         }
         else
@@ -8509,9 +8517,9 @@ bool DQ_MujocoInterface::is_gui_enabled() const
  * @brief Make the GUI an editor of models, as in the program mujoco_editor (off by default)
  * @param flag true to enable it. It also shows the GUI.
  *
- * The File menu can then also open other models and make new ones, and everything that can be added in the window can
- * be renamed, deleted or moved to another body, also what the model had. The title of the window shows the file, and
- * the window asks before it loses changes that are not saved.
+ * The window can then also open other models (with the File menu, or by dropping their XML file on it) and make new
+ * ones, and everything that can be added in the window can be renamed, deleted or moved to another body, also what the
+ * model had. The title of the window shows the file, and the window asks before it loses changes that are not saved.
  *
  * Enable it only in programs that do not depend on what the model has: the user can change it, or open another one, in
  * should_close_window(). A program that controls a robot can save its scene with File > Save, or with save_model(),

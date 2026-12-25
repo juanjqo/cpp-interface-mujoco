@@ -368,6 +368,7 @@ public:
     // The model was saved, or not: what was waiting for it (e.g., to open another one) goes on, or is dropped
     void file_saved(const bool& saved);
     void ask_to_quit();  // the window is being closed with changes that are not saved
+    void on_drop(const std::vector<std::string>& files);  // on the window of the editor: it opens the model, as File > Open
     // Shows a short text in the status bar for some seconds, and the details with the mouse over it. Any thread.
     void show_message(const std::string& text, const std::string& details, const bool& is_error);
     // The cameras whose windows are open (true: they show the depth), for the renderer of the cameras.
@@ -467,6 +468,7 @@ private:
     FileRequest file_request_;
     Document document_;
     bool quit_asked_ = false;
+    std::vector<std::string> dropped_files_;
     enum class SaveResult { NONE, SAVED, FAILED } save_result_ = SaveResult::NONE;
     struct Message
     {
@@ -495,6 +497,7 @@ private:
     int interaction_ = 0;
     unsigned int active_item_ = 0;  // of ImGui
     FileRequest::Action pending_ = FileRequest::Action::NONE;  // what waits for the answer about the changes, or for the file
+    std::string pending_file_;  // the one to open (empty: a dialog asks for it)
     bool ask_changes_ = false;
     bool save_asked_ = false;  // after that answer
     bool is_editor_ = false;   // of document_
@@ -656,7 +659,8 @@ private:
     void _file_menu(const Frame& frame);
     void _file_shortcuts(const Frame& frame);
     // NEW, OPEN or QUIT, after asking what to do with the changes that are not saved
-    void _leave_model(const FileRequest::Action& action);
+    void _leave_model(const FileRequest::Action& action, const std::string& file = "");
+    void _open_dropped(const std::vector<std::string>& files);
     void _continue_pending();
     void _save(const Frame& frame, const bool& as);
     void _open_file_dialog(const FileRequest::Action& action, const std::string& folder, const std::string& name);
