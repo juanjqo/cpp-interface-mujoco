@@ -477,6 +477,7 @@ int main()
 
     DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 960);
     mi.load_model(scene.build());
+    mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
     mi.reset_simulation("home");  // every robot at its home configuration, where it was placed
     mi.set_site_frame_view(false);
     mi.set_camera_window("hand_camera", true);  // a floating window with its images

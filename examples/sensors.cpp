@@ -73,6 +73,7 @@ int main()
 
     DQ_MujocoInterface mi;
     mi.load_model(scene.build());
+    mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
     mi.reset_simulation("home");
     mi.set_site_frame_view(false);
 

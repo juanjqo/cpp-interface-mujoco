@@ -143,6 +143,7 @@ int main()
             std::cout << "t = " << t << "  dropped " << name
                       << (oldest.empty() ? "" : ", removed " + oldest)
                       << "  (real-time factor " << mi.get_real_time_factor() << ")" << std::endl;
+            mi.log_message("Dropped " + name + (oldest.empty() ? "" : ", removed " + oldest));  // in the Messages panel
             next_ball_time += 2.0;
         }
 

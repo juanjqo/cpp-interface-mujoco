@@ -20,6 +20,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoDistance.h"
 #include "DQ_MujocoElementValues.h"
 #include "DQ_MujocoSignals.h"
+#include "DQ_MujocoMessages.h"
 #include "DQ_MujocoPreview.h"
 #include "DQ_MujocoSupportPolygon.h"
 #include "DQ_MujocoViewMode.h"
@@ -322,10 +323,12 @@ public:
     //
     // Locks, always taken in this order: viewer_mutex_ -> physics_mutex_ -> {state_mutex_,
     // command_mutex_}. reference_frames_mutex_, trajectories_mutex_, centers_of_mass_mutex_,
-    // support_polygons_mutex_ and lookup_mutex_ are leaves: no other lock is taken while holding them.
+    // support_polygons_mutex_, lookup_mutex_ and that of messages_ are leaves: no other lock is taken while holding them.
     //----------------------------------------------------------------------------------------------
     using ThreadManager = marinholab::sas::core::ThreadManager;
     using steady_clock = std::chrono::steady_clock;
+
+    MessageLog messages_;  // the first member, since the others can write in it
 
     std::mutex physics_mutex_;  // protects d_ and the mutable parts of m_ (site poses)
     std::mutex viewer_mutex_;   // protects cam_, opt_, scn_
@@ -803,6 +806,7 @@ public:
      */
     void load_model(const std::string& xml_model)
     {
+        const MessageScope scope(messages_);
         if (xml_model.empty())
             throw std::invalid_argument("xml model path cannot be empty");
         // parse and compile the model, and check for errors
@@ -829,6 +833,7 @@ public:
      */
     void load_model(const DQ_MujocoModel& model)
     {
+        const MessageScope scope(messages_);
         if (model.name.empty())
             throw std::invalid_argument("The name of the model cannot be empty");
         if (model.xml.empty())
@@ -972,6 +977,7 @@ public:
         site_sameframe0_.assign(m_->site_sameframe, m_->site_sameframe + m_->nsite);
 
         // compute derived quantities (body/site poses, etc.) for the initial state
+        messages_.set_simulation_time(d_->time);
         mj_forward(m_, d_);
         // The view of the window starts again. The free camera starts as set in the model (<statistic center/extent> and
         // <visual><global azimuth/elevation>).
@@ -1755,8 +1761,8 @@ public:
         {
             if (!scene_full_warned_)
             {
-                std::cerr << "DQ_MujocoInterface: the scene is full (" << scn_.maxgeom
-                          << " geoms), so some reference frames are not drawn." << std::endl;
+                report_warning("The scene is full (" + std::to_string(scn_.maxgeom)
+                               + " geoms), so some reference frames are not drawn.");
                 scene_full_warned_ = true;
             }
             return nullptr;
@@ -2215,6 +2221,7 @@ public:
      */
     void _viewer_tick()
     {
+        const MessageScope scope(messages_);
         // _stop_viewer() asks the thread to release the OpenGL context before stopping it
         if (viewer_release_requested_)
         {
@@ -3496,8 +3503,8 @@ public:
             return true;
         if (mjs_getFrame(frame->element) || frame->alt.type != mjORIENTATION_QUAT)
         {
-            std::cerr << "DQ_MujocoInterface: the new pose of \"" << name << "\" is not kept by "
-                      << "edit_scene() (it is in a nested or rotated frame)." << std::endl;
+            report_warning("The new pose of \"" + name + "\" is not kept by edit_scene() (it is in a nested or rotated "
+                           "frame).");
             return false;
         }
         mjtNum frame_quat[4], inverse[4], offset[3], q[4];
@@ -3596,8 +3603,7 @@ public:
                 }
                 catch (const std::exception& e)
                 {
-                    std::cerr << "DQ_MujocoInterface::edit_scene: the cameras could not be updated: "
-                              << e.what() << std::endl;
+                    report_warning(std::string("The cameras could not be updated: ") + e.what());
                 }
             }
 #ifdef DQ_MUJOCO_HAS_GUI
@@ -3618,6 +3624,7 @@ public:
     void _edit_scene(const std::function<void(DQ_MujocoSceneBuilder&)>& edit, mjSpec** previous = nullptr)
     {
         Impl& impl = *this;
+        const MessageScope scope(messages_, true);  // it compiles again what was already loaded
         _keep_changes();  // what was moved in the GUI, or with set_initial_pose(), etc., stays where it is
 
         // Edit the specification, and check the result before changing the model, since a failed
@@ -4324,7 +4331,7 @@ public:
         glfwGetWindowContentScale(window_, &scale_x, &scale_y);
         const float framebuffer_scale = screen_width_ > 0
                                         ? static_cast<float>(framebuffer_width_) / screen_width_ : 1.0f;
-        auto gui = std::make_unique<MujocoGui>(scale_x / std::max(1.0f, framebuffer_scale));
+        auto gui = std::make_unique<MujocoGui>(scale_x / std::max(1.0f, framebuffer_scale), messages_);
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         gui_ = std::move(gui);
         signals_.set_enabled(gui_enabled_);
@@ -4376,7 +4383,7 @@ public:
         }
         catch (const std::exception& e)
         {
-            std::cerr << "DQ_MujocoInterface: the action of the GUI failed: " << e.what() << std::endl;
+            report_warning(std::string("The action of the GUI failed: ") + e.what());
         }
     }
 #endif
@@ -4785,6 +4792,8 @@ public:
         std::copy(d_->timer, d_->timer + mjNTIMER, timers.begin());
 #endif
         const double time_before = d_->time;
+        messages_.set_simulation_time(time_before);
+        const MessageScope scope(messages_);  // the program can step in its thread
         const auto start = std::chrono::high_resolution_clock::now();
         mj_step(m_, d_);
         const auto end = std::chrono::high_resolution_clock::now();
@@ -4796,6 +4805,7 @@ public:
 #endif
         _remove_wrenches();
         _update_trails();
+        messages_.set_simulation_time(d_->time);
         computation_time_ = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
         const double& N = computation_time_samples_;
         avg_computation_time_microseconds_ = (1.0/N)*computation_time_ + ((N-1.0)/N)*avg_computation_time_microseconds_;
@@ -4873,6 +4883,7 @@ public:
      */
     void _physics_tick()
     {
+        const MessageScope scope(messages_);
         const auto now = steady_clock::now();
         int steps = 0;
         while (steps < max_steps_per_tick_)
@@ -4982,8 +4993,10 @@ public:
     template<typename F>
     void modify_state(F&& f)
     {
+        const MessageScope scope(messages_);
         std::lock_guard<std::mutex> lock(physics_mutex_);
         f();
+        messages_.set_simulation_time(d_->time);
         _update_trails();
         if (simulation_running_)
             _publish_state();
@@ -8702,6 +8715,54 @@ bool DQ_MujocoInterface::is_panel_visible([[maybe_unused]] const PANEL& panel) c
         return impl_->gui_->panel(panel);
 #endif
     return false;
+}
+
+/**
+ * @brief Write a message in the Messages panel of the GUI, with the simulation time
+ * @param text The message.
+ * @param type INFO, WARNING or FAILURE. The status bar counts the warnings and the failures that were not seen yet, and a
+ *        click there opens the panel.
+ *
+ * The panel is below the 3D view. A program that does not need it can close it: set_panel_visible(PANEL::MESSAGES, false).
+ * It also has the results of the actions of the window (e.g., why a model was
+ * not opened) and the warnings of MuJoCo (e.g., that the simulation is unstable), which MuJoCo also writes in the terminal and
+ * in the file MUJOCO_LOG.TXT, as always.
+ *
+ * It can be called in each iteration of a controller: a message that is the same as another one of the last seconds is
+ * counted in it. For that, do not write numbers that change in the text: use plot() for them.
+ *
+ * It can be called from any thread, before load_model() and in HEADLESS mode. The last 500 messages are kept, also when another
+ * model is loaded.
+ *
+ * Example usage:
+ * @code
+ * mi.log_message("The target was reached");
+ * mi.log_message("Close to a singularity", DQ_MujocoInterface::MESSAGE::WARNING);
+ * @endcode
+ */
+void DQ_MujocoInterface::log_message(const std::string& text, const MESSAGE& type)
+{
+    impl_->messages_.add(type, text);
+}
+
+/**
+ * @brief The messages of the Messages panel, from the oldest one (see log_message()), e.g., to know whether MuJoCo gave a
+ *        warning. In HEADLESS mode, or without the GUI, it has those of the program and of MuJoCo.
+ */
+std::vector<DQ_MujocoInterface::LogMessage> DQ_MujocoInterface::get_messages() const
+{
+    std::vector<LogMessage> messages;
+    for (const MessageLog::Entry& entry : impl_->messages_.entries())
+        messages.push_back(entry);
+    return messages;
+}
+
+/**
+ * @brief Forget the messages, as the Clear button of the Messages panel
+ */
+void DQ_MujocoInterface::clear_messages()
+{
+    impl_->messages_.clear();
 }
 
 /**

@@ -30,6 +30,7 @@ ffmpeg (it is skipped without it).
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
+#include "DQ_MujocoMessages.h"  // internal: the log of the messages
 #include "DQ_MujocoPreview.h"  // internal: the light and the floor that are only drawn
 #include "DQ_MujocoSignals.h"  // internal: the samples of the plots
 #include <GLFW/glfw3.h>
@@ -5553,6 +5554,97 @@ static void initial_poses()
     CHECK_THROWS(std::runtime_error, mi.set_initial_pose("ball", DQ(2)));
 }
 
+// The messages of the program, of the library and of MuJoCo
+static std::atomic<int> mujoco_messages{0};
+static void count_mujoco_message(const mjLogMessage*) { mujoco_messages++; }
+
+static void messages()
+{
+    using MESSAGE = DQ_MujocoInterface::MESSAGE;
+    const mjfLogHandler original = mju_setLogHandler(count_mujoco_message);  // that of the program is kept
+    {
+        DQ_MujocoInterface mi(HEADLESS), other(HEADLESS);
+        CHECK(mi.get_messages().empty());
+        mi.log_message("start");  // before load_model()
+        for (int i = 0; i < 100; i++)
+        {
+            mi.log_message("singularity", MESSAGE::WARNING);  // in a control loop, with another message
+            mi.log_message("limit", MESSAGE::WARNING);
+        }
+        mi.log_message("limit", MESSAGE::FAILURE);  // of another type
+        auto messages = mi.get_messages();
+        CHECK(messages.size() == 4);
+        CHECK(messages[0].text == "start" && messages[0].type == MESSAGE::INFO && messages[0].count == 1);
+        CHECK(messages[1].text == "singularity" && messages[1].type == MESSAGE::WARNING && messages[1].count == 100);
+        CHECK(messages[2].text == "limit" && messages[2].count == 100);
+        CHECK(messages[3].type == MESSAGE::FAILURE && messages[3].count == 1);
+        CHECK(other.get_messages().empty());
+        mi.clear_messages();
+        CHECK(mi.get_messages().empty());
+
+        // A simulation that is unstable: only in its interface, with its time, and in the handler of the program
+        const std::filesystem::path folder = empty_folder("messages");
+        const std::string file = (folder / "scene.xml").string();
+        std::ofstream(file) << "<mujoco><worldbody><body name='b'><freejoint/><geom size='.1'/></body></worldbody></mujoco>";
+        mi.load_model(file);
+        other.load_model(file);
+        for (int i = 0; i < 5; i++)
+            mi.trigger_next_simulation_step();
+        const double time = mi.get_simulation_time();
+        mi.log_message("now");
+        mi.set_base_twist("b", E_*(1e20*k_));
+        const int before = mujoco_messages;
+        mi.trigger_next_simulation_step();
+        messages = mi.get_messages();
+        CHECK(messages.size() == 2);
+        CHECK(std::abs(messages[0].time - time) < 1e-9);
+        CHECK(messages[1].type == MESSAGE::WARNING && messages[1].text.rfind("MuJoCo: ", 0) == 0);
+        CHECK(messages[1].text.find("Time =") == std::string::npos);
+        CHECK(std::abs(messages[1].time - time) < 1e-9);
+        CHECK(mujoco_messages == before + 1);
+        CHECK(other.get_messages().empty());
+        // In the physics thread too
+        other.start_simulation();
+        other.set_base_twist("b", E_*(1e20*k_));
+        for (int i = 0; i < 200 && other.get_messages().empty(); i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        other.stop_simulation();
+        CHECK(other.get_messages().size() == 1);
+        CHECK(mi.get_messages().size() == 2);
+
+        // Without a simulation (e.g., a scene being built), in all of them
+        mju_warning("general %d", 1);
+        CHECK(mi.get_messages().back().text == "MuJoCo: general 1");
+        CHECK(other.get_messages().back().text == "MuJoCo: general 1");
+
+        // What is compiled again is not new
+        const auto size = mi.get_messages().size();
+        {
+            std::ofstream(file) << "<mujoco><worldbody><body name='b'><joint type='free' limited='true' range='0 1'/>"
+                                   "<geom size='.1'/></body></worldbody></mujoco>";
+            mi.load_model(file);
+            CHECK(mi.get_messages().size() == size + 1);
+            const int count = mi.get_messages().back().count;
+            mi.edit_scene([](DQ_MujocoSceneBuilder& b) { b.add_site("s", DQ(1), 0.01); });
+            CHECK(mi.get_messages().size() == size + 1);
+            CHECK(mi.get_messages().back().count == count);
+        }
+
+        // From many threads, and only the last ones are kept
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; t++)
+            threads.emplace_back([&mi, t]() {
+                for (int i = 0; i < 400; i++)
+                    mi.log_message(std::to_string(t) + " " + std::to_string(i));
+            });
+        for (std::thread& thread : threads)
+            thread.join();
+        CHECK(mi.get_messages().size() == MessageLog::MAX_ENTRIES);
+    }
+    // Without interfaces, only that of the program is left
+    CHECK(mju_setLogHandler(original) == count_mujoco_message);
+}
+
 // The intensity of the lights, which scales their colors: at once, after an edit, and in a file
 static void light_intensity()
 {
@@ -5879,6 +5971,11 @@ static void gui_functions_in_window()
 
     // The plots
     CHECK(!mi.is_panel_visible(PANEL::PLOTS));
+    CHECK(mi.is_panel_visible(PANEL::MESSAGES));  // open from the start
+    mi.set_panel_visible(PANEL::MESSAGES, false);
+    CHECK(!mi.is_panel_visible(PANEL::MESSAGES));
+    mi.reset_panels();
+    CHECK(mi.is_panel_visible(PANEL::MESSAGES));
     mi.plot_joint(arm.joint_names.at(0), DQ_MujocoInterface::JOINT_SIGNAL::VELOCITY);
     mi.plot_sensor("imu_angular_velocity");
     CHECK(mi.is_panel_visible(PANEL::PLOTS));
@@ -6258,6 +6355,7 @@ int main(int argc, char** argv)
         {"initial_poses", initial_poses},
         {"element_properties", element_properties},
         {"light_intensity", light_intensity},
+        {"messages", messages},
         {"change_objects", change_objects},
         {"large_scene_in_window", large_scene_in_window},
         {"window_functions_without_window", window_functions_without_window},

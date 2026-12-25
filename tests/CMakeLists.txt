@@ -168,6 +168,7 @@ set(TESTS
     initial_poses
     element_properties
     light_intensity
+    messages
     change_objects
     large_scene_in_window
     window_functions_without_window

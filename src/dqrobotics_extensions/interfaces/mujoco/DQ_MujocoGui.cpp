@@ -25,6 +25,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <functional>
 #include <iostream>
@@ -762,9 +763,10 @@ void MujocoGui::StepTimes::add(const StepTimes& other)
 // Construction
 //--------------------------------------------------------------------------------------------------
 
-MujocoGui::MujocoGui(const float& content_scale)
+MujocoGui::MujocoGui(const float& content_scale, MessageLog& messages)
     : content_scale_(content_scale > 0 ? content_scale : 1.0f),
-      last_frame_(std::chrono::steady_clock::now())
+      last_frame_(std::chrono::steady_clock::now()),
+      messages_(messages)
 {
     IMGUI_CHECKVERSION();
     ImGuiContext* previous = ImGui::GetCurrentContext();
@@ -1009,6 +1011,7 @@ MujocoGui::CaptureRequest MujocoGui::take_capture_request()
 
 void MujocoGui::show_message(const std::string& text, const std::string& details, const bool& is_error)
 {
+    messages_.add(is_error ? MessageLog::MESSAGE::FAILURE : MessageLog::MESSAGE::INFO, text, details);
     std::lock_guard<std::mutex> lock(requests_mutex_);
     message_ = {text, details, is_error, std::chrono::steady_clock::now()};
 }
@@ -1252,6 +1255,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _visualization_panel(frame);
     _profiler_panel(frame);
     _plots_panel(frame);
+    _messages_panel();
     _about_window();
     _file_windows(frame);
     _finish_object_edit();
@@ -1402,6 +1406,7 @@ bool& MujocoGui::panel(const DQ_MujocoInterface::PANEL& panel)
     case PANEL::VISUALIZATION: return show_visualization_;
     case PANEL::PROFILER:      return show_profiler_;
     case PANEL::PLOTS:         return show_plots_;
+    case PANEL::MESSAGES:      return show_messages_;
     case PANEL::NAVIGATION_GIZMO: break;
     }
     return show_navigation_;
@@ -1410,6 +1415,7 @@ bool& MujocoGui::panel(const DQ_MujocoInterface::PANEL& panel)
 void MujocoGui::reset_panels()
 {
     show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = show_profiler_ = true;
+    show_messages_ = true;
     reset_layout_ = true;
     camera_windows_moved_ = true;
 }
@@ -1845,6 +1851,11 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, plots_height, nullptr, &center);
     const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, left_ratio, nullptr, &center);
     const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, right_ratio, nullptr, &center);
+    // The messages, below the 3D view: the panels of the sides keep their height, and the plots have their own place. A few
+    // lines fit. The place of the plots is not in the center anymore.
+    const float center_height = std::max(1.0f, viewport->WorkSize.y * (1 - plots_height));
+    const float messages_height = std::clamp(10.5f * ImGui::GetFontSize() / center_height, 0.2f, 0.45f);
+    const ImGuiID below_view = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, messages_height, nullptr, &center);
     ImGuiID left_top = left;
     const ImGuiID left_bottom = ImGui::DockBuilderSplitNode(left_top, ImGuiDir_Down, 0.45f, nullptr, &left_top);
     ImGuiID right_top = right;
@@ -1856,6 +1867,7 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     ImGui::DockBuilderDockWindow("Sensors", left_top);
     ImGui::DockBuilderDockWindow("Profiler", right_bottom);
     ImGui::DockBuilderDockWindow("Plots", bottom);
+    ImGui::DockBuilderDockWindow("Messages", below_view);
     ImGui::DockBuilderFinish(dockspace_id);
 }
 
@@ -2384,6 +2396,8 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::MenuItem("Visualization", nullptr, &show_visualization_);
         ImGui::MenuItem("Profiler", nullptr, &show_profiler_);
         ImGui::MenuItem("Plots", nullptr, &show_plots_);
+        if (ImGui::MenuItem("Messages", nullptr, &show_messages_))
+            open_messages_ = show_messages_;
         if (ImGui::BeginMenu("Camera windows", m->ncam > 0))
         {
             for (int i = 0; i < m->ncam; i++)
@@ -2551,6 +2565,7 @@ void MujocoGui::_status_bar(const Frame& frame)
                 explain("The model has no floor, so nothing holds what falls. The one in the window is only drawn\n"
                         "(Visualization > Preview light and floor).");
             }
+            _unread_messages();
             // The result of a screenshot or a video (not in the next ones)
             Message message;
             {
@@ -4625,7 +4640,9 @@ void MujocoGui::_visualization_panel(const Frame& frame)
 
         ElementValues headlight = read_headlight(frame.m->vis);
         float intensity = headlight_intensity(headlight);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
+        ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Headlight").x
+                                               - ImGui::GetStyle().ItemInnerSpacing.x,
+                                           ImGui::GetFontSize() * 3.0f, ImGui::GetFontSize() * 7.0f));
         if (ImGui::SliderFloat("Headlight", &intensity, 0, 1, intensity > 0 ? "%.2f" : "Off", ImGuiSliderFlags_AlwaysClamp))
         {
             set_headlight_intensity(headlight, intensity);
@@ -5274,6 +5291,172 @@ void MujocoGui::_plots_bar(const Frame& frame)
     }
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Time shown, in seconds of the simulation");
+}
+
+namespace
+{
+using MESSAGE = DQ_MujocoInterface::MESSAGE;
+
+ImVec4 message_color(const MESSAGE& type)
+{
+    return type == MESSAGE::FAILURE ? color(0xEE6A5F) : type == MESSAGE::WARNING ? color(SELECTION)
+                                                                                 : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+}
+
+// "1 warning", "2 warnings"
+std::string count_of(const int& number, const char* name)
+{
+    return std::to_string(number) + " " + name + (number == 1 ? "" : "s");
+}
+
+std::string message_clock(const MessageLog::Entry& entry)
+{
+    const std::time_t time = std::chrono::system_clock::to_time_t(entry.clock);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &time);
+#else
+    localtime_r(&time, &local);
+#endif
+    char text[16];
+    std::strftime(text, sizeof(text), "%H:%M:%S", &local);
+    return text;
+}
+}  // namespace
+
+/**
+ * @brief _unread_messages shows in the status bar how many warnings and errors were not in the Messages panel yet. A click opens
+ *        it.
+ */
+void MujocoGui::_unread_messages()
+{
+    if (messages_version_ != messages_.version())
+    {
+        messages_version_ = messages_.version();
+        entries_ = messages_.entries();
+    }
+    int warnings = 0, errors = 0;
+    for (auto it = entries_.rbegin(); it != entries_.rend() && it->id > seen_message_; ++it)
+    {
+        warnings += it->type == MESSAGE::WARNING;
+        errors += it->type == MESSAGE::FAILURE;
+    }
+    if (warnings + errors == 0)
+        return;
+    std::string text = errors > 0 ? count_of(errors, "error") : "";
+    if (warnings > 0)
+        text += (errors > 0 ? ", " : "") + count_of(warnings, "warning");
+    ImGui::TextDisabled("|");
+    ImGui::TextColored(message_color(errors > 0 ? MESSAGE::FAILURE : MESSAGE::WARNING), "%s", text.c_str());
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Click to open the Messages panel");
+    if (ImGui::IsItemClicked())
+        show_messages_ = open_messages_ = true;
+}
+
+/**
+ * @brief _messages_panel lists the messages of the program, the window and MuJoCo (DQ_MujocoInterface::log_message()).
+ */
+void MujocoGui::_messages_panel()
+{
+    if (!show_messages_)
+        return;
+    ImGui::SetNextWindowSize(ImVec2(40, 14) * ImGui::GetFontSize(), ImGuiCond_FirstUseEver);  // if it is not docked
+    if (std::exchange(open_messages_, false))
+        ImGui::SetNextWindowFocus();
+    if (ImGui::Begin("Messages", &show_messages_, ImGuiWindowFlags_NoFocusOnAppearing))
+    {
+        // What is listed. The number of messages of each type is on its button.
+        std::array<int, 3> count{};
+        for (const auto& entry : entries_)
+            count[static_cast<std::size_t>(entry.type)]++;
+        const char* const names[] = {"Info", "Warnings", "Errors"};
+        // All in a line. If it does not fit, the names are only in the tooltips.
+        const ImGuiStyle& style = ImGui::GetStyle();
+        std::array<std::string, 3> labels;
+        float width = ImGui::CalcTextSize("CopyClear").x + 4 * style.FramePadding.x + style.ItemSpacing.x;
+        for (std::size_t i = 0; i < count.size(); i++)
+        {
+            labels[i] = std::string(names[i]) + " (" + std::to_string(count[i]) + ")";
+            width += ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(labels[i].c_str()).x
+                     + style.ItemSpacing.x;
+        }
+        const bool with_names = width <= ImGui::GetContentRegionAvail().x;
+        for (std::size_t i = 0; i < count.size(); i++)
+        {
+            const std::string label = (with_names ? labels[i] : std::to_string(count[i])) + "###" + names[i];
+            ImGui::PushStyleColor(ImGuiCol_Text, message_color(static_cast<MESSAGE>(i)));
+            ImGui::Checkbox(label.c_str(), &show_message_types_[i]);
+            ImGui::PopStyleColor();
+            if (!with_names)
+                ImGui::SetItemTooltip("%s", names[i]);
+            ImGui::SameLine();
+        }
+        auto is_listed = [this](const MessageLog::Entry& entry) {
+            return show_message_types_[static_cast<std::size_t>(entry.type)];
+        };
+        ImGui::BeginDisabled(entries_.empty());
+        if (ImGui::Button("Copy"))
+        {
+            std::string text;
+            for (const auto& entry : entries_)
+            {
+                if (!is_listed(entry))
+                    continue;
+                const char* const labels[] = {"", "WARNING: ", "ERROR: "};
+                char time[32];
+                std::snprintf(time, sizeof(time), "  t = %.3f s  ", entry.time);
+                text += message_clock(entry) + time + labels[static_cast<int>(entry.type)] + entry.text;
+                if (entry.count > 1)
+                    text += " (" + std::to_string(entry.count) + " times)";
+                text += (entry.details.empty() ? "" : "\n    " + entry.details) + "\n";
+            }
+            // GLFW only uses the clipboard in the main thread
+            _call([text](DQ_MujocoInterface&) { glfwSetClipboardString(nullptr, text.c_str()); });
+        }
+        ImGui::SetItemTooltip("Copy those that are listed, e.g., to report a problem");
+        ImGui::SameLine();
+        if (ImGui::Button("Clear"))
+            _call([](DQ_MujocoInterface& mi) { mi.clear_messages(); });
+        ImGui::EndDisabled();
+
+        // Without the clock if there is little place for the messages. It is then shown with the mouse over the time.
+        const bool with_clock = ImGui::GetContentRegionAvail().x > 32 * ImGui::GetFontSize();
+        if (ImGui::BeginTable("##messages", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg, ImGui::GetContentRegionAvail()))
+        {
+            ImGui::TableSetupColumn("Clock", ImGuiTableColumnFlags_WidthFixed
+                                                 | (with_clock ? ImGuiTableColumnFlags_None : ImGuiTableColumnFlags_Disabled),
+                                    ImGui::CalcTextSize("00:00:00").x);
+            ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("0000.000 s").x);
+            ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+            // The last ones are seen as they come, unless the user scrolled up
+            const bool at_the_end = ImGui::GetScrollY() >= ImGui::GetScrollMaxY();
+            for (const auto& entry : entries_)
+            {
+                if (!is_listed(entry))
+                    continue;
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%s", message_clock(entry).c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%.3f s", entry.time);
+                ImGui::SetItemTooltip("Simulated time, at %s", message_clock(entry).c_str());
+                ImGui::TableNextColumn();
+                ImGui::PushTextWrapPos(0);
+                const std::string times = entry.count > 1 ? "  \u00D7" + std::to_string(entry.count) : "";
+                ImGui::TextColored(message_color(entry.type), "%s%s", entry.text.c_str(), times.c_str());
+                if (!entry.details.empty())
+                    ImGui::TextDisabled("%s", entry.details.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            if (at_the_end)
+                ImGui::SetScrollHereY(1);
+            ImGui::EndTable();
+        }
+        if (!entries_.empty())
+            seen_message_ = entries_.back().id;
+    }
+    ImGui::End();
 }
 
 void MujocoGui::_plots_panel(const Frame& frame)

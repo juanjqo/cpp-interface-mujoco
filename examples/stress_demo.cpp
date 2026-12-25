@@ -277,6 +277,7 @@ int main(int argc, char** argv)
     //--------------------------------------------------------------------------------------------
     auto resize = [&](const int& size) {
         std::cout << "Placing " << size << " humanoids..." << std::endl;
+        mi.log_message("Placing " + std::to_string(size) + " humanoids");  // in the Messages panel
         crowd.resize(size);
         crowd.show();
     };
@@ -307,6 +308,9 @@ int main(int argc, char** argv)
             if (fallen > 0)
                 std::cout << " (" << fallen << " fell)";
             std::cout << std::endl;
+            if (factor < REAL_TIME)
+                mi.log_message(std::to_string(crowd.size()) + " humanoids are not simulated in real time",
+                               DQ_MujocoInterface::MESSAGE::WARNING);
 
             if (finished && headless)
                 break;
@@ -320,6 +324,7 @@ int main(int argc, char** argv)
                     next = most;
                     std::cout << "\nThis computer simulates " << most << " humanoids (" << 29*most
                               << " joints) in real time, with a timestep of " << 1e3*TIMESTEP << " ms\n" << std::endl;
+                    mi.log_message("This computer simulates " + std::to_string(most) + " humanoids in real time");
                     if (headless || most == 0)
                         break;
                 }

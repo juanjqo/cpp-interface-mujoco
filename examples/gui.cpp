@@ -29,6 +29,8 @@ library, a quadruped (with the IMU of its model), a rangefinder, a camera, and a
     IMU of the quadruped and of the rangefinder.
   - Plots panel: the tracking error of the arm, given by the program with plot(). Right-click a joint
     or a sensor in its panel to plot it too.
+  - Messages panel: what happened, given by the program with log_message(), the window and MuJoCo. Drop the
+    crate from the table to see a warning.
   - Visualization panel: contact forces, joint axes, frames, labels, ...
   - Menu bar: pause, step and reset the simulation (or Space, Right and Backspace), and look
     through the camera of the scene (Camera menu), or see its images in a window (View > Camera windows).
@@ -109,6 +111,8 @@ int main()
     mi.start_simulation();
 
     const VectorXd q_arm_home = mi.get_joint_positions(arm.joint_names);
+    mi.log_message("The arm and the quadruped are moving");
+    bool crate_on_table = true;
     Clock clock(0.002);  // control loop at 500 Hz
     clock.init();
     while (!mi.should_close_window() && !kill_this_process)
@@ -127,6 +131,12 @@ int main()
         q_dog << front_hip, -2.0*front_hip, front_hip, -2.0*front_hip,
                  rear_hip,  -2.0*rear_hip,  rear_hip,  -2.0*rear_hip;
         mi.set_joint_target_positions(dog.joint_names, q_dog);
+
+        // A message when something happens, not in each iteration
+        const bool on_table = mi.get_body_pose("crate").translation().q(3) > 0.4;
+        if (crate_on_table && !on_table)
+            mi.log_message("The crate fell off the table", DQ_MujocoInterface::MESSAGE::WARNING);
+        crate_on_table = on_table;
 
         clock.update_and_sleep();
     }

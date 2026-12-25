@@ -229,7 +229,30 @@ public:
         VISUALIZATION,
         PROFILER,
         PLOTS,
-        NAVIGATION_GIZMO
+        NAVIGATION_GIZMO,
+        MESSAGES
+    };
+
+    /**
+     * @brief How important a message is (see log_message()).
+     */
+    enum class MESSAGE
+    {
+        INFO,
+        WARNING,
+        FAILURE
+    };
+
+    /**
+     * @brief A message of the Messages panel (see get_messages()).
+     */
+    struct LogMessage
+    {
+        MESSAGE type = MESSAGE::INFO;
+        std::string text;
+        std::string details;  ///< e.g., the reason of a failure
+        double time = 0;      ///< of the simulation, in seconds, the first time
+        int count = 1;        ///< how many times in a row it was repeated
     };
 
     /**
@@ -471,6 +494,12 @@ public:
     void select(const std::string& name,  // empty: nothing
                 const DQ_MujocoSceneBuilder::ELEMENT& type = DQ_MujocoSceneBuilder::ELEMENT::ANY);
     std::string get_selected_body() const;
+
+    // The messages of the program, the window and MuJoCo, in the Messages panel of the GUI. From any thread, also before
+    // load_model() and in HEADLESS mode
+    void log_message(const std::string& text, const MESSAGE& type = MESSAGE::INFO);
+    std::vector<LogMessage> get_messages() const;
+    void clear_messages();
 
     // Signals of the program (e.g., the error of the controller) in the Plots panel of the GUI, which can also show the
     // joints and the sensors

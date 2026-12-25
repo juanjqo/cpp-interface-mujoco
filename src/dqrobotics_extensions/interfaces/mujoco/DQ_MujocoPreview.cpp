@@ -171,7 +171,8 @@ void PreviewEnvironment::draw(const mjModel* m, mjvScene& scn, mjrContext& con, 
         light.castshadow = m->nlight == 0;
         light.bulbradius = 0.02f;
         light.range = 10;
-        const mjtNum direction[3] = {0.36, 0.28, -0.89};
+        // Only tilted along x: see DQ_MujocoSceneBuilder::add_light() about the black dots of the shadows
+        const mjtNum direction[3] = {0.45, 0, -0.89};
         for (int i = 0; i < 3; i++)
         {
             light.dir[i] = static_cast<float>(direction[i]);

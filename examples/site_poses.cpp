@@ -53,6 +53,7 @@ int main()
 
     DQ_MujocoInterface mi;
     mi.load_model(robot.model);
+    mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
 
     const std::vector<std::string>& jointnames = robot.joint_names;
 

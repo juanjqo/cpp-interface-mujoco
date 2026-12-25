@@ -21,6 +21,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <vector>
 #include "mujoco/mujoco.h"
 #include "DQ_MujocoElementValues.h"
+#include "DQ_MujocoMessages.h"
 #include "DQ_MujocoSignals.h"
 #include "DQ_MujocoViewMode.h"
 
@@ -342,8 +343,9 @@ public:
 
     /**
      * @param content_scale Scale of the contents of the window (e.g., 2 on a high-DPI display).
+     * @param messages Those of the Messages panel, where the window writes too.
      */
-    explicit MujocoGui(const float& content_scale);
+    MujocoGui(const float& content_scale, MessageLog& messages);
     // Needs the OpenGL context current in the calling thread if the GUI was drawn
     ~MujocoGui();
     MujocoGui(const MujocoGui&) = delete;
@@ -371,7 +373,8 @@ public:
     void file_saved(const bool& saved);
     void ask_to_quit();  // the window is being closed with changes that are not saved
     void on_drop(const std::vector<std::string>& files);  // on the window of the editor: it opens the model, as File > Open
-    // Shows a short text in the status bar for some seconds, and the details with the mouse over it. Any thread.
+    // Shows a short text in the status bar for some seconds, and the details with the mouse over it. They are also kept in
+    // the messages. Any thread.
     void show_message(const std::string& text, const std::string& details, const bool& is_error);
     // The cameras whose windows are open (true: they show the depth), for the renderer of the cameras.
     // False if they did not change since the last call.
@@ -611,6 +614,14 @@ private:
     std::vector<Plot> plots_;
     int plots_added_ = 0;  // gives the ids
     bool plots_changed_ = false;  // the signals to sample
+    // The Messages panel (viewer thread only)
+    MessageLog& messages_;
+    std::vector<MessageLog::Entry> entries_;  // a copy, made when they change
+    long messages_version_ = 0;
+    long seen_message_ = 0;       // the last one that was in the panel
+    bool show_messages_ = true;
+    bool open_messages_ = false;  // to put the panel in front of others
+    std::array<bool, 3> show_message_types_{true, true, true};
     bool show_plots_ = false;     // it is opened with the first plot
     bool plots_frozen_ = false;
     int plot_seconds_ = 10;       // shown while they are not frozen
@@ -710,6 +721,8 @@ private:
     void _profiler_panel(const Frame& frame);
     void _joint_plot_menu(const mjModel* m, const int& joint);
     void _plots_panel(const Frame& frame);
+    void _messages_panel();
+    void _unread_messages();
     void _plots_bar(const Frame& frame);
     void _add_plot_menu(const mjModel* m);
     // Draws a plot, and returns whether it was closed. Sets hovered if the mouse is over it.

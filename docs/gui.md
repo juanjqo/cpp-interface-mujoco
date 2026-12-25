@@ -20,7 +20,7 @@ within their limits, and velocities), **Sensors**, and **Visualization** (shadow
 contact forces, frames, labels, groups, ...). The **Profiler** shows what takes the time of a simulation step
 (collisions, constraints, solver and the rest), the slowest step of the last 10 s, and the number of contacts,
 constraints and solver iterations. It measures the physics, not the program. **Plots** draws joints, sensors and signals
-of the program (see [Plots](#plots)). The panels can be moved, docked elsewhere
+of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). The panels can be moved, docked elsewhere
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
 [Cameras](sensors_and_cameras.md#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About cpp-interface-mujoco), and
@@ -145,11 +145,43 @@ window does the same as the function in each frame.
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |
+| Messages | `log_message()`, `get_messages()`, `clear_messages()` |
 | Capture | `save_screenshot()`, `start_recording()`, `stop_recording()` |
 
 The functions find things by their names, so the camera cannot follow a body without a name, nor look from a camera without
 one. What only changes how the window is used (the handles of the gizmo, the search box, what the Scene panel lists) has no
 function.
+
+## Messages
+
+The **Messages** panel, below the 3D view, lists what the status bar shows only for some seconds, and what is otherwise only in
+the terminal:
+
+- the results of the actions of the window, e.g., why a model was not opened;
+- the warnings of MuJoCo, e.g., that the simulation is unstable (MuJoCo still writes them in the terminal and in
+  `MUJOCO_LOG.TXT`);
+- the messages of your program:
+
+```cpp
+mi.log_message("The target was reached");
+mi.log_message("Close to a singularity", DQ_MujocoInterface::MESSAGE::WARNING);   // or FAILURE
+```
+
+A program that does not need the panel can close it, after `load_model()`:
+
+```cpp
+mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);
+```
+
+**View > Messages** opens it again. While it is closed, the status bar counts the warnings and errors that you did not see yet:
+click there to open the panel. Each message has the clock and the simulated time. **Copy** copies those that are listed, e.g., to report a problem.
+
+`log_message()` can be called from any thread and in each iteration of a controller, since a message that is repeated is
+counted (x34) instead of added. For that, do not write numbers that change in it: [plot](#plots) them. `get_messages()` returns the
+messages, also in `HEADLESS` mode, e.g., for a test to check that MuJoCo gave no warnings. The last 500 are kept.
+
+With several interfaces in a program, a warning of MuJoCo goes to the one that was running. If it cannot be known, e.g., while the
+program builds a scene, it goes to all of them.
 
 ## Editor
 

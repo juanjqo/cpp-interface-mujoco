@@ -58,6 +58,7 @@ int main()
 
     DQ_MujocoInterface mi;
     mi.load_model(robot.model);
+    mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
 
     const std::string& base = robot.floating_base;  // "trunk"
     // FL_hip, FL_knee, FR_hip, FR_knee, RL_hip, RL_knee, RR_hip, RR_knee

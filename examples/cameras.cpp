@@ -83,6 +83,7 @@ int main(int argc, char** argv)
 
     DQ_MujocoInterface mi(headless ? DQ_MujocoInterface::RENDERING::HEADLESS : DQ_MujocoInterface::RENDERING::WINDOW);
     mi.load_model(scene.build());
+    mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
     mi.reset_simulation("home");
 
     //--------------------------------------------------------------------------------------------

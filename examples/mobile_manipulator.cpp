@@ -240,6 +240,7 @@ int main()
 
     DQ_MujocoInterface mi;
     mi.load_model(scene.build());
+    mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
     mi.reset_simulation("home");
     mi.set_joint_positions(arm.joint_names, q_folded);
     mi.set_joint_target_positions(arm.joint_names, q_folded);

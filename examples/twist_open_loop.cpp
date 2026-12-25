@@ -111,6 +111,7 @@ int main()
             const DQ x = mi.get_base_pose(box);
             std::cout << "t = " << t << "  " << phase.description
                       << "  (box at " << x.translation().vec3().transpose() << ")" << std::endl;
+            mi.log_message(phase.description);  // in the Messages panel
             current_phase = phase_index;
         }
 

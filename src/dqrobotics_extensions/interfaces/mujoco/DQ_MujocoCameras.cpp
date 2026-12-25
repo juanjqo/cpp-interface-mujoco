@@ -8,6 +8,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 #include "DQ_MujocoCameras.h"
+#include "DQ_MujocoMessages.h"
 #include "GLFW/glfw3.h"
 #include <algorithm>
 #include <cstdlib>
@@ -461,7 +462,7 @@ void CameraRenderer::_stop_thread()
     while (!released_ && steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     if (!released_)
-        std::cerr << "DQ_MujocoInterface: the camera thread did not release its OpenGL context." << std::endl;
+        report_warning("The camera thread did not release its OpenGL context.");
     thread_->stop();
     thread_.reset();
 }

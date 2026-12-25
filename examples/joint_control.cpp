@@ -51,6 +51,7 @@ int main()
 
     DQ_MujocoInterface mi;
     mi.load_model(robot.model);
+    mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
 
     //mi.set_wireframe_view(true);
     //mi.set_joint_view(true);
