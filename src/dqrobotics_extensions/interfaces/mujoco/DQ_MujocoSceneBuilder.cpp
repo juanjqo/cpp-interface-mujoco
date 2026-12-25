@@ -160,7 +160,8 @@ std::set<mjsElement*> used_assets(const mjSpec* spec)
     for (mjsElement* e : elements_of(spec, mjOBJ_TENDON))
         use(mjOBJ_MATERIAL, *mjs_asTendon(e)->material);
     for (mjsElement* e : elements_of(spec, mjOBJ_FLEX))
-        use(mjOBJ_MATERIAL, *mjs_asFlex(e)->material);
+        for (const std::string& name : *mjs_asFlex(e)->material)  // one for all its elements, or one for each
+            use(mjOBJ_MATERIAL, name);
     for (mjsElement* e : elements_of(spec, mjOBJ_SKIN))
         use(mjOBJ_MATERIAL, *mjs_asSkin(e)->material);
     for (mjsElement* e : elements_of(spec, mjOBJ_TUPLE))
@@ -397,7 +398,7 @@ DQ_MujocoSceneBuilder::Impl::Impl(const std::string& name)
     visual.global.azimuth = 135;
     visual.global.elevation = -25;
 
-    mjsTexture* sky = mjs_addTexture(spec_);
+    mjsTexture* sky = mjs_addTexture(spec_, nullptr);
     mjs_setName(sky->element, "skybox");
     sky->type = mjTEXTURE_SKYBOX;
     sky->builtin = mjBUILTIN_GRADIENT;
@@ -1900,7 +1901,7 @@ void DQ_MujocoSceneBuilder::add_floor(const std::string& name)
     const std::string texture_name = name + "_texture";
     const std::string material_name = name + "_material";
 
-    mjsTexture* texture = mjs_addTexture(spec);
+    mjsTexture* texture = mjs_addTexture(spec, nullptr);
     mjs_setName(texture->element, texture_name.c_str());
     texture->type = mjTEXTURE_2D;
     texture->builtin = mjBUILTIN_CHECKER;
@@ -2260,8 +2261,7 @@ void DQ_MujocoSceneBuilder::attach_site(const std::string& name, const DQ& pose,
  *        get_imu_angular_velocity() and get_imu_linear_acceleration().
  * @param pose Pose of the IMU in the frame of parent_body (in the world if it is empty).
  * @param parent_body The body that carries the IMU (e.g., the floating base of a robot, with its
- *        prefixed name). MuJoCo does not compute accelerations of bodies welded to the world, so
- *        an IMU on one measures zero acceleration.
+ *        prefixed name).
  * @throws std::invalid_argument If a name is in use, or there is no parent_body
  */
 void DQ_MujocoSceneBuilder::add_imu(const std::string& name, const DQ& pose, const std::string& parent_body)

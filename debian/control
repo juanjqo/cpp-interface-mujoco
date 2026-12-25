@@ -41,5 +41,5 @@ Description: Unofficial DQ Robotics interface for C++20 to interact with MuJoCo
  This package ships the libraries, their headers, the CMake package
  dqrobotics-interface-mujoco (targets dqrobotics_extensions::interface-mujoco
  and dqrobotics_extensions::interface-mujoco-generic-robots, and
- dq_mujoco_embed_model()), and the MuJoCo 3.16 shared library it is built
+ dq_mujoco_embed_model()), and the MuJoCo 4.2 shared library it is built
  with (libmujoco.so), with the licenses of MuJoCo and its bundled libraries.

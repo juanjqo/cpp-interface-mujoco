@@ -6089,8 +6089,7 @@ DQ DQ_MujocoInterface::get_imu_angular_velocity(const std::string& sitename) con
  * @param sitename The site of the IMU.
  * @return A pure quaternion, in m/s^2, expressed in the frame of the IMU. As a real accelerometer,
  *         it includes gravity: at rest it measures 9.81 m/s^2 upwards, and in free fall zero.
- * @note MuJoCo does not compute accelerations for bodies welded to the world, so an IMU on one
- *       measures zero. Mount IMUs on bodies that move (e.g., the floating base of a robot).
+ * @note On a FIXED or KINEMATIC body it measures only gravity, also while the program moves the body.
  * @throws std::runtime_error If there is no such site, or it has no accelerometer
  */
 DQ DQ_MujocoInterface::get_imu_linear_acceleration(const std::string& sitename) const

@@ -1854,6 +1854,10 @@ static void scene_builder_sensors()
     // A touch pad under a ball
     builder.add_box("pad", 1 + 0.5*E_*(1.0*i_ + 0.05*k_), {0.1, 0.1, 0.05});
     builder.add_touch_sensor("pad_touch", 1 + 0.5*E_*(0.05*k_), {0.1, 0.1, 0.01}, "pad");
+    // IMUs on bodies that the physics does not move
+    builder.add_imu("fixed_imu", r_imu, "pad");
+    builder.add_box("platform", 1 + 0.5*E_*(-1.0*i_ + 1.0*k_), {0.1, 0.1, 0.05}, BODY::KINEMATIC);
+    builder.add_imu("kinematic_imu", DQ(1), "platform");
     builder.add_sphere("ball", 1 + 0.5*E_*(1.0*i_ + 0.15*k_), 0.05, BODY::FREE, {1, 0, 0, 1}, 2.0);
     // A rangefinder in the world, 1 m above the floor, looking down
     builder.add_rangefinder("ranger", i_ + 0.5*E_*(-1.0*i_ + 1.0*k_)*i_);
@@ -1882,6 +1886,14 @@ static void scene_builder_sensors()
     // The crate rests: its IMU measures gravity upwards, in the frame of the IMU
     CHECK(error_of(mi.get_imu_linear_acceleration("crate_imu") - g*(conj(r_imu)*k_*r_imu)) < 1e-2);
     CHECK(error_of(mi.get_imu_orientation("crate_imu") - mi.get_base_pose("crate").P()*r_imu) < 1e-3);
+    // Those on the fixed and kinematic bodies measure only gravity, also while the program moves the body
+    CHECK(error_of(mi.get_imu_linear_acceleration("fixed_imu") - g*(conj(r_imu)*k_*r_imu)) < 1e-9);
+    for (int i = 0; i < 10; i++)
+    {
+        mi.set_body_pose("platform", 1 + 0.5*E_*(-1.0*i_ + (1.0 + 0.001*i*i)*k_));
+        mi.trigger_next_simulation_step();
+        CHECK(error_of(mi.get_imu_linear_acceleration("kinematic_imu") - g*k_) < 1e-9);
+    }
     // The pad holds the ball, and the floor is 1 m below the rangefinder
     CHECK(std::abs(mi.get_touch("pad_touch") - 2*g) < 1e-2);
     CHECK_NEAR(mi.get_range("ranger"), 1.0);

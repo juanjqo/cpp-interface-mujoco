@@ -9,7 +9,7 @@
 
 | Dependency | How it is obtained |
 |---|---|
-| [MuJoCo](https://github.com/google-deepmind/mujoco) 3.16.0 | Downloaded and built automatically by CMake (`FetchContent`), and installed together with this library |
+| [MuJoCo](https://github.com/google-deepmind/mujoco) 4.2.0 | Downloaded and built automatically by CMake (`FetchContent`), and installed together with this library |
 | [sas_cpp](https://github.com/MarinhoLab/sas_cpp) (`marinholab_sas_core`) | Its `ThreadManager` runs the physics, viewer and camera threads. The installed package is used if found (`libmarinholab-sas-core` from the SmartArmStack apt repository); otherwise it is downloaded and built automatically, and installed together with this library |
 | [DQ Robotics C++](https://github.com/dqrobotics/cpp) | Install manually (see below) |
 | Eigen3, GLFW, OpenGL | System packages |

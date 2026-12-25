@@ -40,7 +40,8 @@
     <material name="joint" rgba="0.15 0.45 0.80 1"/>
     <material name="visor" rgba="0.05 0.05 0.07 1" specular="0.9" shininess="0.9"/>
 
-    <!-- Rounded boxes (superspheres), with their half sizes, and tapered limbs (cones) -->
+    <!-- Rounded boxes (superspheres), with their half sizes, and tapered limbs (cones: their end
+         with the greatest radius is at -z, so a negative scale turns those that are wider at the top) -->
     <mesh name="pelvis"    builtin="supersphere" params="24 0.4 0.5" scale="0.055 0.062 0.058"/>
     <mesh name="torso"     builtin="supersphere" params="32 0.45 0.4" scale="0.072 0.102 0.125"/>
     <mesh name="head"      builtin="supersphere" params="32 0.8 0.85" scale="0.066 0.066 0.088"/>
@@ -48,9 +49,9 @@
     <mesh name="foot"      builtin="supersphere" params="24 0.4 0.45" scale="0.1 0.037 0.0175"/>
     <mesh name="palm"      builtin="supersphere" params="20 0.4 0.4" scale="0.04 0.015 0.036"/>
     <mesh name="fingers"   builtin="supersphere" params="20 0.4 0.5" scale="0.037 0.0125 0.034"/>
-    <mesh name="thigh"     builtin="cone" params="32 1.2" scale="0.0415 0.0415 0.105"/>
-    <mesh name="shin"      builtin="cone" params="32 1.45" scale="0.028 0.028 0.135"/>
-    <mesh name="upper_arm" builtin="cone" params="32 1.1" scale="0.032 0.032 0.045"/>
+    <mesh name="thigh"     builtin="cone" params="32 0.833333" scale="0.0498 0.0498 -0.105"/>
+    <mesh name="shin"      builtin="cone" params="32 0.689655" scale="0.0406 0.0406 -0.135"/>
+    <mesh name="upper_arm" builtin="cone" params="32 0.909091" scale="0.0352 0.0352 -0.045"/>
     <mesh name="forearm"   builtin="cone" params="32 0.85" scale="0.032 0.03 0.048"/>
   </asset>
 

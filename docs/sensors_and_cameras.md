@@ -19,7 +19,7 @@ double d  = mi.get_range("height");                           // distance along 
 
 | Sensor | Measures | Conventions |
 |---|---|---|
-| IMU | orientation, angular velocity, linear acceleration | The acceleration includes gravity, as a real accelerometer: at rest it is 9.81 m/s² upwards, in free fall zero. MuJoCo does not compute accelerations of bodies welded to the world: mount IMUs on bodies that move |
+| IMU | orientation, angular velocity, linear acceleration | The acceleration includes gravity, as a real accelerometer: at rest it is 9.81 m/s² upwards, in free fall zero. On a `FIXED` or `KINEMATIC` body it measures only gravity |
 | Force/torque | the wrench that the parent body exerts on the body of the site | In the frame of the site, about its origin: a sensor at a wrist measures the weight of what hangs from it, upwards |
 | Touch | the normal force of the contacts inside the volume of the site | Only the contacts of the geometries of the body of the site |
 | Rangefinder | the distance to the first geometry along the z axis of the site | -1 if there is none. It does not see the geometries of its own body |
