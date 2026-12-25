@@ -17,9 +17,9 @@ by torques and stands on its feet, while a wave of bending knees goes through th
     ./stress_demo 40              only runs 40 humanoids, and prints how fast they are simulated
     ./stress_demo headless        the same, without the window (also: ./stress_demo 40 headless)
 
-It first measures the time of a step with a few humanoids, to estimate how many fit. Then it puts them in the scene, and
-measures the simulated time per second of the clock. If it is real time it adds some more, and if not, it removes
-some, until it finds the limit. The window also takes time from the physics, so without it the result can be higher.
+It starts with 10 humanoids, and measures the simulated time per second of the clock. While it is real time it adds 10
+more, and when it is not, it tries the numbers in between, until it finds the limit. The simulation goes on meanwhile. The
+window also takes time from the physics, so without it the result can be higher.
 
 The result depends on the computer, and on what else it is doing. A control loop, cameras, etc. need their own time.
 */
@@ -64,9 +64,9 @@ constexpr double TIMESTEP = 0.001;       // of the simulation, in seconds
 constexpr double SAMPLING_TIME = 0.02;   // of the control loop: the motors keep their commands in between
 constexpr double SPACING = 1.0;          // between the humanoids, in meters
 constexpr double REAL_TIME = 0.995;      // the least real-time factor that is real time
-constexpr double SETTLING_TIME = 1.5;    // after a change of the crowd, in seconds
-constexpr double MEASURING_TIME = 3.0;   // in seconds
-constexpr int FIRST_HUMANOIDS = 8;       // to estimate how many fit
+constexpr double SETTLING_TIME = 1.0;    // after a change of the crowd, in seconds
+constexpr double MEASURING_TIME = 2.0;   // in seconds
+constexpr int GROUP = 10;                // the humanoids at the start, and those added each time
 constexpr int TOLERANCE = 2;             // of the result, in humanoids
 
 static double seconds_since(const WallClock::time_point& start)
@@ -138,12 +138,19 @@ public:
         }));
     }
 
-    /// Looks at all of them, with the light over them
-    void show() const
+    /// Looks at all of them, with the light over them. If the view was moved with the mouse, it stays where it is
+    void show()
     {
         const double side = SPACING*std::sqrt(size());
         const DQ center = 0.5*(side - SPACING)*(i_ + j_);
-        mi_.set_camera_view({center + 0.7*k_, 2.5 + 1.3*side, 215, -25});
+        const auto view = mi_.get_camera_view();
+        if (!shown_ || (view.target == view_.target && view.distance == view_.distance && view.azimuth == view_.azimuth
+                        && view.elevation == view_.elevation))
+        {
+            mi_.set_camera_view({center + 0.7*k_, 2.5 + 1.3*side, 215, -25});
+            view_ = mi_.get_camera_view();
+            shown_ = true;
+        }
         DQ_MujocoInterface::LightProperties light = mi_.get_light_properties("sun");
         light.position = center + (4 + side)*k_;
         mi_.set_light_properties("sun", light);
@@ -172,6 +179,8 @@ private:
     DQ_MujocoInterface& mi_;
     std::vector<Humanoid> humanoids_;
     double time_ = 0, previous_time_ = 0;
+    DQ_MujocoInterface::CameraView view_;  // the last one of show()
+    bool shown_ = false;
 };
 
 /*********************************************
@@ -228,16 +237,6 @@ private:
     double start_simulation_time_ = 0, previous_simulation_time_ = 0, real_time_factor_ = 0;
 };
 
-/// The mean time of a step with the simulation stopped, in seconds
-static double measure_step(DQ_MujocoInterface& mi)
-{
-    constexpr int STEPS = 500;
-    const auto start = WallClock::now();
-    for (int k = 0; k < STEPS; k++)
-        mi.trigger_next_simulation_step();
-    return seconds_since(start)/STEPS;
-}
-
 
 int main(int argc, char** argv)
 {
@@ -258,7 +257,7 @@ int main(int argc, char** argv)
     const bool find = humanoids == 0;
 
     //--------------------------------------------------------------------------------------------
-    // The scene, with the first humanoids
+    // The scene
     //--------------------------------------------------------------------------------------------
     DQ_MujocoSceneBuilder scene("stress demo");
     scene.set_timestep(TIMESTEP);
@@ -272,14 +271,6 @@ int main(int argc, char** argv)
 
     std::cout << std::fixed << std::setprecision(3);
     Crowd crowd(mi);
-    if (find)
-    {
-        crowd.resize(FIRST_HUMANOIDS);
-        const double step = measure_step(mi);
-        humanoids = std::max(1, static_cast<int>(FIRST_HUMANOIDS*TIMESTEP/step));
-        std::cout << "A step with " << FIRST_HUMANOIDS << " humanoids takes " << 1e3*step << " ms, so about "
-                  << humanoids << " could fit in " << 1e3*TIMESTEP << " ms" << std::endl;
-    }
 
     //--------------------------------------------------------------------------------------------
     // Run it in real time
@@ -287,9 +278,9 @@ int main(int argc, char** argv)
     auto resize = [&](const int& size) {
         std::cout << "Placing " << size << " humanoids..." << std::endl;
         crowd.resize(size);
+        crowd.show();
     };
-    resize(humanoids);
-    crowd.show();
+    resize(find ? GROUP : std::min(GROUP, humanoids));
     mi.start_simulation();
 
     int most = 0;        // the largest crowd that ran in real time
@@ -303,7 +294,12 @@ int main(int argc, char** argv)
         crowd.update();
         mi.plot("real-time factor", mi.get_real_time_factor());
         mi.plot("humanoids", crowd.size());
-        if (meter.update())
+        if (!find && crowd.size() < humanoids)
+        {
+            resize(std::min(crowd.size() + GROUP, humanoids));
+            meter.restart();
+        }
+        else if (meter.update())
         {
             const double factor = meter.real_time_factor();
             const int fallen = crowd.fallen();
@@ -317,10 +313,7 @@ int main(int argc, char** argv)
             if (!finished)
             {
                 (factor >= REAL_TIME ? most : too_many) = crowd.size();
-                const int change = std::max(TOLERANCE, crowd.size()/10);
-                int next = too_many == 0 ? most + change
-                           : most == 0   ? std::max(0, too_many - change)
-                                         : (most + too_many)/2;
+                int next = too_many == 0 ? most + GROUP : (most + too_many)/2;
                 finished = next == 0 || (too_many > 0 && most > 0 && too_many - most <= TOLERANCE);
                 if (finished)
                 {

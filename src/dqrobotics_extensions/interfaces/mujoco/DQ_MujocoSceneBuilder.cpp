@@ -182,6 +182,26 @@ std::set<mjsElement*> used_assets(const mjSpec* spec)
 }
 
 /**
+ * @brief remove_unused removes from the model of a robot what its scene does not use, before the robot is attached: the
+ *        keyframes, and the assets of its floor and its sky (e.g., a large skybox texture), which make the scene slow to
+ *        compile and to render. MuJoCo looks through the whole model to delete an element, so it takes much longer once it is
+ *        in a scene with many robots.
+ */
+void remove_unused(mjSpec* robot)
+{
+    mjsBody* world = mjs_findBody(robot, "world");
+    for (mjsElement* e = mjs_firstChild(world, mjOBJ_GEOM, 0); e; e = mjs_nextChild(world, e, 0))
+        mjs_setString(mjs_asGeom(e)->material, "");
+    const std::set<mjsElement*> used = used_assets(robot);
+    for (const mjtObj& type : asset_types)
+        for (mjsElement* e : elements_of(robot, type))
+            if (!used.count(e))
+                mjs_delete(robot, e);
+    for (mjsElement* e : elements_of(robot, mjOBJ_KEY))
+        mjs_delete(robot, e);
+}
+
+/**
  * @brief delete_default_class deletes a default class, and the ones inside it.
  * @return False if there is no class with that name.
  */
@@ -1429,6 +1449,7 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::place_robot(mjSpec* child
 
     const std::map<std::string, const std::vector<unsigned char>*> files
         = relocate_files(child, robot.model, function_name);
+    remove_unused(child);
     std::map<mjtObj, std::set<mjsElement*>> file_elements_before;
     for (const mjtObj& type : file_types)
         file_elements_before[type] = elements_of(spec_, type);
@@ -1455,9 +1476,8 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::place_robot(mjSpec* child
         throw std::runtime_error(function_name + ". Failed to attach the robot: " + message);
     }
 
-    // The attach brings all the assets of the robot's model, also those of its floor and sky
-    // (e.g., a large skybox texture), which make the scene slow to compile and to render. Only the
-    // assets used by the robot are kept.
+    // The attach brings all the assets of the robot's model (see remove_unused()). Only those used by the robot are kept,
+    // e.g., not those of the other bodies of its model
     const std::set<mjsElement*> used = used_assets(spec_);
     for (const mjtObj& type : asset_types)
         for (mjsElement* e : elements_of(spec_, type))
@@ -1477,12 +1497,6 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::place_robot(mjSpec* child
 
     // The keyframes of the robot are replaced by the "home" keyframe of the scene. Its free bodies
     // keep their keyframe poses in the robot's frame, so they are moved to where it was placed.
-    for (int k = 0; k < model->nkey; k++)
-    {
-        const std::string key_name = name_of(model, mjOBJ_KEY, k);
-        if (!key_name.empty())
-            dropped_keyframes_.push_back(prefix + key_name);
-    }
     if (keyframe_id >= 0)
     {
         const mjtNum* key_qpos = model->key_qpos + keyframe_id * model->nq;
