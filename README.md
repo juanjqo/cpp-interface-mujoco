@@ -23,6 +23,10 @@ Programs that use the library can be written in C++17.
 - **Robots library**: generic arms, quadrupeds, humanoids and mobile bases, with their DQ Robotics kinematics. Models of
   real robots are in [cpp-interface-mujoco-robots](https://github.com/juanjqo/cpp-interface-mujoco-robots)
 
+[Simulate, record and replay](docs/simulation.md#record-and-replay-a-simulation) any simulation:
+
+![The replay of a recording, with its time and its speed: a humanoid bends backwards while tennis balls pass over it, leaving a trail, one hits its leg, and it falls on its back. The camera goes around it in slow motion, and then everything goes backwards](docs/images/dodge_ball.gif)
+
 ## Quick start
 
 On Ubuntu (for macOS, Docker, a Debian package or an installation without sudo, see [Installation](docs/installation.md)):

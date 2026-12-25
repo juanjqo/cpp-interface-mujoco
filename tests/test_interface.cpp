@@ -6384,6 +6384,41 @@ static void replay_in_window()
     std::filesystem::remove_all(folder);
 }
 
+static void trails_of_a_replay()
+{
+    const TestDirectory folder("dq_mujoco_test_trails_of_a_replay");
+    const std::string file = (folder.path / "a.mjrec").string();
+    DQ_MujocoSceneBuilder scene;
+    scene.set_gravity({0, 0, 0});
+    scene.add_sphere("fast", 1 + E_*0.5*k_, 0.05, DQ_MujocoSceneBuilder::BODY::FREE);
+    scene.add_sphere("slow", 1 + E_*0.5*(j_ + k_), 0.05, DQ_MujocoSceneBuilder::BODY::FREE);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene.build());
+    mi.set_base_twist("fast", E_*(20*i_));
+    mi.set_base_twist("slow", E_*(0.5*i_));
+    for (const std::string name : {"fast", "slow"})
+        mi.add_trail_trajectory(name, name, DQ_MujocoInterface::TRAIL_SOURCE::BODY, 100, 0.01);
+    mi.start_state_recording(file);
+    for (int i = 0; i < 1500; i++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+
+    // After a jump, they are as long as after replaying all the steps
+    auto length = [&](const std::string& name) {
+        const std::vector<DQ> points = mi.get_trajectory(name);
+        return (points.back() - points.front()).vec4().norm();
+    };
+    mi.load_state_recording(file);
+    while (mi.get_replay_time() < mi.get_replay_duration())
+        mi.trigger_next_simulation_step();
+    const double fast = length("fast"), slow = length("slow");
+    CHECK(fast > 3 && slow > 0.9);
+    mi.set_replay_time(0);
+    mi.set_replay_time(mi.get_replay_duration());
+    CHECK(std::abs(length("fast")/fast - 1) < 0.15);
+    CHECK(std::abs(length("slow")/slow - 1) < 0.15);
+}
+
 static void recent_files()
 {
     const TestDirectory folder("dq_mujoco_test_recent_files");
@@ -6978,6 +7013,7 @@ int main(int argc, char** argv)
         {"recordings_of_the_program", recordings_of_the_program},
         {"replay_in_real_time", replay_in_real_time},
         {"recent_files", recent_files},
+        {"trails_of_a_replay", trails_of_a_replay},
         {"recording_from_several_threads", recording_from_several_threads},
         {"replay_in_window", replay_in_window},
         {"initial_poses", initial_poses},

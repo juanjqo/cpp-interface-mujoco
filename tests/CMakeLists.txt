@@ -170,6 +170,7 @@ set(TESTS
     recordings_of_the_program
     replay_in_real_time
     recent_files
+    trails_of_a_replay
     recording_from_several_threads
     replay_in_window
     initial_poses

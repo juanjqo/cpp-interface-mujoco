@@ -11,16 +11,17 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 Dodge ball example.
 
 A machine throws tennis balls at a humanoid, which bends backwards, waves its arms while the balls pass over it, and falls on
-its back. The balls leave a trail.
+its back. One of them hits its leg, as in a famous movie. The balls leave a trail.
 
   1. record(): simulates it without a window, and records it in dodge_ball.mjrec. All of it is physics: the joints are
-     driven by torques, nothing holds the humanoid, and the balls are free bodies that would hit it. It says how close
-     they pass.
+     driven by torques, nothing holds the humanoid, and the balls are free bodies that hit whatever they find. It says how
+     close they pass.
   2. show(): replays the file. When the balls arrive, the replay is 20 times slower and the camera goes around the humanoid.
-     The simulation does not know about it: any recording can be seen like this.
+     At the end, it goes backwards to the beginning. The simulation does not know about it: any recording can be seen like
+     this.
 
-At the end the replay is paused. Play shows it again, and the bar below the 3D view goes to any instant, to look at it from
-any side with the mouse. `mujoco_editor dodge_ball.mjrec` also opens the file.
+Then the replay is paused. Play shows it again, and the bar below the 3D view goes to any instant, to look at it from any
+side with the mouse. `mujoco_editor dodge_ball.mjrec` also opens the file.
 */
 
 #include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
@@ -68,14 +69,19 @@ constexpr double BALL_RADIUS = 0.033;   // of a tennis ball, in meters
 constexpr double BALL_MASS = 0.058;     // in kg
 constexpr double BALL_SPEED = 35;       // in m/s, as a good serve
 
+constexpr double SLOW_MOTION = 20;          // how many times slower the replay is while the balls pass
+constexpr double SLOW_MOTION_BACKWARDS = 5;
+
 /// Where a ball passes, and when: where the humanoid would be if it did not move
 struct Shot
 {
     double time;  // in seconds
     double y, z;  // in meters
 };
-static const std::vector<Shot> SHOTS = {{1.32, 0.02, 1.02}, {1.38, -0.06, 0.86}, {1.44, 0.07, 0.72}, {1.49, -0.03, 0.67},
-                                        {1.54, 0.09, 0.66}, {1.59, 0.00, 0.69}, {1.64, -0.10, 0.68}, {1.70, 0.04, 0.65}};
+static const std::vector<Shot> SHOTS = {{1.32, 0.02, 1.02}, {1.38, -0.06, 0.86}, {1.44, 0.07, 0.72},
+                                        {1.49, -0.03, 0.67}, {1.54, 0.09, 0.66}, {1.59, 0.00, 0.69},
+                                        {1.64, -0.10, 0.68}, {1.66, -0.24, 0.25},  // this one hits its right leg
+                                        {1.70, 0.04, 0.65}};
 
 /*********************************************
  * 1. RECORD
@@ -166,7 +172,7 @@ static std::vector<std::string> add_machine(DQ_MujocoSceneBuilder& scene)
     for (std::size_t n = 0; n < SHOTS.size(); n++)
     {
         balls.push_back("ball_" + std::to_string(n + 1));
-        const DQ in_the_tray = (0.10*static_cast<double>(n/2) - 0.15)*i_ + (n % 2 == 0 ? -0.07 : 0.07)*j_;
+        const DQ in_the_tray = (0.085*static_cast<double>(n/2) - 0.17)*i_ + (n % 2 == 0 ? -0.07 : 0.07)*j_;
         scene.add_sphere(balls[n], pose(DQ(1), place + in_the_tray + (0.99 + BALL_RADIUS)*k_), BALL_RADIUS, BODY::FREE,
                          {0.80, 0.95, 0.20, 1.0}, BALL_MASS);
     }
@@ -183,7 +189,14 @@ static void record(const std::string& file)
     const std::vector<std::string> balls = add_machine(scene);
 
     DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::HEADLESS);
-    mi.load_model(scene.build());
+    DQ_MujocoModel model = scene.build();
+    // The balls bounce. By default, a contact of MuJoCo is soft: it takes about 20 ms, and at this speed a ball goes through a leg
+    for (const std::string& ball : balls)
+    {
+        const std::string geom = "<geom name=\"" + ball + "\"";
+        model.xml.replace(model.xml.find(geom), geom.size(), geom + " priority=\"1\" solref=\"0.002 0.3\"");
+    }
+    mi.load_model(model);
     mi.reset_simulation("home");
     const VectorXd q_home = mi.get_joint_positions(humanoid.joint_names);
     const DQ muzzle = (MACHINE_DISTANCE - 0.55)*i_ + 0.82*k_;
@@ -216,10 +229,13 @@ static void record(const std::string& file)
     }
     mi.stop_state_recording();
 
-    std::cout << "Recorded in " << file << ". The balls pass at";
+    std::cout << "Recorded in " << file << ". How close the balls pass:";
     for (const double& distance : closest)
-        std::cout << " " << 100*distance;
-    std::cout << " cm from the humanoid" << std::endl;
+        if (distance > 0)
+            std::cout << " " << 100*distance << " cm";
+        else
+            std::cout << " hit";
+    std::cout << std::endl;
 }
 
 /*********************************************
@@ -227,12 +243,12 @@ static void record(const std::string& file)
  * *******************************************/
 
 /// The speed of the replay and the camera at an instant of the recording
-static void direct(DQ_MujocoInterface& mi, const double& t)
+static void direct(DQ_MujocoInterface& mi, const double& t, const bool& backwards)
 {
     const double first = SHOTS.front().time - 0.12, last = SHOTS.back().time + 0.06;
-    // From real time to 1/20 and back
+    // Slow while the balls pass, and in real time before and after. Backwards, the speed is negative
     const double slow = smooth(t, first - 0.15, 0.15)*(1 - smooth(t, last, 0.15));
-    mi.set_replay_speed(std::pow(20.0, -slow));
+    mi.set_replay_speed(backwards ? -std::pow(SLOW_MOTION_BACKWARDS, -slow) : std::pow(SLOW_MOTION, -slow));
 
     // The camera goes around once while the balls pass, and gets closer
     const double turn = std::clamp((t - first)/(last - first), 0.0, 1.0);
@@ -249,13 +265,27 @@ static void show(const std::string& file)
                               PANEL::PROFILER, PANEL::PLOTS, PANEL::MESSAGES})
         mi.set_panel_visible(panel, false);
 
-    direct(mi, 0);
+    bool backwards = false;
+    direct(mi, 0, backwards);
     mi.start_simulation();
-    // It stops at the end. When it is paused, the camera is free
     while (!mi.should_close_window() && !kill_this_process)
     {
+        // When it is paused, the camera is free
         if (mi.is_replaying() && mi.is_simulation_running())
-            direct(mi, mi.get_replay_time());
+        {
+            const double t = mi.get_replay_time();
+            if (!backwards && t >= mi.get_replay_duration())
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(700));
+                backwards = true;
+            }
+            else if (backwards && t <= 0)
+            {
+                mi.stop_simulation();  // Play shows it again
+                backwards = false;
+            }
+            direct(mi, t, backwards);
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
 }

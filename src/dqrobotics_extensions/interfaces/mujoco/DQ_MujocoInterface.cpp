@@ -33,6 +33,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <set>
 #include <unordered_map>
 #include <mutex>
+#include <optional>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -431,6 +432,7 @@ public:
     double anchor_replay_step_ = 0;     // as anchor_simulation_time_
     int replay_drawings_ = -1;          // the ones shown
     steady_clock::time_point last_replay_history_;
+    steady_clock::duration replay_history_time_{};  // how long it took
     std::atomic<bool> replaying_{false};
     std::atomic<bool> replay_notice_{false};   // the program was told that its commands are ignored
     std::atomic<long> replay_step_{0}, replay_steps_{0};  // replayed until now, and all of them
@@ -2081,6 +2083,8 @@ public:
         std::array<float, 4> rgba;
         float line_width;
     };
+    // What is drawn while _replay_history() fills the trails again: they would blink. Protected by trajectories_mutex_
+    std::optional<std::vector<Polyline>> polylines_before_;
 
     /**
      * @brief _get_polylines copies the trajectories, so that the physics thread and the user are not
@@ -2089,6 +2093,8 @@ public:
     std::vector<Polyline> _get_polylines()
     {
         std::lock_guard<std::mutex> lock(trajectories_mutex_);
+        if (polylines_before_)
+            return *polylines_before_;
         std::vector<Polyline> polylines;
         _for_each_trajectory([&](const Trajectory& t) {
             if (t.points.size() < 2 || t.hidden)
@@ -5646,6 +5652,17 @@ public:
     {
         static constexpr double SECONDS = 10, MAX_TIME_US = 10000;
         last_replay_history_ = steady_clock::now();
+        struct KeepDrawing
+        {
+            explicit KeepDrawing(Impl& i): impl(i) { set(impl._get_polylines()); }
+            ~KeepDrawing() { set(std::nullopt); }
+            void set(std::optional<std::vector<Polyline>> polylines)
+            {
+                std::lock_guard<std::mutex> lock(impl.trajectories_mutex_);
+                impl.polylines_before_ = std::move(polylines);
+            }
+            Impl& impl;
+        } keep_drawing(*this);
         signals_.clear();
         _clear_trails();
         bool sampled = false;
@@ -5660,19 +5677,57 @@ public:
             return;
         const long first = std::max(0L, step - std::lround(SECONDS / replay_->timestep()));
         const double samples = std::clamp(MAX_TIME_US / std::max(1.0, avg_computation_time_microseconds_.load()), 20.0, 300.0);
-        const long stride = std::max(1L, std::lround(static_cast<double>(step - first) / samples));
+        // A third of the samples are in the last tenth of the time, for the trails of what moves fast
+        const double span = static_cast<double>(step - first);
+        const long recent = step - std::lround(0.1 * span);
+        const long stride = std::max(1L, std::lround(1.35 * span / samples));
+        const long recent_stride = std::max(1L, std::lround(0.3 * span / samples));
+        // By trail: the step of its last point, and how many points it would have since the previous one with all the steps
+        std::map<std::string, std::pair<long, std::vector<double>>> sampled_trails;
         for (long k = first; k <= step; k++)
         {
             _apply_replay_events(k, false);
-            if (!sampled || k == step || (step - k) % stride != 0)
+            if (!sampled || k == step || (step - k) % (k >= recent ? recent_stride : stride) != 0)
                 continue;
             _apply_replay_row(replay_data_, replay_->row(k));
             mj_forward(m_, replay_data_);
 #ifdef DQ_MUJOCO_HAS_GUI
             _sample_signals(replay_data_, replay_data_->time);
 #endif
-            _update_trails(replay_data_);
+            std::lock_guard<std::mutex> lock(trajectories_mutex_);
+            for (auto& [name, t] : trajectories_)
+            {
+                if (!t.has_source || t.source == TRAIL_SOURCE::REFERENCE_FRAME)
+                    continue;
+                const bool first_point = t.points.empty();
+                const auto previous = first_point ? std::array<mjtNum, 3>{} : t.points.back();
+                t.add_trail_point(_trail_position(t, replay_data_));
+                if (!first_point && t.points.back() == previous)
+                    continue;
+                auto& [last_step, points] = sampled_trails[name];
+                const double steps = static_cast<double>(k - last_step);
+                const double distance_per_step = mju_dist3(previous.data(), t.points.back().data()) / std::max(1.0, steps);
+                points.push_back(first_point ? 1 : steps / std::max(1.0, std::ceil(t.min_distance / distance_per_step)));
+                last_step = k;
+            }
         }
+        // They are as long as those that grow step by step, although they have fewer points
+        std::lock_guard<std::mutex> lock(trajectories_mutex_);
+        for (const auto& [name, trail] : sampled_trails)
+        {
+            const auto search = trajectories_.find(name);
+            if (search == trajectories_.end())
+                continue;
+            auto& points = search->second.points;
+            const std::vector<double>& weights = trail.second;
+            double total = 1;
+            std::size_t kept = 0;
+            while (kept < weights.size() && total <= static_cast<double>(search->second.max_points))
+                total += weights[weights.size() - ++kept];
+            while (points.size() > std::max<std::size_t>(1, kept))
+                points.pop_front();
+        }
+        replay_history_time_ = steady_clock::now() - last_replay_history_;
     }
 
     // It is at the end, or at the beginning if it goes backwards
@@ -5732,7 +5787,9 @@ public:
                 const long steps = replay_step_ - step;
                 const auto anchor_time = anchor_wall_time_;
                 const double anchor_step = anchor_replay_step_;
-                _show_replay(step, step == 0 || now - last_replay_history_ > std::chrono::milliseconds(150));
+                const auto history_period = std::clamp<steady_clock::duration>(4 * replay_history_time_, std::chrono::milliseconds(15),
+                                                                               std::chrono::milliseconds(150));
+                _show_replay(step, step == 0 || now - last_replay_history_ > history_period);
                 anchor_wall_time_ = anchor_time;
                 anchor_replay_step_ = anchor_step;
                 rtf_window_simulated_ += static_cast<double>(steps) * timestep;
