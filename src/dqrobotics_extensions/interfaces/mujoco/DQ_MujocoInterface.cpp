@@ -1065,7 +1065,7 @@ public:
 
 
         // Create scene and context
-        mjv_makeScene(m_, &scn_, 2000);
+        mjv_makeScene(m_, &scn_, _scene_capacity());
         mjr_makeContext(m_, &con_, mjFONTSCALE_150);
         std::copy(effects_.begin(), effects_.end(), scn_.flags);
         scn_.flags[mjRND_WIREFRAME] = view_mode_ == VIEW_MODE::WIREFRAME ? 1 : 0;
@@ -1488,18 +1488,21 @@ public:
         if (window_)
         {
             // The GPU context holds the textures, meshes, etc. of the model
-            if (rebuild_gpu_context)
+            if (rebuild_gpu_context || scn_.maxgeom < _scene_capacity())
             {
                 // The new scene keeps the rendering flags of the old one (set by the program or in the GUI)
                 std::array<mjtByte, mjNRNDFLAG> flags;
                 std::copy(scn_.flags, scn_.flags + mjNRNDFLAG, flags.begin());
-                mjr_freeContext(&con_);
                 mjv_freeScene(&scn_);
                 mjv_defaultScene(&scn_);
-                mjr_defaultContext(&con_);
-                mjv_makeScene(m_, &scn_, 2000);
-                mjr_makeContext(m_, &con_, mjFONTSCALE_150);
+                mjv_makeScene(m_, &scn_, _scene_capacity());
                 std::copy(flags.begin(), flags.end(), scn_.flags);
+            }
+            if (rebuild_gpu_context)
+            {
+                mjr_freeContext(&con_);
+                mjr_defaultContext(&con_);
+                mjr_makeContext(m_, &con_, mjFONTSCALE_150);
             }
             for (const auto& [new_name, old_name] : scene.renamed_bodies_)
                 if (camera_tracking_body_ == old_name)
@@ -1551,6 +1554,16 @@ public:
     }
 
 
+
+    /**
+     * @brief _scene_capacity returns how many geoms the scene of the window can have: those of the model, its sites with
+     *        their frames (three geoms each), and the decorations (reference frames, joints, contacts, ...), which are more
+     *        in a model with many robots.
+     */
+    int _scene_capacity() const
+    {
+        return 2000 + 3 * m_->ngeom + 4 * m_->nsite;
+    }
 
     /**
      * @brief _acquire_decoration_geom returns the next free geom of the scene, initialized as a

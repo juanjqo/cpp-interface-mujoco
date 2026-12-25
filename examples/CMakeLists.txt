@@ -20,6 +20,7 @@ set(ROBOT_EXAMPLES
     cameras
     mobile_manipulator
     demo
+    stress_demo
 )
 if(DQ_MUJOCO_BUILD_GUI)
     list(APPEND ROBOT_EXAMPLES gui)

@@ -1441,6 +1441,11 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::place_robot(mjSpec* child
         if (mjsElement* key = mjs_findElement(spec_, mjOBJ_KEY, (prefix + name_of(model, mjOBJ_KEY, k)).c_str()))
             mjs_delete(spec_, key);
     delete_unused_default_class(spec_, prefix + "main");
+    // The scene keeps its own options. MuJoCo warns about each one that is different, but these are chosen with the methods
+    // of the builder
+    child->option.timestep = spec_->option.timestep;
+    child->option.integrator = spec_->option.integrator;
+    mju_copy3(child->option.gravity, spec_->option.gravity);
     mjsFrame* frame = mjs_addFrame(parent, nullptr);
     set_pose(frame->pos, frame->quat, pose, function_name);
     if (!mjs_attach(frame->element, mjs_findBody(child, root_name.c_str())->element, prefix.c_str(), ""))

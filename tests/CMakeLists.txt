@@ -164,6 +164,7 @@ set(TESTS
     initial_poses
     element_properties
     change_objects
+    large_scene_in_window
     window_functions_without_window
     gui_functions_in_window
 )

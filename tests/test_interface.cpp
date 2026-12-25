@@ -5474,6 +5474,41 @@ static void change_objects()
     CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.remove("ball", ELEMENT::CAMERA); }));
 }
 
+// MuJoCo leaves out, without an error, what does not fit in the scene of the window: it grows with the model
+static void large_scene_in_window()
+{
+    const std::filesystem::path folder = empty_folder("large_scene_in_window");
+    glfwSetErrorCallback(count_glfw_error);
+    DQ_MujocoRobotDescription crowd;  // a body with many geometries, under the floor
+    crowd.model.name = "crowd.xml";
+    crowd.model.xml = "<mujoco><worldbody><body name=\"crowd\">";
+    for (int i = 0; i < 2500; i++)
+        crowd.model.xml += "<geom type=\"box\" size=\".01 .01 .01\" pos=\"0 0 -5\" contype=\"0\" conaffinity=\"0\"/>";
+    crowd.model.xml += "</body></worldbody></mujoco>";
+    auto add_all = [&](DQ_MujocoSceneBuilder& scene) {
+        scene.add_robot(crowd, "many_");
+        scene.add_box("last", 1 + E_*0.5*(0.5*k_), {0.2, 0.2, 0.2}, BODY::KINEMATIC);
+    };
+    for (const bool edited : {false, true})
+    {
+        DQ_MujocoSceneBuilder scene("large");
+        if (!edited)
+            add_all(scene);
+        DQ_MujocoInterface mi;
+        mi.set_gui_enabled(false);
+        mi.load_model(scene.build());
+        if (edited)
+            mi.edit_scene(add_all);
+        mi.set_camera_view({0.5*k_, 2, 45, -20});
+        const std::string file = (folder / "view.png").string();
+        mi.save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+        const std::string before = read_binary(file);
+        mi.set_body_pose("last", 1 + E_*0.5*(0.8*k_));
+        mi.save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+        CHECK(read_binary(file) != before);
+    }
+}
+
 // What only the window has: without it, the same program works
 static void window_functions_without_window()
 {
@@ -5936,6 +5971,7 @@ int main(int argc, char** argv)
         {"initial_poses", initial_poses},
         {"element_properties", element_properties},
         {"change_objects", change_objects},
+        {"large_scene_in_window", large_scene_in_window},
         {"window_functions_without_window", window_functions_without_window},
         {"gui_functions_in_window", gui_functions_in_window},
     };
