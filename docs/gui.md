@@ -147,6 +147,8 @@ window does the same as the function in each frame.
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |
 | Messages | `log_message()`, `get_messages()`, `clear_messages()` |
 | Capture | `save_screenshot()`, `start_recording()`, `stop_recording()` |
+| Capture, of the simulation | `start_state_recording()`, `stop_state_recording()`, `load_state_recording()`, `export_state_recording()` |
+| Bar of the replay | `set_replay_time()`, `set_replay_speed()`, `end_replay()` |
 
 The functions find things by their names, so the camera cannot follow a body without a name, nor look from a camera without
 one. What only changes how the window is used (the handles of the gizmo, the search box, what the Scene panel lists) has no
@@ -188,7 +190,8 @@ program builds a scene, it goes to all of them.
 `mujoco_editor` is the same window as a program, to edit models. It is installed with the library:
 
 ```shell
-mujoco_editor model.xml   # or without a file, to start with a new scene
+mujoco_editor model.xml          # or without a file, to start with a new scene
+mujoco_editor experiment.mjrec   # to replay a recording
 ```
 
 The simulation is paused, so the model is edited as it starts. Add what you need (see [above](#adding-and-changing-objects)), place it with the
@@ -268,3 +271,18 @@ other colors appear later.
 
 The images are read as they are drawn, not from the screen: other windows are not seen, and macOS asks for no permission.
 There is no window to record in headless mode: use the [cameras](sensors_and_cameras.md#cameras) there.
+
+## Replay
+
+**Capture > Record the simulation** records its state at each step, instead of a video, in a `.mjrec` file of the folder `captures`. The
+status bar shows a red dot meanwhile. **Replay the last recording** shows it again, with a bar below the 3D view:
+
+- the slider goes to any instant. With the simulation paused, Left and Right move one step;
+- the button with the speed makes it slower or faster, or plays it backwards;
+- **Continue from here** leaves the recording, and simulates from that instant.
+
+The 3D view, the plots, the sensors and the profiler work as in a simulation, but nothing can be moved. **Save the replay as .csv**
+writes its signals in the same folder. `mujoco_editor experiment.mjrec` replays a recording without a program; you can also open
+it with **File > Open**, or drop it on the window of the editor.
+
+What is recorded, and the same from the code, is in [Record and replay a simulation](simulation.md#record-and-replay-a-simulation).

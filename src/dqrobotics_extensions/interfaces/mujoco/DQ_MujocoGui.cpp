@@ -293,14 +293,14 @@ int sensor_robot(const mjModel* m, const int& sensor)
 }
 
 /**
- * @brief is_xml checks whether a file has the extension of the models.
+ * @brief can_open checks whether a file has the extension of the models, or that of the recordings of a simulation.
  */
-bool is_xml(const std::filesystem::path& file)
+bool can_open(const std::filesystem::path& file)
 {
     std::string extension = file.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return extension == ".xml";
+    return extension == ".xml" || extension == ".mjrec";
 }
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING,
@@ -1123,6 +1123,8 @@ void MujocoGui::_request(const Requests& request)
         requests_.reset = true;
         requests_.reset_keyframe = request.reset_keyframe;
     }
+    if (request.replay_time)
+        requests_.replay_time = request.replay_time;  // only the last one
 }
 
 
@@ -1266,6 +1268,17 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     if (ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace_id))
         if (central->Size.x > 0 && central->Size.y > 0)
             view_rect = ImRect(central->Pos, central->Pos + central->Size);
+    // The time of a recording, below the 3D view
+    if (frame.replay.active)
+    {
+        const float height = ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().WindowPadding.y;
+        if (view_rect.GetHeight() > 2 * height)
+        {
+            view_rect.Max.y = std::floor(view_rect.Max.y - height);
+            const float bar_rect[4] = {view_rect.Min.x, view_rect.Max.y, view_rect.Max.x, view_rect.Max.y + height};
+            _replay_bar(frame, bar_rect);
+        }
+    }
 
     // The gizmo, the navigation gizmo and the toolbar, over the 3D view
     const float overlay_rect[4] = {view_rect.Min.x, view_rect.Min.y, view_rect.Max.x, view_rect.Max.y};
@@ -1884,11 +1897,13 @@ void MujocoGui::_shortcuts(const Frame& frame)
         _request({true, false, false, -1});
     if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true) && !frame.statistics.running && !stepped)
         _request({false, true, false, -1});
+    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true) && frame.replay.active && !frame.statistics.running)
+        _set_replay_time(frame.replay.time - frame.replay.timestep);
     if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
         _request({false, false, true, -1});
     if (ImGui::IsKeyPressed(ImGuiKey_F5, false))
         _save_state();
-    if (ImGui::IsKeyPressed(ImGuiKey_F9, false))
+    if (ImGui::IsKeyPressed(ImGuiKey_F9, false) && !frame.replay.active)
         _restore_state();
     if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
         _remove_selection(frame.m);
@@ -1999,8 +2014,9 @@ void MujocoGui::_open_dropped(const std::vector<std::string>& files)
         show_message("Not opened: close the dialog first", "Then drop the file again", true);
     else if (files.size() > 1)
         show_message("Not opened: drop only one file", "The editor has one model at a time", true);
-    else if (!is_xml(files[0]))
-        show_message("Not opened: it is not an XML file", "Drop here a model in MuJoCo's format (MJCF)", true);
+    else if (!can_open(files[0]))
+        show_message("Not opened: it is not an XML file",
+                     "Drop here a model in MuJoCo's format (MJCF), or a recording of a simulation (.mjrec)", true);
     else
         _leave_model(FileRequest::Action::OPEN, files[0]);
 }
@@ -2058,7 +2074,9 @@ void MujocoGui::_read_folder(const std::string& folder)
         std::error_code ignored;
         const std::string name = it->path().filename().string();
         const bool is_folder = it->is_directory(ignored);
-        if (name.empty() || name[0] == '.' || (!is_folder && !is_xml(it->path())))
+        if (name.empty() || name[0] == '.' || (!is_folder && (!can_open(it->path())
+                                                        || (dialog.action == FileRequest::Action::SAVE
+                                                            && it->path().extension() == ".mjrec"))))
             continue;
         entries.push_back({name, is_folder});
     }
@@ -2324,7 +2342,9 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::EndMenu();
     }
 
-    const DQ_MujocoInterface::SimulationState saved_state = _saved_state();
+    // The state is that of the recording, while one is replayed
+    const DQ_MujocoInterface::SimulationState saved_state =
+        frame.replay.active ? DQ_MujocoInterface::SimulationState() : _saved_state();
     std::string restore_text = "Restore state";
     if (!saved_state.empty())
     {
@@ -2462,6 +2482,24 @@ void MujocoGui::_menu_bar(const Frame& frame)
         }
         ImGui::Separator();
         ImGui::MenuItem("Only the 3D view", nullptr, &capture_only_view_, !frame.recording);
+        ImGui::Separator();
+        if (frame.replay.recording)
+        {
+            if (ImGui::MenuItem("Stop recording the simulation", nullptr, false, !frame.capture_busy))
+                _request_capture(CaptureRequest::Action::STOP_RECORDING_SIMULATION);
+        }
+        else if (ImGui::MenuItem("Record the simulation", nullptr, false, !frame.capture_busy && !frame.replay.active))
+            _request_capture(CaptureRequest::Action::RECORD_SIMULATION);
+        ImGui::SetItemTooltip("Its state at each step, instead of a video: to replay it from any point of view,\n"
+                              "with its forces, sensors and plots, and to write its signals in a .csv file");
+        const std::string recording = _document().recording;
+        if (ImGui::MenuItem("Replay the last recording", nullptr, false, !recording.empty() && !frame.replay.recording))
+            _leave_model(FileRequest::Action::OPEN, recording);
+        if (!recording.empty())
+            ImGui::SetItemTooltip("%s", recording.c_str());
+        if (ImGui::MenuItem("Save the replay as .csv", nullptr, false, frame.replay.active && !frame.capture_busy))
+            _request_capture(CaptureRequest::Action::EXPORT_REPLAY);
+        ImGui::SetItemTooltip("The joints, the sensors and the signals of the program at each step, in the folder captures");
         ImGui::EndMenu();
     }
 
@@ -2500,6 +2538,118 @@ void MujocoGui::_menu_bar(const Frame& frame)
     ImGui::EndMainMenuBar();
 }
 
+void MujocoGui::_set_replay_time(const double& time)
+{
+    Requests request;
+    request.replay_time = time;
+    _request(request);
+}
+
+/**
+ * @brief _replay_bar draws the time of the recording that is replayed, below the 3D view, to go to any instant. In a narrow
+ *        view, the speed and the time are left out if they do not fit.
+ */
+void MujocoGui::_replay_bar(const Frame& frame, const float view_rect[4])
+{
+    const Replay& replay = frame.replay;
+    const ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::SetNextWindowPos(ImVec2(view_rect[0], view_rect[1]));
+    ImGui::SetNextWindowSize(ImVec2(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings
+                                   | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking
+                                   | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    if (ImGui::Begin("##replay_bar", nullptr, flags))
+    {
+        const bool stepped = frame.statistics.stepped_by_program;
+        const bool running = frame.statistics.running;
+        char time[64], speed[32];
+        std::snprintf(time, sizeof(time), "%.2f / %.2f s", replay_dragged_ ? replay_drag_ : replay.time, replay.duration);
+        std::snprintf(speed, sizeof(speed), "%gx###speed", replay.speed);
+
+        // What fits
+        const float spacing = style.ItemSpacing.x;
+        auto text_width = [&](const char* text) { return ImGui::CalcTextSize(text).x + spacing; };
+        auto button_width = [&](const char* text) { return text_width(text) + 2 * style.FramePadding.x; };
+        char longest_time[64];
+        std::snprintf(longest_time, sizeof(longest_time), "%.2f / %.2f s", replay.duration, replay.duration);
+        const float time_width = text_width(longest_time);
+        const float speed_width = button_width("-0.25x");
+        const float smallest = 5 * ImGui::GetFontSize();
+        const char* continue_text = "Continue from here";
+        const float left = ImGui::GetContentRegionAvail().x - ICON_BUTTON_WIDTH * ImGui::GetFrameHeight() - spacing;
+        if (left - button_width(continue_text) - time_width - speed_width < smallest)
+            continue_text = "Continue";
+        float slider = left - button_width(continue_text);
+        const bool with_time = slider - time_width >= smallest;
+        slider -= with_time ? time_width : 0;
+        const bool with_speed = slider - speed_width >= smallest;
+        slider -= with_speed ? speed_width : 0;
+
+        if (icon_button("##replay_play", running ? Icon::PAUSE : Icon::PLAY,
+                        stepped ? STEPPED_BY_PROGRAM : (running ? "Pause (Space)" : "Play (Space)"), !stepped))
+            _request({true, false, false, -1});
+        ImGui::SameLine();
+        // While it is dragged, the slider is where the mouse is: the simulation follows it
+        double value = replay_dragged_ ? replay_drag_ : replay.time;
+        const double start = 0;
+        ImGui::SetNextItemWidth(std::max(slider, 1.0f));
+        if (ImGui::SliderScalar("##replay_time", ImGuiDataType_Double, &value, &start, &replay.duration, "",
+                                ImGuiSliderFlags_NoInput | ImGuiSliderFlags_NoRoundToFormat))
+        {
+            replay_drag_ = value;
+            _set_replay_time(value);
+        }
+        if (ImGui::IsItemActivated())
+            replay_drag_ = value;
+        replay_dragged_ = ImGui::IsItemActive();
+        if (replay_dragged_ || ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            ImGui::SetTooltip(replay_dragged_ ? "%.3f s" : "%.3f s of the recording (Left and Right: one step)", value);
+        if (with_time)
+        {
+            ImGui::SameLine();
+            const float x = ImGui::GetCursorPosX();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(time);
+            ImGui::SameLine(0, 0);
+            ImGui::SetCursorPosX(x + time_width);
+        }
+        else
+            ImGui::SameLine();
+        if (with_speed)
+        {
+            if (ImGui::Button(speed, ImVec2(speed_width - spacing, 0)))
+                ImGui::OpenPopup("##speeds");
+            ImGui::SetItemTooltip("Speed");
+            ImGui::SetNextWindowPos(ImGui::GetItemRectMin(), ImGuiCond_Always, ImVec2(0, 1));  // above the button
+            if (ImGui::BeginPopup("##speeds"))
+            {
+                auto set_speed = [this](const double& s) {
+                    _call([s](DQ_MujocoInterface& mi) { mi.set_replay_speed(s); }, "The speed was not changed");
+                };
+                const double sign = replay.speed < 0 ? -1 : 1;
+                for (const double s : {4.0, 2.0, 1.0, 0.5, 0.25, 0.1})
+                {
+                    char text[32];
+                    std::snprintf(text, sizeof(text), "%gx", s);
+                    if (ImGui::MenuItem(text, nullptr, std::abs(replay.speed) == s))
+                        set_speed(sign * s);
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Backwards", nullptr, sign < 0))
+                    set_speed(-replay.speed);
+                ImGui::EndPopup();
+            }
+            ImGui::SameLine();
+        }
+        if (ImGui::Button(continue_text))
+            _call([](DQ_MujocoInterface& mi) { mi.end_replay(); }, "The replay did not end");
+        ImGui::SetItemTooltip("Leave the recording, and simulate from this instant");
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
 void MujocoGui::_status_bar(const Frame& frame)
 {
     const Statistics& s = frame.statistics;
@@ -2515,7 +2665,14 @@ void MujocoGui::_status_bar(const Frame& frame)
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", text);
             };
-            if (s.running)
+            if (frame.replay.active)
+            {
+                status_dot(ImGui::GetColorU32(color(ACCENT)));
+                ImGui::TextUnformatted(s.running ? "Replaying" : "Replay");
+                explain("What is shown is a recording of a simulation: the commands of the program have no effect.\n"
+                        "Continue from here, below the 3D view, simulates again");
+            }
+            else if (s.running)
             {
                 status_dot(IM_COL32(95, 190, 110, 255));
                 ImGui::TextUnformatted("Running");
@@ -2550,6 +2707,13 @@ void MujocoGui::_status_bar(const Frame& frame)
             ImGui::TextDisabled("|");
             ImGui::Text("%.0f FPS", s.fps);
             explain("Frames per second: how often the window is drawn (the simulation steps do not depend on it)");
+            if (frame.replay.recording)
+            {
+                ImGui::TextDisabled("|");
+                status_dot(IM_COL32(225, 75, 70, 255));
+                ImGui::Text("Recording %.1f s", frame.replay.recorded_time);
+                explain("The simulation is being recorded (Capture > Stop recording the simulation)");
+            }
             if (perturb_button_ >= 0 && selected_body_ > 0)
             {
                 ImGui::TextDisabled("|");

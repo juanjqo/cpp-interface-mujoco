@@ -1,0 +1,333 @@
+/**
+SPDX-License-Identifier: LGPL-3.0-or-later
+Copyright (C) 2025-2026 Juan Jose Quiroz Omana
+
+This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
+and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
+It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
+*/
+
+// Internal header (not installed): the recordings of the simulation (DQ_MujocoInterface::start_state_recording()).
+
+#pragma once
+#include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h>
+#include "mujoco/mujoco.h"
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <type_traits>
+#include <vector>
+
+namespace DQ_robotics_extensions
+{
+
+//--------------------------------------------------------------------------------------------------
+// A model held in memory, and compiled
+//--------------------------------------------------------------------------------------------------
+
+struct VFSDeleter
+{
+    void operator()(mjVFS* vfs) const { mj_deleteVFS(vfs); delete vfs; }
+};
+using VFSPtr = std::unique_ptr<mjVFS, VFSDeleter>;
+
+/**
+ * @brief The specification of a model, its files, and the model compiled from them. The caller takes what it keeps.
+ */
+struct CompiledModel
+{
+    VFSPtr vfs;
+    mjSpec* spec = nullptr;
+    mjModel* model = nullptr;
+
+    CompiledModel() = default;
+    CompiledModel(const CompiledModel&) = delete;
+    CompiledModel& operator=(const CompiledModel&) = delete;
+    ~CompiledModel()
+    {
+        if (model) mj_deleteModel(model);
+        if (spec) mj_deleteSpec(spec);
+    }
+};
+
+/// Throws if the model is not valid
+void compile_model(const DQ_MujocoModel& source, CompiledModel& compiled);
+
+//--------------------------------------------------------------------------------------------------
+// Bytes
+//--------------------------------------------------------------------------------------------------
+
+class ByteWriter
+{
+public:
+    std::vector<char> bytes;
+
+    void raw(const void* data, const std::size_t& size)
+    {
+        const char* p = static_cast<const char*>(data);
+        bytes.insert(bytes.end(), p, p + size);
+    }
+    template <typename T>
+    void value(const T& v)
+    {
+        static_assert(std::is_trivially_copyable_v<T>);
+        raw(&v, sizeof(T));
+    }
+    void text(const std::string& s)
+    {
+        value(static_cast<std::uint64_t>(s.size()));
+        raw(s.data(), s.size());
+    }
+};
+
+/**
+ * @brief ByteReader reads what a ByteWriter wrote. It throws if there are no more bytes: the file is damaged.
+ */
+class ByteReader
+{
+public:
+    ByteReader(const char* data, const std::size_t& size) : data_(data), size_(size) {}
+    explicit ByteReader(const std::vector<char>& bytes) : ByteReader(bytes.data(), bytes.size()) {}
+
+    const char* raw(const std::uint64_t& size)
+    {
+        if (size > size_ - position_)
+            throw std::runtime_error("The recording is damaged.");
+        const char* p = data_ + position_;
+        position_ += size;
+        return p;
+    }
+    template <typename T>
+    T value()
+    {
+        static_assert(std::is_trivially_copyable_v<T>);
+        T v;
+        std::memcpy(&v, raw(sizeof(T)), sizeof(T));
+        return v;
+    }
+    std::string text()
+    {
+        const std::uint64_t size = value<std::uint64_t>();
+        const char* p = raw(size);
+        return std::string(p, size);
+    }
+    bool at_end() const { return position_ == size_; }
+    std::size_t left() const { return size_ - position_; }
+
+private:
+    const char* data_;
+    std::size_t size_;
+    std::size_t position_ = 0;
+};
+
+//--------------------------------------------------------------------------------------------------
+// What is recorded
+//--------------------------------------------------------------------------------------------------
+
+/**
+ * @brief The values of a step: everything that mj_step() needs to compute it again. The state (mjSTATE_INTEGRATION, with
+ *        the controls and the external forces), the motor commands, and the poses of the sites, the welds and the fixed
+ *        bodies, which can change in the model during the simulation.
+ *
+ * To replay a step, its values are set and MuJoCo computes it: the positions, contacts, forces and sensors are then
+ * those of the simulation. The next step starts from its own values, so no error accumulates, even in another computer.
+ */
+struct RowLayout
+{
+    static constexpr int MOTOR_SIZE = 6;  // active, position, velocity, force, kp, kd
+
+    int state = 0;
+    int motors = 0;        // where they start
+    int sites = 0;         // the positions, and then the quaternions
+    int welds = 0;         // the eq_data of each one
+    int bodies = 0;        // the position and the quaternion of the fixed ones
+    int size = 0;
+    std::vector<int> weld_ids;  // those between bodies
+    std::vector<int> body_ids;  // attached to the world without joints: set_initial_pose() and the GUI move them
+
+    explicit RowLayout(const mjModel* m);
+};
+
+/// Writes the state and the poses of the model. The motor commands are left to the caller.
+void write_row(const mjModel* m, const mjData* d, const RowLayout& layout, double* row);
+/// Sets the state and the poses of the model
+void apply_row(mjModel* m, mjData* d, const RowLayout& layout, const double* row);
+
+/**
+ * @brief What happens between two steps, given by the program.
+ */
+struct RecordedEvent
+{
+    enum class Type : std::uint8_t
+    {
+        CLEAR,    // the state jumped (e.g., a reset): the plots and trails start again
+        FRAMES,   // the poses of all the reference frames
+        PLOT,     // a value of plot(): the id of its name, the time and the values
+        MESSAGE,  // of log_message()
+    };
+    Type type = Type::CLEAR;
+    long step = 0;  // the steps recorded before it
+    std::vector<char> bytes;
+};
+
+/**
+ * @brief StateRecorder writes a recording in a file, in its own thread.
+ *
+ * The thread that steps the simulation only copies the values of the step in a queue whose memory is reserved from the
+ * beginning. The rest, also writing the model, is done in the thread of the recorder.
+ *
+ * The file has blocks, each one with its type and its size. A program that crashes leaves a file that can be replayed until
+ * its last complete block (about a second before).
+ */
+class StateRecorder
+{
+public:
+    /**
+     * @param model Gives the model to write in the file. It is called in the thread of the recorder.
+     * @param reference The model that is simulated. It is only read now.
+     */
+    StateRecorder(const std::string& file, const mjModel* reference, std::function<DQ_MujocoModel()> model);
+    ~StateRecorder();
+    StateRecorder(const StateRecorder&) = delete;
+    StateRecorder& operator=(const StateRecorder&) = delete;
+
+    const RowLayout& layout() const { return layout_; }
+    const std::string& file() const { return file_; }
+
+    // One step: write its values in begin_row() and then call end_row(). These two, only from one thread at a time.
+    // If the queue is full, it waits for the disk, or it returns nullptr, and the step is lost.
+    double* begin_row(const bool& wait);
+    void end_row();
+
+    // From any thread
+    void add_event(const RecordedEvent::Type& type, const void* data = nullptr, const std::size_t& size = 0);
+    void add_plot(const std::string& name, const double& time, const double* values, const std::size_t& n);
+    /// What the program draws, all together: it is given again when something changes, except the poses of the frames
+    void add_drawings(std::vector<char> bytes);
+
+    long steps() const { return head_; }
+    long lost_steps() const { return lost_; }
+    double timestep() const { return timestep_; }
+    bool failed() const { return failed_; }  // the thread ended with an error, which finish() throws
+
+    /// Waits until the thread does not use the model given in the constructor any more
+    void wait_for_model() const { model_written_.wait(false); }
+    /// Writes what is left and closes the file. Throws if the file could not be written.
+    void finish();
+
+private:
+    std::string file_;
+    std::ofstream out_;
+    RowLayout layout_;
+    double timestep_;
+    std::function<DQ_MujocoModel()> model_;
+    std::vector<char> header_, arrays_;
+    std::string names_;
+
+    std::size_t capacity_;  // rows of the queue
+    std::unique_ptr<double[]> rows_;
+    std::atomic<long> head_{0}, tail_{0};  // steps added, and written
+    std::atomic<long> lost_{0};
+    std::atomic<bool> finishing_{false}, failed_{false}, model_written_{false};
+    bool finished_ = false;
+    std::string error_;
+
+    struct Drawings { long step; std::vector<char> bytes; };
+    std::mutex events_mutex_;
+    std::condition_variable wake_up_;
+    std::vector<RecordedEvent> events_;
+    std::size_t events_size_ = 0;
+    std::vector<Drawings> drawings_;
+    std::map<std::string, int> plot_ids_;
+    std::vector<std::string> new_plots_;
+
+    std::thread thread_;
+
+    void _run();
+    void _write_model();
+    void _write_steps(const bool& all);
+    void _write_block(const char* type, const std::vector<char>& bytes);
+    std::vector<char> last_frames_;     // of the blocks before
+    std::vector<RecordedEvent> waiting_;  // events of the steps that are not written yet
+};
+
+/**
+ * @brief StateRecording reads a recording. Not from several threads at once.
+ */
+class StateRecording
+{
+public:
+    explicit StateRecording(const std::string& file);
+
+    const std::string& file() const { return file_; }
+    long steps() const { return steps_; }
+    double timestep() const { return timestep_; }
+    const std::vector<std::string>& plots() const { return plots_; }
+
+    /// Compiles the recorded model, with the exact values that it had
+    void compile(CompiledModel& compiled) const;
+    /// The recorded model: its text and its files
+    DQ_MujocoModel model() const;
+
+    /// The values of a step, until the next call
+    const double* row(const long& step);
+    /// The events before a step, i.e., after `step` steps, until the next call of row() or events()
+    std::vector<const RecordedEvent*> events(const long& step);
+    /// The poses of the reference frames after `step` steps (nullptr: there are none)
+    const std::vector<char>* frames(const long& step);
+    /// Which drawings there are after `step` steps (-1: none), and their bytes
+    int drawings_index(const long& step) const;
+    std::vector<char> drawings(const int& index) const;
+
+private:
+    struct Block
+    {
+        std::uint64_t offset, size;
+        long first, count;  // of steps
+    };
+    struct DrawingsBlock { std::uint64_t offset, size; long step; };
+
+    std::string file_;
+    mutable std::ifstream in_;
+    std::uint64_t model_offset_ = 0, model_size_ = 0, arrays_offset_ = 0, arrays_size_ = 0;
+    int mujoco_version_ = 0;
+    double timestep_ = 0;
+    int row_size_ = 0;
+    long steps_ = 0;
+    std::vector<Block> blocks_;
+    std::vector<DrawingsBlock> drawings_;
+    std::vector<std::string> plots_;
+
+    // The last blocks used
+    struct Decoded
+    {
+        int block = -1;
+        std::vector<double> rows;
+        std::vector<char> frames;
+        bool has_frames = false;
+        std::vector<RecordedEvent> events;
+    };
+    Decoded cache_[2];
+    int last_used_ = 0;
+
+    std::vector<char> _read(const std::uint64_t& offset, const std::uint64_t& size) const;
+    const Decoded& _block_of(const long& step);
+};
+
+/**
+ * @brief export_recording writes signals of a recording in a .csv file, a row per step. It opens the recording and compiles
+ *        its model by itself, so it can run in any thread.
+ */
+void export_recording(const std::string& recording, const std::string& file,
+                      const DQ_MujocoInterface::RecordedSignals& signals);
+
+}  // namespace DQ_robotics_extensions

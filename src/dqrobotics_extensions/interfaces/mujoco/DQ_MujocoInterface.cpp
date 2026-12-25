@@ -22,6 +22,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoSignals.h"
 #include "DQ_MujocoMessages.h"
 #include "DQ_MujocoPreview.h"
+#include "DQ_MujocoRecording.h"
 #include "DQ_MujocoSupportPolygon.h"
 #include "DQ_MujocoViewMode.h"
 #include "DQ_MujocoLogo.h"
@@ -323,7 +324,7 @@ public:
     //
     // Locks, always taken in this order: viewer_mutex_ -> physics_mutex_ -> {state_mutex_,
     // command_mutex_}. reference_frames_mutex_, trajectories_mutex_, centers_of_mass_mutex_,
-    // support_polygons_mutex_, lookup_mutex_ and that of messages_ are leaves: no other lock is taken while holding them.
+    // support_polygons_mutex_, lookup_mutex_, state_recorder_mutex_, replay_names_mutex_ and that of messages_ are leaves: no other lock is taken while holding them.
     //----------------------------------------------------------------------------------------------
     using ThreadManager = marinholab::sas::core::ThreadManager;
     using steady_clock = std::chrono::steady_clock;
@@ -408,6 +409,35 @@ public:
     };
     std::map<std::string, ExternalWrench> external_wrenches_;
     std::vector<mjtNum> xfrc_before_wrenches_;  // xfrc_applied before adding them (6*nbody)
+
+    // The recording of the simulation (start_state_recording()). The pointer is changed with both physics_mutex_ and
+    // state_recorder_mutex_ (a leaf), so either of them is enough to use it.
+    std::shared_ptr<StateRecorder> state_recorder_;
+    std::mutex state_recorder_mutex_;
+    std::string last_state_recording_;   // its file, for the GUI. Main thread only
+    std::string state_recording_error_;  // of the last one, if it failed. With state_recorder_mutex_
+    // What the program draws (the reference frames, the trajectories and the harnesses) changed, or only the poses of
+    // the frames. And the last versions in the recording, protected by physics_mutex_.
+    std::atomic<long> drawings_version_{0}, frame_poses_version_{0};
+    long recorded_drawings_ = -1, recorded_frame_poses_ = -1;
+
+    // The recording that is replayed instead of simulating (load_state_recording()). The main thread changes the pointer,
+    // with physics_mutex_, which protects all of them.
+    std::unique_ptr<StateRecording> replay_;
+    std::unique_ptr<RowLayout> replay_layout_;
+    mjData* replay_data_ = nullptr;     // where the plots and the trails of the last seconds are computed
+    double anchor_replay_step_ = 0;     // as anchor_simulation_time_
+    int replay_drawings_ = -1;          // the ones shown
+    steady_clock::time_point last_replay_history_;
+    std::atomic<bool> replaying_{false};
+    std::atomic<bool> replay_notice_{false};   // the program was told that its commands are ignored
+    std::atomic<long> replay_step_{0}, replay_steps_{0};  // replayed until now, and all of them
+    std::atomic<double> replay_speed_{1};
+    std::atomic<double> replay_timestep_{0};
+    // The names that are of the recording: those of the program are ignored
+    struct ReplayNames { std::set<std::string> frames, trajectories, plots; };
+    ReplayNames replay_names_;
+    std::mutex replay_names_mutex_;  // a leaf
 
     // Viewer thread
     std::unique_ptr<ThreadManager> viewer_thread_;
@@ -543,11 +573,6 @@ public:
 
     // The specification compiled into m_, kept for edit_scene() (mj_recompile() needs the same
     // specification to keep the state), and the virtual file system of models loaded from memory
-    struct VFSDeleter
-    {
-        void operator()(mjVFS* vfs) const { mj_deleteVFS(vfs); delete vfs; }
-    };
-    using VFSPtr = std::unique_ptr<mjVFS, VFSDeleter>;
     mjSpec* spec_ = nullptr;
     VFSPtr vfs_;
     // Where its files are, for save_model(): in memory (MuJoCo does not give back those of vfs_), or in the folder of the
@@ -611,6 +636,14 @@ public:
         double axis_width;
         float opacity;
         bool show_label;
+
+        void set_pose(const DQ& x)
+        {
+            pose = x;
+            mjtNum r[4];
+            pose_to_mujoco(x, pos, r);
+            mju_quat2Mat(mat, r);
+        }
     };
     std::map<std::string, ReferenceFrame> reference_frames_;
     std::mutex reference_frames_mutex_;  // the user changes the frames while the viewer draws them
@@ -715,6 +748,7 @@ public:
         // stop the threads before anything they use is freed
         _finish_captures();
         _stop_simulation();
+        _end_state_recording("");
         physics_thread_.reset();
         _delete_camera_renderer();
 
@@ -729,6 +763,7 @@ public:
         _release_glfw();
 
         //free MuJoCo model and data
+        _forget_replay();
         if (dynamics_data_) mj_deleteData(dynamics_data_);
         if (snapshot_) mj_deleteData(snapshot_);
         if (d_) mj_deleteData(d_);
@@ -821,7 +856,10 @@ public:
             mj_deleteSpec(spec);
             throw std::runtime_error("Failed to load the xml model \"" + xml_model + "\": " + message);
         }
-        _set_model(m, spec, nullptr, xml_model);
+        CompiledModel compiled;
+        compiled.spec = spec;
+        compiled.model = m;
+        _set_model(compiled, xml_model);
         memory_files_.clear();
         model_folder_ = std::filesystem::absolute(xml_model).parent_path();
         document_file_ = std::filesystem::absolute(xml_model).lexically_normal().string();
@@ -840,64 +878,33 @@ public:
             throw std::invalid_argument("The xml of the model \"" + model.name + "\" cannot be empty");
 
         // The virtual file system is kept with the model: edit_scene() compiles it again
-        VFSPtr vfs_holder(new mjVFS);
-        mjVFS& vfs = *vfs_holder;
-        mj_defaultVFS(&vfs);
-
-        auto add_buffer = [&](const std::string& name, const void* buffer, std::size_t size)
-        {
-            if (size > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-                throw std::invalid_argument("The file \"" + name + "\" of the model \"" + model.name
-                                            + "\" is too large");
-            const int result = mj_addBufferVFS(&vfs, name.c_str(), buffer, static_cast<int>(size));
-            if (result == 2)
-                throw std::invalid_argument("The file \"" + name + "\" of the model \"" + model.name
-                                            + "\" is repeated (an asset has the name of the model?)");
-            if (result != 0)
-                throw std::runtime_error("Failed to add the file \"" + name + "\" of the model \""
-                                         + model.name + "\" to the virtual file system");
-        };
-        add_buffer(model.name, model.xml.data(), model.xml.size());
-        for (const auto& [name, content] : model.assets)
-            add_buffer(name, content.data(), content.size());
-
-        char error[1000] = "";
-        mjSpec* spec = mj_parseXML(model.name.c_str(), &vfs, error, sizeof(error));
-        if (!spec)
-            throw std::runtime_error("Failed to load the model \"" + model.name + "\": " + error);
-        mjModel* m = mj_compile(spec, &vfs);
-        if (!m)
-        {
-            const std::string message = mjs_getError(spec);
-            mj_deleteSpec(spec);
-            throw std::runtime_error("Failed to load the model \"" + model.name + "\": " + message);
-        }
-        _set_model(m, spec, std::move(vfs_holder), model.name);
+        CompiledModel compiled;
+        compile_model(model, compiled);
+        _set_model(compiled, model.name);
         memory_files_ = model.assets;
         model_folder_.clear();
     }
 
     /**
-     * @brief _set_model replaces the current model by m, compiled from spec (with vfs, for models
-     *        loaded from memory), creates its data and, in WINDOW mode, prepares the window to
-     *        render it. This object then owns m, spec and vfs.
+     * @brief _set_model replaces the current model by the compiled one, which it takes, creates its data and, in WINDOW
+     *        mode, prepares the window to render it.
+     * @param same_model It has the same elements as the current one, so the view, the plots and the trails are kept.
      * @param xml_model Path or name of the model, used in error messages.
      */
-    void _set_model(mjModel* m, mjSpec* spec, VFSPtr vfs, const std::string& xml_model)
+    void _set_model(CompiledModel& compiled, const std::string& xml_model, const bool& same_model = false)
     {
-         // make data corresponding to model
-        mjData* d = mj_makeData(m);
-        mjData* snapshot = d ? mj_makeData(m) : nullptr;
+        // make data corresponding to model
+        mjData* d = mj_makeData(compiled.model);
+        mjData* snapshot = d ? mj_makeData(compiled.model) : nullptr;
         if (!d || !snapshot)
         {
             if (d) mj_deleteData(d);
-            mj_deleteModel(m);
-            mj_deleteSpec(spec);
             throw std::runtime_error("Failed to allocate the data for the xml model \"" + xml_model + "\"");
         }
 
         // The new model is valid: stop the threads and release the previous one, if any (the
         // cameras of the previous model are stopped)
+        _end_state_recording("another model was loaded");
         _stop_simulation();
         physics_thread_.reset();  // its period depends on the timestep of the model
         _delete_camera_renderer();
@@ -914,7 +921,8 @@ public:
             actuator_map_.clear();
         }
 
-        m_ = m;
+        _forget_replay();
+        m_ = std::exchange(compiled.model, nullptr);
         d_ = d;
         snapshot_ = snapshot;
         snapshot_contacts_.clear();
@@ -930,19 +938,21 @@ public:
         saved_revision_ = revision_;
         joint_hold_ = JointHold();
         step_times_ = MujocoGui::StepTimes();
-        plot_sources_.clear();
         signals_.clear();
+        if (!same_model)
+            plot_sources_.clear();
+        if (gui_ && !same_model)
+            gui_->clear_plots();
         if (gui_)
         {
             gui_->clear_selection();
             gui_->clear_profiler();
-            gui_->clear_plots();
             gui_->clear_saved_state();
             gui_->close_camera_windows();
         }
 #endif
-        spec_ = spec;
-        vfs_ = std::move(vfs);
+        spec_ = std::exchange(compiled.spec, nullptr);
+        vfs_ = std::move(compiled.vfs);
         document_file_.clear();
         document_saved_ = false;
         camera_tracking_body_.clear();
@@ -963,8 +973,8 @@ public:
         {
             // The trails of the bodies and sites of the previous model
             std::lock_guard<std::mutex> lock(trajectories_mutex_);
-            std::erase_if(trajectories_, [](const auto& t) {
-                return t.second.is_trail && t.second.source != TRAIL_SOURCE::REFERENCE_FRAME;
+            std::erase_if(trajectories_, [&](const auto& t) {
+                return !same_model && t.second.is_trail && t.second.source != TRAIL_SOURCE::REFERENCE_FRAME;
             });
         }
         xfrc_before_wrenches_.assign(6 * m_->nbody, 0);
@@ -981,13 +991,16 @@ public:
         mj_forward(m_, d_);
         // The view of the window starts again. The free camera starts as set in the model (<statistic center/extent> and
         // <visual><global azimuth/elevation>).
-        mjv_defaultFreeCamera(m_, &cam_);
-        mjv_defaultOption(&opt_);
-        opt_.frame = mjFRAME_SITE;
-        support_polygon_view_ = false;
-        center_of_mass_projection_ = true;
-        dynamic_shows_centers_of_mass_ = dynamic_shows_support_polygons_ = false;
-        _show_dynamic_options();
+        if (!same_model)
+        {
+            mjv_defaultFreeCamera(m_, &cam_);
+            mjv_defaultOption(&opt_);
+            opt_.frame = mjFRAME_SITE;
+            support_polygon_view_ = false;
+            center_of_mass_projection_ = true;
+            dynamic_shows_centers_of_mass_ = dynamic_shows_support_polygons_ = false;
+            _show_dynamic_options();
+        }
         if (rendering_ == RENDERING::WINDOW)
         {
             // When no title was given: the model name (<mujoco model="...">), if it has one, and the
@@ -1012,7 +1025,13 @@ public:
      */
     void reset(const int& keyframe_id = -1)
     {
+        if (replaying_)
+        {
+            _set_replay_step(0);
+            return;
+        }
         modify_state([&]() {
+            _record_event(RecordedEvent::Type::CLEAR);
             if (keyframe_id < 0)
                 mj_resetData(m_, d_);
             else
@@ -1156,6 +1175,8 @@ public:
             // Update the body and site poses, etc. to match the state
             mj_forward(m_, d_);
             perturb_force_applied_ = false;
+            _record_event(RecordedEvent::Type::CLEAR);
+            drawings_version_++;  // the harnesses
             _clear_trails();  // as in reset(): the time and the positions jump
             signals_.clear();
             _anchor_real_time();
@@ -1957,9 +1978,9 @@ public:
     }
 
     // Where the body or the site of a trail is. The caller must hold physics_mutex_.
-    const mjtNum* _trail_position(const Trajectory& trail) const
+    const mjtNum* _trail_position(const Trajectory& trail, const mjData* d) const
     {
-        return (trail.source == TRAIL_SOURCE::BODY ? d_->xpos : d_->site_xpos) + 3 * trail.source_id;
+        return (trail.source == TRAIL_SOURCE::BODY ? d->xpos : d->site_xpos) + 3 * trail.source_id;
     }
 
     /**
@@ -1967,13 +1988,23 @@ public:
      *        caller must hold physics_mutex_. (Those of the reference frames grow in
      *        set_reference_frame_pose().)
      */
-    void _update_trails()
+    void _update_trails() { _update_trails(d_); }
+    void _update_trails(const mjData* d)
     {
         std::lock_guard<std::mutex> lock(trajectories_mutex_);
-        _for_each_trajectory([this](Trajectory& t) {
+        _for_each_trajectory([this, d](Trajectory& t) {
             if (t.has_source && t.source != TRAIL_SOURCE::REFERENCE_FRAME)
-                t.add_trail_point(_trail_position(t));
+                t.add_trail_point(_trail_position(t, d));
         });
+    }
+
+    // The trails of a reference frame, if any
+    void _update_frame_trails(const std::string& name, const mjtNum p[3])
+    {
+        std::lock_guard<std::mutex> lock(trajectories_mutex_);
+        for (auto& [trajectory_name, t] : trajectories_)
+            if (t.has_source && t.source == TRAIL_SOURCE::REFERENCE_FRAME && t.source_name == name)
+                t.add_trail_point(p);
     }
 
     /**
@@ -2025,6 +2056,9 @@ public:
     {
         if (name.empty())
             throw std::invalid_argument(function_name + ". The name cannot be empty.");
+        if (_is_replayed(&ReplayNames::trajectories, name))
+            return;
+        drawings_version_++;
         if (!trajectories_.try_emplace(name, std::move(trajectory)).second)
             throw std::invalid_argument(function_name + ". The trajectory \"" + name + "\" already exists.");
     }
@@ -2308,7 +2342,7 @@ public:
             {
                 // The GUI fills the window and leaves the 3D view in the middle. The statistics
                 // replace the text overlay.
-                const MujocoGui::Statistics statistics{simulation_running_.load(), stepped_by_program_.load(),
+                const MujocoGui::Statistics statistics{simulation_running_ && !_replay_ended(), stepped_by_program_.load(),
                                                        real_time_factor_.load(), fps_,
                                                        avg_computation_time_microseconds_.load()};
                 const std::vector<MujocoGui::Harness> gui_harnesses = _gui_harnesses(harnesses, harness_points);
@@ -2320,7 +2354,8 @@ public:
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
-                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor()});
+                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
+                                             _gui_replay()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -2589,6 +2624,45 @@ public:
     }
 
     /**
+     * @brief _run_gui_recording starts or completes the recording of the simulation, as asked in the GUI. Main thread only.
+     */
+    void _run_gui_recording(const bool& start)
+    {
+        try
+        {
+            if (start)
+            {
+                interface_->start_state_recording(_capture_file(".mjrec"));
+                return;
+            }
+            interface_->stop_state_recording();
+            if (!last_state_recording_.empty())
+                gui_->show_message("Saved in captures", last_state_recording_, false);
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "DQ_MujocoInterface: " << e.what() << std::endl;
+            gui_->show_message("The simulation was not recorded", e.what(), true);
+        }
+    }
+
+    MujocoGui::Replay _gui_replay()
+    {
+        MujocoGui::Replay replay;
+        replay.active = replaying_;
+        replay.timestep = replay_timestep_;
+        replay.time = static_cast<double>(replay_step_) * replay.timestep;
+        replay.duration = static_cast<double>(replay_steps_) * replay.timestep;
+        replay.speed = replay_speed_;
+        if (const auto recorder = _state_recorder())
+        {
+            replay.recording = true;
+            replay.recorded_time = static_cast<double>(recorder->steps()) * recorder->timestep();
+        }
+        return replay;
+    }
+
+    /**
      * @brief _run_gui_capture runs a screenshot, a recording or the saving of the plots asked in the GUI, in its thread,
      *        and shows the result in the status bar. Main thread only.
      */
@@ -2604,8 +2678,14 @@ public:
             capture_name_ += std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' ? c : '_';
         if (capture_name_.empty())
             capture_name_ = "mujoco";
+        if (request.action == Action::RECORD_SIMULATION || request.action == Action::STOP_RECORDING_SIMULATION)
+        {
+            _run_gui_recording(request.action == Action::RECORD_SIMULATION);
+            return;
+        }
+        const std::string replay_file = replay_ ? replay_->file() : "";
         capture_busy_ = true;
-        capture_thread_ = std::thread([this, request]() {
+        capture_thread_ = std::thread([this, request, replay_file]() {
             const CAPTURE_AREA area = request.only_view ? CAPTURE_AREA::VIEW_3D : CAPTURE_AREA::WINDOW;
             try
             {
@@ -2622,6 +2702,11 @@ public:
                     file = _capture_file(".csv");
                     request.save(file);
                 }
+                else if (request.action == Action::EXPORT_REPLAY)
+                {
+                    file = _capture_file(".csv");
+                    DQ_MujocoInterface::export_state_recording(replay_file, file);
+                }
                 else
                     _start_recording(_capture_file(request.action == Action::RECORD_GIF ? ".gif" : ".mp4"),
                                      request.action == Action::RECORD_GIF ? 20 : 30, area);
@@ -2633,6 +2718,7 @@ public:
                 std::cerr << "DQ_MujocoInterface: " << e.what() << std::endl;
                 gui_->show_message(request.action == Action::SCREENSHOT ? "The screenshot failed"
                                    : request.action == Action::SAVE_PLOTS ? "The plots were not saved"
+                                   : request.action == Action::EXPORT_REPLAY ? "The replay was not saved"
                                                                           : "The recording failed", e.what(), true);
             }
             capture_busy_ = false;
@@ -2732,7 +2818,10 @@ public:
                 interface_->load_model(_new_scene());
                 break;
             case Action::OPEN:
-                interface_->load_model(request.file);
+                if (std::filesystem::path(request.file).extension() == ".mjrec")
+                    interface_->load_state_recording(request.file);
+                else
+                    interface_->load_model(request.file);
                 break;
             case Action::SAVE:
                 interface_->save_model(request.file);
@@ -2771,7 +2860,8 @@ public:
         const bool modified = revision_ != saved_revision_;
         gui_->set_document({document_file_, document_saved_, modified, editor_enabled_,
                             history_position_ > 0 ? history_[history_position_ - 1].label : "",
-                            history_position_ < history_.size() ? history_[history_position_].label : ""});
+                            history_position_ < history_.size() ? history_[history_position_].label : "",
+                            last_state_recording_});
         if (!editor_enabled_)
             return;
         if (modified && glfwWindowShouldClose(window_))
@@ -2779,7 +2869,7 @@ public:
             glfwSetWindowShouldClose(window_, GLFW_FALSE);
             gui_->ask_to_quit();
         }
-        const std::string name = std::filesystem::path(document_file_).filename().string();
+        const std::string name = std::filesystem::path(replay_ ? replay_->file() : document_file_).filename().string();
         const std::string title = (name.empty() ? "New scene" : name) + (modified ? " *" : "")
                                   + " - " + (window_title_.empty() ? "cpp-interface-mujoco" : window_title_);
         if (title != document_title_)
@@ -2800,7 +2890,7 @@ public:
     void _perturb(const MujocoGui::PerturbInput& input)
     {
         const bool moved = input.dx != 0 || input.dy != 0;
-        if (!input.start && !input.end && !moved && !pert_.active)
+        if ((!input.start && !input.end && !moved && !pert_.active) || _ignore_in_replay())
             return;
         std::lock_guard<std::mutex> lock(physics_mutex_);
         if (input.start && input.body > 0 && input.body < m_->nbody)
@@ -2836,7 +2926,7 @@ public:
      */
     void _gizmo(const MujocoGui::GizmoInput& input)
     {
-        if (!input.moved && !input.end)
+        if ((!input.moved && !input.end) || _ignore_in_replay())
             return;
         std::lock_guard<std::mutex> lock(physics_mutex_);
         if (input.moved && input.body > 0 && input.body < m_->nbody)
@@ -2891,7 +2981,8 @@ public:
         const int i = input.id;
         if ((!input.moved && !input.new_shape) || i < 0
             || i >= (input.type == mjOBJ_SITE ? m_->nsite : input.type == mjOBJ_CAMERA ? m_->ncam
-                     : input.type == mjOBJ_LIGHT ? m_->nlight : 1))
+                     : input.type == mjOBJ_LIGHT ? m_->nlight : 1)
+            || (input.type == mjOBJ_SITE && _ignore_in_replay()))
             return;
         std::lock_guard<std::mutex> lock(physics_mutex_);
         const char* name = _element_name(input.type, i);
@@ -2916,7 +3007,7 @@ public:
      */
     void _joint(const MujocoGui::JointInput& input)
     {
-        if (!input.moved && !input.end)
+        if ((!input.moved && !input.end) || _ignore_in_replay())
             return;
         std::lock_guard<std::mutex> lock(physics_mutex_);
         const int j = input.joint;
@@ -2970,9 +3061,10 @@ public:
      */
     void _harness(const MujocoGui::HarnessInput& input)
     {
-        if (!input.changed)
+        if (!input.changed || _ignore_in_replay())
             return;
         const MujocoGui::Harness& g = input.harness;
+        drawings_version_++;
         std::lock_guard<std::mutex> lock(command_mutex_);
         for (auto& [name, h] : harnesses_)
         {
@@ -2987,7 +3079,8 @@ public:
             values.type = g.spring ? HARNESS_TYPE::SPRING : HARNESS_TYPE::ROPE;
             values.enabled = g.enabled;
             _set_harness_values(h, values, "Bad harness in the GUI");
-        }    }
+        }
+    }
 
     /**
      * @brief _gui_trajectories returns the trajectories and the trails as the GUI lists them: first those of the
@@ -3153,6 +3246,7 @@ public:
      */
     void _set_initial_pose(const std::string& bodyname, const DQ& pose, const std::string& function_name)
     {
+        _check_not_replaying("set_initial_pose");
         const int body = mj_name2id(m_, mjOBJ_BODY, bodyname.c_str());
         if (body < 0)
             throw std::invalid_argument(function_name + ". There is no body \"" + bodyname + "\" in the scene.");
@@ -3624,6 +3718,8 @@ public:
     void _edit_scene(const std::function<void(DQ_MujocoSceneBuilder&)>& edit, mjSpec** previous = nullptr)
     {
         Impl& impl = *this;
+        _check_not_replaying("edit_scene");
+        _end_state_recording("the scene was edited");
         const MessageScope scope(messages_, true);  // it compiles again what was already loaded
         _keep_changes();  // what was moved in the GUI, or with set_initial_pose(), etc., stays where it is
 
@@ -3744,6 +3840,9 @@ public:
         if (!fs::is_directory(folder))
             throw std::invalid_argument(function_name + ". There is no folder \"" + folder.string() + "\".");
         _keep_changes();
+        // Saving changes for a moment the attached models, which the copy that is being recorded also has
+        if (const auto recorder = _state_recorder())
+            recorder->wait_for_model();
         const DQ_MujocoSceneBuilder::Impl::SavedScene scene =
             DQ_MujocoSceneBuilder::Impl::save(spec_, memory_files_, model_folder_, folder);
 
@@ -4177,6 +4276,8 @@ public:
      */
     void _restore_scene(HistoryEntry& entry)
     {
+        _check_not_replaying("undo");
+        _end_state_recording("the scene was edited");
         mjModel* model = mj_compile(entry.scene.get(), vfs_.get());
         if (!model)
             throw std::runtime_error(std::string("Invalid scene: ") + mjs_getError(entry.scene.get()));
@@ -4350,7 +4451,11 @@ public:
             // (a request sent before the program's first step is ignored here)
             if (requests.toggle_simulation)
             {
-                if (simulation_running_)
+                // At the end of a recording, it plays it again
+                const bool ended = _replay_ended();
+                if (ended && !stepped_by_program_)
+                    _set_replay_step(replay_speed_ > 0 ? 0 : replay_steps_.load());
+                if (simulation_running_ && !ended)
                     _stop_simulation();
                 else if (!stepped_by_program_)
                     _start_simulation();
@@ -4359,6 +4464,8 @@ public:
                 step_simulation();
             if (requests.reset)
                 reset(requests.reset_keyframe);
+            if (requests.replay_time && replaying_)
+                interface_->set_replay_time(*requests.replay_time);
             for (const MujocoGui::Call& call : gui_->take_calls())
             {
                 try
@@ -4399,6 +4506,7 @@ public:
     void _anchor_real_time()
     {
         anchor_simulation_time_ = d_->time;
+        anchor_replay_step_ = replay_step_;
         anchor_wall_time_ = steady_clock::now();
     }
 
@@ -4787,6 +4895,17 @@ public:
 #endif
         _apply_motor_commands();
         _apply_wrenches();
+        _record_step();
+        _compute_step();
+        _remove_wrenches();
+        _finish_step();
+    }
+
+    /**
+     * @brief _compute_step runs mj_step(), measures it, and samples the signals. The caller must hold physics_mutex_.
+     */
+    void _compute_step()
+    {
 #ifdef DQ_MUJOCO_HAS_GUI
         std::array<mjTimerStat, mjNTIMER> timers;
         std::copy(d_->timer, d_->timer + mjNTIMER, timers.begin());
@@ -4799,16 +4918,19 @@ public:
         const auto end = std::chrono::high_resolution_clock::now();
 #ifdef DQ_MUJOCO_HAS_GUI
         step_times_.add(std::chrono::duration<double, std::micro>(end - start).count(), timers.data(), d_->timer);
-        _sample_signals(time_before);
+        _sample_signals(d_, time_before);
 #else
         (void)time_before;
 #endif
-        _remove_wrenches();
-        _update_trails();
-        messages_.set_simulation_time(d_->time);
         computation_time_ = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
         const double& N = computation_time_samples_;
         avg_computation_time_microseconds_ = (1.0/N)*computation_time_ + ((N-1.0)/N)*avg_computation_time_microseconds_;
+    }
+
+    void _finish_step()
+    {
+        _update_trails();
+        messages_.set_simulation_time(d_->time);
     }
 
 #ifdef DQ_MUJOCO_HAS_GUI
@@ -4818,7 +4940,7 @@ public:
      * @param time_before The simulation time before the step: mj_step() computes the sensors and the forces with the
      *        state before it, and then the new positions and velocities.
      */
-    void _sample_signals(const double& time_before)
+    void _sample_signals(const mjData* d, const double& time_before)
     {
         if (plot_sources_.empty() || !signals_.is_enabled())
             return;
@@ -4827,20 +4949,20 @@ public:
         {
             if (source.kind == Kind::SENSOR)
             {
-                signals_.add(source.id, time_before, d_->sensordata + m_->sensor_adr[source.object],
+                signals_.add(source.id, time_before, d->sensordata + m_->sensor_adr[source.object],
                              static_cast<std::size_t>(m_->sensor_dim[source.object]));
                 continue;
             }
             const int dof = m_->jnt_dofadr[source.object];
             if (source.kind == Kind::JOINT_FORCE)
             {
-                signals_.add(source.id, time_before, d_->qfrc_actuator + dof, 1);
+                signals_.add(source.id, time_before, d->qfrc_actuator + dof, 1);
                 continue;
             }
             const bool is_position = source.kind == Kind::JOINT_POSITION;
-            const double values[2] = {is_position ? d_->qpos[m_->jnt_qposadr[source.object]] : d_->qvel[dof],
-                                      _joint_command(source.actuator, is_position)};
-            signals_.add(source.id, d_->time, values, 2);
+            const double values[2] = {is_position ? d->qpos[m_->jnt_qposadr[source.object]] : d->qvel[dof],
+                                      _joint_command(d, source.actuator, is_position)};
+            signals_.add(source.id, d->time, values, 2);
         }
     }
 
@@ -4852,7 +4974,7 @@ public:
      * position of the joint times the gear (as those of <position> and <velocity>). The position is that of a
      * zero force at rest, and the velocity, that of a zero force.
      */
-    double _joint_command(const int& actuator, const bool& is_position)
+    double _joint_command(const mjData* d, const int& actuator, const bool& is_position)
     {
         const double none = std::numeric_limits<double>::quiet_NaN();
         if (actuator < 0)
@@ -4867,7 +4989,7 @@ public:
         }
         if (m_->actuator_biastype[actuator] != mjBIAS_AFFINE || m_->actuator_gaintype[actuator] != mjGAIN_FIXED)
             return none;
-        const double force = m_->actuator_gainprm[mjNGAIN * actuator] * d_->ctrl[actuator];
+        const double force = m_->actuator_gainprm[mjNGAIN * actuator] * d->ctrl[actuator];
         const mjtNum* bias = m_->actuator_biasprm + mjNBIAS * actuator;
         const double gear = m_->actuator_gear[6 * actuator];
         const double feedback = gear * (is_position ? bias[1] : (bias[1] == 0 ? bias[2] : 0));
@@ -4886,7 +5008,9 @@ public:
         const MessageScope scope(messages_);
         const auto now = steady_clock::now();
         int steps = 0;
-        while (steps < max_steps_per_tick_)
+        if (replaying_)
+            _replay_tick(now);
+        while (!replaying_ && steps < max_steps_per_tick_)
         {
             std::lock_guard<std::mutex> lock(physics_mutex_);
             const double target = anchor_simulation_time_
@@ -4965,6 +5089,657 @@ public:
     }
 
     //----------------------------------------------------------------------------------------------
+    // Recordings of the simulation
+    //----------------------------------------------------------------------------------------------
+
+    std::shared_ptr<StateRecorder> _state_recorder()
+    {
+        std::lock_guard<std::mutex> lock(state_recorder_mutex_);
+        return state_recorder_;
+    }
+
+    void _start_state_recording(const std::string& file, const std::string& function_name)
+    {
+        namespace fs = std::filesystem;
+        if (fs::path(file).extension() != ".mjrec")
+            throw std::invalid_argument(function_name + ". The name of the file \"" + file + "\" must end in .mjrec.");
+        if (replaying_)
+            throw std::runtime_error(function_name + ". A recording is being replayed (see end_replay()).");
+        if (_state_recorder())
+            throw std::runtime_error(function_name + ". The simulation is already being recorded.");
+#ifdef DQ_MUJOCO_HAS_GUI
+        _keep_changes();
+#endif
+
+        // The model is written by the thread of the recorder, from a copy, as save_model() does. All its files are included.
+        std::string name = fs::path(xml_model_).filename().string();
+        const std::shared_ptr<mjSpec> spec(mj_copySpec(spec_), [](mjSpec* s) { if (s) mj_deleteSpec(s); });
+        if (!spec)
+            throw std::runtime_error(function_name + ". Failed to copy the scene.");
+        auto model = [spec, name, files = memory_files_, folder = model_folder_]() {
+            DQ_MujocoSceneBuilder::Impl::SavedScene scene =
+                DQ_MujocoSceneBuilder::Impl::save(spec.get(), files, folder, fs::path());
+            return DQ_MujocoModel{name, std::move(scene.xml), std::move(scene.files)};
+        };
+
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        auto recorder = std::make_shared<StateRecorder>(file, m_, std::move(model));
+        recorded_drawings_ = recorded_frame_poses_ = -1;
+        std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
+        state_recorder_ = std::move(recorder);
+        state_recording_error_.clear();
+    }
+
+    /**
+     * @brief _stop_state_recording completes the recording, if there is one. The caller must not hold any lock.
+     * @return The recording. If it failed, state_recording_error_ says why.
+     */
+    std::shared_ptr<StateRecorder> _stop_state_recording()
+    {
+        std::shared_ptr<StateRecorder> recorder;
+        {
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            if (state_recorder_)
+                _record_drawings();  // what changed after the last step
+            std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
+            recorder.swap(state_recorder_);
+        }
+        if (!recorder)
+            return nullptr;
+        if (recorder->lost_steps() > 0)
+            _report(MESSAGE::WARNING, std::to_string(recorder->lost_steps()) + " steps were not recorded: the disk could not "
+                                      "keep up with the simulation.");
+        try
+        {
+            recorder->finish();
+        }
+        catch (const std::exception& e)
+        {
+            std::lock_guard<std::mutex> lock(state_recorder_mutex_);
+            state_recording_error_ = e.what();
+        }
+        if (!recorder->failed() && recorder->steps() > 0)
+            last_state_recording_ = std::filesystem::absolute(recorder->file()).string();
+        return recorder;
+    }
+
+    /**
+     * @brief _end_state_recording completes the recording because of something else that the program did.
+     * @param reason Empty: do not tell it.
+     */
+    void _end_state_recording(const std::string& reason)
+    {
+        const auto recorder = _stop_state_recording();
+        if (!recorder)
+            return;
+        if (recorder->failed())
+            _report(MESSAGE::FAILURE, state_recording_error_);
+        else if (!reason.empty())
+            _report(MESSAGE::WARNING, "The recording of the simulation ended, since " + reason + ".");
+    }
+
+    void _report(const MESSAGE& type, const std::string& text)
+    {
+        messages_.add(type, text);
+        if (type != MESSAGE::INFO)
+            std::cerr << "DQ_MujocoInterface: " << text << std::endl;
+    }
+
+    /**
+     * @brief _record_step adds the values with which mj_step() is about to run, if the simulation is recorded. It only copies
+     *        them. The caller must hold physics_mutex_.
+     */
+    void _record_step()
+    {
+        if (!state_recorder_)
+            return;
+        if (state_recorder_->failed())
+        {
+            std::lock_guard<std::mutex> lock(state_recorder_mutex_);
+            try
+            {
+                state_recorder_->finish();
+            }
+            catch (const std::exception& e)
+            {
+                state_recording_error_ = e.what();
+                _report(MESSAGE::FAILURE, state_recording_error_);
+            }
+            state_recorder_.reset();
+            return;
+        }
+        _record_drawings();
+        // Real time does not wait for the disk
+        double* row = state_recorder_->begin_row(!simulation_running_);
+        if (!row)
+            return;
+        const RowLayout& layout = state_recorder_->layout();
+        write_row(m_, d_, layout, row);
+        double* motor = row + layout.motors;
+        {
+            std::lock_guard<std::mutex> lock(command_mutex_);
+            for (int i = 0; i < m_->nu; i++, motor += RowLayout::MOTOR_SIZE)
+            {
+                const MotorCommand& c = motor_commands_[i];
+                const double values[RowLayout::MOTOR_SIZE] = {1, c.position, c.velocity, c.force, c.kp, c.kd};
+                if (motor_command_active_[i])
+                    std::copy(values, values + RowLayout::MOTOR_SIZE, motor);
+                else
+                    std::fill(motor, motor + RowLayout::MOTOR_SIZE, 0);
+            }
+        }
+        state_recorder_->end_row();
+    }
+
+    // The caller must hold physics_mutex_
+    void _record_event(const RecordedEvent::Type& type)
+    {
+        if (state_recorder_)
+            state_recorder_->add_event(type);
+    }
+
+    /**
+     * @brief _record_drawings records what the program draws, if it changed: the reference frames, the trajectories (but not
+     *        those of the GUI, nor the points of the trails, which grow again) and the harnesses. If only the frames moved, only
+     *        their poses. The caller must hold physics_mutex_, and there must be a recorder.
+     */
+    void _record_drawings()
+    {
+        const long drawings = drawings_version_, poses = frame_poses_version_;
+        if (recorded_drawings_ != drawings)
+        {
+            recorded_drawings_ = drawings;
+            recorded_frame_poses_ = -1;
+            ByteWriter w;
+            {
+                std::lock_guard<std::mutex> lock(reference_frames_mutex_);
+                w.value(static_cast<std::uint64_t>(reference_frames_.size()));
+                for (const auto& [name, frame] : reference_frames_)
+                {
+                    w.text(name);
+                    w.value(frame.axis_length);
+                    w.value(frame.axis_width);
+                    w.value(frame.opacity);
+                    w.value(static_cast<std::uint8_t>(frame.show_label));
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lock(trajectories_mutex_);
+                w.value(static_cast<std::uint64_t>(std::count_if(trajectories_.begin(), trajectories_.end(), [](const auto& t) {
+                    return !is_gui_trail(t.first); })));
+                for (const auto& [name, t] : trajectories_)
+                {
+                    if (is_gui_trail(name))
+                        continue;
+                    w.text(name);
+                    w.value(t.rgba);
+                    w.value(t.line_width);
+                    for (const bool flag : {t.hidden, t.is_trail, t.has_source})
+                        w.value(static_cast<std::uint8_t>(flag));
+                    w.value(static_cast<std::int32_t>(t.source));
+                    w.text(t.source_name);
+                    w.value(static_cast<std::uint64_t>(t.max_points));
+                    w.value(t.min_distance);
+                    w.value(static_cast<std::uint64_t>(t.is_trail ? 0 : t.points.size()));
+                    if (!t.is_trail)
+                        for (const auto& point : t.points)
+                            w.value(point);
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lock(command_mutex_);
+                w.value(static_cast<std::uint64_t>(harnesses_.size()));
+                for (const auto& [name, h] : harnesses_)
+                {
+                    w.text(name);
+                    w.raw(h.anchor, sizeof(h.anchor));
+                    w.raw(h.attachment, sizeof(h.attachment));
+                    for (const double v : {h.length, h.stiffness, h.damping, h.swing_damping})
+                        w.value(v);
+                    w.value(static_cast<std::int32_t>(h.type));
+                    w.value(static_cast<std::uint8_t>(h.enabled));
+                }
+            }
+            state_recorder_->add_drawings(std::move(w.bytes));
+        }
+        if (recorded_frame_poses_ != poses)
+        {
+            recorded_frame_poses_ = poses;
+            ByteWriter w;
+            std::lock_guard<std::mutex> lock(reference_frames_mutex_);
+            for (const auto& [name, frame] : reference_frames_)
+            {
+                w.text(name);
+                w.raw(frame.pose.q.data(), 8 * sizeof(double));
+            }
+            if (!w.bytes.empty())
+                state_recorder_->add_event(RecordedEvent::Type::FRAMES, w.bytes.data(), w.bytes.size());
+        }
+    }
+
+    // A value of the program, for the Plots panel and for the recording
+    void _plot(const std::string& name, const double& time, const double* values, const std::size_t& n)
+    {
+        if (_is_replayed(&ReplayNames::plots, name))
+            return;
+        if (signals_.is_enabled())
+            signals_.add(name, time, values, n);
+        if (const auto recorder = _state_recorder())
+            recorder->add_plot(name, time, values, n);
+    }
+
+    //----------------------------------------------------------------------------------------------
+    // Replay of a recording
+    //----------------------------------------------------------------------------------------------
+
+    void _load_state_recording(const std::string& file)
+    {
+        _end_state_recording("another model was loaded");
+        const MessageScope scope(messages_);
+        auto recording = std::make_unique<StateRecording>(file);
+        CompiledModel compiled;
+        recording->compile(compiled);
+        DQ_MujocoModel model = recording->model();
+        // Of the simulation that was running here: what the user sees stays as it is
+        const bool same_model = model_loaded_ && m_->nnames == compiled.model->nnames
+                                && std::equal(m_->names, m_->names + m_->nnames, compiled.model->names);
+        const std::string tracked = camera_tracking_body_;
+        _set_model(compiled, model.name, same_model);
+        if (same_model)
+            camera_tracking_body_ = tracked;
+        memory_files_ = std::move(model.assets);
+        model_folder_.clear();
+
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        replay_data_ = mj_makeData(m_);
+        if (!replay_data_)
+            throw std::runtime_error("Failed to allocate the data of the recording.");
+        {
+            std::lock_guard<std::mutex> names_lock(replay_names_mutex_);
+            replay_names_.plots.insert(recording->plots().begin(), recording->plots().end());
+        }
+        replay_ = std::move(recording);
+        replay_layout_ = std::make_unique<RowLayout>(m_);
+        replay_steps_ = replay_->steps();
+        replay_timestep_ = replay_->timestep();
+        replay_speed_ = 1;
+        replay_notice_ = false;
+        replaying_ = true;
+        _show_replay(0, true);
+    }
+
+    /**
+     * @brief _forget_replay ends the replay. The simulation can continue from the state that it shows. The caller must hold
+     *        physics_mutex_, or have stopped the threads.
+     */
+    void _forget_replay()
+    {
+        replaying_ = false;
+        replay_.reset();
+        replay_layout_.reset();
+        if (replay_data_)
+            mj_deleteData(replay_data_);
+        replay_data_ = nullptr;
+        replay_step_ = replay_steps_ = 0;
+        replay_drawings_ = -1;
+        std::lock_guard<std::mutex> lock(replay_names_mutex_);
+        replay_names_ = ReplayNames();
+    }
+
+    void _end_replay()
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        if (!replaying_)
+            return;
+        _forget_replay();
+        _anchor_real_time();
+        std::lock_guard<std::mutex> command_lock(command_mutex_);
+        std::fill(command_pending_.begin(), command_pending_.end(), 0);
+        external_wrenches_.clear();
+    }
+
+    /**
+     * @brief _ignore_in_replay whether what the program asks has no effect, since the state is that of a recording. It is told
+     *        once. The caller must not hold the lock of the messages.
+     */
+    bool _ignore_in_replay()
+    {
+        if (!replaying_)
+            return false;
+        if (!replay_notice_.exchange(true))
+            messages_.add(MESSAGE::INFO, "The commands have no effect: a recording is being replayed",
+                          "The state of the simulation is that of the recording. end_replay(), or Continue from here in the "
+                          "window, simulates again from this instant.");
+        return true;
+    }
+
+    void _check_not_replaying(const std::string& function) const
+    {
+        if (replaying_)
+            throw std::runtime_error("Bad call in DQ_MujocoInterface::" + function + ". A recording is being replayed, so its "
+                                     "scene cannot be edited. Call end_replay() first (Continue from here, in the window).");
+    }
+
+    // Whether something that the program names is one of the recording, which replays it
+    bool _is_replayed(std::set<std::string> ReplayNames::* names, const std::string& name)
+    {
+        if (!replaying_)
+            return false;
+        std::lock_guard<std::mutex> lock(replay_names_mutex_);
+        return (replay_names_.*names).count(name) > 0;
+    }
+
+    /**
+     * @brief _apply_replay_row sets the values of a step in d_, or in replay_data_. The caller must hold physics_mutex_.
+     */
+    void _apply_replay_row(mjData* d, const double* row)
+    {
+        apply_row(m_, d, *replay_layout_, row);
+        const double* motor = row + replay_layout_->motors;
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        for (int i = 0; i < m_->nu; i++, motor += RowLayout::MOTOR_SIZE)
+        {
+            motor_command_active_[i] = motor[0] != 0;
+            motor_commands_[i] = {motor[1], motor[2], motor[3], motor[4], motor[5]};
+        }
+    }
+
+    /**
+     * @brief _replay_step replays the next step: MuJoCo computes it from its recorded values, so that the contacts, the forces
+     *        and the sensors are also those of the simulation. The caller must hold physics_mutex_.
+     */
+    void _replay_step()
+    {
+        _apply_replay_row(d_, replay_->row(replay_step_));
+        _compute_step();
+        mju_zero(d_->xfrc_applied, 6 * m_->nbody);  // they are of the step, as in _remove_wrenches()
+        _finish_step();
+        replay_step_++;
+        _apply_replay_drawings(replay_step_);
+        _apply_replay_events(replay_step_, true);
+    }
+
+    /**
+     * @brief _apply_replay_events does what the program did after some steps. The caller must hold physics_mutex_.
+     * @param with_messages False to go through the past again
+     */
+    void _apply_replay_events(const long& step, const bool& with_messages)
+    {
+        for (const RecordedEvent* e : replay_->events(step))
+        {
+            ByteReader reader(e->bytes);
+            switch (e->type)
+            {
+            case RecordedEvent::Type::CLEAR:
+                signals_.clear();
+                _clear_trails();
+                break;
+            case RecordedEvent::Type::FRAMES:
+                _set_replay_frames(e->bytes, true);
+                break;
+            case RecordedEvent::Type::PLOT:
+            {
+                const std::size_t id = static_cast<std::size_t>(reader.value<std::int32_t>());
+                const double time = reader.value<double>();
+                std::vector<double> values(reader.left() / sizeof(double));
+                std::memcpy(values.data(), reader.raw(values.size() * sizeof(double)), values.size() * sizeof(double));
+                if (signals_.is_enabled() && id < replay_->plots().size())
+                    signals_.add(replay_->plots()[id], time, values.data(), values.size());
+                break;
+            }
+            case RecordedEvent::Type::MESSAGE:
+                if (with_messages)
+                {
+                    const MESSAGE type = static_cast<MESSAGE>(reader.value<std::int32_t>());
+                    messages_.add(type, reader.text());
+                }
+                break;
+            }
+        }
+    }
+
+    void _set_replay_frames(const std::vector<char>& bytes, const bool& with_trails)
+    {
+        for (ByteReader reader(bytes); !reader.at_end();)
+        {
+            const std::string name = reader.text();
+            Matrix<double, 8, 1> q;
+            std::memcpy(q.data(), reader.raw(8 * sizeof(double)), 8 * sizeof(double));
+            std::array<mjtNum, 3> p;
+            {
+                std::lock_guard<std::mutex> lock(reference_frames_mutex_);
+                const auto it = reference_frames_.find(name);
+                if (it == reference_frames_.end())
+                    continue;
+                it->second.set_pose(DQ(q));
+                std::copy_n(it->second.pos, 3, p.begin());
+            }
+            if (with_trails)
+                _update_frame_trails(name, p.data());
+        }
+    }
+
+    /**
+     * @brief _apply_replay_drawings puts what the program had drawn after some steps, if it is not there yet. The caller must
+     *        hold physics_mutex_.
+     */
+    void _apply_replay_drawings(const long& step)
+    {
+        const int index = replay_->drawings_index(step);
+        if (index == replay_drawings_)
+            return;
+        replay_drawings_ = index;
+        const std::vector<char> bytes = index >= 0 ? replay_->drawings(index) : std::vector<char>(3 * sizeof(std::uint64_t), 0);
+        ByteReader r(bytes);
+        ReplayNames before;
+        {
+            std::lock_guard<std::mutex> lock(replay_names_mutex_);
+            before = replay_names_;
+        }
+        ReplayNames now;
+        now.plots = before.plots;
+        {
+            std::lock_guard<std::mutex> lock(reference_frames_mutex_);
+            for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
+            {
+                const std::string name = r.text();
+                now.frames.insert(name);
+                ReferenceFrame& frame = reference_frames_[name];
+                frame.axis_length = r.value<double>();
+                frame.axis_width = r.value<double>();
+                frame.opacity = r.value<float>();
+                frame.show_label = r.value<std::uint8_t>() != 0;
+            }
+            for (const std::string& name : before.frames)
+                if (!now.frames.count(name))
+                    reference_frames_.erase(name);
+        }
+        {
+            std::lock_guard<std::mutex> lock(trajectories_mutex_);
+            for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
+            {
+                const std::string name = r.text();
+                now.trajectories.insert(name);
+                Trajectory t;
+                t.rgba = r.value<std::array<float, 4>>();
+                t.line_width = r.value<float>();
+                t.hidden = r.value<std::uint8_t>() != 0;
+                t.is_trail = r.value<std::uint8_t>() != 0;
+                t.has_source = r.value<std::uint8_t>() != 0;
+                t.source = static_cast<TRAIL_SOURCE>(r.value<std::int32_t>());
+                t.source_name = r.text();
+                t.max_points = static_cast<std::size_t>(r.value<std::uint64_t>());
+                t.min_distance = r.value<double>();
+                for (std::uint64_t points = r.value<std::uint64_t>(); points > 0; points--)
+                    t.points.push_back(r.value<std::array<mjtNum, 3>>());
+                if (t.has_source && t.source != TRAIL_SOURCE::REFERENCE_FRAME)
+                {
+                    t.source_id = mj_name2id(m_, t.source == TRAIL_SOURCE::BODY ? mjOBJ_BODY : mjOBJ_SITE, t.source_name.c_str());
+                    t.has_source = t.source_id >= 0;
+                }
+                Trajectory& shown = trajectories_[name];
+                if (before.trajectories.count(name) && shown.is_trail && t.is_trail && shown.source_name == t.source_name)
+                    t.points.swap(shown.points);  // it goes on
+                shown = std::move(t);
+            }
+            for (const std::string& name : before.trajectories)
+                if (!now.trajectories.count(name))
+                    trajectories_.erase(name);
+        }
+        {
+            std::lock_guard<std::mutex> lock(command_mutex_);
+            harnesses_.clear();
+            for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
+            {
+                const std::string name = r.text();
+                Harness h;
+                h.body = mj_name2id(m_, mjOBJ_BODY, name.c_str());
+                std::memcpy(h.anchor, r.raw(sizeof(h.anchor)), sizeof(h.anchor));
+                std::memcpy(h.attachment, r.raw(sizeof(h.attachment)), sizeof(h.attachment));
+                for (double* v : {&h.length, &h.stiffness, &h.damping, &h.swing_damping})
+                    *v = r.value<double>();
+                h.type = static_cast<HARNESS_TYPE>(r.value<std::int32_t>());
+                h.enabled = r.value<std::uint8_t>() != 0;
+                if (h.body > 0)
+                    harnesses_[name] = h;
+            }
+        }
+        std::lock_guard<std::mutex> lock(replay_names_mutex_);
+        replay_names_ = std::move(now);
+    }
+
+    /**
+     * @brief _show_replay jumps to the instant after some steps. The caller must hold physics_mutex_.
+     * @param with_history Fill also the plots and the trails with the seconds before it. It takes some milliseconds.
+     */
+    void _show_replay(const long& step, const bool& with_history)
+    {
+        const MessageScope scope(messages_, true);
+        _apply_replay_drawings(step);
+        if (with_history)
+            _replay_history(step);
+        _apply_replay_row(d_, replay_->row(std::max(0L, step - 1)));
+        messages_.set_simulation_time(d_->time);
+        if (step > 0)
+            mj_step(m_, d_);
+        else
+            mj_forward(m_, d_);
+        mju_zero(d_->xfrc_applied, 6 * m_->nbody);
+        if (const std::vector<char>* frames = replay_->frames(step))
+            _set_replay_frames(*frames, false);
+        replay_step_ = step;
+        if (with_history)
+            _finish_step();
+        _anchor_real_time();
+        if (simulation_running_)
+            _publish_state();
+    }
+
+    /**
+     * @brief _replay_history empties the plots and the trails, and fills them with the last seconds before an instant, with
+     *        fewer samples than the simulation. The caller must hold physics_mutex_.
+     */
+    void _replay_history(const long& step)
+    {
+        static constexpr double SECONDS = 10, MAX_TIME_US = 10000;
+        last_replay_history_ = steady_clock::now();
+        signals_.clear();
+        _clear_trails();
+        bool sampled = false;
+        {
+            std::lock_guard<std::mutex> lock(trajectories_mutex_);
+            _for_each_trajectory([&](const Trajectory& t) { sampled = sampled || t.is_trail; });
+        }
+#ifdef DQ_MUJOCO_HAS_GUI
+        sampled = sampled || (signals_.is_enabled() && !plot_sources_.empty());
+#endif
+        if (!sampled && (!signals_.is_enabled() || replay_->plots().empty()))
+            return;
+        const long first = std::max(0L, step - std::lround(SECONDS / replay_->timestep()));
+        const double samples = std::clamp(MAX_TIME_US / std::max(1.0, avg_computation_time_microseconds_.load()), 20.0, 300.0);
+        const long stride = std::max(1L, std::lround(static_cast<double>(step - first) / samples));
+        for (long k = first; k <= step; k++)
+        {
+            _apply_replay_events(k, false);
+            if (!sampled || k == step || (step - k) % stride != 0)
+                continue;
+            _apply_replay_row(replay_data_, replay_->row(k));
+            mj_forward(m_, replay_data_);
+#ifdef DQ_MUJOCO_HAS_GUI
+            _sample_signals(replay_data_, replay_data_->time);
+#endif
+            _update_trails(replay_data_);
+        }
+    }
+
+    // It is at the end, or at the beginning if it goes backwards
+    bool _replay_ended() const
+    {
+        return replaying_ && (replay_speed_ > 0 ? replay_step_ >= replay_steps_ : replay_step_ == 0);
+    }
+
+    void _set_replay_step(const long& step)
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        if (replaying_)
+            _show_replay(std::clamp(step, 0L, replay_steps_.load()), true);
+    }
+
+    /**
+     * @brief _replay_tick is _physics_tick() for a recording: it goes to the step of the wall-clock time, at the speed of
+     *        set_replay_speed(), which can be negative.
+     */
+    void _replay_tick(const steady_clock::time_point& now)
+    {
+        try
+        {
+            const double speed = replay_speed_;
+            const double timestep = replay_timestep_;
+            const int max_steps = std::max(1, static_cast<int>(max_steps_per_tick_ * std::max(1.0, std::abs(speed))));
+            auto target = [&]() {
+                return anchor_replay_step_ + speed * std::chrono::duration<double>(now - anchor_wall_time_).count() / timestep;
+            };
+            if (speed < 0)
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                const long step = std::max(0L, static_cast<long>(std::ceil(target())));
+                if (!replaying_ || step >= replay_step_)
+                    return;
+                // Each jump computes one step, but the plots and the trails take longer
+                const long steps = replay_step_ - step;
+                const auto anchor_time = anchor_wall_time_;
+                const double anchor_step = anchor_replay_step_;
+                _show_replay(step, step == 0 || now - last_replay_history_ > std::chrono::milliseconds(150));
+                anchor_wall_time_ = anchor_time;
+                anchor_replay_step_ = anchor_step;
+                rtf_window_simulated_ += static_cast<double>(steps) * timestep;
+                return;
+            }
+            for (int steps = 0;; steps++)
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                if (!replaying_ || replay_step_ >= replay_steps_ || static_cast<double>(replay_step_ + 1) > target())
+                    return;
+                if (steps == max_steps)
+                {
+                    _anchor_real_time();  // the computer cannot keep up: as fast as possible
+                    return;
+                }
+                _replay_step();
+                _publish_state();
+                rtf_window_simulated_ += timestep;
+            }
+        }
+        catch (const std::exception& e)
+        {
+            // It cannot be read further
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            replay_steps_ = replay_step_.load();
+            _report(MESSAGE::FAILURE, e.what());
+        }
+    }
+
+    //----------------------------------------------------------------------------------------------
     // Access to the state, safe while the threads run
     //----------------------------------------------------------------------------------------------
 
@@ -4993,6 +5768,8 @@ public:
     template<typename F>
     void modify_state(F&& f)
     {
+        if (_ignore_in_replay())
+            return;
         const MessageScope scope(messages_);
         std::lock_guard<std::mutex> lock(physics_mutex_);
         f();
@@ -5009,6 +5786,8 @@ public:
      */
     void command(const int& actuator_id, const double& value)
     {
+        if (_ignore_in_replay())
+            return;
         if (simulation_running_)
         {
             std::lock_guard<std::mutex> lock(command_mutex_);
@@ -5031,6 +5810,8 @@ public:
      */
     void motor_command(const int& actuator_id, const MotorCommand& motor_command)
     {
+        if (_ignore_in_replay())
+            return;
         std::lock_guard<std::mutex> lock(command_mutex_);
         motor_commands_[actuator_id] = motor_command;
         motor_command_active_[actuator_id] = 1;
@@ -5049,7 +5830,10 @@ public:
                                      "Call stop_simulation() before stepping it with "
                                      "trigger_next_simulation_step().");
         std::lock_guard<std::mutex> lock(physics_mutex_);
-        _step();
+        if (!replaying_)
+            _step();
+        else if (replay_step_ < replay_steps_)
+            _replay_step();
     }
 
     int _get_handle_from_map(const std::string& objectname)
@@ -7017,6 +7801,8 @@ void DQ_MujocoInterface::add_reference_frame(const std::string& name,
     if (name.empty())
         throw std::invalid_argument(function_name + ". The name cannot be empty.");
     std::lock_guard<std::mutex> lock(impl_->reference_frames_mutex_);
+    if (impl_->_is_replayed(&Impl::ReplayNames::frames, name))
+        return;
     if (impl_->reference_frames_.count(name))
         throw std::invalid_argument(function_name + ". The reference frame \"" + name + "\" already exists.");
     if (axis_length <= 0 || axis_width <= 0)
@@ -7030,6 +7816,7 @@ void DQ_MujocoInterface::add_reference_frame(const std::string& name,
     frame.opacity = static_cast<float>(opacity);
     frame.show_label = show_label;
     impl_->reference_frames_.emplace(name, frame);
+    impl_->drawings_version_++;
 }
 
 /**
@@ -7041,6 +7828,8 @@ void DQ_MujocoInterface::add_reference_frame(const std::string& name,
 void DQ_MujocoInterface::set_reference_frame_pose(const std::string& name, const DQ& pose)
 {
     const std::string function_name = error_msg_layout_ + "set_reference_frame_pose";
+    if (impl_->_is_replayed(&Impl::ReplayNames::frames, name))
+        return;
     std::unique_lock<std::mutex> lock(impl_->reference_frames_mutex_);
     auto it = impl_->reference_frames_.find(name);
     if (it == impl_->reference_frames_.end())
@@ -7050,18 +7839,12 @@ void DQ_MujocoInterface::set_reference_frame_pose(const std::string& name, const
         throw std::runtime_error(function_name + ". The pose must be a unit dual quaternion!");
 
     Impl::ReferenceFrame& frame = it->second;
-    frame.pose = pose;
-    mjtNum r[4];
-    pose_to_mujoco(pose, frame.pos, r);
-    mju_quat2Mat(frame.mat, r);
+    frame.set_pose(pose);
+    impl_->frame_poses_version_++;
     const std::array<mjtNum, 3> p = {frame.pos[0], frame.pos[1], frame.pos[2]};
     lock.unlock();
 
-    // The trails of the frame, if any
-    std::lock_guard<std::mutex> trajectories_lock(impl_->trajectories_mutex_);
-    for (auto& [trajectory_name, t] : impl_->trajectories_)
-        if (t.has_source && t.source == TRAIL_SOURCE::REFERENCE_FRAME && t.source_name == name)
-            t.add_trail_point(p.data());
+    impl_->_update_frame_trails(name, p.data());
 }
 
 /**
@@ -7088,6 +7871,9 @@ DQ DQ_MujocoInterface::get_reference_frame_pose(const std::string& name) const
  */
 void DQ_MujocoInterface::remove_reference_frame(const std::string& name)
 {
+    if (impl_->_is_replayed(&Impl::ReplayNames::frames, name))
+        return;
+    impl_->drawings_version_++;
     {
         std::lock_guard<std::mutex> lock(impl_->reference_frames_mutex_);
         if (impl_->reference_frames_.erase(name) == 0)
@@ -7215,7 +8001,7 @@ void DQ_MujocoInterface::add_trail_trajectory(const std::string& name,
     if (trail.source_id < 0)
         throw std::runtime_error(function_name + ". The " + (is_body ? "body" : "site") + " \"" + source_name
                                  + "\" does not exist in the model.");
-    trail.add_trail_point(impl_->_trail_position(trail));
+    trail.add_trail_point(impl_->_trail_position(trail, impl_->d_));
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     impl_->_insert_trajectory(name, std::move(trail), function_name);
 }
@@ -7241,6 +8027,9 @@ std::vector<DQ> DQ_MujocoInterface::get_trajectory(const std::string& name) cons
  */
 void DQ_MujocoInterface::clear_trajectory(const std::string& name)
 {
+    if (impl_->_is_replayed(&Impl::ReplayNames::trajectories, name))
+        return;
+    impl_->drawings_version_++;
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     impl_->_trajectory(name, error_msg_layout_ + "clear_trajectory").points.clear();
 }
@@ -7251,6 +8040,9 @@ void DQ_MujocoInterface::clear_trajectory(const std::string& name)
  */
 void DQ_MujocoInterface::remove_trajectory(const std::string& name)
 {
+    if (impl_->_is_replayed(&Impl::ReplayNames::trajectories, name))
+        return;
+    impl_->drawings_version_++;
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     impl_->_trajectory(name, error_msg_layout_ + "remove_trajectory");  // throws if it does not exist
     impl_->trajectories_.erase(name);
@@ -7279,6 +8071,7 @@ std::vector<std::string> DQ_MujocoInterface::get_trajectory_names() const
  */
 void DQ_MujocoInterface::set_trajectory_style(const std::string& name, const Vector4d& rgba, const double& line_width)
 {
+    impl_->drawings_version_++;
     const std::string function_name = error_msg_layout_ + "set_trajectory_style";
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     impl_->_set_trajectory_style(impl_->_trajectory(name, function_name), rgba, line_width, function_name);
@@ -7290,6 +8083,7 @@ void DQ_MujocoInterface::set_trajectory_style(const std::string& name, const Vec
  */
 void DQ_MujocoInterface::set_trajectory_visible(const std::string& name, const bool& flag)
 {
+    impl_->drawings_version_++;
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     impl_->_trajectory(name, error_msg_layout_ + "set_trajectory_visible").hidden = !flag;
 }
@@ -7309,6 +8103,7 @@ bool DQ_MujocoInterface::is_trajectory_visible(const std::string& name) const
  */
 void DQ_MujocoInterface::set_trajectories_visible(const bool& flag)
 {
+    impl_->drawings_version_++;
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     impl_->_for_each_trajectory([&](Impl::Trajectory& t) { t.hidden = !flag; });
 }
@@ -7323,6 +8118,7 @@ void DQ_MujocoInterface::set_trajectories_visible(const bool& flag)
  */
 void DQ_MujocoInterface::set_trail_length(const std::string& name, const int& max_points, const double& min_distance)
 {
+    impl_->drawings_version_++;
     const std::string function_name = error_msg_layout_ + "set_trail_length";
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     Impl::Trajectory& trail = impl_->_trajectory(name, function_name);
@@ -7644,6 +8440,9 @@ void DQ_MujocoInterface::add_harness(const std::string& bodyname,
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "add_harness. The world cannot have a harness.");
+    if (impl_->_ignore_in_replay())
+        return;
+    impl_->drawings_version_++;
 
     Impl::Harness harness;
     harness.body = body;
@@ -7661,6 +8460,9 @@ void DQ_MujocoInterface::add_harness(const std::string& bodyname,
  */
 void DQ_MujocoInterface::set_harness_length(const std::string& bodyname, const double& length)
 {
+    if (impl_->_ignore_in_replay())
+        return;
+    impl_->drawings_version_++;
     if (length < 0)
         throw std::invalid_argument(error_msg_layout_ + "set_harness_length. The length must be non-negative.");
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
@@ -7673,6 +8475,9 @@ void DQ_MujocoInterface::set_harness_length(const std::string& bodyname, const d
  */
 void DQ_MujocoInterface::set_harness_enabled(const std::string& bodyname, const bool& flag)
 {
+    if (impl_->_ignore_in_replay())
+        return;
+    impl_->drawings_version_++;
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     impl_->_harness(bodyname).enabled = flag;
 }
@@ -7683,6 +8488,9 @@ void DQ_MujocoInterface::set_harness_enabled(const std::string& bodyname, const 
  */
 void DQ_MujocoInterface::remove_harness(const std::string& bodyname)
 {
+    if (impl_->_ignore_in_replay())
+        return;
+    impl_->drawings_version_++;
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     impl_->_harness(bodyname);
     impl_->harnesses_.erase(bodyname);
@@ -7722,6 +8530,9 @@ DQ_MujocoInterface::Harness DQ_MujocoInterface::get_harness(const std::string& b
  */
 void DQ_MujocoInterface::set_harness(const std::string& bodyname, const Harness& harness)
 {
+    if (impl_->_ignore_in_replay())
+        return;
+    impl_->drawings_version_++;
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     impl_->_set_harness_values(impl_->_harness(bodyname), harness, error_msg_layout_ + "set_harness");
 }
@@ -7893,6 +8704,188 @@ void DQ_MujocoInterface::set_state(const SimulationState& state)
     if (state.empty())
         throw std::invalid_argument(function_name + ". The state is empty: use one from get_state().");
     impl_->restore_state(state.data_->state, function_name);
+}
+
+
+/**
+ * @brief Record the simulation in a file, to replay it later (see load_state_recording())
+ * @param file Its name must end in .mjrec. It is replaced, if it exists.
+ *
+ * The file has the model, with its meshes and textures, so it can be opened in another computer; the state and the commands
+ * of each step; and what the program gives: the signals of plot(), the messages of log_message(), the reference frames, the
+ * trajectories and the harnesses. For a video of the window, see start_recording().
+ *
+ * It works in the two ways to run the simulation, also if it is already running. Each step only copies its values in memory,
+ * and another thread writes them. In real time, if the disk cannot keep up for about 10 s, the steps that do not fit are not
+ * recorded, and a message tells how many. With trigger_next_simulation_step(), the simulation waits for the disk instead.
+ *
+ * The recording ends with stop_state_recording(), when the scene is edited (edit_scene()), or when another model is
+ * loaded. If the program crashes, the file can be replayed until about a second before.
+ *
+ * Call it from the main thread.
+ *
+ * @throws std::invalid_argument If the name does not end in .mjrec
+ * @throws std::runtime_error If no model is loaded, the simulation is already recorded, a recording is being replayed, or the
+ *         file cannot be created
+ */
+void DQ_MujocoInterface::start_state_recording(const std::string& file)
+{
+    _check_model();
+    impl_->_start_state_recording(file, error_msg_layout_ + "start_state_recording");
+}
+
+/**
+ * @brief Complete the recording started with start_state_recording(). Without one, it does nothing.
+ * @throws std::runtime_error If it could not be written (e.g., the disk is full)
+ */
+void DQ_MujocoInterface::stop_state_recording()
+{
+    impl_->_stop_state_recording();
+    std::string error;
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_recorder_mutex_);
+        error.swap(impl_->state_recording_error_);
+    }
+    if (!error.empty())
+        throw std::runtime_error(error_msg_layout_ + "stop_state_recording. " + error);
+}
+
+/**
+ * @brief Whether the simulation is being recorded (see start_state_recording())
+ */
+bool DQ_MujocoInterface::is_state_recording() const
+{
+    return impl_->_state_recorder() != nullptr;
+}
+
+/**
+ * @brief Load a recording of start_state_recording(), to replay it as if it was being simulated
+ * @param file The .mjrec file.
+ *
+ * It loads the model of the recording, as load_model() (call it while no other thread uses this object), and shows its
+ * first instant. start_simulation() then replays it in real time, and trigger_next_simulation_step() replays a step. All
+ * the getters, the sensors, the cameras, the plots and the trails give what happened in the simulation at each instant:
+ * @code
+ * mi.load_state_recording("experiment.mjrec");
+ * mi.start_simulation();
+ * while (!mi.should_close_window())
+ *     show(mi.get_joint_positions(joints), mi.get_simulation_time());
+ * @endcode
+ *
+ * The commands, the teleports and the forces of the program have no effect, so the program that made the recording can also be
+ * used to replay it. What it plots or draws with the names of the recording is ignored, and the rest is added. The scene cannot be
+ * edited. reset_simulation() goes back to the beginning. The replay stops at the end of the recording.
+ *
+ * end_replay() continues with the simulation from the instant shown.
+ *
+ * @throws std::runtime_error If the file cannot be read, or it is not a recording
+ */
+void DQ_MujocoInterface::load_state_recording(const std::string& file)
+{
+    impl_->_load_state_recording(file);
+}
+
+/**
+ * @brief Whether a recording is being replayed: from load_state_recording() until end_replay() or load_model()
+ */
+bool DQ_MujocoInterface::is_replaying() const
+{
+    return impl_->replaying_;
+}
+
+/**
+ * @brief Leave the recording, and simulate from the instant that it shows, with the commands that it had
+ *
+ * The program can then send commands again, and the scene can be edited. If the simulation was running, it goes on. The wrenches of
+ * set_external_wrench() are not kept. Without a recording, it does nothing.
+ */
+void DQ_MujocoInterface::end_replay()
+{
+    impl_->_end_replay();
+}
+
+/**
+ * @brief Go to an instant of the recording
+ * @param seconds From the beginning of the recording. It is limited to its duration.
+ *
+ * It works also while it is replayed. The plots and the trails show the 10 s before that instant.
+ *
+ * @throws std::runtime_error If no recording is being replayed
+ */
+void DQ_MujocoInterface::set_replay_time(const double& seconds)
+{
+    const std::string function_name = error_msg_layout_ + "set_replay_time";
+    if (!impl_->replaying_)
+        throw std::runtime_error(function_name + ". No recording is being replayed (see load_state_recording()).");
+    if (std::isnan(seconds))
+        throw std::invalid_argument(function_name + ". The time is not a number.");
+    impl_->_set_replay_step(std::lround(std::clamp(seconds, 0.0, get_replay_duration()) / impl_->replay_timestep_));
+}
+
+/**
+ * @brief The instant of the recording that is shown, in seconds from its beginning
+ *
+ * get_simulation_time() gives the time that the simulation had then, which is different if it was not recorded from zero, or if it
+ * was reset.
+ * @return 0 if no recording is being replayed
+ */
+double DQ_MujocoInterface::get_replay_time() const
+{
+    return static_cast<double>(impl_->replay_step_) * impl_->replay_timestep_;
+}
+
+/**
+ * @brief The duration of the recording, in seconds of the simulation (0 if no recording is being replayed)
+ */
+double DQ_MujocoInterface::get_replay_duration() const
+{
+    return static_cast<double>(impl_->replay_steps_) * impl_->replay_timestep_;
+}
+
+/**
+ * @brief Set how fast start_simulation() replays the recording
+ * @param speed 1: as it was (the default); 0.5: at half the speed; -1: backwards.
+ * @throws std::invalid_argument If it is zero (see stop_simulation()) or not finite
+ */
+void DQ_MujocoInterface::set_replay_speed(const double& speed)
+{
+    if (!std::isfinite(speed) || speed == 0)
+        throw std::invalid_argument(error_msg_layout_ + "set_replay_speed. The speed must be finite, and not zero.");
+    std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
+    impl_->replay_speed_ = speed;
+    if (impl_->model_loaded_)
+        impl_->_anchor_real_time();
+}
+
+double DQ_MujocoInterface::get_replay_speed() const
+{
+    return impl_->replay_speed_;
+}
+
+/**
+ * @brief Write signals of a recording in a .csv file, e.g., to analyze them in Python or MATLAB
+ * @param recording The file of start_state_recording().
+ * @param file The .csv file. It is replaced, if it exists.
+ * @param signals What to write. By default, all the joints, the sensors and the signals of plot().
+ *
+ * Each row has the values of the same instant, with all their digits:
+ * - time: that of the simulation.
+ * - Joints: NAME.position, NAME.velocity and, with an actuator, NAME.command (its control) and NAME.force. Free joints:
+ *   the pose (x, y, z, qw, qx, qy, qz) and the velocities of MuJoCo (vx, vy, vz in the world, wx, wy, wz in the body), with the name
+ *   of the body if the joint has none.
+ * - Sensors: NAME, or NAME[0], NAME[1], ...
+ * - Bodies and sites: the pose in the world (x, y, z, qw, qx, qy, qz).
+ * - Signals of the program: their last value, as the sensors. Empty before the first one.
+ *
+ * It needs neither a window nor a loaded model, and it can be called from any thread.
+ *
+ * @throws std::invalid_argument If there is no such joint, sensor, etc.
+ * @throws std::runtime_error If the recording cannot be read, or the file cannot be written
+ */
+void DQ_MujocoInterface::export_state_recording(const std::string& recording, const std::string& file,
+                                                const RecordedSignals& signals)
+{
+    export_recording(recording, file, signals);
 }
 
 
@@ -8117,6 +9110,8 @@ void DQ_MujocoInterface::set_external_wrench(const std::string& bodyname, const 
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(function_name + ". The world cannot be pushed.");
+    if (impl_->_ignore_in_replay())
+        return;
     Impl::ExternalWrench external{body, {wrench.q(1), wrench.q(2), wrench.q(3)}, {wrench.q(5), wrench.q(6), wrench.q(7)}};
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     if (wrench.q.isZero(0))
@@ -8377,8 +9372,7 @@ void DQ_MujocoInterface::plot(const std::string& name, const double& value)
     _check_model();
     if (name.empty())
         throw std::invalid_argument(error_msg_layout_ + "plot. The name of the signal cannot be empty.");
-    if (impl_->signals_.is_enabled())
-        impl_->signals_.add(name, get_simulation_time(), &value, 1);
+    impl_->_plot(name, get_simulation_time(), &value, 1);
 }
 
 /**
@@ -8394,8 +9388,7 @@ void DQ_MujocoInterface::plot(const std::string& name, const VectorXd& values)
         throw std::invalid_argument(error_msg_layout_ + "plot. The name of the signal cannot be empty.");
     if (values.size() == 0)
         throw std::invalid_argument(error_msg_layout_ + "plot. The signal \"" + name + "\" has no values.");
-    if (impl_->signals_.is_enabled())
-        impl_->signals_.add(name, get_simulation_time(), values.data(), static_cast<std::size_t>(values.size()));
+    impl_->_plot(name, get_simulation_time(), values.data(), static_cast<std::size_t>(values.size()));
 }
 
 /**
@@ -8743,6 +9736,13 @@ bool DQ_MujocoInterface::is_panel_visible([[maybe_unused]] const PANEL& panel) c
 void DQ_MujocoInterface::log_message(const std::string& text, const MESSAGE& type)
 {
     impl_->messages_.add(type, text);
+    if (const auto recorder = impl_->_state_recorder())
+    {
+        ByteWriter bytes;
+        bytes.value(static_cast<std::int32_t>(type));
+        bytes.text(text);
+        recorder->add_event(RecordedEvent::Type::MESSAGE, bytes.bytes.data(), bytes.bytes.size());
+    }
 }
 
 /**

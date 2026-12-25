@@ -79,6 +79,7 @@ add_library(${PROJECT_NAME}
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoDistance.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoMessages.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoPreview.cpp
+    src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoRecording.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSignals.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSupportPolygon.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoViewMode.cpp

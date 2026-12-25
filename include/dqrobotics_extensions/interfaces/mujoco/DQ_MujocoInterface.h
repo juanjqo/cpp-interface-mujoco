@@ -356,6 +356,20 @@ public:
     };
 
     /**
+     * @brief What export_state_recording() writes, by name. If all the lists are empty: all the joints, the sensors and the
+     *        signals of plot().
+     */
+    struct RecordedSignals
+    {
+        std::vector<std::string> joints;   ///< position, velocity, command and force
+        std::vector<std::string> sensors;
+        std::vector<std::string> bodies;   ///< pose
+        std::vector<std::string> sites;    ///< pose
+        std::vector<std::string> plots;    ///< the names given to plot()
+        int every = 1;                     ///< steps between rows
+    };
+
+    /**
      * @brief The state of the simulation at an instant (see get_state() and set_state()). Its copies are cheap.
      */
     class SimulationState
@@ -526,6 +540,29 @@ public:
     // Go back to an instant of the simulation, e.g., to repeat an experiment from there. Both work also while it runs
     SimulationState get_state() const;
     void            set_state(const SimulationState& state);
+
+    // Record the simulation in a file (.mjrec), with its model. For a video, see start_recording().
+    void start_state_recording(const std::string& file);
+    void stop_state_recording();
+    bool is_state_recording() const;
+    // Replay it as if it was being simulated: start_simulation() and trigger_next_simulation_step() go through the
+    // recording, and the getters return what happened. The commands have no effect until end_replay(), which
+    // simulates again from the instant shown.
+    void load_state_recording(const std::string& file);
+    bool is_replaying() const;
+    void end_replay();
+    void   set_replay_time(const double& seconds);  // from the beginning of the recording
+    double get_replay_time() const;
+    double get_replay_duration() const;
+    void   set_replay_speed(const double& speed);   // of start_simulation(). Negative: backwards
+    double get_replay_speed() const;
+    // Write the signals of a recording in a .csv file
+    static void export_state_recording(const std::string& recording, const std::string& file,
+                                       const RecordedSignals& signals);
+    static void export_state_recording(const std::string& recording, const std::string& file)
+    {
+        export_state_recording(recording, file, RecordedSignals());
+    }
 
 
 

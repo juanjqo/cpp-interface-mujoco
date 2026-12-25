@@ -11,6 +11,7 @@ cd ~/git/cpp-interface-mujoco/build/examples
 ./twist_open_loop
 ./scene_builder
 ./force_sensor
+./record_and_replay
 ./demo
 ./stress_demo
 ```
@@ -23,6 +24,7 @@ cd ~/git/cpp-interface-mujoco/build/examples
 | [`floating_base`](../examples/floating_base.cpp) | A quadruped starts from its `home` keyframe, rocks its trunk with the leg actuators and gets pushed with `set_base_twist`; the camera follows it |
 | [`sensors`](../examples/sensors.cpp) | Reads sensors in real time: the IMU of a quadruped, touch sensors on its feet and a rangefinder under its trunk while it bobs up and down, and a force/torque sensor on the wrist of an arm |
 | [`force_sensor`](../examples/force_sensor.cpp) | An arm pushes a box on the floor to both sides, with a paddle on its flange and a force/torque sensor between them. [Plots](gui.md#plots) of the force of the sensor, and of the force that pushes the box, which is similar to its friction with the floor while it slides. A floating window shows the images of a [camera](sensors_and_cameras.md#cameras) on the end effector |
+| [`record_and_replay`](../examples/record_and_replay.cpp) | [Records a simulation and replays it](simulation.md#record-and-replay-a-simulation). First, without a window, an arm knocks down a wall of boxes, and the simulation is recorded in `record_and_replay.mjrec`. Then the file is read: its joints and sensors, the instant of the strongest hit, and its signals in a `.csv` file. The window shows it in real time, and that hit in slow motion. `./record_and_replay experiment.mjrec` replays any other recording |
 | [`cameras`](../examples/cameras.cpp) | Renders two cameras while the simulation runs: one on the trunk of a quadruped (RGB and depth, 30 Hz) and one fixed in the world (FAST quality, 10 Hz); writes their latest images to PPM files once per second. Also in HEADLESS mode (`./cameras headless`) |
 | [`scene_builder`](../examples/scene_builder.cpp) | Builds a scene in code (a table, two quadrupeds, an arm and a kinematic block moved with `set_body_pose`) and edits it while it runs in real time: a ball is dropped every 2 s and the oldest is removed; the arm's kinematics, moved to where it was placed, are drawn on its end effector |
 | [`gui`](../examples/gui.cpp) | The GUI of the viewer with a scene built in code (an arm, a quadruped, a rangefinder, a camera and free objects): select bodies to see their poses, watch the joints and sensors, change the visualization options, and pause, step and reset the simulation from the menu bar |
@@ -33,7 +35,7 @@ cd ~/git/cpp-interface-mujoco/build/examples
 
 All the examples show the [GUI](gui.md), if the library was built with it. The first three
 examples use `GenericManipulatorRobot`, a generic 6-DoF arm, `floating_base` uses
-`GenericQuadrupedRobot`, `force_sensor` uses the arm, `scene_builder` and `gui` use both, `mobile_manipulator` uses
+`GenericQuadrupedRobot`, `force_sensor` and `record_and_replay` use the arm, `scene_builder` and `gui` use both, `mobile_manipulator` uses
 `GenericManipulatorRobot` on a `GenericDifferentialRobot`, `demo` uses all of them and `GenericHumanoidRobot`, and `stress_demo` uses only the humanoid. They are from the
 [robots library](robots.md), so they need no model files.
 `twist_open_loop` uses [`examples/models/floating_box.xml`](../examples/models/floating_box.xml), a box with gravity

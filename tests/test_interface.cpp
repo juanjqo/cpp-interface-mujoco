@@ -20,7 +20,7 @@ Most tests run in HEADLESS mode. The ones that check the window (load_model_twic
 two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window,
 center_of_mass_in_window, support_polygon_in_window, camera_tracking,
 viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode, shadows_and_reflections_in_window_mode,
-window_screenshots, window_recording, plots_in_window) need a display; on a headless machine, use xvfb-run. window_recording needs
+window_screenshots, window_recording, plots_in_window, replay_in_window) need a display; on a headless machine, use xvfb-run. window_recording needs
 ffmpeg (it is skipped without it).
 */
 
@@ -5884,6 +5884,555 @@ static void large_scene_in_window()
     }
 }
 
+// All that the program can read of the scene of scene_with_states(), to compare two simulations exactly
+static std::vector<double> all_values(const DQ_MujocoInterface& mi)
+{
+    std::vector<double> values = {mi.get_simulation_time()};
+    auto add = [&](const VectorXd& v) { values.insert(values.end(), v.data(), v.data() + v.size()); };
+    const std::vector<std::string> joints = mi.get_joint_names(true);
+    add(mi.get_joint_positions(joints));
+    add(mi.get_joint_velocities(joints));
+    add(mi.get_joint_forces(joints));
+    for (const std::string body : {"robot_pelvis", "box", "ball"})
+    {
+        add(mi.get_base_pose(body).vec8());
+        add(mi.get_base_twist(body).vec8());
+        add(mi.get_body_pose(body).vec8());
+    }
+    add(mi.get_body_pose("hand").vec8());
+    add(mi.get_body_pose("table").vec8());
+    add(mi.get_site_pose("target").vec8());
+    values.push_back(mi.is_weld_enabled("grasp"));
+    for (const std::string& sensor : mi.get_sensor_names())
+        add(mi.get_sensor_data(sensor));
+    for (const auto& contact : mi.get_contacts("robot_pelvis"))
+    {
+        add(contact.point.vec4());
+        add(contact.force.vec4());
+    }
+    return values;
+}
+
+static DQ_MujocoSceneBuilder scene_to_record()
+{
+    DQ_MujocoSceneBuilder scene = scene_with_states();
+    scene.add_box("table", 1 + E_*0.5*(-3*i_ + 0.2*k_), {0.4, 0.4, 0.4});
+    return scene;
+}
+
+// The simulation of the tests of the recordings: with commands of several types, teleports, a reset, and what is drawn
+static std::vector<std::vector<double>> simulate_to_record(DQ_MujocoInterface& mi, const int& steps)
+{
+    const std::vector<std::string> joints = mi.get_joint_names(true);
+    const VectorXd zero = VectorXd::Zero(joints.size());
+    const VectorXd q_home = mi.get_joint_positions(joints);
+    std::vector<std::vector<double>> values;
+    for (int k = 0; k < steps; k++)
+    {
+        if (k == 10)
+            mi.add_harness("box", 2*i_ + 2*k_, 0.5, 200, 10);
+        if (k == 20)
+            mi.set_weld_enabled("grasp", true);
+        if (k == 100)
+            mi.set_external_wrench("robot_pelvis", 15*j_);
+        if (k == 150)
+            mi.set_external_wrench("robot_pelvis", DQ(0));
+        if (k == 200)
+            mi.set_initial_pose("table", 1 + E_*0.5*(-4*i_ + 0.2*k_));
+        if (k == 300)
+            mi.reset_simulation("home");
+        if (k == 350)
+            mi.set_base_pose("ball", 1 + E_*0.5*(3*i_ + 1*k_));
+        if (k == 400)
+            mi.remove_harness("box");
+        mi.set_joint_motor_commands(joints, q_home + VectorXd::Constant(joints.size(), 0.1*std::sin(0.02*k)), zero, zero,
+                                    VectorXd::Constant(joints.size(), 300), VectorXd::Constant(joints.size(), 6));
+        mi.set_site_pose("target", 1 + E_*0.5*(std::cos(0.01*k)*i_ + 1*k_));
+        mi.trigger_next_simulation_step();
+        values.push_back(all_values(mi));
+    }
+    return values;
+}
+
+static void record_and_replay()
+{
+    const TestDirectory folder("dq_mujoco_test_recordings");
+    const std::string file = (folder.path / "a.mjrec").string();
+    static constexpr int steps = 600;
+    std::vector<std::vector<double>> values, after;
+    {
+        DQ_MujocoInterface mi(HEADLESS);
+        CHECK_THROWS(std::runtime_error, mi.start_state_recording(file));  // no model
+        mi.load_model(scene_to_record().build());
+        mi.reset_simulation("home");
+        CHECK_THROWS(std::invalid_argument, mi.start_state_recording((folder.path / "a.csv").string()));
+        CHECK_THROWS(std::runtime_error, mi.start_state_recording((folder.path / "none" / "a.mjrec").string()));
+        CHECK(!mi.is_state_recording());
+        mi.stop_state_recording();  // nothing to stop
+        mi.start_state_recording(file);
+        CHECK(mi.is_state_recording());
+        CHECK_THROWS(std::runtime_error, mi.start_state_recording(file));
+        values = simulate_to_record(mi, steps);
+        mi.stop_state_recording();
+        CHECK(!mi.is_state_recording());
+
+        // Without other commands, those of the last step go on
+        for (int k = 0; k < 100; k++)
+        {
+            mi.trigger_next_simulation_step();
+            after.push_back(all_values(mi));
+        }
+    }
+    CHECK(values.back() != values.front());
+
+    // Exactly the same, although the program sends other commands
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_state_recording(file);
+    CHECK(mi.is_replaying() && !mi.is_simulation_running());
+    CHECK_NEAR(mi.get_replay_duration(), steps * 0.002);
+    CHECK_NEAR(mi.get_replay_time(), 0);
+    const std::vector<std::string> joints = mi.get_joint_names(true);
+    for (int k = 0; k < steps; k++)
+    {
+        mi.set_joint_target_forces(joints, VectorXd::Constant(joints.size(), 50));
+        mi.set_external_wrench("ball", 50*k_);
+        mi.trigger_next_simulation_step();
+        const std::vector<double> now = all_values(mi);
+        CHECK(now == values[k]);
+        mi.set_base_pose("ball", DQ(1));
+        mi.set_joint_positions(joints, VectorXd::Zero(joints.size()));
+        CHECK(all_values(mi) == now);
+        CHECK(mi.get_harness_names().size() == (k + 1 >= 10 && k + 1 < 400 ? 1U : 0U));
+    }
+    CHECK(mi.get_messages().size() == 1);  // it tells it once
+    CHECK_NEAR(mi.get_replay_time(), steps * 0.002);
+    mi.trigger_next_simulation_step();  // it stays at the end
+    CHECK(all_values(mi) == values.back());
+
+    // Any instant, in any order
+    std::mt19937 random(1);
+    for (int i = 0; i < 40; i++)
+    {
+        const int k = std::uniform_int_distribution<int>(1, steps)(random);
+        mi.set_replay_time(k * 0.002);
+        CHECK_NEAR(mi.get_replay_time(), k * 0.002);
+        CHECK(all_values(mi) == values[k - 1]);
+    }
+    mi.set_replay_time(-5);
+    CHECK_NEAR(mi.get_replay_time(), 0);
+    mi.set_replay_time(1E9);
+    CHECK(all_values(mi) == values.back());
+    mi.reset_simulation();
+    CHECK_NEAR(mi.get_replay_time(), 0);
+    mi.trigger_next_simulation_step();
+    CHECK(all_values(mi) == values.front());
+
+    // The scene is that of the recording
+    CHECK_THROWS(std::runtime_error, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("box"); }));
+    CHECK_THROWS(std::runtime_error, mi.set_initial_pose("table", DQ(1)));
+    CHECK_THROWS(std::runtime_error, mi.start_state_recording(file));
+
+    // From the end, the simulation continues as it did, and then the scene can be edited
+    mi.set_replay_time(mi.get_replay_duration());
+    mi.end_replay();
+    CHECK(!mi.is_replaying());
+    CHECK_NEAR(mi.get_replay_duration(), 0);
+    CHECK_THROWS(std::runtime_error, mi.set_replay_time(0));
+    for (int k = 0; k < 100; k++)
+    {
+        mi.trigger_next_simulation_step();
+        CHECK(all_values(mi) == after[k]);
+    }
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("table"); });
+    mi.trigger_next_simulation_step();
+    CHECK(mi.get_simulation_time() > after.back()[0]);
+
+    // Another model ends the replay
+    mi.load_state_recording(file);
+    mi.load_model(scene_to_record().build());
+    CHECK(!mi.is_replaying());
+}
+
+static void recordings_of_files()
+{
+    // A model with meshes, loaded from a file. The recording has all: it does not need the files.
+    const TestDirectory folder("dq_mujoco_test_recordings_files");
+    const std::string file = (folder.path / "a.mjrec").string();
+    VectorXd q;
+    std::vector<std::string> joints;
+    {
+        const TestDirectory models("dq_mujoco_test_recordings_model");
+        std::filesystem::copy("meshed_robot", models.path, std::filesystem::copy_options::recursive);
+        std::string xml;
+        for (const auto& entry : std::filesystem::directory_iterator(models.path))
+            if (entry.path().extension() == ".xml")
+                xml = entry.path().string();
+        DQ_MujocoInterface mi(HEADLESS);
+        mi.load_model(xml);
+        joints = mi.get_joint_names(true);
+        mi.start_state_recording(file);
+        for (int k = 0; k < 300; k++)
+            mi.trigger_next_simulation_step();
+        q = mi.get_joint_positions(joints);
+        // Loading another model completes it
+        mi.load_model(scene_to_record().build());
+        CHECK(!mi.is_state_recording());
+    }
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_state_recording(file);
+    mi.set_replay_time(mi.get_replay_duration());
+    CHECK(mi.get_joint_positions(joints) == q);
+
+    // A program that crashed: the blocks that are complete can be replayed
+    const auto size = std::filesystem::file_size(file);
+    std::filesystem::resize_file(file, size - 100);
+    mi.load_state_recording(file);
+    CHECK(mi.get_replay_duration() > 0 && mi.get_replay_duration() < 300 * 0.002);
+    mi.set_replay_time(mi.get_replay_duration());
+
+    // What is not a recording. The model stays.
+    const std::string other = folder.write("other.mjrec", "not a recording");
+    CHECK_THROWS(std::runtime_error, mi.load_state_recording(other));
+    CHECK_THROWS(std::runtime_error, mi.load_state_recording((folder.path / "none.mjrec").string()));
+    CHECK(mi.is_replaying());
+    std::filesystem::resize_file(file, 1000);
+    CHECK_THROWS(std::runtime_error, mi.load_state_recording(file));
+
+    // Editing the scene ends the recording, which is complete until then
+    mi.load_model(scene_to_record().build());
+    mi.start_state_recording(file);
+    for (int k = 0; k < 50; k++)
+        mi.trigger_next_simulation_step();
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("box"); });
+    CHECK(!mi.is_state_recording());
+    CHECK(mi.get_messages().back().type == DQ_MujocoInterface::MESSAGE::WARNING);
+    mi.load_state_recording(file);
+    CHECK_NEAR(mi.get_replay_duration(), 0.1);
+
+    // Saving the scene while the recorder writes it: both use the attached model
+    mi.load_model(scene_to_record().build());
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.add_robot_from_file("meshed_robot/meshed_robot.xml", "meshed_", 1 + E_*0.5*(3*i_));
+    });
+    mi.trigger_next_simulation_step();
+    const std::string saved = (folder.path / "saved.xml").string();
+    for (int i = 0; i < 5; i++)
+    {
+        mi.start_state_recording(file);
+        mi.save_model(saved);
+        mi.trigger_next_simulation_step();
+        mi.stop_state_recording();
+        DQ_MujocoInterface other(HEADLESS);
+        other.load_model(saved);
+        other.load_state_recording(file);
+        CHECK(other.get_joint_names() == mi.get_joint_names());
+    }
+}
+
+static void recordings_of_the_program()
+{
+    // What the program draws, plots and tells
+    const TestDirectory folder("dq_mujoco_test_recordings_program");
+    const std::string file = (folder.path / "a.mjrec").string();
+    auto pose = [](const int& k) { return 1 + E_*0.5*(0.01*k*i_ + 1*k_); };
+    {
+        DQ_MujocoInterface mi(HEADLESS);
+        mi.load_model(scene_to_record().build());
+        mi.add_reference_frame("x_d", 0.3);
+        mi.add_trajectory("path", {DQ(0), 1*i_, 1*j_});
+        mi.add_trail_trajectory("trail", "ball", DQ_MujocoInterface::TRAIL_SOURCE::BODY);
+        mi.add_trail_trajectory("trail_d", "x_d", DQ_MujocoInterface::TRAIL_SOURCE::REFERENCE_FRAME);
+        mi.start_state_recording(file);
+        for (int k = 0; k < 500; k++)
+        {
+            mi.set_reference_frame_pose("x_d", pose(k));
+            if (k == 100)
+                mi.add_reference_frame("other");
+            if (k == 200)
+                mi.remove_trajectory("path");
+            if (k == 300)
+                mi.log_message("Halfway", DQ_MujocoInterface::MESSAGE::WARNING);
+            mi.trigger_next_simulation_step();
+            mi.plot("error", 2*k);
+            mi.plot("vector", vec({1.0*k, 0.1*k}));
+        }
+        mi.stop_state_recording();
+    }
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.add_reference_frame("mine");  // of the program that replays it
+    mi.load_state_recording(file);
+    CHECK(mi.get_trajectory("path").size() == 3);
+    mi.add_reference_frame("x_d");       // of the recording: it does nothing
+    mi.set_reference_frame_pose("x_d", DQ(1));
+    mi.add_trajectory("path", {DQ(0), 1*i_});
+    CHECK(mi.get_trajectory("path").size() == 3);
+    auto has_frame = [&](const std::string& name) {
+        try { mi.get_reference_frame_pose(name); return true; } catch (const std::runtime_error&) { return false; }
+    };
+    for (int k = 0; k < 499; k++)
+    {
+        mi.trigger_next_simulation_step();
+        CHECK(pose_error(mi.get_reference_frame_pose("x_d"), pose(k + 1)) < 1e-12);
+        CHECK(has_frame("other") == (k + 1 >= 100));
+        CHECK(mi.get_trajectory_names().size() == (k + 1 >= 200 ? 2U : 3U));
+        CHECK(mi.get_messages().size() == (k + 1 >= 300 ? 1U : 0U));
+    }
+    CHECK(mi.get_messages()[0].text == "Halfway");
+    CHECK_NEAR(mi.get_messages()[0].time, 300 * 0.002);
+    const std::vector<DQ> trail = mi.get_trajectory("trail"), trail_d = mi.get_trajectory("trail_d");
+    CHECK(trail.size() > 10 && trail_d.size() > 10);
+    for (const int k : {50, 400, 150, 250, 0, 499})
+    {
+        mi.set_replay_time(k * 0.002);
+        CHECK(pose_error(mi.get_reference_frame_pose("x_d"), pose(k)) < 1e-12);
+        CHECK(has_frame("other") == (k >= 100));
+        CHECK(has_frame("mine"));
+        CHECK(mi.get_trajectory_names().size() == (k >= 200 ? 2U : 3U));
+        CHECK(mi.get_messages().size() == 1);  // jumping does not repeat them
+    }
+    // The trails end in the same points, except for the distance between their points
+    CHECK(vec4(mi.get_trajectory("trail").back() - trail.back()).norm() < 0.005);
+    CHECK(vec4(mi.get_trajectory("trail_d").back() - trail_d.back()).norm() < 0.005);
+    CHECK(mi.get_trajectory("trail").size() > 10 && mi.get_trajectory("trail_d").size() > 10);
+
+    // In a file: a row per step, with the values that the simulation had
+    const std::string csv = (folder.path / "a.csv").string();
+    auto read = [&]() {
+        std::ifstream in(csv);
+        std::vector<std::vector<std::string>> rows;
+        for (std::string line; std::getline(in, line);)
+        {
+            std::vector<std::string>& row = rows.emplace_back(1);
+            for (const char c : line)
+                if (c == ',')
+                    row.emplace_back();
+                else if (c != '"')
+                    row.back() += c;
+        }
+        return rows;
+    };
+    DQ_MujocoInterface::export_state_recording(file, csv);
+    auto rows = read();
+    CHECK(rows.size() == 501);
+    for (const auto& row : rows)
+        CHECK(row.size() == rows[0].size());
+    CHECK(rows[0][0] == "time" && rows[0].back() == "vector[1]");
+    CHECK(rows[1].back().empty());  // nothing was plotted yet
+    CHECK(rows[500].back() != "" && std::abs(std::stod(rows[500].back()) - 49.8) < 1e-12);
+
+    DQ_MujocoInterface::RecordedSignals signals;
+    signals.joints = {"ball"};
+    signals.bodies = {"ball"};
+    signals.sites = {"target"};
+    signals.plots = {"error"};
+    signals.every = 10;
+    DQ_MujocoInterface::export_state_recording(file, csv, signals);
+    rows = read();
+    CHECK(rows.size() == 51 && rows[0].size() == 1 + 13 + 7 + 7 + 1);
+    CHECK(rows[0][3] == "ball.z" && rows[0].back() == "error");
+    for (int i = 1; i <= 50; i++)
+    {
+        const int k = 10*(i - 1);
+        mi.set_replay_time(k * 0.002);
+        CHECK(std::stod(rows[i][0]) == mi.get_simulation_time());
+        const VectorXd p = mi.get_base_pose("ball").translation().vec3();
+        CHECK(std::abs(std::stod(rows[i][3]) - p(2)) < 1e-12);
+        CHECK(std::abs(std::stod(rows[i][1 + 13 + 2]) - p(2)) < 1e-12);  // the body, at the same instant
+        CHECK(k == 0 || std::stod(rows[i].back()) == 2*(k - 1));
+    }
+    signals.joints = {"none"};
+    CHECK_THROWS(std::invalid_argument, DQ_MujocoInterface::export_state_recording(file, csv, signals));
+    signals.joints.clear();
+    signals.every = 0;
+    CHECK_THROWS(std::invalid_argument, DQ_MujocoInterface::export_state_recording(file, csv, signals));
+    CHECK_THROWS(std::runtime_error, DQ_MujocoInterface::export_state_recording(csv, csv));
+}
+
+static void replay_in_real_time()
+{
+    const TestDirectory folder("dq_mujoco_test_recordings_real_time");
+    const std::string file = (folder.path / "a.mjrec").string();
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene_to_record().build());
+    mi.reset_simulation("home");
+    mi.start_simulation();
+    sleep_for(0.1);
+    mi.start_state_recording(file);  // also while it runs
+    const double start = mi.get_simulation_time();
+    for (int k = 0; k < 40; k++)
+    {
+        sleep_for(0.02);
+        if (k == 0)
+            mi.set_base_pose("ball", 1 + E_*0.5*(3*i_ + 1*k_));
+    }
+    mi.stop_state_recording();
+    mi.stop_simulation();
+
+    mi.load_state_recording(file);
+    const double duration = mi.get_replay_duration();
+    CHECK(duration > 0.7 && duration < 1.5);
+    CHECK(std::abs(mi.get_simulation_time() - start) < 0.1);
+    CHECK_THROWS(std::invalid_argument, mi.set_replay_speed(0));
+    auto replayed = [&](const double& speed, const double& seconds) {
+        mi.set_replay_speed(speed);
+        CHECK_NEAR(mi.get_replay_speed(), speed);
+        const double before = mi.get_replay_time();
+        const auto t = std::chrono::steady_clock::now();
+        mi.start_simulation();
+        sleep_for(seconds);
+        mi.stop_simulation();
+        return (mi.get_replay_time() - before)
+               / std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+    };
+    CHECK(std::abs(replayed(1, 0.3) - 1) < 0.2);
+    CHECK(std::abs(replayed(-0.5, 0.3) + 0.5) < 0.15);
+    mi.set_replay_time(0);
+    CHECK(std::abs(replayed(2, 0.2) - 2) < 0.4);
+
+    // It stops at the ends, and it can go on from there
+    mi.set_replay_speed(20);
+    mi.start_simulation();
+    sleep_for(0.3);
+    CHECK_NEAR(mi.get_replay_time(), duration);
+    mi.set_replay_speed(-20);
+    sleep_for(0.3);
+    CHECK_NEAR(mi.get_replay_time(), 0);
+    mi.set_replay_speed(1);
+    mi.set_replay_time(0.3);
+    sleep_for(0.1);
+    CHECK(mi.get_replay_time() > 0.3);
+
+    // The simulation continues without stopping
+    mi.end_replay();
+    const double t = mi.get_simulation_time();
+    sleep_for(0.1);
+    CHECK(mi.is_simulation_running() && mi.get_simulation_time() > t);
+}
+
+static void replay_in_window()
+{
+    const std::filesystem::path folder = empty_folder("replay_in_window");
+    const std::string file = (folder / "a.mjrec").string();
+    glfwSetErrorCallback(count_glfw_error);
+    DQ_MujocoInterface mi;
+    mi.load_model(scene_to_record().build());
+    mi.set_gui_enabled(false);  // its bar of the replay makes the 3D view smaller
+    const DQ_MujocoInterface::CameraView view = {1*k_, 6, 120, -15};
+    mi.set_camera_view(view);
+    mi.add_reference_frame("x_d", 0.4);
+    mi.add_harness("box", 2*i_ + 2*k_, 0.5, 200, 10);
+    auto image = [&](const std::string& name) {
+        const std::string png = (folder / name).string();
+        mi.save_screenshot(png, CAPTURE_AREA::VIEW_3D);  // the shadows use the camera of the previous frame
+        mi.save_screenshot(png, CAPTURE_AREA::VIEW_3D);
+        return read_binary(png);
+    };
+
+    mi.start_state_recording(file);
+    std::map<int, std::string> images;
+    for (int k = 0; k < 300; k++)
+    {
+        mi.set_reference_frame_pose("x_d", 1 + E_*0.5*(0.005*k*i_ + 1*k_));
+        mi.trigger_next_simulation_step();
+        if (k == 100 || k == 250)
+        {
+            mi.set_reference_frame_pose("x_d", 1 + E_*0.5*(0.005*(k + 1)*i_ + 1*k_));
+            images[k + 1] = image("original.png");
+        }
+    }
+    mi.stop_state_recording();
+    CHECK(images.at(101) != images.at(251));
+
+    // The same images. The view stays, since the model is the same one.
+    mi.load_state_recording(file);
+    CHECK_NEAR(mi.get_camera_view().azimuth, 120);
+    for (const int k : {251, 101, 251})
+    {
+        mi.set_replay_time(k * 0.002);
+        CHECK(image("replay.png") == images.at(k));
+    }
+
+    // With the GUI, while the program does the same as always
+    mi.set_gui_enabled(true);
+    mi.start_simulation();
+    for (int i = 0; i < 20; i++)
+    {
+        mi.set_replay_speed(i % 3 == 0 ? -1 : 2);
+        mi.set_replay_time(0.03 * i);
+        mi.plot("error", i);
+        show_for(mi, 0.02);
+    }
+    mi.end_replay();
+    show_for(mi, 0.1);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("box"); });
+    show_for(mi, 0.1);
+    CHECK(glfw_errors == 0);
+    std::filesystem::remove_all(folder);
+}
+
+static void recording_from_several_threads()
+{
+    // The program plots, draws, writes messages and commands from its threads
+    const TestDirectory folder("dq_mujoco_test_recordings_threads");
+    const std::string file = (folder.path / "a.mjrec").string();
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene_to_record().build());
+    const std::vector<std::string> joints = mi.get_joint_names(true);
+    mi.add_reference_frame("x_d");
+    mi.start_simulation();
+    std::atomic<bool> stop{false};
+    std::vector<std::thread> threads;
+    auto start_threads = [&]() {
+        stop = false;
+        threads.emplace_back([&]() {
+            for (int k = 0; !stop; k++)
+            {
+                mi.plot("a", k);
+                mi.set_reference_frame_pose("x_d", 1 + E_*0.5*(0.001*k*i_));
+                sleep_for(0.0002);
+            }
+        });
+        threads.emplace_back([&]() {
+            for (int k = 0; !stop; k++)
+            {
+                mi.plot("b" + std::to_string(k % 5), k);
+                mi.log_message("Message " + std::to_string(k / 50));
+                mi.set_joint_target_forces(joints, VectorXd::Constant(joints.size(), std::sin(0.01*k)));
+                mi.get_joint_positions(joints);
+                sleep_for(0.001);
+            }
+        });
+    };
+    auto stop_threads = [&]() {
+        stop = true;
+        for (std::thread& thread : threads)
+            thread.join();
+        threads.clear();
+    };
+    start_threads();
+    for (int i = 0; i < 3; i++)
+    {
+        mi.start_state_recording(file);
+        sleep_for(0.2);
+        mi.stop_state_recording();
+    }
+    // As with load_model(), nothing uses the interface while the model is replaced
+    stop_threads();
+    mi.load_state_recording(file);
+    start_threads();
+    mi.start_simulation();
+    for (int i = 0; i < 20; i++)
+    {
+        mi.set_replay_time(0.01 * i);
+        mi.set_replay_speed(i % 2 == 0 ? 3 : -3);
+        sleep_for(0.01);
+    }
+    mi.end_replay();
+    sleep_for(0.05);
+    stop_threads();
+    CHECK(mi.is_simulation_running());
+}
+
 // What only the window has: without it, the same program works
 static void window_functions_without_window()
 {
@@ -6352,6 +6901,12 @@ int main(int argc, char** argv)
         {"state_repeats_the_motion", state_repeats_the_motion},
         {"state_after_edits", state_after_edits},
         {"state_while_running", state_while_running},
+        {"record_and_replay", record_and_replay},
+        {"recordings_of_files", recordings_of_files},
+        {"recordings_of_the_program", recordings_of_the_program},
+        {"replay_in_real_time", replay_in_real_time},
+        {"recording_from_several_threads", recording_from_several_threads},
+        {"replay_in_window", replay_in_window},
         {"initial_poses", initial_poses},
         {"element_properties", element_properties},
         {"light_intensity", light_intensity},

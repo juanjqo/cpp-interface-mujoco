@@ -141,6 +141,20 @@ public:
      *        the methods of DQ_MujocoInterface (see Call), or while it is dragged, it gives it to the viewer thread
      *        (gizmo_input(), camera_input(), ...), which does the same as those methods.
      */
+    /**
+     * @brief The recording of the simulation (DQ_MujocoInterface::start_state_recording()) that is replayed or made.
+     */
+    struct Replay
+    {
+        bool active = false;  // the simulation shown is a recording
+        double time = 0;      // in seconds, from its beginning
+        double duration = 0;
+        double timestep = 0;
+        double speed = 1;
+        bool recording = false;      // the simulation is being recorded
+        double recorded_time = 0;    // until now, in seconds
+    };
+
     struct Frame
     {
         const mjModel* m;
@@ -162,6 +176,7 @@ public:
         DQ_MujocoInterface::VIEW_MODE view_mode;
         bool preview_environment;  // the light, floor and background that are only drawn
         bool preview_floor;        // the model has no floor, so one of those is drawn
+        Replay replay;
     };
 
     /**
@@ -174,6 +189,7 @@ public:
         bool step = false;               // trigger_next_simulation_step(), if not running
         bool reset = false;              // reset_simulation(), to reset_keyframe if >= 0
         int reset_keyframe = -1;
+        std::optional<double> replay_time = {};  // set_replay_time()
     };
 
     /**
@@ -186,11 +202,12 @@ public:
     };
 
     /**
-     * @brief A screenshot, a video or the saving of the plots asked in the GUI, run by the main thread.
+     * @brief A screenshot, a video, a recording of the simulation or the saving of the plots asked in the GUI, run by the main thread.
      */
     struct CaptureRequest
     {
-        enum class Action { NONE, SCREENSHOT, RECORD_MP4, RECORD_GIF, STOP_RECORDING, SAVE_PLOTS };
+        enum class Action { NONE, SCREENSHOT, RECORD_MP4, RECORD_GIF, STOP_RECORDING, SAVE_PLOTS,
+                            RECORD_SIMULATION, STOP_RECORDING_SIMULATION, EXPORT_REPLAY };
         Action action = Action::NONE;
         bool only_view = false;  // the 3D view, instead of the window
         std::function<void(const std::string&)> save;  // SAVE_PLOTS: writes them in the given file
@@ -206,6 +223,7 @@ public:
         bool modified = false;  // it has changes that are not saved
         bool editor = false;    // the window can also open other models, and edit all of this one
         std::string undo, redo;  // the changes that can be undone and redone now (empty: none)
+        std::string recording = {};  // the last one of the simulation made in this window (empty: none)
     };
 
     /**
@@ -682,6 +700,10 @@ private:
     void _request_file(const FileRequest::Action& action, const std::string& file = "");
     void _file_windows(const Frame& frame);
     void _status_bar(const Frame& frame);
+    void _replay_bar(const Frame& frame, const float view_rect[4]);
+    void _set_replay_time(const double& time);
+    double replay_drag_ = 0;       // where the slider of the replay bar is while it is dragged
+    bool replay_dragged_ = false;
     void _dock_layout(const unsigned int& dockspace_id);
     void _scene_panel(const Frame& frame);
     void _select(const mjModel* m, const int& type, const int& id);  // in a panel

@@ -17,6 +17,7 @@ Programs that use the library can be written in C++17.
   model in a file or in memory
 - **Sensors and cameras**: IMUs, force/torque and touch sensors, rangefinders, and images with depth
 - **Scene builder**: floors, terrains, lights, objects, meshes and robots placed in code, also while the simulation runs
+- **Record and replay**: keep a simulation in a file, and see it again from any instant and point of view, or export it to CSV
 - **GUI and editor**: inspect and move the robots, plot signals, record videos, and edit models with `mujoco_editor`
 - **Drawing and measuring**: frames, trajectories, centers of mass, contacts, distances and support polygons
 - **Robots library**: generic arms, quadrupeds, humanoids and mobile bases, with their DQ Robotics kinematics. Models of

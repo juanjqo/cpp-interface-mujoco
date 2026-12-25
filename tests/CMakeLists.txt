@@ -165,6 +165,12 @@ set(TESTS
     state_repeats_the_motion
     state_after_edits
     state_while_running
+    record_and_replay
+    recordings_of_files
+    recordings_of_the_program
+    replay_in_real_time
+    recording_from_several_threads
+    replay_in_window
     initial_poses
     element_properties
     light_intensity

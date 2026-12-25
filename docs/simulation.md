@@ -44,9 +44,70 @@ run(controller_b);
 - **After `edit_scene()`:** the state is restored by the names of the elements, and the new ones stay as they are.
 - **In another object:** a second `DQ_MujocoInterface` with the same scene can start from the state, e.g., a headless one to
   predict the motion.
-- The plots and the trails start again, as after a reset. The state is in memory: it is not saved in a file.
+- The plots and the trails start again, as after a reset. The state is in memory: to keep a simulation in a file,
+  [record it](#record-and-replay-a-simulation).
 
 In the GUI, F5 saves the state and F9 goes back to it.
+
+## Record and replay a simulation
+
+A recording keeps a simulation in a file, to see it again later as if it was running:
+
+```cpp
+mi.start_state_recording("experiment.mjrec");
+run(controller);                       // stepped or in real time
+mi.stop_state_recording();
+
+mi.load_state_recording("experiment.mjrec");   // in this program or in another one: the file has the model
+mi.start_simulation();                         // replay it in real time
+```
+
+It is not a video: it has the state of each step, with the commands and the forces. The replay computes each step again from
+the recorded state, so the contacts, the forces, the sensors, the cameras, the plots and the trails are also those of that
+instant, and errors do not add up. You can look at it from another point of view, plot a joint that you did not plot, or read what you
+forgot to read, with the same functions as in a simulation.
+
+| Function | What it does |
+|---|---|
+| `start_simulation()`, `stop_simulation()`, `trigger_next_simulation_step()`, `reset_simulation()` | Play it, pause it, one step, go back to the beginning |
+| `set_replay_time(seconds)` | Go to any instant, from the beginning of the recording |
+| `set_replay_speed(speed)` | For example 0.25 (slower), 4 (faster) or -1 (backwards) |
+| `end_replay()` | Leave the recording, and simulate from the instant shown |
+
+- **The commands have no effect** in a replay, nor the teleports and the forces, so the program that made the recording can also
+  replay it. The **Messages** panel says so once. The scene cannot be edited.
+- **Also recorded:** what the program gives to `plot()` and `log_message()`, its reference frames, its trajectories and the
+  harnesses. **Not recorded:** the point of view, and the changes of the colors, the lights and the cameras after the start.
+- **Cost:** some tenths of a microsecond per step, since another thread writes the file. One minute at 500 Hz takes about 7 MB for
+  a UR5e and 35 MB for a Unitree G1, plus the meshes of the model.
+- **If the disk is too slow**, a simulation in real time does not wait: after about 10 s of delay, steps are left out, and the **Messages**
+  panel says how many. In stepped mode, the program waits, so that nothing is lost.
+- **`edit_scene()` and `load_model()` end the recording**, with a warning. What was recorded until then can be replayed, also if
+  the program crashes.
+- After a jump, the plots and the trails show the last 10 s before that instant.
+- After `end_replay()`, the wrenches of `set_external_wrench()` are not applied any more: give them again.
+- The exact values need the same version of MuJoCo. With another one, the replay is similar.
+
+### Signals in a .csv file
+
+```cpp
+DQ_MujocoInterface::export_state_recording("experiment.mjrec", "experiment.csv");
+```
+
+The file has a row per step, with the time, and the joints, the floating bases, the sensors and the signals of `plot()` in that same
+step, with all their digits. It is written after the simulation, so it does not slow it down. To choose what it has:
+
+```cpp
+DQ_MujocoInterface::RecordedSignals signals;
+signals.joints = {"joint1", "joint2"};
+signals.sites = {"end_effector"};
+signals.every = 10;                     // one row every 10 steps
+DQ_MujocoInterface::export_state_recording("experiment.mjrec", "experiment.csv", signals);
+```
+
+The example [`record_and_replay`](../examples/record_and_replay.cpp) records a simulation, reads the file and replays it.
+
+In the GUI, all this is in the **Capture** menu (see [Replay](gui.md#replay)).
 
 ## Window and headless mode
 

@@ -17,6 +17,7 @@ set(ROBOT_EXAMPLES
     scene_builder
     sensors
     force_sensor
+    record_and_replay
     cameras
     mobile_manipulator
     demo
