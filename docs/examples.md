@@ -16,6 +16,7 @@ cd ~/git/cpp-interface-mujoco/build/examples
 ./dodge_ball
 ./demo
 ./stress_demo
+./christmas
 ```
 
 | Example | What it shows |
@@ -35,12 +36,13 @@ cd ~/git/cpp-interface-mujoco/build/examples
 | [`mobile_manipulator`](../examples/mobile_manipulator.cpp) | An arm on a differential-drive base: the hand follows a path much larger than the reach of the arm. A single controller, with the whole-body model of DQ Robotics (`DQ_WholeBody`) and the constraint of the wheels, moves the wheels and the joints of the arm |
 | [`demo`](../examples/demo.cpp) | Several robots in one scene, each with its controller: a humanoid driven by torques bends its knees and moves its hands, with its support polygon and center of mass; two arms follow a circle and a figure of eight with kinematic control; two quadrupeds trot around them; a mobile manipulator drives at their side while its hand follows a figure of eight. With reference frames, desired paths, trails and [plots](gui.md#plots) |
 | [`stress_demo`](../examples/stress_demo.cpp) | How many humanoids does your computer simulate in real time, with a timestep of 1 ms? It fills the scene with `GenericHumanoidRobot`, each one with its 29 joints driven by torques, measures the real-time factor, and starts with 10 and adds 10 more each time, until it finds the limit (about a minute, depending on the computer). `./stress_demo 40` runs only that number, and `./stress_demo headless` measures without the window |
+| [`christmas`](../examples/christmas.cpp) | A humanoid with a Christmas hat rides a sled around a Christmas tree, while it snows. Nine quadrupeds with antlers pull it, and the first one has a red nose. Nothing else moves the sled: they trot, tied with ropes that only pull (tendons of MuJoCo). It shows how to decorate a robot with objects added to its bodies, and how to add to the XML of a scene what `DQ_MujocoSceneBuilder` does not have |
 | [`twist_open_loop`](../examples/twist_open_loop.cpp) | Stepped simulation paced by a sas `Clock`: commands a floating box with constant twists (no feedback) in `WORLD_FRAME` and `BODY_FRAME`, before every step: rise, orbit the world z axis, spin in place, drive in a circle, descend |
 
 All the examples, except `save_signals`, show the [GUI](gui.md), if the library was built with it. The first three
 examples use `GenericManipulatorRobot`, a generic 6-DoF arm, `floating_base` uses
 `GenericQuadrupedRobot`, `force_sensor`, `save_signals` and `record_and_replay` use the arm, `scene_builder` and `gui` use both, `mobile_manipulator` uses
-`GenericManipulatorRobot` on a `GenericDifferentialRobot`, `demo` uses all of them and `GenericHumanoidRobot`, and `dodge_ball` and `stress_demo` use only the humanoid. They are from the
+`GenericManipulatorRobot` on a `GenericDifferentialRobot`, `demo` uses all of them and `GenericHumanoidRobot`, `christmas` uses the humanoid and the quadruped, and `dodge_ball` and `stress_demo` use only the humanoid. They are from the
 [robots library](robots.md), so they need no model files.
 `twist_open_loop` uses [`examples/models/floating_box.xml`](../examples/models/floating_box.xml), a box with gravity
 compensation, which is copied next to the executables at build time.
