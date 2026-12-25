@@ -47,6 +47,25 @@ mi.set_camera_view({0.5*k_, 2.0, 135, -20});                              // 2 m
 The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`) and `PREVIEW_ENVIRONMENT` are kept when another
 model is loaded. The others start again with each model.
 
+### Lights
+
+A light is a spotlight, or directional (as the sun). A model also has a headlight, which moves with the camera and gives no
+shadows. The brightness of all of them is that of their colors, and they add up: with many, the white parts look burnt.
+
+```cpp
+mi.set_light_intensity("lamp", 0.3);    // larger than 0, and up to 1. The default of MuJoCo is 0.7
+mi.set_headlight_intensity(0.6);        // between 0 (off) and 1. The default of MuJoCo is 0.4
+
+auto lamp = mi.get_light_properties("lamp");
+lamp.color = {1, 0.9, 0.7};             // also its position, direction, shadows, ...
+mi.set_light_properties("lamp", lamp);
+```
+
+The intensity is the largest component of the diffuse color. Changing it keeps the hue, and scales the ambient and specular
+colors too. Unlike the view options, the lights are part of the model: they are kept by `edit_scene()` and `save_model()`, and
+the images of the cameras have them. The window draws up to 8 lights, with the headlight. The attribute `intensity` of the
+lights in the XML file has no effect on it.
+
 ### Models without a light or a floor
 
 The file of a robot usually has no floor, and often no light: these are in the scene that includes it. To see such a model

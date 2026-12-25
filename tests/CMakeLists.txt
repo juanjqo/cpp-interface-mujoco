@@ -167,6 +167,7 @@ set(TESTS
     state_while_running
     initial_poses
     element_properties
+    light_intensity
     change_objects
     large_scene_in_window
     window_functions_without_window

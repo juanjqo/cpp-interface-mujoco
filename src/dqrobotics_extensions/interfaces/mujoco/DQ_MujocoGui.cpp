@@ -1215,9 +1215,12 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
     const ImGuiID active_item = ImGui::GetActiveID();
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || (active_item != 0 && active_item != active_item_))
+    // The item that a click activates is seen in the next frame, and a slider already moves with the click
+    const bool clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    if (clicked || (active_item != 0 && active_item != active_item_ && !clicked_))
         interaction_++;
     active_item_ = active_item;
+    clicked_ = clicked;
 
     // The bars first: the dock space fills the rest of the window
     _shortcuts(frame);
@@ -3915,8 +3918,11 @@ void MujocoGui::_light_properties(const mjModel* m, const int& i)
     ImGui::BeginDisabled(!mj_id2name(m, mjOBJ_LIGHT, i));
     int light_type = m->light_type[i];
     bool active = m->light_active[i], shadows = m->light_castshadow[i];
-    float cutoff = m->light_cutoff[i], rgb[3];
-    std::copy(m->light_diffuse + 3 * i, m->light_diffuse + 3 * i + 3, rgb);
+    float cutoff = m->light_cutoff[i];
+    ElementValues colors;
+    std::copy(m->light_diffuse + 3 * i, m->light_diffuse + 3 * i + 3, colors.rgba);
+    std::copy(m->light_ambient + 3 * i, m->light_ambient + 3 * i + 3, colors.ambient);
+    std::copy(m->light_specular + 3 * i, m->light_specular + 3 * i + 3, colors.specular);
 
     bool changed = ImGui::Checkbox("Turned on", &active);
     changed |= ImGui::Checkbox("Casts shadows", &shadows);
@@ -3928,8 +3934,15 @@ void MujocoGui::_light_properties(const mjModel* m, const int& i)
         ImGui::TextUnformatted(light_type == mjLIGHT_POINT ? "point (MuJoCo does not draw it)"
                                                            : "image (MuJoCo does not draw it)");
     label("Color");
-    changed |= ImGui::ColorEdit3("##color", rgb);
-    ImGui::SetItemTooltip("A darker color gives less light");
+    changed |= ImGui::ColorEdit3("##color", colors.rgba);
+    label("Intensity");
+    float intensity = colors.intensity();
+    if (ImGui::SliderFloat("##intensity", &intensity, 0.01f, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+    {
+        colors.set_intensity(intensity);
+        changed = true;
+    }
+    ImGui::SetItemTooltip("How bright the color is. The lights add up: with many, the white parts look burnt.");
     if (light_type == mjLIGHT_SPOT)
     {
         label("Half angle");
@@ -3954,7 +3967,9 @@ void MujocoGui::_light_properties(const mjModel* m, const int& i)
         site_.active = active;
         site_.shadows = shadows;
         site_.cutoff = cutoff;
-        std::copy(rgb, rgb + 3, site_.rgba);
+        std::copy(colors.rgba, colors.rgba + 3, site_.rgba);
+        std::copy(colors.ambient, colors.ambient + 3, site_.ambient);
+        std::copy(colors.specular, colors.specular + 3, site_.specular);
     }
 }
 
@@ -4607,6 +4622,17 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("A light, a floor and a background for the models that do not have them, as most files\n"
                               "of robots. They are only drawn: they are not saved, and nothing collides with them.");
+
+        ElementValues headlight = read_headlight(frame.m->vis);
+        float intensity = headlight_intensity(headlight);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
+        if (ImGui::SliderFloat("Headlight", &intensity, 0, 1, intensity > 0 ? "%.2f" : "Off", ImGuiSliderFlags_AlwaysClamp))
+        {
+            set_headlight_intensity(headlight, intensity);
+            headlight.new_shape = true;
+            site_ = headlight;
+        }
+        ImGui::SetItemTooltip("The light that moves with the camera, without shadows. It is saved with the model.");
 
         ImGui::SeparatorText("Trajectories");
         _trajectories_section(frame);

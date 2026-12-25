@@ -496,6 +496,7 @@ private:
         bool focus_name = false;
     };
     FileDialog file_dialog_;
+    bool clicked_ = false;  // in the last frame
     int interaction_ = 0;
     unsigned int active_item_ = 0;  // of ImGui
     FileRequest::Action pending_ = FileRequest::Action::NONE;  // what waits for the answer about the changes, or for the file

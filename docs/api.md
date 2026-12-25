@@ -37,6 +37,7 @@ The documentation of each class and method, with all its details, is at
 | `set_initial_pose(body, x)` | Where a body of the world starts, also after a reset and in `save_model()`. A `FIXED` one (e.g., the base of an arm) moves at once |
 | `set_external_wrench(body, w)` | Apply a wrench (`f + E_*tau`, in the world, about the origin of the body) until it is `DQ(0)` or the simulation is reset |
 | `get_/set_site_properties(name)`, `get_/set_camera_properties(name)`, `get_/set_light_properties(name)` | The pose, shape, color, etc. of a site, a camera or a light. They change at once, without recompiling the scene, and are kept by `reset_simulation()`, `edit_scene()` and `save_model()` |
+| `get_/set_light_intensity(name)`, `get_/set_headlight_intensity()` | How bright a light is, or the light that moves with the camera, from 0 to 1 (see [Lights](visualization.md#lights)) |
 | `get_floating_base_names()` | Bodies with a free joint |
 | `get_base_pose(body)` / `set_base_pose(body, x)` | Floating-base pose as a unit dual quaternion (set: teleport) |
 | `get_base_twist(body, frame)` / `set_base_twist(body, xi, frame)` | Floating-base twist in `WORLD_FRAME` (default, reference point at the world origin) or `BODY_FRAME` (reference point at the body origin) (set: teleport) |

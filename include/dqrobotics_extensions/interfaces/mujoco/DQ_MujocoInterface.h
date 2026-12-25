@@ -557,6 +557,10 @@ public:
     void set_camera_properties(const std::string& cameraname, const CameraProperties& properties);
     LightProperties get_light_properties(const std::string& lightname) const;
     void set_light_properties(const std::string& lightname, const LightProperties& properties);
+    double get_light_intensity(const std::string& lightname) const;
+    void set_light_intensity(const std::string& lightname, const double& intensity);
+    double get_headlight_intensity() const;  // of the light that moves with the camera
+    void set_headlight_intensity(const double& intensity);
 
     // Sensors (MuJoCo <sensor> elements, or added with DQ_MujocoSceneBuilder::add_imu(), ...), also
     // while the simulation runs. Any sensor by its name, or the common ones by their site:

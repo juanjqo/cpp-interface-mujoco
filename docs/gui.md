@@ -136,13 +136,13 @@ window does the same as the function in each frame.
 | Add, delete, duplicate, rename, move to another body, change an object | `edit_scene()` with the [scene builder](scene_builder.md#changing-objects) |
 | Gizmo and Pose fields: free and kinematic bodies | `set_base_pose()`, `set_body_pose()`; before the simulation starts, `set_initial_pose()` |
 | Gizmo and Pose fields: fixed bodies | `set_initial_pose()` |
-| Pose and values of a site, a camera or a light | `set_site_properties()`, `set_camera_properties()`, `set_light_properties()` |
+| Pose and values of a site, a camera or a light | `set_site_properties()`, `set_camera_properties()`, `set_light_properties()`, `set_light_intensity()` |
 | Ctrl + drag while the simulation runs | `set_external_wrench()`, with the force that you compute |
 | Joints panel | `set_joint_positions()` |
 | Harness | `set_harness()` |
 | Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
 | Camera menu, mouse and navigation gizmo | `set_camera_view()`, `set_camera_tracking()`, `set_view_camera()` |
-| Visualization panel, view modes | `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
+| Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |
 | Capture | `save_screenshot()`, `start_recording()`, `stop_recording()` |
@@ -168,6 +168,10 @@ the world (e.g., an object or a whole robot) renamed and deleted. The shape, the
 one geometry, without joints other than a free one. The **File** menu can also open another model or make a
 new scene, and the window asks before it loses changes that are not saved. To open a model, you can also drop its XML file on
 the window.
+
+How bright a light is depends on its color, and the lights add up. **Intensity**, in the Properties panel of a light, makes its
+color brighter or darker. **Visualization > Headlight** does it with the light that moves with the camera, and turns it off at 0.
+Both are saved with the model (see [Lights](visualization.md#lights)).
 
 The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a
 light, a floor and a background for those models, so that they can be seen well. They are only a preview: they are not saved,

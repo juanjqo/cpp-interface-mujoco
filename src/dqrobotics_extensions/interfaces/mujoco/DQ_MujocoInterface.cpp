@@ -2883,10 +2883,11 @@ public:
     {
         const int i = input.id;
         if ((!input.moved && !input.new_shape) || i < 0
-            || i >= (input.type == mjOBJ_SITE ? m_->nsite : input.type == mjOBJ_CAMERA ? m_->ncam : m_->nlight))
+            || i >= (input.type == mjOBJ_SITE ? m_->nsite : input.type == mjOBJ_CAMERA ? m_->ncam
+                     : input.type == mjOBJ_LIGHT ? m_->nlight : 1))
             return;
         std::lock_guard<std::mutex> lock(physics_mutex_);
-        const char* name = mj_id2name(m_, input.type, i);
+        const char* name = _element_name(input.type, i);
         if (!name)
             return;
         const int interaction = gui_->interaction();
@@ -3096,6 +3097,17 @@ public:
     // Changes of the model without recompiling it, of the program or of the GUI
     //----------------------------------------------------------------------------------------------
 
+    // The name of an element whose values can change, and its id (-1: there is none)
+    const char* _element_name(const mjtObj& type, const int& id) const
+    {
+        return type == HEADLIGHT ? "headlight" : mj_id2name(m_, type, id);
+    }
+
+    int _element_id(const mjtObj& type, const std::string& name) const
+    {
+        return type == HEADLIGHT ? 0 : mj_name2id(m_, type, name.c_str());
+    }
+
     /**
      * @brief _element_values returns the values of a site, a camera or a light, by its name.
      * @throws std::invalid_argument if it does not exist.
@@ -3207,6 +3219,8 @@ public:
      */
     ElementValues _read_values(const mjtObj& type, const int& id) const
     {
+        if (type == HEADLIGHT)
+            return read_headlight(m_->vis);
         ElementValues values;
         values.moved = true;
         values.type = type;
@@ -3220,6 +3234,8 @@ public:
             values.shadows = m_->light_castshadow[id];
             values.cutoff = m_->light_cutoff[id];
             std::copy(m_->light_diffuse + 3 * id, m_->light_diffuse + 3 * id + 3, values.rgba);
+            std::copy(m_->light_ambient + 3 * id, m_->light_ambient + 3 * id + 3, values.ambient);
+            std::copy(m_->light_specular + 3 * id, m_->light_specular + 3 * id + 3, values.specular);
             return values;
         }
         const mjtNum* pos = type == mjOBJ_BODY ? m_->body_pos : (type == mjOBJ_SITE ? m_->site_pos : m_->cam_pos);
@@ -3243,6 +3259,12 @@ public:
      */
     void _set_element_values(const ElementValues& input)
     {
+        if (input.type == HEADLIGHT)
+        {
+            write_headlight(input, m_->vis);
+            changed_elements_[{HEADLIGHT, _element_name(HEADLIGHT, 0)}] = true;
+            return;
+        }
         const bool is_site = input.type == mjOBJ_SITE;
         const int i = input.id;
         if (input.type == mjOBJ_LIGHT)
@@ -3307,6 +3329,8 @@ public:
             m_->light_castshadow[i] = input.shadows;
             m_->light_cutoff[i] = input.cutoff;
             std::copy(input.rgba, input.rgba + 3, m_->light_diffuse + 3 * i);
+            std::copy(input.ambient, input.ambient + 3, m_->light_ambient + 3 * i);
+            std::copy(input.specular, input.specular + 3, m_->light_specular + 3 * i);
         }
     }
 
@@ -3359,7 +3383,7 @@ public:
             for (const auto& [object, new_shape] : changed_elements_)
             {
                 const auto& [type, name] = object;
-                const int id = mj_name2id(m_, type, name.c_str());
+                const int id = _element_id(type, name);
                 if (id < 0)
                     continue;
                 const bool is_site = type == mjOBJ_SITE;
@@ -3367,7 +3391,7 @@ public:
                 change.name = name;
                 change.type = type;
                 change.new_shape = new_shape;
-                if (type == mjOBJ_LIGHT)
+                if (type == mjOBJ_LIGHT || type == HEADLIGHT)
                 {
                     change.light = _read_values(type, id);
                     mju_copy3(change.pos, change.light.pos);
@@ -3406,6 +3430,11 @@ public:
         }
         for (Change& change : changes)
         {
+            if (change.type == HEADLIGHT)
+            {
+                write_headlight(change.light, spec_->visual);
+                continue;
+            }
             mjsElement* element = change.id < 0 ? mjs_findElement(spec_, change.type, change.name.c_str())
                                                 : mjs_firstElement(spec_, change.type);
             while (change.id >= 0 && element && mjs_getId(element) != change.id)
@@ -3437,6 +3466,8 @@ public:
                     light->castshadow = change.light.shadows;
                     light->cutoff = change.light.cutoff;
                     std::copy(change.light.rgba, change.light.rgba + 3, light->diffuse);
+                    std::copy(change.light.ambient, change.light.ambient + 3, light->ambient);
+                    std::copy(change.light.specular, change.light.specular + 3, light->specular);
                 }
             }
             if (change.type != mjOBJ_SITE)
@@ -4098,7 +4129,7 @@ public:
         {
             std::lock_guard<std::mutex> viewer_lock(viewer_mutex_);
             std::lock_guard<std::mutex> lock(physics_mutex_);
-            const int id = change.name.empty() ? change.id : mj_name2id(m_, change.type, change.name.c_str());
+            const int id = change.name.empty() ? change.id : _element_id(change.type, change.name);
             if (id < 0)
                 throw std::runtime_error("There is no \"" + change.name + "\" in the scene.");
             values.id = id;
@@ -4127,7 +4158,8 @@ public:
                     _update_trails();
                 }
             }
-            gui_->select_object(m_, change.type, id);
+            if (change.type != HEADLIGHT)
+                gui_->select_object(m_, change.type, id);
         }
         _keep_changes();
     }
@@ -8214,6 +8246,75 @@ void DQ_MujocoInterface::set_light_properties(const std::string& lightname, cons
         values.rgba[k] = static_cast<float>(properties.color(k));
     values.moved = values.new_shape = true;
     impl_->_change_model([&]() { impl_->_set_element_values(values); });
+}
+
+/**
+ * @brief How bright a light of the model is: the largest component of its color (see LightProperties)
+ * @throws std::invalid_argument If there is no such light
+ */
+double DQ_MujocoInterface::get_light_intensity(const std::string& lightname) const
+{
+    _check_model();
+    return impl_->_element_values(mjOBJ_LIGHT, lightname, error_msg_layout_ + "get_light_intensity").intensity();
+}
+
+/**
+ * @brief Make a light of the model brighter or darker, as the Intensity slider of the Properties panel of the GUI. See
+ *        set_site_properties().
+ * @param lightname The light.
+ * @param intensity The new value of the largest component of its color, up to 1. The default of MuJoCo is 0.7. To turn the
+ *        light off, set LightProperties::enabled to false.
+ *
+ * The color of the light keeps its hue. Its ambient and specular colors, which only the XML file can set one by one, change
+ * in the same proportion.
+ * @code
+ * mi.set_light_intensity("lamp", 0.3);
+ * @endcode
+ * @throws std::invalid_argument If there is no such light, or the intensity is not larger than 0 and up to 1
+ */
+void DQ_MujocoInterface::set_light_intensity(const std::string& lightname, const double& intensity)
+{
+    _check_model();
+    const std::string function_name = error_msg_layout_ + "set_light_intensity";
+    ElementValues values = impl_->_element_values(mjOBJ_LIGHT, lightname, function_name);
+    if (!(intensity > 0 && intensity <= 1))
+        throw std::invalid_argument(function_name + ". The intensity must be larger than 0, and up to 1.");
+    values.set_intensity(static_cast<float>(intensity));
+    values.moved = false;
+    values.new_shape = true;
+    impl_->_change_model([&]() { impl_->_set_element_values(values); });
+}
+
+/**
+ * @brief How bright the headlight is, the light that moves with the camera (0: it is turned off)
+ */
+double DQ_MujocoInterface::get_headlight_intensity() const
+{
+    _check_model();
+    std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
+    return headlight_intensity(read_headlight(impl_->m_->vis));
+}
+
+/**
+ * @brief Make the headlight brighter or darker, as the Headlight slider of the Visualization panel of the GUI. It is the
+ *        light that moves with the camera, without shadows.
+ * @param intensity The largest component of its diffuse color, up to 1, as in set_light_intensity(). 0 turns it off, and
+ *        it keeps its colors. The default of MuJoCo is 0.4.
+ *
+ * It is part of the model: it is kept by edit_scene() and written by save_model(), and the images of the cameras of the model
+ * have it too. Another model has its own.
+ * @throws std::invalid_argument If the intensity is not between 0 and 1
+ */
+void DQ_MujocoInterface::set_headlight_intensity(const double& intensity)
+{
+    _check_model();
+    if (!(intensity >= 0 && intensity <= 1))
+        throw std::invalid_argument(error_msg_layout_ + "set_headlight_intensity. The intensity must be between 0 and 1.");
+    impl_->_change_model([&]() {
+        ElementValues values = read_headlight(impl_->m_->vis);
+        DQ_robotics_extensions::set_headlight_intensity(values, static_cast<float>(intensity));
+        impl_->_set_element_values(values);
+    });
 }
 
 /**

@@ -5553,6 +5553,67 @@ static void initial_poses()
     CHECK_THROWS(std::runtime_error, mi.set_initial_pose("ball", DQ(2)));
 }
 
+// The intensity of the lights, which scales their colors: at once, after an edit, and in a file
+static void light_intensity()
+{
+    const std::filesystem::path folder = empty_folder("light_intensity");
+    const std::string file = (folder / "scene.xml").string();
+    std::ofstream(file) << "<mujoco><visual><headlight diffuse='.6 .3 0' ambient='.2 .2 .2' specular='.4 0 0'/></visual>"
+                           "<worldbody><light name='l' pos='0 0 3' diffuse='.8 .4 0' ambient='.2 .1 0' specular='.4 .4 .4'/>"
+                           "<light name='black' diffuse='0 0 0'/><geom size='.1'/></worldbody></mujoco>";
+    DQ_MujocoInterface mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.get_headlight_intensity());
+    mi.load_model(file);
+    auto near = [](const double& a, const double& b) { return std::abs(a - b) < 1e-6; };
+    CHECK(near(mi.get_light_intensity("l"), 0.8));
+    CHECK(near(mi.get_headlight_intensity(), 0.6));
+    mi.set_light_intensity("l", 0.4);
+    CHECK((mi.get_light_properties("l").color - Eigen::Vector3d(0.4, 0.2, 0)).norm() < 1e-6);
+    CHECK((mi.get_light_properties("l").position - 3*k_).q.norm() < 1e-9);
+    mi.set_light_intensity("black", 0.5);
+    CHECK((mi.get_light_properties("black").color - Eigen::Vector3d(0.5, 0.5, 0.5)).norm() < 1e-6);
+    // Turned off, the headlight keeps its colors
+    mi.set_headlight_intensity(0.3);
+    mi.set_headlight_intensity(0);
+    CHECK(mi.get_headlight_intensity() == 0);
+
+    CHECK_THROWS(std::invalid_argument, mi.get_light_intensity("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.set_light_intensity("unknown", 0.5));
+    for (const double& value : {0.0, -1.0, 1.1, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, mi.set_light_intensity("l", value));
+    for (const double& value : {-1.0, 1.1, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, mi.set_headlight_intensity(value));
+
+    auto check = [&](DQ_MujocoInterface& i, const double& headlight) {
+        CHECK(near(i.get_light_intensity("l"), 0.4));
+        CHECK(near(i.get_light_intensity("black"), 0.5));
+        CHECK(near(i.get_headlight_intensity(), headlight));
+    };
+    check(mi, 0);
+    mi.reset_simulation();
+    mi.edit_scene([](DQ_MujocoSceneBuilder& b) { b.add_site("a", DQ(1), 0.01); });
+    check(mi, 0);
+    mi.set_headlight_intensity(0.3);
+    const std::string saved = (folder / "saved.xml").string();
+    mi.save_model(saved);
+    DQ_MujocoInterface other(HEADLESS);
+    other.load_model(saved);
+    check(other, 0.3);
+
+    // All the colors of both, in the proportions that they had
+    char error[500] = "";
+    mjModel* m = mj_loadXML(saved.c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    auto same = [&](const float* color, const double& r, const double& g, const double& b) {
+        return near(color[0], r) && near(color[1], g) && near(color[2], b);
+    };
+    CHECK(same(m->light_ambient, 0.1, 0.05, 0) && same(m->light_specular, 0.2, 0.2, 0.2));
+    CHECK(same(m->vis.headlight.diffuse, 0.3, 0.15, 0));
+    CHECK(same(m->vis.headlight.ambient, 0.1, 0.1, 0.1) && same(m->vis.headlight.specular, 0.2, 0, 0));
+    CHECK(m->vis.headlight.active != 0);
+    mj_deleteModel(m);
+}
+
 // The values of the sites, the cameras and the lights: at once, after a reset, after an edit, and in a file
 static void element_properties()
 {
@@ -6196,6 +6257,7 @@ int main(int argc, char** argv)
         {"state_while_running", state_while_running},
         {"initial_poses", initial_poses},
         {"element_properties", element_properties},
+        {"light_intensity", light_intensity},
         {"change_objects", change_objects},
         {"large_scene_in_window", large_scene_in_window},
         {"window_functions_without_window", window_functions_without_window},

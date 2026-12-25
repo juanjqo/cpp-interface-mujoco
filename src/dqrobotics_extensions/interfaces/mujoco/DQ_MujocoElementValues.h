@@ -8,21 +8,26 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 #pragma once
+#include <algorithm>
 #include <string>
 #include "mujoco/mujoco.h"
 
 namespace DQ_robotics_extensions
 {
 
+/// The type of the headlight, the light that moves with the camera, in ElementValues
+constexpr mjtObj HEADLIGHT = mjOBJ_MODEL;
+
 /**
  * @brief The values of a site, a camera or a light that change without recompiling the model, or the pose of a body.
- *        Those of DQ_MujocoInterface::set_site_properties(), etc., and of the Properties panel of the GUI.
+ *        Those of DQ_MujocoInterface::set_site_properties(), etc., and of the Properties panel of the GUI. The headlight,
+ *        which has no name and no pose, is the light of the type HEADLIGHT with the id 0.
  */
 struct ElementValues
 {
     bool moved = false;      // pos and quat are its new pose
     bool new_shape = false;  // the others are new
-    mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT or mjOBJ_BODY
+    mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, HEADLIGHT or mjOBJ_BODY
     int id = -1;
     mjtNum pos[3] = {0, 0, 0};  // in the frame of its body
     mjtNum quat[4] = {1, 0, 0, 0};
@@ -31,11 +36,71 @@ struct ElementValues
     float rgba[4] = {0, 0, 0, 1};  // also of a light (its diffuse color)
     mjtNum fovy = 45;  // degrees
     // Of a light
+    float ambient[3] = {0, 0, 0};
+    float specular[3] = {0, 0, 0};
     int light_type = mjLIGHT_SPOT;
     bool active = true;
     bool shadows = true;
     float cutoff = 45;  // half of the angle of the cone of a spot light, in degrees
+
+    // How bright a light is: the largest component of its diffuse color
+    float intensity() const { return std::max({rgba[0], rgba[1], rgba[2]}); }
+
+    /**
+     * @brief set_intensity scales the colors of a light, so that they keep their hues and their proportions. A black light
+     *        becomes gray.
+     */
+    void set_intensity(const float& value)
+    {
+        const float before = intensity();
+        if (before <= 0)
+        {
+            std::fill(rgba, rgba + 3, value);
+            return;
+        }
+        for (float* color : {rgba, ambient, specular})
+            for (int k = 0; k < 3; k++)
+                color[k] *= value / before;
+    }
 };
+
+/**
+ * @brief read_headlight returns the values of the light that moves with the camera, and write_headlight sets them. The
+ *        visual options are those of a model or of a specification.
+ */
+inline ElementValues read_headlight(const mjVisual& visual)
+{
+    ElementValues values;
+    values.type = HEADLIGHT;
+    values.id = 0;
+    values.active = visual.headlight.active != 0;
+    std::copy(visual.headlight.diffuse, visual.headlight.diffuse + 3, values.rgba);
+    std::copy(visual.headlight.ambient, visual.headlight.ambient + 3, values.ambient);
+    std::copy(visual.headlight.specular, visual.headlight.specular + 3, values.specular);
+    return values;
+}
+
+inline void write_headlight(const ElementValues& values, mjVisual& visual)
+{
+    if (values.active != (visual.headlight.active != 0))  // it can also be 2: automatic
+        visual.headlight.active = values.active ? 1 : 0;
+    std::copy(values.rgba, values.rgba + 3, visual.headlight.diffuse);
+    std::copy(values.ambient, values.ambient + 3, visual.headlight.ambient);
+    std::copy(values.specular, values.specular + 3, visual.headlight.specular);
+}
+
+/// The intensity of the headlight is 0 if it is turned off, and it keeps its colors
+inline float headlight_intensity(const ElementValues& values)
+{
+    return values.active ? values.intensity() : 0;
+}
+
+inline void set_headlight_intensity(ElementValues& values, const float& intensity)
+{
+    values.active = intensity > 0;
+    if (values.active)
+        values.set_intensity(intensity);
+}
 
 /**
  * @brief The bodies that can be placed by their pose: FREE bodies (a free joint: objects, floating bases),
