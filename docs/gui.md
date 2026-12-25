@@ -305,7 +305,7 @@ mi.save_screenshot("robot.png");
 ```
 
 In the GUI: **Capture > Realistic images (Filament)**. It needs Linux, Vulkan, and a library
-[built](installation.md) with `-DDQ_MUJOCO_BUILD_FILAMENT=ON`.
+[built](installation.md#realistic-images-filament) with `-DDQ_MUJOCO_BUILD_FILAMENT=ON`.
 
 - **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot or the floor. The
   robots with detailed meshes look much better than those made of boxes and capsules. An XML file can also have the attributes
