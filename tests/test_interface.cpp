@@ -4631,7 +4631,7 @@ static void scene_builder_materials()
     CHECK_NEAR(m->mat_rgba[4*gray], 0.5);
     CHECK_NEAR(m->mat_metallic[link], 1);
     CHECK_NEAR(m->mat_rgba[4*link + 2], 0.8);  // it keeps the color of the model
-    CHECK(m->mat_metallic[material_of("arm_link2")] < 0);  // it had the same material, and it is not changed
+    CHECK_NEAR(m->mat_metallic[material_of("arm_link2")], 0.5);  // it had the same material, and it is not changed
     // The floor keeps its texture
     const int floor = m->geom_matid[mj_name2id(m, mjOBJ_GEOM, "floor")];
     CHECK_NEAR(m->mat_roughness[floor], 0.5);
@@ -4676,6 +4676,39 @@ static DQ_MujocoModel renderer_model()
     CHECK(end != std::string::npos);
     model.xml.insert(end, "<custom><text name=\"filament.dithering.type\" data=\"none\"/></custom>");
     return model;
+}
+
+// The light around the scene: a white object lit only by it is neither brown nor black, unless the model configures it
+static void realistic_light()
+{
+    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    {
+        std::cout << "SKIPPED: Filament is not available" << std::endl;
+        return;
+    }
+    auto color_of = [](const std::string& custom) {
+        // The camera looks at the side of the box without light
+        const std::string xml = "<mujoco><visual><headlight active=\"0\"/></visual><custom>" + custom + R"(</custom>
+            <asset><material name="white" rgba="0.8 0.8 0.8 1" metallic="0" roughness="0.5"/></asset>
+            <worldbody>
+              <light pos="3 0 0" dir="-1 0 0" directional="true"/>
+              <geom type="box" size="0.5 0.5 0.5" material="white"/>
+              <camera name="camera" pos="-1.5 0 0" xyaxes="0 -1 0 0 0 1" resolution="64 64"/>
+            </worldbody></mujoco>)";
+        DQ_MujocoInterface mi(HEADLESS);
+        mi.set_image_renderer(RENDERER::FILAMENT);
+        mi.load_model(DQ_MujocoModel{"light.xml", xml, {}});
+        mi.start_camera("camera", 100);
+        CHECK(soon([&]() { return mi.get_camera_image("camera").count >= 2; }));
+        const auto image = mi.get_camera_image("camera");
+        const std::size_t center = 3*(image.width*(image.height/2) + image.width/2);
+        return std::array<int, 3>{image.rgb[center], image.rgb[center + 1], image.rgb[center + 2]};
+    };
+    const auto studio = color_of("");
+    CHECK(studio[0] > 30 && studio[0] < 120);
+    CHECK(std::abs(studio[0] - studio[2]) < 8);
+    const auto configured = color_of("<numeric name=\"filament.fallback.environment_light_intensity\" data=\"0\"/>");
+    CHECK(configured[0] < studio[0]/2);
 }
 
 static void image_renderer()
@@ -7315,6 +7348,7 @@ int main(int argc, char** argv)
         {"camera_windows", camera_windows},
         {"window_screenshots", window_screenshots},
         {"scene_builder_materials", scene_builder_materials},
+        {"realistic_light", realistic_light},
         {"image_renderer", image_renderer},
         {"image_renderer_in_window", image_renderer_in_window},
         {"realistic_view", realistic_view},

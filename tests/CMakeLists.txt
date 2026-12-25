@@ -146,6 +146,7 @@ set(TESTS
     gui_in_window_mode
     camera_windows
     window_screenshots
+    realistic_light
     image_renderer
     image_renderer_in_window
     realistic_view

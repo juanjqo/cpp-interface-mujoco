@@ -64,10 +64,8 @@ int main()
     // A directional light has shadows only around the point of the floor that it looks at: here, the objects
     scene.add_light("sun", -0.8*i_ - 1.5*j_ + 3*k_, DQ(0, 0.4, 0.5, -1), true);
 
+    // The generic robots already have materials for these images
     const DQ_MujocoRobotDescription arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_");
-    scene.set_material("arm_base", 1.0, 0.4);
-    for (int i = 1; i <= 6; i++)
-        scene.set_material("arm_link" + std::to_string(i), 0.0, 0.25);  // glossy paint
 
     scene.add_sphere("gold", at(0.45*i_ - 0.35*j_ + 0.08*k_), 0.08, BODY::FREE, {1.0, 0.77, 0.34, 1.0});
     scene.set_material("gold", 1.0, 0.2);

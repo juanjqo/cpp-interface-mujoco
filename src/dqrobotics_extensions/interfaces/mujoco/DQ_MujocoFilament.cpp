@@ -8,6 +8,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 #include "DQ_MujocoFilament.h"
+#include "DQ_MujocoStudioLight.h"
 
 #include "render/filament/support/mjrf_ptr.h"
 #include "render/filament/support/model_decorations.h"
@@ -33,6 +34,8 @@ constexpr int max_decorations = 10000;
 // The lights of the models made for the classic renderer (see Scene::_configure()). In lux
 constexpr float scene_light = 150000;  // shared by the lights
 constexpr float headlight = 150000;    // what MuJoCo gives to a white headlight
+constexpr float studio_light = 30000;  // of make_studio_light()
+constexpr float studio_diffuse = 0.35f; // of its light, the part that lights the diffuse colors
 
 float brightness(const float* rgb) { return std::max({rgb[0], rgb[1], rgb[2]}); }
 
@@ -173,6 +176,7 @@ public:
         _configure();
         resources_ = std::make_unique<mujoco::ModelResources>(m, context_.get());
         lights_ = std::make_unique<mujoco::ModelLights>(scene_.get(), resources_.get());
+        _add_studio_light();
         renderables_ = std::make_unique<mujoco::ModelRenderables>(scene_.get(), resources_.get());
         decorations_ = std::make_unique<mujoco::ModelDecorations>(context_.get(), scene_.get(), m, max_decorations);
     }
@@ -236,6 +240,8 @@ private:
     mujoco::UniquePtr<mjrfScene> scene_{nullptr, nullptr};
     std::unique_ptr<mujoco::ModelResources> resources_;
     std::unique_ptr<mujoco::ModelLights> lights_;
+    mujoco::UniquePtr<mjrfTexture> studio_texture_{nullptr, nullptr};
+    mujoco::UniquePtr<mjrfLight> studio_light_{nullptr, nullptr};
     std::unique_ptr<mujoco::ModelRenderables> renderables_;
     std::unique_ptr<mujoco::ModelDecorations> decorations_;
 
@@ -288,6 +294,49 @@ private:
             std::fill(diffuse, diffuse + 3, 0.0f);
         }
         mjrf_configureSceneFromModel(scene_.get(), &model);
+    }
+
+    /**
+     * @brief _add_studio_light replaces the environment light that MuJoCo gives to the models made for the classic
+     *        renderer. That one is brown, and so dim that the sides without light look dirty. The models with lights
+     *        for Filament (with an intensity, or an image), or that configure that light, keep theirs.
+     */
+    void _add_studio_light()
+    {
+        for (int i = 0; i < m_->nlight; i++)
+            if (m_->light_intensity[i] > 0 || m_->light_type[i] == mjLIGHT_IMAGE)
+                return;
+        for (const char* name : {"filament.fallback.environment_light_intensity",
+                                 "filament.fallback.environment_light_diffuse_scale"})
+            if (mj_name2id(m_, mjOBJ_NUMERIC, name) >= 0)
+                return;
+        static const std::vector<unsigned char> image = make_studio_light();  // Filament reads it later: it is kept
+
+        mjrfTextureConfig config;
+        mjrf_defaultTextureConfig(&config);
+        config.width = 1;
+        config.height = 1;
+        config.sampler_type = mjTEXTURE_CUBE;
+        config.format = mjPIXEL_FORMAT_KTX;
+        config.color_space = mjCOLORSPACE_AUTO;
+        studio_texture_ = mujoco::CreateTexture(context_.get(), config);
+        if (!studio_texture_)
+            return;
+        mjrfTextureData data;
+        mjrf_defaultTextureData(&data);
+        data.bytes = image.data();
+        data.num_bytes = static_cast<mjtSize>(image.size());
+        mjrf_uploadTexture(studio_texture_.get(), &data);
+
+        mjrfLightParams params;
+        mjrf_defaultLightParams(&params);
+        params.type = mjLIGHT_IMAGE;
+        params.texture = studio_texture_.get();
+        params.intensity = studio_light;
+        params.image_diffuse_scale = studio_diffuse;
+        studio_light_ = mujoco::CreateLight(context_.get(), params);
+        if (studio_light_)
+            mjrf_addSceneLight(scene_.get(), studio_light_.get());  // a scene has only one: the last one
     }
 
     // The values of the model that _configure() uses, which can change with it loaded (e.g., set_headlight_intensity())

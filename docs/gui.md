@@ -308,9 +308,10 @@ In the GUI: **Capture > Realistic images (Filament)**. It needs Linux, Vulkan, a
 [built](installation.md#realistic-images-filament) with `-DDQ_MUJOCO_BUILD_FILAMENT=ON`.
 
 - **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot or the floor. The
-  robots with detailed meshes look much better than those made of boxes and capsules. An XML file can also have the attributes
+  [generic robots](robots.md) have theirs: glossy white covers and metallic joints. An XML file can also have the attributes
   `metallic` and `roughness` in its `<material>`, normal maps, and lights with `intensity`.
-- **Lights:** those without `intensity` get one, and the headlight is dimmed so that they cast shadows. The elements
+- **Lights:** those without `intensity` get one, and the headlight is dimmed so that they cast shadows. The light around the
+  scene is that of a photo studio, with some soft boxes that the materials reflect (they are not in the background). The elements
   `filament.*` of the `<custom>` of a model replace those values (see MuJoCo's documentation).
 - **What they show:** only the 3D view, without the GUI (to record the GUI too, use the view mode `REALISTIC` and the classic
   images), with the reference frames, trajectories and harnesses, but without the
