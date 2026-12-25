@@ -17,6 +17,7 @@ mi.set_view_mode(VIEW_MODE::COLLISION);
 | `NORMAL` | The scene, as the model defines it (default) |
 | `DYNAMIC` | Each body with the color of how it moves: by the physics (green), by the program (`KINEMATIC`, purple) or not at all (gray and translucent; the ground, darker) |
 | `COLLISION` | Only the geometries that can collide (in CoppeliaSim, the respondable shapes), also if the model hides them in a group or makes them transparent. The meshes are drawn as MuJoCo uses them: their convex hulls |
+| `REALISTIC` | As `NORMAL`, but with [Filament](gui.md#realistic-images), a physically based renderer. It needs Linux, Vulkan and a library built with `-DDQ_MUJOCO_BUILD_FILAMENT=ON` |
 
 `DYNAMIC` also shows the [centers of mass](#center-of-mass) of the robots, and the [support polygons](#support-polygon) of
 those with a floating base. They can be hidden with the checkboxes of the Visualization panel or with `set_view_option()`. When
@@ -24,6 +25,16 @@ the mode ends, they are hidden again, unless you had chosen to show them.
 
 `COLLISION` shows, e.g., why two bodies touch before their meshes do, or pass through each other. If the model has no
 separate collision geometries, as the generic robots, it draws the same shapes as `NORMAL` in one color.
+
+`REALISTIC` shows everything that is drawn from the program, and the GUI, over the image of Filament. The selected body has an
+outline instead of another color, and there is no [preview light nor floor](#models-without-a-light-or-a-floor). `FOG` and `TEXTURES` have no effect. The simulation
+does not wait for it. An image takes about 6 ms at 1920x1080 with an NVIDIA RTX 5060, so the window keeps its 60 frames per
+second; if the images take longer (e.g., in a 4K window, or without a GPU), it shows the last one, a bit late. Start and end this mode from the main thread:
+
+```cpp
+if (DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT))
+    mi.set_view_mode(VIEW_MODE::REALISTIC);
+```
 
 The mode only changes the drawing of the window: neither the simulation nor the images of the cameras. It can be set
 before `load_model()`, and it is kept when the scene is edited or another model is loaded.

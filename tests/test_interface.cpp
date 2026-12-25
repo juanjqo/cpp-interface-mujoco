@@ -4668,6 +4668,16 @@ static DQ_MujocoSceneBuilder renderer_scene()
     return scene;
 }
 
+// Filament adds a noise that is not seen, different in each image, unless the model turns it off
+static DQ_MujocoModel renderer_model()
+{
+    DQ_MujocoModel model = renderer_scene().build();
+    const std::size_t end = model.xml.rfind("</mujoco>");
+    CHECK(end != std::string::npos);
+    model.xml.insert(end, "<custom><text name=\"filament.dithering.type\" data=\"none\"/></custom>");
+    return model;
+}
+
 static void image_renderer()
 {
     CHECK(DQ_MujocoInterface::is_renderer_available(RENDERER::CLASSIC));
@@ -4746,12 +4756,7 @@ static void image_renderer_in_window()
     const std::filesystem::path folder = empty_folder("image_renderer_in_window");
     auto file = [&](const std::string& name) { return (folder / name).string(); };
     DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "test", 641, 480);
-    // Filament adds a noise that is not seen, different in each image, unless the model turns it off
-    DQ_MujocoModel model = renderer_scene().build();
-    const std::size_t end = model.xml.rfind("</mujoco>");
-    CHECK(end != std::string::npos);
-    model.xml.insert(end, "<custom><text name=\"filament.dithering.type\" data=\"none\"/></custom>");
-    mi.load_model(model);
+    mi.load_model(renderer_model());
     mi.save_screenshot(file("classic.png"), CAPTURE_AREA::VIEW_3D);
     mi.set_image_renderer(RENDERER::FILAMENT);
     mi.save_screenshot(file("filament.png"));  // only the 3D view, whatever the area
@@ -4799,6 +4804,119 @@ static void image_renderer_in_window()
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         mi.stop_recording();
         CHECK(std::filesystem::file_size(file("video.mp4")) > 1000);
+    }
+    std::filesystem::remove_all(folder);
+}
+
+static void realistic_view()
+{
+    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
+    DQ_MujocoInterface headless(HEADLESS);
+    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    {
+        CHECK_THROWS(std::runtime_error, headless.set_view_mode(VIEW_MODE::REALISTIC));
+        CHECK(headless.get_view_mode() == VIEW_MODE::NORMAL);
+        std::cout << "SKIPPED: Filament is not available" << std::endl;
+        return;
+    }
+    headless.set_view_mode(VIEW_MODE::REALISTIC);  // without a window, it does nothing
+    headless.load_model(renderer_scene().build());
+    CHECK(headless.get_view_mode() == VIEW_MODE::REALISTIC);
+
+    const std::filesystem::path folder = empty_folder("realistic_view");
+    auto image = [&](const DQ_MujocoInterface& mi) {
+        const std::string file = (folder / "view.png").string();
+        for (int i = 0; i < 2; i++)  // the shadows use the camera of the previous frame
+            const_cast<DQ_MujocoInterface&>(mi).save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+        return read_binary(file);
+    };
+    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "test", 641, 480);
+    mi.set_view_mode(VIEW_MODE::REALISTIC);  // before the model
+    mi.load_model(renderer_model());
+    CHECK(mi.get_view_mode() == VIEW_MODE::REALISTIC);
+    mi.set_camera_view({0.5*k_, 4, 90, -10});  // from -y
+    const std::string realistic = image(mi);
+    CHECK(image(mi) == realistic);
+    mi.set_view_mode(VIEW_MODE::NORMAL);
+    const std::string normal = image(mi);
+    CHECK(normal != realistic);
+    mi.set_view_mode(VIEW_MODE::REALISTIC);
+    CHECK(image(mi) == realistic);
+
+    // What is drawn over the image is hidden by the objects in front of it
+    mi.add_trajectory("behind", {-0.2*i_ + 2*j_ + 0.5*k_, 0.2*i_ + 2*j_ + 0.5*k_});
+    CHECK(image(mi) == realistic);
+    mi.add_trajectory("in front", {-0.2*i_ - 2*j_ + 0.5*k_, 0.2*i_ - 2*j_ + 0.5*k_});
+    CHECK(image(mi) != realistic);
+    mi.remove_trajectory("in front");
+    CHECK(image(mi) == realistic);
+    mi.set_view_labels(DQ_MujocoInterface::VIEW_LABELS::BODIES);
+    CHECK(image(mi) != realistic);
+    mi.set_view_labels(DQ_MujocoInterface::VIEW_LABELS::NONE);
+    CHECK(image(mi) == realistic);
+
+    // The options of the view and the lights, without loading the scene again
+    auto changes = [&](const std::function<void()>& change) {
+        const std::string before = image(mi);
+        change();
+        return image(mi) != before;
+    };
+    using OPTION = DQ_MujocoInterface::VIEW_OPTION;
+    const double headlight = mi.get_headlight_intensity(), light = mi.get_light_intensity("light");
+    CHECK(changes([&]() { mi.set_headlight_intensity(0); }));
+    CHECK(changes([&]() { mi.set_light_intensity("light", 0.3); }));
+    for (const OPTION& option : {OPTION::SHADOWS, OPTION::REFLECTIONS, OPTION::SKYBOX})
+    {
+        CHECK(changes([&]() { mi.set_view_option(option, false); }));
+        CHECK(changes([&]() { mi.set_view_option(option, true); }));
+    }
+    mi.set_headlight_intensity(headlight);
+    mi.set_light_intensity("light", light);
+    CHECK(image(mi) == realistic);
+
+    // The renderer of the images is independent
+    mi.set_image_renderer(RENDERER::FILAMENT);
+    const std::string filament = image(mi);
+    mi.set_image_renderer(RENDERER::CLASSIC);
+    CHECK(image(mi) == realistic);
+    mi.set_image_renderer(RENDERER::FILAMENT);
+    mi.set_view_mode(VIEW_MODE::NORMAL);
+    CHECK(image(mi) == filament);
+    mi.set_image_renderer(RENDERER::CLASSIC);
+    CHECK(image(mi) == normal);
+    mi.set_view_mode(VIEW_MODE::REALISTIC);
+
+    // The scene is edited while it runs, and another thread takes screenshots
+    mi.start_simulation();
+    std::atomic<bool> done{false};
+    std::atomic<int> screenshots{0};
+    std::thread thread([&]() {
+        while (!done)
+        {
+            mi.save_screenshot((folder / "thread.png").string());
+            screenshots++;
+        }
+    });
+    for (int i = 0; i < 5; i++)
+        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+            scene.add_sphere("ball" + std::to_string(i), 1 + E_*0.5*(1*i_ + i*0.2*j_ + 1*k_), 0.1);
+        });
+    done = true;
+    thread.join();
+    CHECK(screenshots > 0);
+    mi.stop_simulation();
+    mi.load_model(renderer_model());
+    CHECK(mi.get_view_mode() == VIEW_MODE::REALISTIC);
+    mi.set_camera_view({0.5*k_, 4, 90, -10});
+    mi.remove_trajectory("behind");
+    CHECK(image(mi) == realistic);
+
+    if (DQ_MujocoInterface::is_gui_available())
+    {
+        mi.set_gui_enabled(true);
+        const std::string before = image(mi);
+        mi.select("box");
+        CHECK(image(mi) != before);
     }
     std::filesystem::remove_all(folder);
 }
@@ -7199,6 +7317,7 @@ int main(int argc, char** argv)
         {"scene_builder_materials", scene_builder_materials},
         {"image_renderer", image_renderer},
         {"image_renderer_in_window", image_renderer_in_window},
+        {"realistic_view", realistic_view},
         {"window_recording", window_recording},
         {"plot_samples", plot_samples},
         {"plot_history", plot_history},

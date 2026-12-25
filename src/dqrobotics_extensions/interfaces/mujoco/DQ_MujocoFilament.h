@@ -60,6 +60,10 @@ public:
         bool shadows = true;
         bool reflections = true;
         bool skybox = true;
+        bool haze = true;            // over the horizon of the infinite planes, if there is a skybox
+        mjvPerturb perturb;          // what the mouse drags, set to none by take_shot()
+        mjtObj selected_type = mjOBJ_UNKNOWN;  // of the object with an outline, if any
+        int selected_id = -1;
         bool bottom_up = false;      // the order of the rows of the image
 
         ~Shot();

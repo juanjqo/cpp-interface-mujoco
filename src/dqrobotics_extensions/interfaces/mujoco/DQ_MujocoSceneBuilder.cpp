@@ -2890,7 +2890,7 @@ void DQ_MujocoSceneBuilder::set_friction(const std::string& bodyname, const doub
  * @param roughness From 0 (polished: it reflects as a mirror) to 1 (matte). About 0.3 for machined aluminium or glossy
  *        plastic, and 0.8 for rubber or fabric.
  *
- * It keeps its color and its textures. The window, and the images of the classic renderer, do not change.
+ * It keeps its color and its textures. The classic renderer does not show it: see also VIEW_MODE::REALISTIC, for the window.
  *
  * Example usage:
  * @code

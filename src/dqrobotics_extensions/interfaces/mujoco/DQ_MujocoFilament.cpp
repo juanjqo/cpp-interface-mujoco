@@ -184,6 +184,8 @@ public:
 
     std::vector<unsigned char> render(Shot& shot)
     {
+        if (_light_values() != configured_lights_)  // they were changed without loading the model again
+            _configure();
         lights_->SetOptions(shot.options);
         lights_->Update(shot.data_);
         if (balance_lights_)
@@ -191,9 +193,10 @@ public:
                 if (mjrfLight* light = lights_->GetLight(i))
                     mjrf_setLightIntensity(light, scene_light / m_->nlight * brightness(m_->light_diffuse + 3*i));
         renderables_->SetOptions(shot.options);
+        renderables_->MarkAsSelected(shot.selected_type, shot.selected_id);
         renderables_->Update(shot.data_);
         const mjrRect viewport = {0, 0, shot.width, shot.height};
-        decorations_->Update(shot.data_, &shot.options, nullptr, &shot.model_camera_, viewport, nullptr, shot.geoms);
+        decorations_->Update(shot.data_, &shot.options, &shot.perturb, &shot.model_camera_, viewport, nullptr, shot.geoms);
         _add_lines(shot);
 
         mjrfRenderRequest request;
@@ -206,7 +209,7 @@ public:
         request.shadows = shot.shadows;
         request.reflections = shot.reflections;
         request.skybox = shot.skybox;
-        request.haze = shot.skybox;
+        request.haze = shot.haze && shot.skybox;
 
         const std::size_t stride = 3*static_cast<std::size_t>(shot.width);
         std::vector<unsigned char> rgb(stride*shot.height);
@@ -226,6 +229,7 @@ public:
 private:
     const mjModel* m_;
     bool balance_lights_ = false;
+    std::vector<float> configured_lights_;  // of _light_values(), in _configure()
     // In this order: they are destroyed from the last one to the context
     mujoco::UniquePtr<mjrfContext> context_{nullptr, nullptr};
     std::map<std::pair<int, int>, mujoco::UniquePtr<mjrfRenderTarget>> targets_;  // by size
@@ -256,6 +260,7 @@ private:
      */
     void _configure()
     {
+        configured_lights_ = _light_values();
         float strongest = 0;  // of the lights with shadows
         for (int i = 0; i < m_->nlight; i++)
         {
@@ -276,7 +281,26 @@ private:
         if (balance_lights_ && strength > 0)
             for (float& x : diffuse)
                 x *= std::min(0.5f, 0.6f * strongest / strength);
+        // A headlight that is off keeps its intensity in Filament, and could still take the shadows of the others
+        if (!model.vis.headlight.active)
+        {
+            model.vis.headlight.active = 1;
+            std::fill(diffuse, diffuse + 3, 0.0f);
+        }
         mjrf_configureSceneFromModel(scene_.get(), &model);
+    }
+
+    // The values of the model that _configure() uses, which can change with it loaded (e.g., set_headlight_intensity())
+    std::vector<float> _light_values() const
+    {
+        const auto& light = m_->vis.headlight;
+        std::vector<float> values(light.diffuse, light.diffuse + 3);
+        values.push_back(static_cast<float>(light.active));
+        values.insert(values.end(), m_->light_diffuse, m_->light_diffuse + 3*m_->nlight);
+        values.insert(values.end(), m_->light_intensity, m_->light_intensity + m_->nlight);
+        for (int i = 0; i < m_->nlight; i++)
+            values.push_back(m_->light_active[i] && m_->light_castshadow[i] ? 1.0f : 0.0f);
+        return values;
     }
 
     mjrfRenderTarget* _target(const int& width, const int& height)
@@ -419,6 +443,7 @@ std::unique_ptr<FilamentRenderer::Shot> FilamentRenderer::take_shot(const mjData
     mjv_copyData(shot->data_, m_, d);
     shot->model_count_ = model_count_;
     shot->options = options;
+    mjv_defaultPerturb(&shot->perturb);
     shot->model_camera_ = camera;
     shot->camera = mjv_camera2GLCamera(m_, d, &camera);
     return shot;

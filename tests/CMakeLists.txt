@@ -148,6 +148,7 @@ set(TESTS
     window_screenshots
     image_renderer
     image_renderer_in_window
+    realistic_view
     window_recording
     plot_samples
     plot_history

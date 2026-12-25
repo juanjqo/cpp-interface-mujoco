@@ -116,13 +116,16 @@ public:
      *   centers of mass and the support polygons of the robots, which can be hidden with set_view_option().
      * - COLLISION: only the geometries that can collide, also if the model hides them. The meshes are
      *   drawn as MuJoCo uses them: their convex hulls.
+     * - REALISTIC: as NORMAL, but drawn with RENDERER::FILAMENT. It needs a library built with it (see
+     *   is_renderer_available()).
      */
     enum class VIEW_MODE
     {
         WIREFRAME,
         NORMAL,
         DYNAMIC,
-        COLLISION
+        COLLISION,
+        REALISTIC
     };
 
     /**

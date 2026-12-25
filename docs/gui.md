@@ -290,7 +290,8 @@ There is no window to record in headless mode: use the [cameras](sensors_and_cam
 ### Realistic images
 
 The screenshots, the videos and the cameras can be rendered with [Filament](https://github.com/google/filament), a physically
-based renderer included in MuJoCo: metals reflect what is around them, and the shadows are finer. The window does not change.
+based renderer included in MuJoCo: metals reflect what is around them, and the shadows are finer. The window does it with the
+[view mode](visualization.md#view-modes) `REALISTIC`, the last button of the top-right corner of its 3D view; both are independent.
 
 ```cpp
 using RENDERER = DQ_MujocoInterface::RENDERER;
@@ -311,7 +312,8 @@ In the GUI: **Capture > Realistic images (Filament)**. It needs Linux, Vulkan, a
   `metallic` and `roughness` in its `<material>`, normal maps, and lights with `intensity`.
 - **Lights:** those without `intensity` get one, and the headlight is dimmed so that they cast shadows. The elements
   `filament.*` of the `<custom>` of a model replace those values (see MuJoCo's documentation).
-- **What they show:** only the 3D view, without the GUI, with the reference frames, trajectories and harnesses, but without the
+- **What they show:** only the 3D view, without the GUI (to record the GUI too, use the view mode `REALISTIC` and the classic
+  images), with the reference frames, trajectories and harnesses, but without the
   labels, the centers of mass, the support polygons and the [preview light and floor](visualization.md#models-without-a-light-or-a-floor).
   The view modes `DYNAMIC` and `COLLISION` are as `NORMAL`.
 - **Performance:** they are rendered in another thread, so neither the simulation nor the window wait for them. Without a GPU,

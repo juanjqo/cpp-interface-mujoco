@@ -13,8 +13,8 @@ Realistic images example.
 
 The generic manipulator moves over some objects, made of metal, plastic and rubber (set_material()). The program
 writes the same instant with both renderers, realistic_images_classic.png and realistic_images_filament.png, and
-then a video of 8 seconds with Filament, realistic_images.mp4 (it needs ffmpeg). The window is always drawn with the
-classic renderer.
+then a video of 8 seconds with Filament, realistic_images.mp4 (it needs ffmpeg). The window shows it too: the buttons
+in the top-right corner of the 3D view change how it is drawn (VIEW_MODE::REALISTIC is the last one).
 
 Filament needs a library built with -DDQ_MUJOCO_BUILD_FILAMENT=ON (Linux) and Vulkan. Without it, only the first image
 is written.
@@ -96,6 +96,7 @@ int main()
         mi.set_image_renderer(RENDERER::FILAMENT);
         mi.save_screenshot("realistic_images_filament.png");
         std::cout << "Saved realistic_images_filament.png" << std::endl;
+        mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::REALISTIC);  // the window
         try
         {
             mi.start_recording("realistic_images.mp4", 30);
