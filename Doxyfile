@@ -48,10 +48,9 @@ STRIP_FROM_INC_PATH    = include robots/include
 EXCLUDE_SYMBOLS        = *::embedded_models
 
 # *.md:      the links of README.md and the guides (docs/) to files of the repository go to GitHub, since
-#            those files are not part of the site. The images are fitted to the page, and the logo of
-#            README.md is removed: it is in the header of every page.
+#            those files are not part of the site. The images are fitted to the page.
 # *.h, *.cpp: the license at the top of each file is not documentation.
-FILTER_PATTERNS        = "*.md=sed -E 's,\]\((\.\./)?(docker|examples|robots/|cmake|\.github|LICENSE|COPYING),](https://github.com/juanjqo/cpp-interface-mujoco/blob/main/\2,g; s,\]\(docs/images/[^)]+\),&{width=100%},g; /<img.*logo\.svg/s,.*,,'" \
+FILTER_PATTERNS        = "*.md=sed -E 's,\]\((\.\./)?(docker|examples|robots/|cmake|\.github|LICENSE|COPYING),](https://github.com/juanjqo/cpp-interface-mujoco/blob/main/\2,g; s,\]\(docs/images/[^)]+\),&{width=100%},g'" \
                          "*.h=sed '1s,^/\*\*,/*,'" \
                          "*.cpp=sed '1s,^/\*\*,/*,'"
 

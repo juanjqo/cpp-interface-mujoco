@@ -7,17 +7,14 @@
 
 ![The demo example in the viewer, with the GUI: a humanoid, two manipulators, two quadrupeds and a mobile manipulator, with their trails, a floating window with the camera of the hand of the mobile manipulator, and plots of the errors of the controllers](docs/images/demo.gif)
 
-An unofficial [DQ Robotics](https://dqrobotics.github.io) interface for C++20 to interact with [MuJoCo](https://mujoco.org).
-The programs that use it can be in C++17.
+An unofficial C++20 interface between [DQ Robotics](https://dqrobotics.github.io) and [MuJoCo](https://mujoco.org), with [Dear ImGui](https://github.com/ocornut/imgui).
 
-<p align="center"><img src="docs/images/logo.svg" alt="Logo: a capybara" width="160"></p>
+Programs that use the library can be written in C++17.
 
 ## Features
 
 - **Simulation** in real time, in its own thread, or step by step, with a window or without it (headless), from an MJCF
   model in a file or in memory
-- **Robots in dual quaternions**: joints and their dynamics, sites, bodies and floating bases, as poses, twists and
-  wrenches
 - **Sensors and cameras**: IMUs, force/torque and touch sensors, rangefinders, and images with depth
 - **Scene builder**: floors, terrains, lights, objects, meshes and robots placed in code, also while the simulation runs
 - **GUI and editor**: inspect and move the robots, plot signals, record videos, and edit models with `mujoco_editor`
@@ -117,6 +114,11 @@ pacing the loop works too.)
 
 The documentation of all the classes and methods is at
 [juanjqo.github.io/cpp-interface-mujoco](https://juanjqo.github.io/cpp-interface-mujoco/).
+
+> [!WARNING]
+> <img src="https://github.com/juanjqo/capybara_toolkit/assets/23158313/2e0dbd2d-9b12-4930-9ffe-511d8270de03" alt="A capybara" width="250">
+>
+> This project is experimental and under active development. Do not use it for production or important demos.
 
 ## License
 
