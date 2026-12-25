@@ -49,7 +49,7 @@ The documentation of each class and method, with all its details, is at
 | `add_support_polygon(body, opacity)` / `remove_support_polygon(body)` | Draw it / stop drawing it |
 | `set_weld_enabled(name, flag)` / `is_weld_enabled(name)` / `get_weld_names()` | Hold the bodies of a weld as they are now, or release them / whether they are held / names of the welds |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Visualization toggles |
-| `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show the [GUI](gui.md) of the viewer (off by default) / whether it is shown / (static) whether the library has it |
+| `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show or hide the [GUI](gui.md) of the viewer (shown by default, if the library has it) / whether it is shown / (static) whether the library has it |
 | `set_editor_enabled(flag)` / `is_editor_enabled()` | Make the GUI an [editor](gui.md#editor) of models, as `mujoco_editor` (off by default) / whether it is one |
 | `plot(name, value)` | Plot a number or a vector of the program in the [Plots](gui.md#plots) panel of the GUI |
 | `save_screenshot(file, area)` | Save an image of the window, or only of the 3D view (`.png`) |

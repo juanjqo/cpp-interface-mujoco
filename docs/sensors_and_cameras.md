@@ -62,7 +62,6 @@ mi.stop_camera("head");
 With the GUI, a floating window shows what a camera sees, as a vision sensor in CoppeliaSim:
 
 ```cpp
-mi.set_gui_enabled(true);
 mi.load_model(scene.build());
 mi.set_camera_window("head", true);  // or in the GUI: View > Camera windows, or the Properties of the body
 ```

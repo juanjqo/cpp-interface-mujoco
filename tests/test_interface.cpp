@@ -4474,6 +4474,7 @@ static void viewer_draws_in_both_modes()
     glfwSetErrorCallback(count_glfw_error);
     {
         DQ_MujocoInterface mi;
+        mi.set_gui_enabled(false);  // only the 3D view (gui_in_window_mode() tests the GUI)
         mi.load_model("floating_base.xml");
         mi.add_reference_frame("x");
         for (int i = 0; i < 50; i++)
@@ -4509,13 +4510,12 @@ static void version()
 
 static void gui_api()
 {
-    // In HEADLESS mode the GUI can be enabled, with no effect. Without the GUI, enabling it throws.
+    // The GUI is enabled by default, if the library has it. In HEADLESS mode it has no effect. Without the GUI,
+    // enabling it throws.
     DQ_MujocoInterface mi(HEADLESS);
-    CHECK(!mi.is_gui_enabled());
+    CHECK(mi.is_gui_enabled() == DQ_MujocoInterface::is_gui_available());
     if (DQ_MujocoInterface::is_gui_available())
     {
-        mi.set_gui_enabled(true);
-        CHECK(mi.is_gui_enabled());
         mi.load_model("test_scene.xml");
         mi.trigger_next_simulation_step();
         CHECK(!mi.should_close_window());
@@ -4587,6 +4587,7 @@ static void window_screenshots()
     scene.add_floor("floor");
     scene.add_box("box", 1 + 0.5*E_*(0.5*k_), {0.2, 0.2, 0.2}, BODY::KINEMATIC, {1, 0, 0, 1});
     DQ_MujocoInterface mi;
+    mi.set_gui_enabled(false);
     mi.load_model(scene.build());
     mi.save_screenshot(file("window.png"));
     mi.save_screenshot(file("view.png"), CAPTURE_AREA::VIEW_3D);
@@ -4773,6 +4774,7 @@ static void plots_in_window()
     DQ_MujocoSceneBuilder scene("scene");
     const auto arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_");
     DQ_MujocoInterface mi;
+    mi.set_gui_enabled(false);
     mi.load_model(scene.build());
     mi.plot("before the GUI", 1);
     mi.set_gui_enabled(true);
@@ -4931,6 +4933,7 @@ static void shadows_and_reflections_in_window_mode()
 {
     glfwSetErrorCallback(count_glfw_error);
     DQ_MujocoInterface mi;
+    mi.set_gui_enabled(false);  // only the 3D view
     mi.set_shadows_enabled(false);
     mi.set_reflections_enabled(false);
     mi.load_model(GenericQuadrupedRobot::description().model);
@@ -4969,7 +4972,6 @@ static void camera_windows()
 
     glfwSetErrorCallback(count_glfw_error);
     DQ_MujocoInterface mi;
-    mi.set_gui_enabled(true);
     mi.load_model(builder.build());
     mi.start_simulation();
     mi.set_camera_window("cam", true);
@@ -5028,7 +5030,7 @@ static void gui_in_window_mode()
     glfwSetErrorCallback(count_glfw_error);
     {
         DQ_MujocoInterface mi;
-        mi.set_gui_enabled(true);  // before the window exists
+        CHECK(mi.is_gui_enabled());  // by default
         mi.load_model(GenericQuadrupedRobot::description().model);
         mi.reset_simulation("home");
         mi.trigger_next_simulation_step();
@@ -5066,8 +5068,6 @@ static void gui_in_window_mode()
         // Two interfaces with the GUI at once: each viewer thread has its own ImGui context
         DQ_MujocoInterface a;
         DQ_MujocoInterface b;
-        a.set_gui_enabled(true);
-        b.set_gui_enabled(true);
         a.load_model("test_scene.xml");
         b.load_model("floating_base.xml");
         a.start_simulation();

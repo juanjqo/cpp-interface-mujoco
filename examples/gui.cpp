@@ -10,7 +10,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 /**
 GUI example.
 
-Shows the GUI of the viewer (set_gui_enabled()) with a scene built in code: an arm of the robots
+Shows the GUI of the viewer with a scene built in code: an arm of the robots
 library, a quadruped (with the IMU of its model), a rangefinder, a camera, and a few free objects. Try:
   - Scene panel, or a click in the 3D view: select a body (e.g., "dog_trunk", which highlights the
     whole quadruped) to see its pose (position and rotation) in the Properties panel, and
@@ -103,7 +103,6 @@ int main()
     // Show it with the GUI, and run it in real time
     //--------------------------------------------------------------------------------------------
     DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 960);
-    mi.set_gui_enabled(true);
     mi.load_model(scene.build());
     mi.reset_simulation("home");  // every robot at its home configuration, where it was placed
     mi.set_site_frame_view(false);

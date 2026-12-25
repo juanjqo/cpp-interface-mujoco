@@ -476,7 +476,6 @@ int main()
                      "mobile_arm_link6", 70, 640, 480);
 
     DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 960);
-    mi.set_gui_enabled(DQ_MujocoInterface::is_gui_available());  // the GUI, if the library has it
     mi.load_model(scene.build());
     mi.reset_simulation("home");  // every robot at its home configuration, where it was placed
     mi.set_site_frame_view(false);

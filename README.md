@@ -74,7 +74,6 @@ int main()
     const DQ_MujocoRobotDescription robot = GenericManipulatorRobot::description();
 
     DQ_MujocoInterface mi;
-    mi.set_gui_enabled(mi.is_gui_available());
     mi.load_model(robot.model);  // or, for your own model file: mi.load_model("my_robot.xml")
 
     const std::vector<std::string>& joints = robot.joint_names;

@@ -427,7 +427,7 @@ public:
     // GUI of the viewer (set_gui_enabled()). gui_ is created by the main thread, under viewer_mutex_,
     // and drawn by the viewer thread. Its requests (play, pause, step, reset) are run by the main
     // thread in poll_events(), like calls of the user.
-    std::atomic<bool> gui_enabled_{false};
+    std::atomic<bool> gui_enabled_{DQ_MujocoInterface::is_gui_available()};
 #ifdef DQ_MUJOCO_HAS_GUI
     std::unique_ptr<MujocoGui> gui_;
     MujocoGui::State gui_state_;  // only used by the viewer thread
@@ -6239,7 +6239,7 @@ DQ_MujocoInterface::CameraImage DQ_MujocoInterface::get_camera_image(const std::
  * camera is then rendered for the window, 30 times per second. If the program started the camera, the
  * window shows the same images that get_camera_image() returns.
  *
- * Call it from the main thread, after set_gui_enabled(true) and load_model(), which closes the windows. It
+ * Call it from the main thread, after load_model(), which closes the windows, and with the GUI enabled. It
  * has no effect in HEADLESS mode, or without the GUI.
  *
  * @throws std::invalid_argument If there is no such camera
@@ -7361,8 +7361,9 @@ bool DQ_MujocoInterface::is_gui_available()
 /**
  * @brief Show or hide the GUI of the viewer: panels around the 3D view to inspect and move the bodies
  *        and joints, read the sensors, and control the simulation (see docs/gui.md)
- * @param flag true to show the GUI, false to show only the 3D view (default).
+ * @param flag true to show the GUI, false to show only the 3D view.
  *
+ * The GUI is shown by default, if the library has it (see is_gui_available()): this method is only needed to hide it.
  * Call it from the main thread, before or after load_model(). In HEADLESS mode it has no effect.
  * The simulation controls of the GUI run in the main thread, in should_close_window(). Play and step
  * are disabled in a program that steps the simulation with trigger_next_simulation_step().

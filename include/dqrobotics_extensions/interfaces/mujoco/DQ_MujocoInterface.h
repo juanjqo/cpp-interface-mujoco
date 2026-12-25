@@ -218,7 +218,8 @@ public:
     bool is_reflections_enabled() const;
 
     // GUI of the viewer (WINDOW mode): docked panels around the 3D view (scene tree, properties,
-    // joints, sensors, visualization options, profiler) and the simulation controls. Off by default.
+    // joints, sensors, visualization options, profiler) and the simulation controls. Shown by
+    // default, if the library has it.
     static bool is_gui_available();
     void set_gui_enabled(const bool& flag);
     bool is_gui_enabled() const;

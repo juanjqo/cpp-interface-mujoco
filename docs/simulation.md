@@ -28,7 +28,7 @@ or use `start_simulation()`.
 ## Window and headless mode
 
 ```cpp
-DQ_MujocoInterface windowed;  // opens a 1280x920 window titled with the model name and the version
+DQ_MujocoInterface windowed;  // opens a 1280x920 window with the GUI, titled with the model name and the version
 DQ_MujocoInterface custom(DQ_MujocoInterface::RENDERING::WINDOW, "My simulation", 1920, 1080);
 DQ_MujocoInterface headless(DQ_MujocoInterface::RENDERING::HEADLESS);  // no window, no display needed
 ```

@@ -239,7 +239,6 @@ int main()
     const auto arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_", x_mount, base.floating_base);
 
     DQ_MujocoInterface mi;
-    mi.set_gui_enabled(DQ_MujocoInterface::is_gui_available());  // the GUI, if the library has it
     mi.load_model(scene.build());
     mi.reset_simulation("home");
     mi.set_joint_positions(arm.joint_names, q_folded);

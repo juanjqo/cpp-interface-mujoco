@@ -1,10 +1,10 @@
 # GUI and editor
 
-The viewer can show a GUI around the 3D view. To turn it on:
+The window shows a GUI around the 3D view. To show only the 3D view, turn it off:
 
 ```cpp
 DQ_MujocoInterface mi;
-mi.set_gui_enabled(true);  // before or after load_model()
+mi.set_gui_enabled(false);  // before or after load_model()
 mi.load_model(scene.build());
 ```
 
@@ -112,9 +112,9 @@ step are disabled in the GUI (playing would make the program's next step throw),
 the program". Reset, selection, the gizmos and Ctrl + drag still work. They are enabled again if the program calls
 `start_simulation()`.
 
-The GUI is off by default, and has no effect in headless mode. `DQ_MujocoInterface::is_gui_available()` is `false`
-if the library was built with `-DDQ_MUJOCO_BUILD_GUI=OFF`; `set_gui_enabled(true)` then throws. The API is the same
-in both builds.
+The GUI has no effect in headless mode. `DQ_MujocoInterface::is_gui_available()` is `false` if the library was built with
+`-DDQ_MUJOCO_BUILD_GUI=OFF`: the window then has only the 3D view, and `set_gui_enabled(true)` throws. The API is the same in
+both builds.
 
 ## Editor
 

@@ -27,7 +27,7 @@ cd ~/git/cpp-interface-mujoco/build/examples
 | [`demo`](../examples/demo.cpp) | Several robots in one scene, each with its controller: a humanoid driven by torques bends its knees and moves its hands, with its support polygon and center of mass; two arms follow a circle and a figure of eight with kinematic control; two quadrupeds trot around them; a mobile manipulator drives at their side while its hand follows a figure of eight. With reference frames, desired paths, trails and [plots](gui.md#plots) |
 | [`twist_open_loop`](../examples/twist_open_loop.cpp) | Stepped simulation paced by a sas `Clock`: commands a floating box with constant twists (no feedback) in `WORLD_FRAME` and `BODY_FRAME`, before every step: rise, orbit the world z axis, spin in place, drive in a circle, descend |
 
-All the examples show the [GUI](gui.md) (`set_gui_enabled()`), if the library was built with it. The first three
+All the examples show the [GUI](gui.md), if the library was built with it. The first three
 examples use `GenericManipulatorRobot`, a generic 6-DoF arm, `floating_base` uses
 `GenericQuadrupedRobot`, `scene_builder` and `gui` use both, `mobile_manipulator` uses `GenericManipulatorRobot` on a
 `GenericDifferentialRobot`, and `demo` uses all of them and `GenericHumanoidRobot`. They are from the
