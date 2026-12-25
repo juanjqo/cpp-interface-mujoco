@@ -16,6 +16,7 @@ set(ROBOT_EXAMPLES
     floating_base
     scene_builder
     sensors
+    force_sensor
     cameras
     mobile_manipulator
     demo
