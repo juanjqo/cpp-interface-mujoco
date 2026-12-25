@@ -16,7 +16,7 @@ bodies; **Show** chooses what is listed, also the geometries; select a body ther
 it is highlighted with its children; Escape clears the selection), **Properties** (the pose of the selected body:
 position and rotation; its mass; follow it with the camera; or the data of the selected joint, site, camera, light or
 sensor, e.g., the pose of a site in the world and in its body), **Joints** (positions
-within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections, wireframe, joint axes,
+within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections, joint axes,
 contact forces, frames, labels, groups, ...). The **Profiler** shows what takes the time of a simulation step
 (collisions, constraints, solver and the rest), the slowest step of the last 10 s, and the number of contacts,
 constraints and solver iterations. It measures the physics, not the program. **Plots** draws joints, sensors and signals
@@ -44,6 +44,10 @@ simulation runs (free bodies are released with zero velocity). Fixed bodies, sit
 `reset_simulation()` puts free and kinematic bodies back, unless they were moved before the simulation started (at time
 0): then they start where they were placed. The **navigation gizmo**, in the top-right corner, shows the
 axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or drag the gizmo to turn the camera.
+
+The four buttons beside it (below it, if the 3D view is narrow) choose how the scene is drawn: **wireframe**,
+**normal**, **dynamic** (how each body moves) and **collision** (only what can collide). They are the
+[view modes](visualization.md#view-modes) of `set_view_mode()`.
 
 ## Adding and changing objects
 

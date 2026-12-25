@@ -153,6 +153,8 @@ set(TESTS
     plots_in_window
     shadows_and_reflections
     shadows_and_reflections_in_window_mode
+    view_modes
+    view_modes_in_window
 )
 foreach(test_name IN LISTS TESTS)
     add_test(NAME ${test_name}

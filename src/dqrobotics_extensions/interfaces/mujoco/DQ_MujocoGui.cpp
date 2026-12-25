@@ -291,7 +291,10 @@ int sensor_robot(const mjModel* m, const int& sensor)
     return m->body_rootid[body];
 }
 
-enum class Icon { PLAY, PAUSE, STEP, RESET, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING };
+enum class Icon { PLAY, PAUSE, STEP, RESET, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING,
+                  VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION };
+
+constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
 
 /**
  * @brief icon_button draws a button with a vector icon (the font has no icons).
@@ -301,7 +304,7 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
 {
     const float h = ImGui::GetFrameHeight();
     ImGui::BeginDisabled(!enabled);
-    const bool pressed = ImGui::InvisibleButton(id, ImVec2(h * 1.4f, h));
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(ICON_BUTTON_WIDTH * h, h));
     const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::EndDisabled();
 
@@ -389,6 +392,30 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
                                 tip + ImVec2(-0.15f * r, 0.32f * r), col);
         break;
     }
+    case Icon::VIEW_WIREFRAME:  // a globe
+    {
+        const float t = std::max(1.0f, 0.16f * r);
+        draw->AddCircle(c, 1.15f * r, col, 0, t);
+        draw->AddEllipse(c, ImVec2(0.5f * r, 1.15f * r), col, 0.0f, 0, t);
+        draw->AddLine(c + ImVec2(-1.15f * r, 0), c + ImVec2(1.15f * r, 0), col, t);
+        break;
+    }
+    case Icon::VIEW_NORMAL:  // a solid ball
+        draw->AddCircleFilled(c, 1.15f * r, col);
+        break;
+    case Icon::VIEW_DYNAMIC:  // the symbol of the center of mass
+        draw->AddCircle(c, 1.15f * r, col, 0, std::max(1.0f, 0.16f * r));
+        for (const float start : {0.0f, IM_PI})
+        {
+            draw->PathLineTo(c);
+            draw->PathArcTo(c, 1.15f * r, start, start + IM_PI * 0.5f);
+            draw->PathFillConvex(col);
+        }
+        break;
+    case Icon::VIEW_COLLISION:  // a ball in a convex hull
+        draw->AddNgon(c, 1.3f * r, col, 6, std::max(1.0f, 0.16f * r));
+        draw->AddCircleFilled(c, 0.65f * r, col);
+        break;
     }
     if (hovered && tooltip)
         ImGui::SetTooltip("%s", tooltip);
@@ -1031,6 +1058,8 @@ void MujocoGui::_request(const Requests& request)
         requests_.reset_keyframe = request.reset_keyframe;
     }
     requests_.history += request.history;
+    if (request.view_mode)
+        requests_.view_mode = request.view_mode;
 }
 
 
@@ -1174,6 +1203,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     const float overlay_rect[4] = {view_rect.Min.x, view_rect.Min.y, view_rect.Max.x, view_rect.Max.y};
     _viewport_overlay(frame, overlay_rect);
     _viewport_toolbar(overlay_rect);
+    _view_mode_toolbar(frame, overlay_rect);
     _camera_windows(frame, overlay_rect);
     wants_mouse_ = io.WantCaptureMouse || gizmo_hovered_;
 
@@ -1647,6 +1677,61 @@ void MujocoGui::_viewport_toolbar(const float view_rect[4])
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
+}
+
+/**
+ * @brief _view_mode_toolbar draws the buttons of DQ_MujocoInterface::set_view_mode(), as those of Blender: a row in the
+ *        top-right corner of the 3D view, beside the navigation gizmo, or below it if the view is narrow.
+ */
+void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
+{
+    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
+    const float margin = 6.0f * content_scale_;
+    const ImVec2 padding(2, 2);
+    const float spacing = 1;
+    const float width = 4 * ICON_BUTTON_WIDTH * ImGui::GetFrameHeight() + 3 * spacing + 2 * padding.x;
+    ImVec2 corner(view_rect[2] - margin, view_rect[1] + margin);  // the top-right one of the row
+    if (show_navigation_ && frame.cam.type != mjCAMERA_FIXED)  // the navigation gizmo is there
+    {
+        const float navigation = 124.0f * content_scale_;
+        const ImGuiWindow* tools = ImGui::FindWindowByName("##viewport_toolbar");
+        const float tools_end = view_rect[0] + margin + (tools ? tools->Size.x : 0);
+        if (corner.x - navigation - width > tools_end + margin)
+            corner.x -= navigation;
+        else
+            corner.y += navigation;
+    }
+    ImGui::SetNextWindowPos(corner, ImGuiCond_Always, ImVec2(1, 0));
+    ImGui::SetNextWindowBgAlpha(0.85f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
+                                   | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing
+                                   | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0f * content_scale_);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, 0));
+    if (ImGui::Begin("##view_mode_toolbar", nullptr, flags))
+    {
+        auto button = [&](const char* id, const Icon& icon, const VIEW_MODE& mode, const char* tooltip) {
+            if (icon_button(id, icon, tooltip, true, frame.view_mode == mode))
+            {
+                Requests request;
+                request.view_mode = mode;
+                _request(request);
+            }
+        };
+        button("##wireframe", Icon::VIEW_WIREFRAME, VIEW_MODE::WIREFRAME, "Wireframe");
+        ImGui::SameLine();
+        button("##normal", Icon::VIEW_NORMAL, VIEW_MODE::NORMAL, "Normal");
+        ImGui::SameLine();
+        button("##dynamic", Icon::VIEW_DYNAMIC, VIEW_MODE::DYNAMIC,
+               "Dynamic: how each body moves\n"
+               "Green: by the physics\nPurple: by the program (kinematic)\nGray: it is fixed");
+        ImGui::SameLine();
+        button("##collision", Icon::VIEW_COLLISION, VIEW_MODE::COLLISION,
+               "Collision: only the geometries that can collide,\nand the meshes as their convex hulls");
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
 }
 
 void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
@@ -4396,8 +4481,7 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         };
 
         ImGui::SeparatorText("Rendering");
-        static const int rendering[] = {mjRND_SHADOW, mjRND_REFLECTION, mjRND_SKYBOX, mjRND_HAZE, mjRND_FOG,
-                                        mjRND_WIREFRAME};
+        static const int rendering[] = {mjRND_SHADOW, mjRND_REFLECTION, mjRND_SKYBOX, mjRND_HAZE, mjRND_FOG};
         checkboxes("##rendering", rendering, IM_ARRAYSIZE(rendering), mjRNDSTRING, scn.flags);
 
         ImGui::SeparatorText("Trajectories");

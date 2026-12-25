@@ -4964,6 +4964,115 @@ static void shadows_and_reflections_in_window_mode()
     CHECK(glfw_errors == 0);
 }
 
+// The view mode can be set before the model is loaded, and set_wireframe_view() is one of them
+static void view_modes()
+{
+    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
+    DQ_MujocoInterface mi(HEADLESS);
+    CHECK(mi.get_view_mode() == VIEW_MODE::NORMAL);
+    mi.set_view_mode(VIEW_MODE::COLLISION);
+    CHECK(mi.get_view_mode() == VIEW_MODE::COLLISION);
+    CHECK_THROWS(std::runtime_error, mi.set_wireframe_view(true));  // no model, as before
+    mi.load_model("test_scene.xml");
+    CHECK(mi.get_view_mode() == VIEW_MODE::COLLISION);
+
+    mi.set_wireframe_view(false);  // it was not in wireframe
+    CHECK(mi.get_view_mode() == VIEW_MODE::COLLISION);
+    mi.set_wireframe_view(true);
+    CHECK(mi.get_view_mode() == VIEW_MODE::WIREFRAME);
+    mi.set_wireframe_view(false);
+    CHECK(mi.get_view_mode() == VIEW_MODE::NORMAL);
+}
+
+// What each mode draws, seen in the images of the 3D view: whether they change when an object is moved
+static void view_modes_in_window()
+{
+    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
+    const std::filesystem::path folder = empty_folder("view_modes_in_window");
+    glfwSetErrorCallback(count_glfw_error);
+
+    DQ_MujocoModel model;
+    model.name = "view_modes.xml";
+    model.xml = R"(<mujoco>
+      <option gravity="0 0 0"/>
+      <statistic center="0 0 0.5" extent="2"/>
+      <asset>
+        <mesh name="notched" vertex="0 0 0  .4 0 0  0 .4 0  0 0 .4  .1 .1 .1"/>
+      </asset>
+      <worldbody>
+        <light pos="0 0 3"/>
+        <geom name="fixed" type="box" size=".1 .1 .1" pos="-1 1 .1" rgba="1 0 0 1"/>
+        <body name="visual" mocap="true" pos="-.8 0 .5"><geom type="sphere" size=".15" contype="0" conaffinity="0"/></body>
+        <body name="solid" mocap="true" pos="-.4 0 .5"><geom type="sphere" size=".15"/></body>
+        <body name="other_group" mocap="true" pos="0 0 .5"><geom type="sphere" size=".15" group="3"/></body>
+        <body name="transparent" mocap="true" pos=".4 0 .5"><geom type="sphere" size=".15" rgba="1 1 1 0"/></body>
+        <body name="in_pair" mocap="true" pos=".8 0 .5"><geom name="p" type="sphere" size=".15" contype="0" conaffinity="0"/></body>
+        <body name="free" pos="0 .8 .5"><freejoint/><geom name="f" type="mesh" mesh="notched"/></body>
+      </worldbody>
+      <contact><pair geom1="p" geom2="f"/></contact>
+    </mujoco>)";
+
+    DQ_MujocoInterface mi;
+    mi.set_gui_enabled(false);
+    mi.set_view_mode(VIEW_MODE::COLLISION);  // before the window opens
+    mi.load_model(model);
+    auto image = [&]() {
+        const std::string file = (folder / "view.png").string();
+        mi.save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+        return read_binary(file);
+    };
+    auto is_drawn = [&](const std::string& body) {
+        const DQ x = mi.get_body_pose(body);
+        mi.set_body_pose(body, x);  // the rounding of the pose can change a pixel
+        const std::string before = image();
+        mi.set_body_pose(body, (1 + 0.5*E_*(0.2*k_))*x);
+        const bool changed = image() != before;
+        mi.set_body_pose(body, x);
+        CHECK(image() == before);
+        return changed;
+    };
+
+    // Only what can collide, also if the model hides it
+    const std::string collision = image();
+    CHECK(!is_drawn("visual"));
+    for (const std::string body : {"solid", "other_group", "transparent", "in_pair"})
+        CHECK(is_drawn(body));
+
+    mi.set_view_mode(VIEW_MODE::NORMAL);
+    const std::string normal = image();
+    CHECK(normal != collision);
+    for (const std::string body : {"visual", "solid", "in_pair"})
+        CHECK(is_drawn(body));
+    for (const std::string body : {"other_group", "transparent"})
+        CHECK(!is_drawn(body));
+
+    mi.set_view_mode(VIEW_MODE::DYNAMIC);
+    const std::string dynamic = image();
+    CHECK(dynamic != normal && dynamic != collision);
+    CHECK(is_drawn("visual"));
+    CHECK(!is_drawn("other_group"));
+
+    mi.set_view_mode(VIEW_MODE::WIREFRAME);
+    const std::string wireframe = image();
+    CHECK(wireframe != normal);
+    mi.set_view_mode(VIEW_MODE::NORMAL);
+    CHECK(image() == normal);  // each mode leaves nothing behind
+    mi.set_wireframe_view(true);
+    CHECK(image() == wireframe);
+
+    // Kept when the scene is made again for a new texture, and with another model
+    mi.set_view_mode(VIEW_MODE::COLLISION);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_floor("floor"); });
+    image();  // MuJoCo centers an infinite floor with the camera of the previous frame: the first one is different
+    CHECK(mi.get_view_mode() == VIEW_MODE::COLLISION);
+    CHECK(!is_drawn("visual"));
+    mi.load_model(model);
+    CHECK(mi.get_view_mode() == VIEW_MODE::COLLISION);
+    CHECK(image() == collision);
+    CHECK(glfw_errors == 0);
+    std::filesystem::remove_all(folder);
+}
+
 static void camera_windows()
 {
     DQ_MujocoSceneBuilder builder;
@@ -5212,6 +5321,8 @@ int main(int argc, char** argv)
         {"plots_in_window", plots_in_window},
         {"shadows_and_reflections", shadows_and_reflections},
         {"shadows_and_reflections_in_window_mode", shadows_and_reflections_in_window_mode},
+        {"view_modes", view_modes},
+        {"view_modes_in_window", view_modes_in_window},
     };
 
     std::vector<std::string> selected;

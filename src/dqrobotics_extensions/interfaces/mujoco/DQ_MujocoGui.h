@@ -15,11 +15,13 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 #include "mujoco/mujoco.h"
 #include "DQ_MujocoSignals.h"
+#include "DQ_MujocoViewMode.h"
 
 struct ImGuiContext;
 struct ImPlotContext;
@@ -154,6 +156,7 @@ public:
         bool recording;      // the window is being recorded
         bool capture_busy;   // a screenshot or a video is being started or written
         bool screenshot;     // this frame is a screenshot
+        DQ_MujocoInterface::VIEW_MODE view_mode;
     };
 
     /**
@@ -167,6 +170,7 @@ public:
         bool reset = false;              // reset_simulation(), to reset_keyframe if >= 0
         int reset_keyframe = -1;
         int history = 0;                 // changes of the scene to undo (< 0) or to redo
+        std::optional<DQ_MujocoInterface::VIEW_MODE> view_mode = std::nullopt;  // set_view_mode()
     };
 
     /**
@@ -721,6 +725,7 @@ private:
     void _trajectories_section(const Frame& frame);
     void _viewport_overlay(const Frame& frame, const float view_rect[4]);
     void _viewport_toolbar(const float view_rect[4]);
+    void _view_mode_toolbar(const Frame& frame, const float view_rect[4]);
 };
 
 }

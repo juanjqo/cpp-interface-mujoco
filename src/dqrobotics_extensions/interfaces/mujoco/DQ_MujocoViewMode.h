@@ -1,0 +1,33 @@
+/**
+SPDX-License-Identifier: LGPL-3.0-or-later
+Copyright (C) 2025-2026 Juan Jose Quiroz Omana
+
+This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
+and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
+It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
+*/
+
+
+#pragma once
+#include "mujoco/mujoco.h"
+#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
+
+namespace DQ_robotics_extensions
+{
+
+/**
+ * @brief view_mode_options returns the options to draw the scene in a mode (DQ_MujocoInterface::set_view_mode()),
+ *        given those of the window. In COLLISION, all the groups of geometries are drawn, since models usually hide
+ *        their collision geometries in one of them, and the meshes are their convex hulls.
+ */
+mjvOption view_mode_options(const DQ_MujocoInterface::VIEW_MODE& mode, const mjvOption& options);
+
+/**
+ * @brief apply_view_mode changes the geometries of a scene that mjv_updateScene() just made with
+ *        view_mode_options(): their colors in DYNAMIC, and which ones are drawn in COLLISION. The rest of the
+ *        scene (frames, contacts, labels, ...) stays the same.
+ */
+void apply_view_mode(const DQ_MujocoInterface::VIEW_MODE& mode, const mjModel* m, const mjData* d,
+                     const mjvOption& options, mjvScene& scn);
+
+}  // namespace DQ_robotics_extensions

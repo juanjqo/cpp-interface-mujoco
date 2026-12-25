@@ -20,6 +20,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoDistance.h"
 #include "DQ_MujocoSignals.h"
 #include "DQ_MujocoSupportPolygon.h"
+#include "DQ_MujocoViewMode.h"
 #include "DQ_MujocoLogo.h"
 #ifdef DQ_MUJOCO_HAS_GUI
 #include "DQ_MujocoGui.h"
@@ -323,6 +324,7 @@ public:
     // each time scn_ is made for a model
     bool shadows_enabled_{true};
     bool reflections_enabled_{true};
+    VIEW_MODE view_mode_{VIEW_MODE::NORMAL};  // of set_view_mode(), with viewer_mutex_
 
     // Physics thread
     std::unique_ptr<ThreadManager> physics_thread_;
@@ -1047,6 +1049,7 @@ public:
         mjr_makeContext(m_, &con_, mjFONTSCALE_150);
         scn_.flags[mjRND_SHADOW] = shadows_enabled_ ? 1 : 0;
         scn_.flags[mjRND_REFLECTION] = reflections_enabled_ ? 1 : 0;
+        scn_.flags[mjRND_WIREFRAME] = view_mode_ == VIEW_MODE::WIREFRAME ? 1 : 0;
 
         opt_.frame = mjFRAME_SITE;          // Show site frames
         _apply_visual_settings();
@@ -1868,6 +1871,14 @@ public:
         scn_.ngeom++;
     }
 
+    // Of set_view_mode() and of the buttons of the GUI
+    void _set_view_mode(const VIEW_MODE& mode)
+    {
+        std::lock_guard<std::mutex> lock(viewer_mutex_);
+        view_mode_ = mode;
+        scn_.flags[mjRND_WIREFRAME] = mode == VIEW_MODE::WIREFRAME ? 1 : 0;
+    }
+
     //----------------------------------------------------------------------------------------------
     // Viewer thread
     //----------------------------------------------------------------------------------------------
@@ -1920,6 +1931,7 @@ public:
 #ifdef DQ_MUJOCO_HAS_GUI
             MujocoGui* gui = gui_enabled_ ? gui_.get() : nullptr;
 #endif
+            const mjvOption view_options = view_mode_options(view_mode_, opt_);
             double simulation_time;
             std::vector<mjtNum> harness_points(3 * harnesses.size(), 0);
             std::vector<CenterOfMassMarker> centers_of_mass;
@@ -1928,9 +1940,10 @@ public:
                 std::lock_guard<std::mutex> physics_lock(physics_mutex_);
                 centers_of_mass = _get_center_of_mass_markers();
                 support_polygons = _get_support_polygon_markers();
-                mjvOption options = opt_;
+                mjvOption options = view_options;
                 options.flags[mjVIS_COM] = 0;  // the markers replace the spheres of MuJoCo
                 mjv_updateScene(m_, d_, &options, &pert_, &cam_, mjCAT_ALL, &scn_);
+                apply_view_mode(view_mode_, m_, d_, options, scn_);
                 simulation_time = d_->time;
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
@@ -1972,7 +1985,8 @@ public:
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _is_recording(),
-                                             capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty()});
+                                             capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
+                                             view_mode_});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -1982,7 +1996,7 @@ public:
                     mjtNum point[3] = {0, 0, 0};
                     int geom_id = -1, flex_id = -1, skin_id = -1;
                     std::lock_guard<std::mutex> physics_lock(physics_mutex_);
-                    const int body = mjv_select(m_, d_, &opt_, pick.aspect_ratio, pick.relx, pick.rely,
+                    const int body = mjv_select(m_, d_, &view_options, pick.aspect_ratio, pick.relx, pick.rely,
                                                 &scn_, point, &geom_id, &flex_id, &skin_id);
                     // The clicked point in the body frame: where a drag holds the body
                     mjtNum local_point[3] = {0, 0, 0};
@@ -3955,6 +3969,8 @@ public:
                 step_simulation();
             if (requests.reset)
                 reset(requests.reset_keyframe);
+            if (requests.view_mode)
+                _set_view_mode(*requests.view_mode);
             _run_gui_capture(gui_->take_capture_request());
             _run_scene_edits();
             if (requests.history != 0)
@@ -5464,6 +5480,32 @@ bool DQ_MujocoInterface::should_close_window() const
 }
 
 /**
+ * @brief Chooses how the window draws the scene, as the buttons in the top-right corner of its 3D view.
+ * @param mode See VIEW_MODE. It is NORMAL by default.
+ *
+ * Example usage:
+ * @code
+ * mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::COLLISION);  // what the physics sees
+ * @endcode
+ *
+ * It only changes the drawing: neither the simulation nor the images of the cameras. It can be called before
+ * load_model(), and it is kept when the scene is edited or another model is loaded.
+ */
+void DQ_MujocoInterface::set_view_mode(const VIEW_MODE& mode)
+{
+    impl_->_set_view_mode(mode);
+}
+
+/**
+ * @brief How the window draws the scene, including a change made in the GUI.
+ */
+DQ_MujocoInterface::VIEW_MODE DQ_MujocoInterface::get_view_mode() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->view_mode_;
+}
+
+/**
  * @brief Enable or disable wireframe rendering mode
  * @param flag true to enable wireframe view, false to disable
  *
@@ -5480,12 +5522,16 @@ bool DQ_MujocoInterface::should_close_window() const
  * @endcode
  *
  * @note Wireframe view can also be toggled during simulation for dynamic debugging
+ * @note It is the WIREFRAME mode of set_view_mode(): enabling it replaces the current mode, and disabling it
+ *       returns to NORMAL (without effect in the other modes).
  */
 void DQ_MujocoInterface::set_wireframe_view(const bool &flag)
 {
     _check_model();
-    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    impl_->scn_.flags[mjRND_WIREFRAME] = flag ? 1 : 0;
+    if (flag)
+        set_view_mode(VIEW_MODE::WIREFRAME);
+    else if (get_view_mode() == VIEW_MODE::WIREFRAME)
+        set_view_mode(VIEW_MODE::NORMAL);
 }
 
 /**

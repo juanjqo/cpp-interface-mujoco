@@ -2,6 +2,28 @@
 
 What can be drawn in the window from the program, and what can be measured in the scene.
 
+## View modes
+
+`set_view_mode()` chooses how the window draws the scene, as the buttons of the [GUI](gui.md):
+
+```cpp
+using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
+mi.set_view_mode(VIEW_MODE::COLLISION);
+```
+
+| Mode | What is drawn |
+|---|---|
+| `WIREFRAME` | The edges of the geometries |
+| `NORMAL` | The scene, as the model defines it (default) |
+| `DYNAMIC` | Each body with the color of how it moves: by the physics (green), by the program (`KINEMATIC`, purple) or not at all (gray and translucent; the ground, darker) |
+| `COLLISION` | Only the geometries that can collide (in CoppeliaSim, the respondable shapes), also if the model hides them in a group or makes them transparent. The meshes are drawn as MuJoCo uses them: their convex hulls |
+
+`COLLISION` shows, e.g., why two bodies touch before their meshes do, or pass through each other. If the model has no
+separate collision geometries, as the generic robots, it draws the same shapes as `NORMAL` in one color.
+
+The mode only changes the drawing of the window: neither the simulation nor the images of the cameras. It can be set
+before `load_model()`, and it is kept when the scene is edited or another model is loaded.
+
 ## Reference frames
 
 To plot a frame (a desired pose, a target, an intermediate frame of your kinematics, ...) you don't need a site in

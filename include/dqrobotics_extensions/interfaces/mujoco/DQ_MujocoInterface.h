@@ -94,6 +94,24 @@ public:
     };
 
     /**
+     * @brief How the window draws the scene (see set_view_mode()).
+     *
+     * - WIREFRAME: the edges of the geometries.
+     * - NORMAL: as the model defines it.
+     * - DYNAMIC: each body with the color of how it moves: by the physics (green), by the program
+     *   (kinematic, purple), or not at all (fixed, gray and translucent; the ground, darker).
+     * - COLLISION: only the geometries that can collide, also if the model hides them. The meshes are
+     *   drawn as MuJoCo uses them: their convex hulls.
+     */
+    enum class VIEW_MODE
+    {
+        WIREFRAME,
+        NORMAL,
+        DYNAMIC,
+        COLLISION
+    };
+
+    /**
      * @brief How a harness pulls its body (see add_harness()).
      *
      * - ROPE: only when it is taut (longer than its length), and it never pushes.
@@ -203,6 +221,9 @@ public:
     bool should_close_window() const;
 
     //Visualization tools
+    // How the window draws the scene, as the buttons of the GUI. It can be set before load_model().
+    void set_view_mode(const VIEW_MODE& mode);
+    VIEW_MODE get_view_mode() const;
     void set_wireframe_view(const bool& flag);
     void set_joint_view(const bool& flag);
     void set_contact_view(const bool &flag);
