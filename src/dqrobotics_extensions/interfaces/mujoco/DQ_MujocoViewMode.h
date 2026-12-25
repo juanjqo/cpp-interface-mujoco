@@ -16,6 +16,17 @@ namespace DQ_robotics_extensions
 {
 
 /**
+ * @brief Where MuJoCo has an option of DQ_MujocoInterface::set_view_option(): in the flags of mjvScene (an effect of the
+ *        rendering) or in those of mjvOption. index is -1 if it is not of MuJoCo.
+ */
+struct ViewFlag
+{
+    bool is_effect = false;
+    int index = -1;
+};
+ViewFlag view_flag(const DQ_MujocoInterface::VIEW_OPTION& option);
+
+/**
  * @brief view_mode_options returns the options to draw the scene in a mode (DQ_MujocoInterface::set_view_mode()),
  *        given those of the window. In COLLISION, all the groups of geometries are drawn, since models usually hide
  *        their collision geometries in one of them, and the meshes are their convex hulls.

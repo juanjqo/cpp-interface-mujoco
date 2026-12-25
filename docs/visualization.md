@@ -24,6 +24,25 @@ separate collision geometries, as the generic robots, it draws the same shapes a
 The mode only changes the drawing of the window: neither the simulation nor the images of the cameras. It can be set
 before `load_model()`, and it is kept when the scene is edited or another model is loaded.
 
+## What is shown
+
+`set_view_option()` shows or hides everything that the Visualization panel of the GUI does, and `get_view_option()` tells what
+is shown:
+
+```cpp
+using VIEW_OPTION = DQ_MujocoInterface::VIEW_OPTION;
+
+mi.set_view_option(VIEW_OPTION::CONTACT_POINTS, true);
+mi.set_view_option(VIEW_OPTION::SHADOWS, false);                          // also before load_model()
+mi.set_view_frames(DQ_MujocoInterface::VIEW_FRAMES::BODIES);              // the frames of the bodies
+mi.set_view_labels(DQ_MujocoInterface::VIEW_LABELS::JOINTS);              // the names of the joints
+mi.set_view_group(DQ_MujocoInterface::VIEW_GROUP::GEOMETRIES, 3, true);   // usually, the collision geometries
+mi.set_camera_view({0.5*k_, 2.0, 135, -20});                              // 2 m away from (0, 0, 0.5)
+```
+
+The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`) are kept when another model is loaded. The
+others start again with each model.
+
 ## Reference frames
 
 To plot a frame (a desired pose, a target, an intermediate frame of your kinematics, ...) you don't need a site in

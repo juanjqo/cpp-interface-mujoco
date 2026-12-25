@@ -703,6 +703,56 @@ void DQ_MujocoSceneBuilder::Impl::rename_body(const std::string& name, const std
     }
     const auto old = renamed_bodies_.extract(name);
     renamed_bodies_[new_name] = old ? old.mapped() : name;
+    if (retyped_bodies_.erase(name))
+        retyped_bodies_.insert(new_name);
+}
+
+void DQ_MujocoSceneBuilder::Impl::rename(const mjtObj& type, const std::string& name, const std::string& new_name)
+{
+    if (type == mjOBJ_BODY)
+        rename_body(name, new_name);
+    else if (type == mjOBJ_SITE)
+        rename_site(name, new_name);
+    else if (type == mjOBJ_CAMERA)
+        rename_camera(name, new_name);
+    else
+        rename_light(name, new_name);
+}
+
+mjtObj DQ_MujocoSceneBuilder::Impl::to_mujoco(const ELEMENT& type)
+{
+    switch (type)
+    {
+    case ELEMENT::BODY:   return mjOBJ_BODY;
+    case ELEMENT::SITE:   return mjOBJ_SITE;
+    case ELEMENT::CAMERA: return mjOBJ_CAMERA;
+    case ELEMENT::LIGHT:  return mjOBJ_LIGHT;
+    case ELEMENT::ANY:    break;
+    }
+    return mjOBJ_UNKNOWN;
+}
+
+mjtGeom DQ_MujocoSceneBuilder::Impl::to_mujoco(const SITE_SHAPE& shape)
+{
+    switch (shape)
+    {
+    case SITE_SHAPE::SPHERE:    return mjGEOM_SPHERE;
+    case SITE_SHAPE::CAPSULE:   return mjGEOM_CAPSULE;
+    case SITE_SHAPE::CYLINDER:  return mjGEOM_CYLINDER;
+    case SITE_SHAPE::ELLIPSOID: return mjGEOM_ELLIPSOID;
+    case SITE_SHAPE::BOX:       return mjGEOM_BOX;
+    }
+    return mjGEOM_SPHERE;
+}
+
+mjtObj DQ_MujocoSceneBuilder::Impl::find_type(const std::string& name, const ELEMENT& type,
+                                              const std::string& function_name) const
+{
+    if (!name.empty() && name != "world")
+        for (const mjtObj& found : {mjOBJ_BODY, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT})
+            if ((type == ELEMENT::ANY || to_mujoco(type) == found) && mjs_findElement(spec_, found, name.c_str()))
+                return found;
+    throw std::invalid_argument(function_name + ". There is no \"" + name + "\" in the scene.");
 }
 
 std::string DQ_MujocoSceneBuilder::Impl::duplicate(const mjtObj& type, const std::string& name, const DQ& pose)
@@ -940,13 +990,17 @@ void DQ_MujocoSceneBuilder::Impl::edit_object(const std::string& name, const Obj
             home_free_pose_.erase(name);
         set_pose(body->pos, body->quat, edit.pose, function_name);
         body->alt.type = mjORIENTATION_QUAT;
+        new_body_types_ = true;
     }
     if (edit.new_mass || edit.new_shape || (edit.new_body && edit.body == BODY::FREE))
     {
         // The mass is that of the geometry, and MuJoCo computes the inertia with its shape
-        if (!(edit.mass >= 0) || (edit.body == BODY::FREE && !(edit.mass > 0)))
-            throw std::invalid_argument(function_name + ". The mass must be positive.");
-        geom->mass = edit.mass;
+        if (!edit.default_mass)
+        {
+            if (!(edit.mass >= 0) || (edit.body == BODY::FREE && !(edit.mass > 0)))
+                throw std::invalid_argument(function_name + ". The mass must be positive.");
+            geom->mass = edit.mass;
+        }
         mjsBody automatic;
         mjs_defaultBody(&automatic);
         set_inertia(automatic, body);
@@ -1066,6 +1120,8 @@ void DQ_MujocoSceneBuilder::Impl::rename_site(const std::string& name, const std
         rename(actuator->refsite);
         rename(actuator->slidersite);
     }
+    const auto old = renamed_sites_.extract(name);
+    renamed_sites_[new_name] = old ? old.mapped() : name;
 }
 
 mjsSite* DQ_MujocoSceneBuilder::Impl::add_sensor_site(const std::string& name, const DQ& pose,
@@ -2229,16 +2285,7 @@ void DQ_MujocoSceneBuilder::add_site(const std::string& name, const DQ_robotics:
 void DQ_MujocoSceneBuilder::add_site(const std::string& name, const DQ_robotics::DQ& pose, const SITE_SHAPE& shape,
                                      const Eigen::Vector3d& size, const Eigen::Vector4d& rgba, const std::string& parent_body)
 {
-    mjtGeom type = mjGEOM_SPHERE;
-    switch (shape)
-    {
-    case SITE_SHAPE::SPHERE:    type = mjGEOM_SPHERE; break;
-    case SITE_SHAPE::CAPSULE:   type = mjGEOM_CAPSULE; break;
-    case SITE_SHAPE::CYLINDER:  type = mjGEOM_CYLINDER; break;
-    case SITE_SHAPE::ELLIPSOID: type = mjGEOM_ELLIPSOID; break;
-    case SITE_SHAPE::BOX:       type = mjGEOM_BOX; break;
-    }
-    impl_->add_site(name, pose, type, size.data(), rgba, parent_body);
+    impl_->add_site(name, pose, Impl::to_mujoco(shape), size.data(), rgba, parent_body);
 }
 
 /**
@@ -2543,11 +2590,159 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::add_robot_from_file(const std::
  *
  * The meshes, textures and materials that only it used are removed too, so the same names can be used
  * again (e.g., to add the robot again with the same prefix).
+ * @param type Its type, only needed if something else has the same name.
  * @throws std::invalid_argument If there is nothing with that name
  */
-void DQ_MujocoSceneBuilder::remove(const std::string& name)
+void DQ_MujocoSceneBuilder::remove(const std::string& name, const ELEMENT& type)
 {
-    impl_->remove(name);
+    if (type == ELEMENT::ANY)
+        impl_->remove(name);
+    else if (type == ELEMENT::SITE)
+        impl_->remove_site(name);
+    else if (name.empty() || name == "world" || !impl_->remove(Impl::to_mujoco(type), name))
+        throw std::invalid_argument(error_msg_layout_ + "remove. There is no \"" + name + "\" in the scene.");
+}
+
+/**
+ * @brief Change the name of a body, a site, a camera or a light
+ * @param name Its name. That of a robot is the name of its root body, and only that body is renamed.
+ * @param new_name The new one.
+ * @param type Its type, only needed if something else has the same name.
+ *
+ * The sensors, the actuators, the welds, the cameras, etc. that refer to it do it by the new name, and the sensors of a
+ * site that are named after it (e.g., of add_imu()) are renamed too. In a loaded scene, it keeps its state, and its trails,
+ * harness, etc. The program must use the new name from then on.
+ *
+ * @throws std::invalid_argument If there is nothing with that name, or the new one is used or empty
+ */
+void DQ_MujocoSceneBuilder::rename(const std::string& name, const std::string& new_name, const ELEMENT& type)
+{
+    const std::string function_name = error_msg_layout_ + "rename";
+    const mjtObj found = impl_->find_type(name, type, function_name);
+    if (new_name.empty())
+        throw std::invalid_argument(function_name + ". The new name is empty.");
+    impl_->rename(found, name, new_name);
+}
+
+/**
+ * @brief Add a copy of a site, a camera or a light, on the same body, or of a body of the world with everything on it, e.g.,
+ *        an object or a robot, with its joints, actuators and sensors
+ * @param name The name of the original one (for a robot, that of its root body).
+ * @param pose The pose of the copy: in the world, or in the frame of its body. A light shines along the -z axis of its
+ *        pose, as a camera looks.
+ * @param type Its type, only needed if something else has the same name.
+ * @return The name of the copy: box_2 for a copy of box, box_3 for the next one. What is on a body has the same number at the
+ *         end of its name.
+ * @throws std::invalid_argument If there is nothing with that name, it is a body that is not attached to the world, or the
+ *         pose is not a unit dual quaternion
+ */
+std::string DQ_MujocoSceneBuilder::duplicate(const std::string& name, const DQ& pose, const ELEMENT& type)
+{
+    return impl_->duplicate(impl_->find_type(name, type, error_msg_layout_ + "duplicate"), name, pose);
+}
+
+/**
+ * @brief Change the shape and the size of an object
+ * @param name Name of the object: a body with a single geometry, as those of add_box(), add_sphere(), etc. It cannot be a
+ *        mesh, a plane or a terrain.
+ * @param shape,size The new ones (see SITE_SHAPE for the size, in meters).
+ *
+ * It keeps its mass, its color, etc.
+ * @throws std::invalid_argument If there is no such object, or the size is not positive
+ */
+void DQ_MujocoSceneBuilder::set_shape(const std::string& name, const SITE_SHAPE& shape, const Vector3d& size)
+{
+    const mjsGeom* geom = impl_->object_geom(name);
+    const mjtGeom shapes[] = {mjGEOM_SPHERE, mjGEOM_CAPSULE, mjGEOM_CYLINDER, mjGEOM_ELLIPSOID, mjGEOM_BOX};
+    if (!geom || std::find(std::begin(shapes), std::end(shapes), geom->type) == std::end(shapes))
+        throw std::invalid_argument(error_msg_layout_ + "set_shape. \"" + name + "\" is not an object with a single "
+                                    "geometry with one of the shapes of SITE_SHAPE.");
+    Impl::ObjectEdit edit;
+    edit.new_shape = true;
+    edit.shape = Impl::to_mujoco(shape);
+    std::copy(size.data(), size.data() + 3, edit.size);
+    std::copy(geom->pos, geom->pos + 3, edit.geom_pos);
+    std::copy(geom->quat, geom->quat + 4, edit.geom_quat);
+    if (std::isfinite(geom->fromto[0]))  // given by its ends
+    {
+        mjtNum axis[3];
+        mju_sub3(axis, geom->fromto, geom->fromto + 3);
+        for (int k = 0; k < 3; k++)
+            edit.geom_pos[k] = 0.5 * (geom->fromto[k] + geom->fromto[3 + k]);
+        mju_quatZ2Vec(edit.geom_quat, axis);
+    }
+    edit.mass = geom->mass;
+    edit.default_mass = std::isnan(geom->mass);
+    impl_->edit_object(name, edit);
+}
+
+/**
+ * @brief Change the color of an object
+ * @param name Name of the object (see set_shape(), but it can also be a mesh or a plane).
+ * @param rgba Red, green, blue and opacity, between 0 and 1.
+ * @throws std::invalid_argument If there is no such object, or the color is not valid
+ */
+void DQ_MujocoSceneBuilder::set_color(const std::string& name, const Vector4d& rgba)
+{
+    if (!(rgba.array() >= 0 && rgba.array() <= 1).all())
+        throw std::invalid_argument(error_msg_layout_ + "set_color. The color must be between 0 and 1.");
+    Impl::ObjectEdit edit;
+    edit.new_color = true;
+    for (int k = 0; k < 4; k++)
+        edit.rgba[k] = static_cast<float>(rgba(k));
+    impl_->edit_object(name, edit);
+}
+
+/**
+ * @brief Change the mass of an object. MuJoCo computes its inertia with its shape.
+ * @param name Name of the object (see set_shape(), but it can also be a mesh).
+ * @param mass In kg.
+ * @throws std::invalid_argument If there is no such object, or the mass is not positive
+ */
+void DQ_MujocoSceneBuilder::set_mass(const std::string& name, const double& mass)
+{
+    if (!std::isfinite(mass) || !(mass > 0))
+        throw std::invalid_argument(error_msg_layout_ + "set_mass. The mass must be positive.");
+    Impl::ObjectEdit edit;
+    edit.new_mass = true;
+    edit.mass = mass;
+    impl_->edit_object(name, edit);
+}
+
+/**
+ * @brief Change how an object moves: FIXED, KINEMATIC or FREE
+ * @param name Name of the object, which must be in the world (see set_shape(), but it can also be a mesh).
+ * @param body See BODY.
+ *
+ * In a loaded scene, it stays where it is now. A FIXED or KINEMATIC object has no mass of its own (its density is that of the
+ * water): if it becomes FREE, give it one with set_mass().
+ * @throws std::invalid_argument If there is no such object, or it is on another body
+ */
+void DQ_MujocoSceneBuilder::set_body(const std::string& name, const BODY& body)
+{
+    const mjsGeom* geom = impl_->object_geom(name);
+    if (!geom)
+        throw std::invalid_argument(error_msg_layout_ + "set_body. \"" + name + "\" is not an object with a single "
+                                    "geometry.");
+    mjsBody* object = mjs_findBody(impl_->spec_, name.c_str());
+    const BODY now = object->mocap                              ? BODY::KINEMATIC
+                     : mjs_firstChild(object, mjOBJ_JOINT, 0)   ? BODY::FREE
+                                                                : BODY::FIXED;
+    if (body == now)
+        return;
+    Impl::ObjectEdit edit;
+    edit.new_body = true;
+    edit.body = body;
+    edit.mass = geom->mass;
+    edit.default_mass = std::isnan(geom->mass);
+    double quat[4];
+    std::copy(object->quat, object->quat + 4, quat);
+    if (object->alt.type != mjORIENTATION_QUAT)  // e.g., Euler angles
+        mjs_resolveOrientation(quat, impl_->spec_->compiler.degree, impl_->spec_->compiler.eulerseq, &object->alt);
+    edit.pose = DQ(quat[0], quat[1], quat[2], quat[3]).normalize();
+    edit.pose = edit.pose + 0.5*DQ_robotics::E_*DQ(0, object->pos[0], object->pos[1], object->pos[2])*edit.pose;
+    impl_->edit_object(name, edit);
+    impl_->retyped_bodies_.insert(name);
 }
 
 /**

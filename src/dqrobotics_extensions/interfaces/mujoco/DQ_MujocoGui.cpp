@@ -660,31 +660,6 @@ void status_dot(const ImU32& col)
 // State
 //--------------------------------------------------------------------------------------------------
 
-MujocoGui::Movable MujocoGui::movable(const mjModel* m, const int& body)
-{
-    if (body <= 0 || body >= m->nbody)
-        return Movable::NONE;
-    if (m->body_mocapid[body] >= 0)
-        return Movable::KINEMATIC;
-    if (m->body_jntnum[body] == 1 && m->jnt_type[m->body_jntadr[body]] == mjJNT_FREE)
-        return Movable::FREE;
-    if (m->body_parentid[body] == 0 && m->body_jntnum[body] == 0)
-        return Movable::FIXED;
-    return Movable::NONE;
-}
-
-void MujocoGui::light_quat(const mjtNum dir[3], mjtNum quat[4])
-{
-    const mjtNum z[3] = {-dir[0], -dir[1], -dir[2]};
-    mju_quatZ2Vec(quat, z);
-}
-
-void MujocoGui::light_direction(const mjtNum quat[4], mjtNum dir[3])
-{
-    const mjtNum forward[3] = {0, 0, -1};
-    mju_rotVecQuat(dir, forward, quat);
-}
-
 void MujocoGui::State::copy(const mjModel* m, const mjData* d)
 {
     time = d->time;
@@ -974,6 +949,28 @@ MujocoGui::Requests MujocoGui::take_requests()
     return requests;
 }
 
+std::vector<MujocoGui::Call> MujocoGui::take_calls()
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    return std::exchange(calls_, {});
+}
+
+void MujocoGui::_call(std::function<void(DQ_MujocoInterface&)> run, const std::string& error)
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    calls_.push_back({std::move(run), error});
+}
+
+void MujocoGui::_undo()
+{
+    _call([](DQ_MujocoInterface& mi) { mi.undo(); }, "The change was not undone");
+}
+
+void MujocoGui::_redo()
+{
+    _call([](DQ_MujocoInterface& mi) { mi.redo(); }, "The change was not redone");
+}
+
 MujocoGui::CaptureRequest MujocoGui::take_capture_request()
 {
     std::lock_guard<std::mutex> lock(requests_mutex_);
@@ -1057,9 +1054,6 @@ void MujocoGui::_request(const Requests& request)
         requests_.reset = true;
         requests_.reset_keyframe = request.reset_keyframe;
     }
-    requests_.history += request.history;
-    if (request.view_mode)
-        requests_.view_mode = request.view_mode;
 }
 
 
@@ -1178,9 +1172,10 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _update_object(frame.m);
     gizmo_ = GizmoInput();  // set by the Properties panel or the gizmo
     joint_ = JointInput();
-    site_ = SiteInput();
+    site_ = ElementValues();
     harness_ = HarnessInput();
     trajectory_ = TrajectoryInput();
+    camera_ = CameraInput();
     _scene_panel(frame);
     _properties_panel(frame);
     _joints_panel(frame);
@@ -1317,6 +1312,37 @@ void MujocoGui::clear_selection()
     object_ = Object();
     added_.clear();
     update_body_ids([](const int&) { return -1; });
+}
+
+void MujocoGui::deselect()
+{
+    selected_body_ = -1;
+    object_ = Object();
+    has_selection_ = false;
+}
+
+bool& MujocoGui::panel(const DQ_MujocoInterface::PANEL& panel)
+{
+    using PANEL = DQ_MujocoInterface::PANEL;
+    switch (panel)
+    {
+    case PANEL::SCENE:         return show_scene_;
+    case PANEL::PROPERTIES:    return show_properties_;
+    case PANEL::JOINTS:        return show_joints_;
+    case PANEL::SENSORS:       return show_sensors_;
+    case PANEL::VISUALIZATION: return show_visualization_;
+    case PANEL::PROFILER:      return show_profiler_;
+    case PANEL::PLOTS:         return show_plots_;
+    case PANEL::NAVIGATION_GIZMO: break;
+    }
+    return show_navigation_;
+}
+
+void MujocoGui::reset_panels()
+{
+    show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = show_profiler_ = true;
+    reset_layout_ = true;
+    camera_windows_moved_ = true;
 }
 
 void MujocoGui::select_site(const mjModel* m, const int& site)
@@ -1639,8 +1665,9 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
             const double norm = std::sqrt(fx * fx + fy * fy + fz * fz);
             if (norm > 1e-6)
             {
-                frame.cam.azimuth = std::atan2(fy, fx) * 180.0 / mjPI;
-                frame.cam.elevation = std::clamp(std::asin(fz / norm) * 180.0 / mjPI, -89.5, 89.5);
+                camera_.changed = true;
+                camera_.azimuth = std::atan2(fy, fx) * 180.0 / mjPI;
+                camera_.elevation = std::clamp(std::asin(fz / norm) * 180.0 / mjPI, -89.5, 89.5);
             }
         }
         gizmo_hovered_ = gizmo_hovered_ || (interactive && inside) || ImOGuizmo::internal::interaction.dragging;
@@ -1713,11 +1740,7 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
     {
         auto button = [&](const char* id, const Icon& icon, const VIEW_MODE& mode, const char* tooltip) {
             if (icon_button(id, icon, tooltip, true, frame.view_mode == mode))
-            {
-                Requests request;
-                request.view_mode = mode;
-                _request(request);
-            }
+                _call([mode](DQ_MujocoInterface& mi) { mi.set_view_mode(mode); });
         };
         button("##wireframe", Icon::VIEW_WIREFRAME, VIEW_MODE::WIREFRAME, "Wireframe");
         ImGui::SameLine();
@@ -1787,17 +1810,14 @@ void MujocoGui::_shortcuts(const Frame& frame)
     if (ImGui::GetIO().KeyCtrl && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
     {
         if (ImGui::IsKeyPressed(ImGuiKey_Z, true))
-            _request({.history = ImGui::GetIO().KeyShift ? 1 : -1});
+            ImGui::GetIO().KeyShift ? _redo() : _undo();
         if (ImGui::IsKeyPressed(ImGuiKey_Y, true))
-            _request({.history = 1});
+            _redo();
         if (ImGui::IsKeyPressed(ImGuiKey_D, false))
             _duplicate_selection(frame.m);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-    {
-        selected_body_ = -1;
-        object_ = Object();
-    }
+        deselect();
     if (!frame.capture_busy)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_F12, false))
@@ -2182,10 +2202,10 @@ void MujocoGui::_menu_bar(const Frame& frame)
         const Document document = _document();
         if (ImGui::MenuItem(document.undo.empty() ? "Undo" : ("Undo " + document.undo + "###undo").c_str(), "Ctrl+Z", false,
                             !document.undo.empty()))
-            _request({.history = -1});
+            _undo();
         if (ImGui::MenuItem(document.redo.empty() ? "Redo" : ("Redo " + document.redo + "###redo").c_str(), "Ctrl+Shift+Z",
                             false, !document.redo.empty()))
-            _request({.history = 1});
+            _redo();
         ImGui::Separator();
         const bool added = object_.id >= 0 ? _was_added(m, object_.type, object_.id)
                                            : _was_added(m, mjOBJ_BODY, selected_body_);
@@ -2275,46 +2295,30 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::MenuItem("Navigation gizmo", nullptr, &show_navigation_);
         ImGui::Separator();
         if (ImGui::MenuItem("Reset layout"))
-        {
-            show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = show_profiler_ = true;
-            reset_layout_ = true;
-            camera_windows_moved_ = true;
-        }
+            reset_panels();
         ImGui::EndMenu();
     }
 
     if (ImGui::BeginMenu("Camera"))
     {
-        mjvCamera& cam = frame.cam;
+        const mjvCamera& cam = frame.cam;
         if (ImGui::MenuItem("Free", nullptr, cam.type == mjCAMERA_FREE))
-        {
-            cam.type = mjCAMERA_FREE;
-            cam.trackbodyid = -1;
-            frame.tracking_body.clear();
-        }
-        const bool can_follow = selected_body_ > 0;
-        const std::string follow = can_follow ? "Follow " + body_label(m, selected_body_) : "Follow the selected body";
+            _call([](DQ_MujocoInterface& mi) { mi.set_view_camera(""); });
+        // The bodies and the cameras are followed by their name
+        const char* body = selected_body_ > 0 ? mj_id2name(m, mjOBJ_BODY, selected_body_) : nullptr;
+        const std::string follow = selected_body_ > 0 ? "Follow " + body_label(m, selected_body_) : "Follow the selected body";
         if (ImGui::MenuItem(follow.c_str(), nullptr,
-                            cam.type == mjCAMERA_TRACKING && cam.trackbodyid == selected_body_, can_follow))
-        {
-            const char* name = mj_id2name(m, mjOBJ_BODY, selected_body_);
-            cam.type = mjCAMERA_TRACKING;
-            cam.trackbodyid = selected_body_;
-            cam.fixedcamid = -1;
-            frame.tracking_body = name ? name : "";
-        }
+                            cam.type == mjCAMERA_TRACKING && cam.trackbodyid == selected_body_, body != nullptr))
+            _call([name = std::string(body)](DQ_MujocoInterface& mi) { mi.set_camera_tracking(name); });
         if (m->ncam > 0)
         {
             ImGui::SeparatorText("Cameras of the model");
             for (int i = 0; i < m->ncam; i++)
             {
+                const char* name = mj_id2name(m, mjOBJ_CAMERA, i);
                 if (ImGui::MenuItem(object_label(m, mjOBJ_CAMERA, i, "camera").c_str(), nullptr,
-                                    cam.type == mjCAMERA_FIXED && cam.fixedcamid == i))
-                {
-                    cam.type = mjCAMERA_FIXED;
-                    cam.fixedcamid = i;
-                    frame.tracking_body.clear();
-                }
+                                    cam.type == mjCAMERA_FIXED && cam.fixedcamid == i, name != nullptr))
+                    _call([name = std::string(name)](DQ_MujocoInterface& mi) { mi.set_view_camera(name); });
             }
         }
         ImGui::EndMenu();
@@ -2954,7 +2958,7 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
         if (type == mjOBJ_JOINT && plots)
             _joint_plot_menu(m, id);
         if (type == mjOBJ_SENSOR && ImGui::MenuItem("Plot"))
-            _add_plot(m, PlotSource::Kind::SENSOR, id);
+            add_plot(m, PlotSource::Kind::SENSOR, id);
         if (camera && ImGui::MenuItem("Show its images"))
             show_camera_window(camera, true);
         if (_can_duplicate(m, type, id) && ImGui::MenuItem("Duplicate", "Ctrl+D"))
@@ -3230,25 +3234,12 @@ void MujocoGui::_properties_panel(const Frame& frame)
             }
             if (b > 0)
             {
-                mjvCamera& cam = frame.cam;
-                const bool followed = cam.type == mjCAMERA_TRACKING && cam.trackbodyid == b;
+                const char* name = mj_id2name(m, mjOBJ_BODY, b);
+                const bool followed = frame.cam.type == mjCAMERA_TRACKING && frame.cam.trackbodyid == b;
+                ImGui::BeginDisabled(!name);
                 if (ImGui::Button(followed ? "Stop following" : "Follow with the camera", ImVec2(-FLT_MIN, 0)))
-                {
-                    if (followed)
-                    {
-                        cam.type = mjCAMERA_FREE;
-                        cam.trackbodyid = -1;
-                        frame.tracking_body.clear();
-                    }
-                    else
-                    {
-                        const char* name = mj_id2name(m, mjOBJ_BODY, b);
-                        cam.type = mjCAMERA_TRACKING;
-                        cam.trackbodyid = b;
-                        cam.fixedcamid = -1;
-                        frame.tracking_body = name ? name : "";
-                    }
-                }
+                    _call([name = std::string(followed ? "" : name)](DQ_MujocoInterface& mi) { mi.set_camera_tracking(name); });
+                ImGui::EndDisabled();
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
                 switch (movable(m, b))
                 {
@@ -3368,7 +3359,7 @@ void MujocoGui::_object_properties(const Frame& frame)
             ImGui::EndTable();
         }
         if (ImGui::Button("Plot", ImVec2(-FLT_MIN, 0)))
-            _add_plot(m, PlotSource::Kind::SENSOR, i);
+            add_plot(m, PlotSource::Kind::SENSOR, i);
     }
     else if (type == mjOBJ_GEOM)
     {
@@ -3739,7 +3730,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
         if (ImGui::BeginPopupContextItem("##plot"))
         {
             if (ImGui::MenuItem("Plot"))
-                _add_plot(m, PlotSource::Kind::SENSOR, k);
+                add_plot(m, PlotSource::Kind::SENSOR, k);
             ImGui::EndPopup();
         }
         ImGui::SetItemTooltip("Right click: plot it");
@@ -3751,7 +3742,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     int shape = static_cast<int>(std::find(types, types + 5, m->site_type[i]) - types);
     if (shape < 5 && name)
     {
-        SiteInput& input = site_;
+        ElementValues& input = site_;
         mjtNum size[3];
         mju_copy3(size, m->site_size + 3 * i);
         float rgba[4];
@@ -3969,7 +3960,6 @@ void MujocoGui::_harness_section(const Harness& shown)
  */
 void MujocoGui::_trails_section(const Frame& frame, const int& b)
 {
-    using Action = TrajectoryInput::Action;
     const mjModel* m = frame.m;
     auto trails_of = [&](const bool& of_site, const int& id) {
         const char* name = mj_id2name(m, of_site ? mjOBJ_SITE : mjOBJ_BODY, id);
@@ -3988,12 +3978,22 @@ void MujocoGui::_trails_section(const Frame& frame, const int& b)
             static const std::array<float, 4> colors[] = {
                 {1.0f, 0.55f, 0.1f, 1.0f}, {0.2f, 0.85f, 1.0f, 1.0f}, {0.4f, 0.9f, 0.35f, 1.0f},
                 {1.0f, 0.35f, 0.65f, 1.0f}, {1.0f, 0.9f, 0.2f, 1.0f}, {0.7f, 0.55f, 1.0f, 1.0f}};
-            Trajectory trail;
-            trail.name = name;
-            trail.of_gui = true;
-            trail.of_site = of_site;
-            trail.rgba = colors[active ? trails_added_++ % IM_ARRAYSIZE(colors) : 0];
-            trajectory_ = {active ? Action::ADD : Action::REMOVE, trail};
+            const std::string trail = gui_trail_name(of_site, name);
+            if (active)
+            {
+                const std::array<float, 4>& c = colors[trails_added_++ % IM_ARRAYSIZE(colors)];
+                _call([trail, of_site, source = std::string(name), rgba = Eigen::Vector4d(c[0], c[1], c[2], c[3])]
+                      (DQ_MujocoInterface& mi) {
+                    int max_points;
+                    double min_distance;
+                    trail_points(1, max_points, min_distance);
+                    mi.add_trail_trajectory(trail, source, of_site ? DQ_MujocoInterface::TRAIL_SOURCE::SITE
+                                                                   : DQ_MujocoInterface::TRAIL_SOURCE::BODY,
+                                            max_points, min_distance, rgba, 2);
+                }, "The trail was not added");
+            }
+            else
+                _call([trail](DQ_MujocoInterface& mi) { mi.remove_trajectory(trail); }, "The trail was not removed");
         }
         ImGui::EndDisabled();
         if (!name && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -4020,9 +4020,9 @@ void MujocoGui::_trails_section(const Frame& frame, const int& b)
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Length of the trail");
             if (changed)
-                trajectory_ = {Action::CHANGE, trail};
+                trajectory_ = {true, trail};
             if (ImGui::Button("Clear"))
-                trajectory_ = {Action::CLEAR, trail};
+                _call([name = trail.name](DQ_MujocoInterface& mi) { mi.clear_trajectory(name); });
             ImGui::Unindent();
         }
         for (const Trajectory& t : frame.trajectories)
@@ -4031,10 +4031,7 @@ void MujocoGui::_trails_section(const Frame& frame, const int& b)
                 continue;
             bool visible = !t.hidden;
             if (ImGui::Checkbox((t.name + " (of the program)").c_str(), &visible))
-            {
-                trajectory_ = {Action::CHANGE, t};
-                trajectory_.trajectory.hidden = !visible;
-            }
+                _call([name = t.name, visible](DQ_MujocoInterface& mi) { mi.set_trajectory_visible(name, visible); });
         }
         ImGui::PopID();
     };
@@ -4045,12 +4042,17 @@ void MujocoGui::_trails_section(const Frame& frame, const int& b)
             trails_of(true, i);
 }
 
+void MujocoGui::trail_points(const float& length, int& max_points, double& min_distance)
+{
+    min_distance = std::max(0.002, length / 2000.0);
+    max_points = static_cast<int>(std::lround(std::max(0.01f, length) / min_distance)) + 1;
+}
+
 /**
  * @brief _trajectories_section lists all the lines, of the program and of the GUI, to hide them.
  */
 void MujocoGui::_trajectories_section(const Frame& frame)
 {
-    using Action = TrajectoryInput::Action;
     if (frame.trajectories.empty())
     {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -4063,13 +4065,10 @@ void MujocoGui::_trajectories_section(const Frame& frame)
                                          [](const Trajectory& t) { return !t.hidden; });
     bool visible = any_visible;
     if (ImGui::Checkbox("Show", &visible))
-    {
-        trajectory_.action = Action::HIDE_ALL;
-        trajectory_.trajectory.hidden = !visible;
-    }
+        _call([visible](DQ_MujocoInterface& mi) { mi.set_trajectories_visible(visible); });
     ImGui::SameLine();
     if (ImGui::Button("Clear trails"))
-        trajectory_.action = Action::CLEAR_TRAILS;
+        _call([](DQ_MujocoInterface& mi) { mi.clear_trails(); });
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The trails start again from where their bodies are");
 
@@ -4085,11 +4084,9 @@ void MujocoGui::_trajectories_section(const Frame& frame)
                            ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(0.4f * size, size));
         ImGui::SameLine();
         bool shown = !t.hidden;
-        if (ImGui::Checkbox(t.name.c_str(), &shown))
-        {
-            trajectory_ = {Action::CHANGE, t};
-            trajectory_.trajectory.hidden = !shown;
-        }
+        const std::string label = t.of_gui ? t.name.substr(gui_trail_name(t.of_site, "").size()) : t.name;
+        if (ImGui::Checkbox(label.c_str(), &shown))
+            _call([name = t.name, shown](DQ_MujocoInterface& mi) { mi.set_trajectory_visible(name, shown); });
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s, %s", t.is_trail ? "Trail" : "Trajectory",
                               t.of_gui ? "added in the GUI" : "added by the program");
@@ -4429,7 +4426,7 @@ void MujocoGui::_sensors_panel(const Frame& frame)
                         if (ImGui::BeginPopupContextItem("##plot"))
                         {
                             if (ImGui::MenuItem("Plot"))
-                                _add_plot(m, PlotSource::Kind::SENSOR, i);
+                                add_plot(m, PlotSource::Kind::SENSOR, i);
                             ImGui::EndPopup();
                         }
                         ImGui::SetItemTooltip("Right click: plot it");
@@ -4461,57 +4458,70 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         return;
     if (ImGui::Begin("Visualization", &show_visualization_))
     {
-        mjvOption& opt = frame.opt;
-        mjvScene& scn = frame.scn;
+        using VIEW_OPTION = DQ_MujocoInterface::VIEW_OPTION;
+        using VIEW_GROUP = DQ_MujocoInterface::VIEW_GROUP;
+        const mjvOption& opt = frame.opt;
+        auto checkbox = [this](const char* name, bool value, const VIEW_OPTION& option) {
+            if (ImGui::Checkbox(name, &value))
+                _call([option, value](DQ_MujocoInterface& mi) { mi.set_view_option(option, value); });
+        };
 
         // Columns of checkboxes, as many as fit
         const int columns = std::clamp(static_cast<int>(ImGui::GetContentRegionAvail().x / (ImGui::GetFontSize() * 9.0f)), 1, 3);
-        auto checkboxes = [columns](const char* id, const int* flags, const int& n, const char* (*names)[3],
-                                    mjtByte* values) {
+        auto checkboxes = [&](const char* id, const std::initializer_list<VIEW_OPTION>& options) {
             if (!ImGui::BeginTable(id, columns))
                 return;
-            for (int i = 0; i < n; i++)
+            for (const VIEW_OPTION& option : options)
             {
                 ImGui::TableNextColumn();
-                bool value = values[flags[i]] != 0;
-                if (ImGui::Checkbox(names[flags[i]][0], &value))
-                    values[flags[i]] = value ? 1 : 0;
+                const ViewFlag flag = view_flag(option);
+                if (flag.is_effect)
+                    checkbox(mjRNDSTRING[flag.index][0], frame.scn.flags[flag.index] != 0, option);
+                else
+                    checkbox(mjVISSTRING[flag.index][0], opt.flags[flag.index] != 0, option);
             }
             ImGui::EndTable();
         };
 
         ImGui::SeparatorText("Rendering");
-        static const int rendering[] = {mjRND_SHADOW, mjRND_REFLECTION, mjRND_SKYBOX, mjRND_HAZE, mjRND_FOG};
-        checkboxes("##rendering", rendering, IM_ARRAYSIZE(rendering), mjRNDSTRING, scn.flags);
+        checkboxes("##rendering", {VIEW_OPTION::SHADOWS, VIEW_OPTION::REFLECTIONS, VIEW_OPTION::SKYBOX, VIEW_OPTION::HAZE,
+                                   VIEW_OPTION::FOG});
 
         ImGui::SeparatorText("Trajectories");
         _trajectories_section(frame);
 
         ImGui::SeparatorText("Show");
-        bool centers_of_mass = opt.flags[mjVIS_COM] != 0;
-        if (ImGui::Checkbox("Center of Mass", &centers_of_mass))
-            opt.flags[mjVIS_COM] = centers_of_mass ? 1 : 0;
+        const bool centers_of_mass = opt.flags[mjVIS_COM] != 0;
+        checkbox("Center of Mass", centers_of_mass, VIEW_OPTION::CENTERS_OF_MASS);
         ImGui::Indent();
         ImGui::BeginDisabled(!centers_of_mass);
-        ImGui::Checkbox("Ground Projection", &frame.center_of_mass_projection);
+        checkbox("Ground Projection", frame.center_of_mass_projection, VIEW_OPTION::GROUND_PROJECTIONS);
         ImGui::EndDisabled();
         ImGui::Unindent();
-        ImGui::Checkbox("Support Polygon", &frame.support_polygons);
-        static const int elements[] = {mjVIS_JOINT, mjVIS_ACTUATOR, mjVIS_INERTIA, mjVIS_CONTACTPOINT,
-                                       mjVIS_CONTACTFORCE, mjVIS_TRANSPARENT, mjVIS_CONVEXHULL, mjVIS_CAMERA,
-                                       mjVIS_LIGHT, mjVIS_TENDON, mjVIS_RANGEFINDER, mjVIS_CONSTRAINT,
-                                       mjVIS_STATIC, mjVIS_TEXTURE, mjVIS_PERTOBJ, mjVIS_PERTFORCE};
-        checkboxes("##elements", elements, IM_ARRAYSIZE(elements), mjVISSTRING, opt.flags);
+        checkbox("Support Polygon", frame.support_polygons, VIEW_OPTION::SUPPORT_POLYGONS);
+        checkboxes("##elements", {VIEW_OPTION::JOINTS, VIEW_OPTION::ACTUATORS, VIEW_OPTION::INERTIAS,
+                                  VIEW_OPTION::CONTACT_POINTS, VIEW_OPTION::CONTACT_FORCES, VIEW_OPTION::TRANSPARENT,
+                                  VIEW_OPTION::CONVEX_HULLS, VIEW_OPTION::CAMERAS, VIEW_OPTION::LIGHTS,
+                                  VIEW_OPTION::TENDONS, VIEW_OPTION::RANGEFINDERS, VIEW_OPTION::CONSTRAINTS,
+                                  VIEW_OPTION::STATIC_BODIES, VIEW_OPTION::TEXTURES, VIEW_OPTION::PERTURBED_BODY,
+                                  VIEW_OPTION::PERTURBATION_FORCES});
 
         ImGui::SeparatorText("Frames and labels");
         const float width = ImGui::GetFontSize() * 7.0f;
+        int frames = opt.frame, labels = opt.label;
         ImGui::SetNextItemWidth(width);
-        ImGui::Combo("Frames", &opt.frame, mjFRAMESTRING, mjNFRAME);
+        if (ImGui::Combo("Frames", &frames, mjFRAMESTRING, mjNFRAME))
+            _call([frames](DQ_MujocoInterface& mi) {
+                mi.set_view_frames(static_cast<DQ_MujocoInterface::VIEW_FRAMES>(frames));
+            });
         ImGui::SetNextItemWidth(width);
-        ImGui::Combo("Labels", &opt.label, mjLABELSTRING, mjNLABEL);
+        if (ImGui::Combo("Labels", &labels, mjLABELSTRING, mjNLABEL))
+            _call([labels](DQ_MujocoInterface& mi) {
+                mi.set_view_labels(static_cast<DQ_MujocoInterface::VIEW_LABELS>(labels));
+            });
 
         ImGui::SeparatorText("Groups");
-        auto groups = [](const char* name, mjtByte* values) {
+        auto groups = [this](const char* name, const mjtByte* values, const VIEW_GROUP& type) {
             ImGui::PushID(name);
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(name);
@@ -4524,13 +4534,13 @@ void MujocoGui::_visualization_panel(const Frame& frame)
                 char label[8];
                 std::snprintf(label, sizeof(label), "%d", g);
                 if (ImGui::Checkbox(label, &value))
-                    values[g] = value ? 1 : 0;
+                    _call([type, g, value](DQ_MujocoInterface& mi) { mi.set_view_group(type, g, value); });
             }
             ImGui::PopID();
         };
-        groups("Geoms", opt.geomgroup);
-        groups("Sites", opt.sitegroup);
-        groups("Joints", opt.jointgroup);
+        groups("Geoms", opt.geomgroup, VIEW_GROUP::GEOMETRIES);
+        groups("Sites", opt.sitegroup, VIEW_GROUP::SITES);
+        groups("Joints", opt.jointgroup, VIEW_GROUP::JOINTS);
     }
     ImGui::End();
 }
@@ -4943,7 +4953,7 @@ void MujocoGui::add_samples(const SignalBuffer::Samples& samples,
     }
 }
 
-void MujocoGui::_add_plot(const mjModel* m, const PlotSource::Kind& kind, const int& object)
+void MujocoGui::add_plot(const mjModel* m, const PlotSource::Kind& kind, const int& object)
 {
     show_plots_ = true;
     for (const Plot& plot : plots_)
@@ -4962,11 +4972,11 @@ void MujocoGui::_add_plot(const mjModel* m, const PlotSource::Kind& kind, const 
 void MujocoGui::_joint_plot_menu(const mjModel* m, const int& joint)
 {
     if (ImGui::MenuItem("Plot the position"))
-        _add_plot(m, PlotKind::JOINT_POSITION, joint);
+        add_plot(m, PlotKind::JOINT_POSITION, joint);
     if (ImGui::MenuItem("Plot the velocity"))
-        _add_plot(m, PlotKind::JOINT_VELOCITY, joint);
+        add_plot(m, PlotKind::JOINT_VELOCITY, joint);
     if (ImGui::MenuItem("Plot the actuator force"))
-        _add_plot(m, PlotKind::JOINT_FORCE, joint);
+        add_plot(m, PlotKind::JOINT_FORCE, joint);
 }
 
 void MujocoGui::_add_plot_menu(const mjModel* m)
@@ -5003,7 +5013,7 @@ void MujocoGui::_add_plot_menu(const mjModel* m)
         {
             ImGui::PushID(i);
             if (ImGui::MenuItem(object_label(m, mjOBJ_SENSOR, i, "sensor").c_str()))
-                _add_plot(m, PlotKind::SENSOR, i);
+                add_plot(m, PlotKind::SENSOR, i);
             ImGui::PopID();
         }
         ImGui::EndMenu();
@@ -5019,10 +5029,38 @@ void MujocoGui::_add_plot_menu(const mjModel* m)
     }
 }
 
-/**
- * @brief _save_plots asks to save what the plots show, with all their samples, in a CSV file.
- */
-void MujocoGui::_save_plots()
+void MujocoGui::remove_plot(const std::string& name)
+{
+    std::erase_if(plots_, [&](const Plot& plot) { return !plot.of_program && plot.name == name; });
+    for (Plot& plot : plots_)
+        plot.shown = plot.shown && plot.name != name;
+    plots_changed_ = true;
+}
+
+void MujocoGui::remove_plots()
+{
+    std::erase_if(plots_, [](const Plot& plot) { return !plot.of_program; });
+    for (Plot& plot : plots_)
+        plot.shown = false;
+    plots_changed_ = true;
+    plots_frozen_ = false;
+}
+
+void MujocoGui::set_plot_time(const int& seconds)
+{
+    plot_seconds_ = seconds;
+}
+
+void MujocoGui::set_plots_frozen(const bool& frozen)
+{
+    if (frozen == plots_frozen_)
+        return;
+    plots_frozen_ = frozen;
+    for (Plot& plot : plots_)
+        plot.frozen = frozen ? plot.history : SignalHistory();
+}
+
+std::function<void(const std::string&)> MujocoGui::plots_to_save() const
 {
     auto signals = std::make_shared<std::vector<SignalColumns>>();
     for (const Plot& plot : plots_)
@@ -5044,8 +5082,9 @@ void MujocoGui::_save_plots()
         signals->push_back(std::move(columns));
     }
     const double a = plot_time_[0], b = plot_time_[1];
-    _request_capture(CaptureRequest::Action::SAVE_PLOTS,
-                     [signals, a, b](const std::string& file) { write_signals(file, *signals, a, b); });
+    if (signals->empty())
+        return nullptr;
+    return [signals, a, b](const std::string& file) { write_signals(file, *signals, a, b); };
 }
 
 void MujocoGui::_plots_bar(const Frame& frame)
@@ -5061,29 +5100,20 @@ void MujocoGui::_plots_bar(const Frame& frame)
     ImGui::SameLine();
     ImGui::BeginDisabled(!has_plots);
     if (ImGui::Button(plots_frozen_ ? "Resume" : "Freeze"))
-    {
-        plots_frozen_ = !plots_frozen_;
-        for (Plot& plot : plots_)
-            plot.frozen = plots_frozen_ ? plot.history : SignalHistory();
-    }
+        set_plots_frozen(!plots_frozen_);
     ImGui::SetItemTooltip("%s", plots_frozen_ ? "Show the last values again"
                                               : "Stop the plots to look at them, while the simulation goes on:\n"
                                                 "drag to move, scroll to zoom, double-click to fit");
     ImGui::SameLine();
     ImGui::BeginDisabled(frame.capture_busy);
     if (ImGui::Button("Save CSV"))
-        _save_plots();
+        if (const auto save = plots_to_save())
+            _request_capture(CaptureRequest::Action::SAVE_PLOTS, save);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Save the values of the times shown, in the folder captures");
     ImGui::SameLine();
     if (ImGui::Button("Remove all"))
-    {
-        std::erase_if(plots_, [](const Plot& plot) { return !plot.of_program; });
-        for (Plot& plot : plots_)
-            plot.shown = false;
-        plots_changed_ = true;
-        plots_frozen_ = false;
-    }
+        remove_plots();
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(plots_frozen_);
@@ -5092,7 +5122,7 @@ void MujocoGui::_plots_bar(const Frame& frame)
     {
         for (const int seconds : {1, 2, 5, 10, 30, 60})
             if (ImGui::Selectable((std::to_string(seconds) + " s").c_str(), seconds == plot_seconds_))
-                plot_seconds_ = seconds;
+                set_plot_time(seconds);
         ImGui::EndCombo();
     }
     ImGui::EndDisabled();
@@ -5101,17 +5131,17 @@ void MujocoGui::_plots_bar(const Frame& frame)
 
 void MujocoGui::_plots_panel(const Frame& frame)
 {
+    if (!plots_frozen_)
+    {
+        plot_time_[1] = std::max(frame.state.time, static_cast<double>(plot_seconds_));
+        plot_time_[0] = plot_time_[1] - plot_seconds_;
+    }
     if (!show_plots_)
         return;
     ImGui::SetNextWindowSize(ImVec2(40, 20) * ImGui::GetFontSize(), ImGuiCond_FirstUseEver);  // if it is not docked
     if (ImGui::Begin("Plots", &show_plots_, ImGuiWindowFlags_NoFocusOnAppearing))
     {
         _plots_bar(frame);
-        if (!plots_frozen_)
-        {
-            plot_time_[1] = std::max(frame.state.time, static_cast<double>(plot_seconds_));
-            plot_time_[0] = plot_time_[1] - plot_seconds_;
-        }
         const int shown = static_cast<int>(std::count_if(plots_.begin(), plots_.end(),
                                                          [](const Plot& p) { return p.shown; }));
         const ImVec2 area = ImGui::GetContentRegionAvail();
@@ -5387,6 +5417,11 @@ float camera_window_bars()
 void MujocoGui::show_camera_window(const std::string& camera, const bool& show)
 {
     camera_windows_[camera].open = show;
+}
+
+void MujocoGui::show_camera_depth(const std::string& camera, const bool& depth)
+{
+    camera_windows_[camera].depth = depth;
 }
 
 void MujocoGui::close_camera_windows()

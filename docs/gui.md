@@ -88,14 +88,14 @@ program ends, unless they are saved in a file (see [Editor](#editor)).
 **Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z or Ctrl+Y), in the Edit menu, are for the changes of the scene made in the
 window: what was added, duplicated, deleted, renamed or moved to another body, and the new poses and properties. The simulation goes on, and
 what was deleted comes back as it was. They do not undo the motion of the simulation, nor the joints and the free bodies
-that were moved by hand after it started. When the program changes the scene (`edit_scene()`), the previous changes can
-no longer be undone.
+that were moved by hand after it started. When the program changes the scene (`edit_scene()`, `set_initial_pose()`,
+`set_site_properties()`, ...), the previous changes can no longer be undone. `mi.undo()` and `mi.redo()` do the same from the code.
 
 ## Trails
 
 The **Trails** of the Properties panel draw the line that the selected body, or one of its sites (e.g., an end effector),
-leaves as it moves, with the color, the width and the length that you choose. They are only of the GUI: the program does
-not see them, and they are removed with their body. **Visualization > Trajectories** lists all the lines, also the
+leaves as it moves, with the color, the width and the length that you choose. For the program, they are trajectories with the
+names `gui:body:NAME` and `gui:site:NAME`, and they are removed with their body. **Visualization > Trajectories** lists all the lines, also the
 [trajectories](visualization.md#trajectories) of the program, to hide them or to start the trails again.
 
 ## Exact poses and joint positions
@@ -119,6 +119,33 @@ the program". Reset, selection, the gizmos and Ctrl + drag still work. They are 
 The GUI has no effect in headless mode. `DQ_MujocoInterface::is_gui_available()` is `false` if the library was built with
 `-DDQ_MUJOCO_BUILD_GUI=OFF`: the window then has only the 3D view, and `set_gui_enabled(true)` throws. The API is the same in
 both builds.
+
+## Everything from the code
+
+What the GUI does is also in the API, so a program can repeat it. A click calls the function; while something is dragged, the
+window does the same as the function in each frame.
+
+| In the GUI | In the code |
+|---|---|
+| Play, pause, step, reset | `start_simulation()`, `stop_simulation()`, `trigger_next_simulation_step()`, `reset_simulation()` |
+| File, Edit | `load_model()`, `save_model()`, `close_window()`, `undo()`, `redo()` |
+| Add, delete, duplicate, rename, move to another body, change an object | `edit_scene()` with the [scene builder](scene_builder.md#changing-objects) |
+| Gizmo and Pose fields: free and kinematic bodies | `set_base_pose()`, `set_body_pose()`; before the simulation starts, `set_initial_pose()` |
+| Gizmo and Pose fields: fixed bodies | `set_initial_pose()` |
+| Pose and values of a site, a camera or a light | `set_site_properties()`, `set_camera_properties()`, `set_light_properties()` |
+| Ctrl + drag while the simulation runs | `set_external_wrench()`, with the force that you compute |
+| Joints panel | `set_joint_positions()` |
+| Harness | `set_harness()` |
+| Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
+| Camera menu, mouse and navigation gizmo | `set_camera_view()`, `set_camera_tracking()`, `set_view_camera()` |
+| Visualization panel, view modes | `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
+| View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
+| Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |
+| Capture | `save_screenshot()`, `start_recording()`, `stop_recording()` |
+
+The functions find things by their names, so the camera cannot follow a body without a name, nor look from a camera without
+one. What only changes how the window is used (the handles of the gizmo, the search box, what the Scene panel lists) has no
+function.
 
 ## Editor
 
@@ -160,6 +187,9 @@ mi.plot("q_dot", q_dot);                 // a vector: a line per element
 To plot the position, the velocity or the actuator force of a joint, right-click it in the **Joints** panel, and to plot
 a sensor, in the **Sensors** panel (or use the **Add** button). They are sampled at every simulation step. The position and
 the velocity are drawn with their command, if the actuator has one, and the red lines are the limits.
+
+From the code, `mi.plot_joint("joint1", DQ_MujocoInterface::JOINT_SIGNAL::VELOCITY)` and `mi.plot_sensor("touch")` do the
+same, and `mi.save_plots("error.csv")` saves what the plots show.
 
 Place the mouse over a plot to read the values. **Freeze** stops the plots, not the simulation, to move and zoom them with
 the mouse. **Save CSV** saves the values of the times shown in the folder `captures` of the working directory.

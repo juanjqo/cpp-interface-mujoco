@@ -123,6 +123,28 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
   stored once. `build()` returns them in its `assets`: to save the scene, write the `xml` and each asset at its path,
   relative to the XML file.
 
+## Changing objects
+
+What is in the scene can be renamed, copied and changed, also in a loaded scene with `edit_scene()`:
+
+```cpp
+using SHAPE = DQ_MujocoSceneBuilder::SITE_SHAPE;
+
+scene.rename("box", "crate");
+const std::string copy = scene.duplicate("crate", x_copy);  // "crate_2". Also a whole robot, by its root body
+scene.set_shape("crate", SHAPE::CYLINDER, {0.05, 0.1, 0});  // the mass stays the same
+scene.set_color("crate", {0, 0.5, 1, 1});
+scene.set_mass("crate", 0.5);
+scene.set_body("crate", BODY::KINEMATIC);                   // in edit_scene(), it stays where it is now
+```
+
+- The last four are for objects with one geometry, as those of `add_box()`. A body with joints, or with several geometries, is
+  not one of them.
+- If two elements of different types have the same name, the last argument chooses one:
+  `scene.remove("target", DQ_MujocoSceneBuilder::ELEMENT::SITE)`.
+- To move or change a site, a camera or a light of a loaded scene, `mi.set_site_properties()`, `mi.set_camera_properties()` and
+  `mi.set_light_properties()` are faster: they do not recompile it.
+
 ## Editing a scene while it runs
 
 `edit_scene()` edits the loaded scene with the same methods, also while the simulation runs in real time. The state is

@@ -18,6 +18,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoCenterOfMass.h"
 #include "DQ_MujocoContacts.h"
 #include "DQ_MujocoDistance.h"
+#include "DQ_MujocoElementValues.h"
 #include "DQ_MujocoSignals.h"
 #include "DQ_MujocoSupportPolygon.h"
 #include "DQ_MujocoViewMode.h"
@@ -295,6 +296,7 @@ public:
     }
 
 public:
+    DQ_MujocoInterface* interface_ = nullptr;  // the one of this object: the GUI calls its methods
     std::unordered_map<std::string, int> handles_map_; //
     std::unordered_map<std::string, int> actuator_map_; // actuator handles
     std::mutex lookup_mutex_;  // protects the handle caches above
@@ -322,8 +324,8 @@ public:
 
     // Shadows and reflections of the window (set_shadows_enabled(), set_reflections_enabled()), applied
     // each time scn_ is made for a model
-    bool shadows_enabled_{true};
-    bool reflections_enabled_{true};
+    // The effects of the rendering (mjRND_*: shadows, fog, ...), which the scene of each model takes
+    std::array<mjtByte, mjNRNDFLAG> effects_{};
     VIEW_MODE view_mode_{VIEW_MODE::NORMAL};  // of set_view_mode(), with viewer_mutex_
 
     // Physics thread
@@ -383,7 +385,15 @@ public:
         bool enabled = true;
     };
     std::map<std::string, Harness> harnesses_;
-    std::vector<mjtNum> xfrc_without_harnesses_;  // xfrc_applied before adding them (6*nbody)
+    // The same with the wrenches of set_external_wrench(), about the origin of the body, in the world
+    struct ExternalWrench
+    {
+        int body = -1;
+        mjtNum force[3] = {0, 0, 0};
+        mjtNum torque[3] = {0, 0, 0};
+    };
+    std::map<std::string, ExternalWrench> external_wrenches_;
+    std::vector<mjtNum> xfrc_before_wrenches_;  // xfrc_applied before adding them (6*nbody)
 
     // Viewer thread
     std::unique_ptr<ThreadManager> viewer_thread_;
@@ -439,24 +449,26 @@ public:
     // set by the viewer thread, applied before each step
     mjvPerturb pert_;
     bool perturb_force_applied_{false};
+    // The bodies moved in the model without recompiling it (set_initial_pose(), or with the gizmo of the GUI), which the
+    // main thread writes in the specification so that edit_scene() keeps them. Protected by physics_mutex_
+    std::vector<int> moved_bodies_;
+    // The same with the sites, the cameras and the lights: their type and name (true: also their shape, field of view, ...)
+    std::map<std::pair<mjtObj, std::string>, bool> changed_elements_;
+    // The state of the elements by name, to keep it when they get other ids
+    using NamedState = std::map<std::string, std::vector<mjtNum>>;
 #ifdef DQ_MUJOCO_HAS_GUI
-    // The body dragged with the gizmo (GUI), held at its pose before each step. Protected by
-    // physics_mutex_, like the fixed bodies moved with it (by name), which the main thread writes
-    // in the specification so that edit_scene() keeps them.
+    // The body dragged with the gizmo (GUI), held at its pose before each step. Protected by physics_mutex_.
     struct GizmoHold
     {
         bool active = false;
         bool initial = false;  // a free or kinematic body, placed where it starts
         int body = -1;
-        MujocoGui::Movable movable = MujocoGui::Movable::NONE;
+        Movable movable = Movable::NONE;
         mjtNum pos[3] = {0, 0, 0};
         mjtNum quat[4] = {1, 0, 0, 0};
-        MujocoGui::SiteInput before;  // where the body was in the model
+        ElementValues before;  // where the body was in the model
     };
     GizmoHold gizmo_hold_;
-    std::vector<int> gizmo_moved_bodies_;
-    // The same with the sites, the cameras and the lights: their type and name (true: also their shape, field of view, ...)
-    std::map<std::pair<mjtObj, std::string>, bool> gui_changed_sites_;
 
     // The changes made in the window, to undo and redo them (Edit menu). The poses and the shapes are kept as values.
     // The other changes recompile the scene: they are undone by the opposite change, except those that delete
@@ -473,10 +485,8 @@ public:
         std::string name;  // a body can have no name: then its id
         int id = -1;
         int interaction = -1;  // of the window: a drag is one change (-1: one by itself)
-        MujocoGui::SiteInput before, after;
+        ElementValues before, after;
     };
-    // The state of the elements by name, to keep it when they get other ids
-    using NamedState = std::map<std::string, std::vector<mjtNum>>;
     struct HistoryEntry
     {
         std::string label;
@@ -598,7 +608,7 @@ public:
         std::deque<std::array<mjtNum, 3>> points;
         std::array<float, 4> rgba;
         float line_width;  // pixels
-        bool hidden{false};  // in the GUI
+        bool hidden{false};
         // Only trails
         bool is_trail{false};
         bool has_source{false};  // false once the source is removed: the trail stays, but it does not grow
@@ -625,9 +635,7 @@ public:
             points.push_back({p[0], p[1], p[2]});
         }
     };
-    std::map<std::string, Trajectory> trajectories_;
-    // The trails added in the GUI, by their source. They are apart so that they never use the names of the program.
-    std::map<std::pair<TRAIL_SOURCE, std::string>, Trajectory> gui_trails_;
+    std::map<std::string, Trajectory> trajectories_;  // those of the GUI have its names (see MujocoGui::trail_name())
     // Centers of mass drawn in the viewer (add_center_of_mass()), by body
     struct CenterOfMass
     {
@@ -670,6 +678,9 @@ public:
         mjv_defaultCamera(&cam_);
         mjv_defaultOption(&opt_);
         mjv_defaultScene(&scn_);
+        for (int i = 0; i < mjNRNDFLAG; i++)
+            effects_[i] = mjRNDSTRING[i][1][0] == '1' ? 1 : 0;  // the defaults of MuJoCo, as mjv_makeScene()
+        opt_.frame = mjFRAME_SITE;
         mjr_defaultContext(&con_);
         mjv_defaultPerturb(&pert_);
 #ifdef DQ_MUJOCO_HAS_GUI
@@ -888,11 +899,11 @@ public:
         snapshot_contacts_.clear();
         mjv_defaultPerturb(&pert_);  // the bodies of the previous model
         perturb_force_applied_ = false;
+        moved_bodies_.clear();
+        changed_elements_.clear();
 #ifdef DQ_MUJOCO_HAS_GUI
         gizmo_hold_ = GizmoHold();
         document_title_.clear();
-        gizmo_moved_bodies_.clear();
-        gui_changed_sites_.clear();
         value_changes_.clear();
         _forget_history();
         saved_revision_ = revision_;
@@ -918,6 +929,7 @@ public:
         motor_commands_.assign(m_->nu, MotorCommand());
         motor_command_active_.assign(m_->nu, 0);
         harnesses_.clear();
+        external_wrenches_.clear();
         {
             std::lock_guard<std::mutex> lock(centers_of_mass_mutex_);
             centers_of_mass_.clear();
@@ -932,9 +944,8 @@ public:
             std::erase_if(trajectories_, [](const auto& t) {
                 return t.second.is_trail && t.second.source != TRAIL_SOURCE::REFERENCE_FRAME;
             });
-            gui_trails_.clear();
         }
-        xfrc_without_harnesses_.assign(6 * m_->nbody, 0);
+        xfrc_before_wrenches_.assign(6 * m_->nbody, 0);
         // Catch up at most 50 ms of simulation per wake-up of the physics thread
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         xml_model_ = xml_model;
@@ -945,6 +956,13 @@ public:
 
         // compute derived quantities (body/site poses, etc.) for the initial state
         mj_forward(m_, d_);
+        // The view of the window starts again. The free camera starts as set in the model (<statistic center/extent> and
+        // <visual><global azimuth/elevation>).
+        mjv_defaultFreeCamera(m_, &cam_);
+        mjv_defaultOption(&opt_);
+        opt_.frame = mjFRAME_SITE;
+        support_polygon_view_ = false;
+        center_of_mass_projection_ = true;
         if (rendering_ == RENDERING::WINDOW)
         {
             // When no title was given: the model name (<mujoco model="...">), if it has one, and the
@@ -988,6 +1006,7 @@ public:
             std::lock_guard<std::mutex> lock(command_mutex_);
             std::fill(command_pending_.begin(), command_pending_.end(), 0);
             std::fill(motor_command_active_.begin(), motor_command_active_.end(), 0);
+            external_wrenches_.clear();
         });
     }
 
@@ -1033,11 +1052,7 @@ public:
         //opt_.quality = mjQUALITY_LOW;       // Lowest quality settings
 
 
-        // initialize visualization data structures. The free camera starts as set in the model
-        // (<statistic center/extent> and <visual><global azimuth/elevation>).
-        mjv_defaultFreeCamera(m_, &cam_);
-        mjv_defaultOption(&opt_);
-        support_polygon_view_ = false;  // as the options
+        // initialize visualization data structures
         mjv_defaultScene(&scn_);
         mjr_defaultContext(&con_);
 
@@ -1047,11 +1062,8 @@ public:
         // Create scene and context
         mjv_makeScene(m_, &scn_, 2000);
         mjr_makeContext(m_, &con_, mjFONTSCALE_150);
-        scn_.flags[mjRND_SHADOW] = shadows_enabled_ ? 1 : 0;
-        scn_.flags[mjRND_REFLECTION] = reflections_enabled_ ? 1 : 0;
+        std::copy(effects_.begin(), effects_.end(), scn_.flags);
         scn_.flags[mjRND_WIREFRAME] = view_mode_ == VIEW_MODE::WIREFRAME ? 1 : 0;
-
-        opt_.frame = mjFRAME_SITE;          // Show site frames
         _apply_visual_settings();
 
         int framebuffer_width, framebuffer_height;
@@ -1299,6 +1311,15 @@ public:
             snapshot_contacts_.clear();
         }
         _free_dynamics_data();
+        // What the program or the GUI has by the name of a body goes with it to its new name
+        auto follow_names = [&scene](auto& items) {
+            std::vector<std::pair<std::string, std::remove_reference_t<decltype(items.begin()->second)>>> renamed;
+            for (const auto& [new_name, old_name] : scene.renamed_bodies_)
+                if (auto item = items.extract(old_name))
+                    renamed.emplace_back(new_name, std::move(item.mapped()));
+            for (auto& [name, item] : renamed)
+                items.insert_or_assign(name, std::move(item));
+        };
         {
             std::lock_guard<std::mutex> command_lock(command_mutex_);
             // The actuator ids can change: keep the motor commands, and the commands written after the
@@ -1328,17 +1349,26 @@ public:
             motor_commands_ = std::move(motor_commands);
             motor_command_active_ = std::move(motor_command_active);
             // The body ids can change: the harnesses whose body was removed are removed too
+            follow_names(harnesses_);
+            follow_names(external_wrenches_);
+            for (auto it = external_wrenches_.begin(); it != external_wrenches_.end();)
+            {
+                it->second.body = mj_name2id(m_, mjOBJ_BODY, it->first.c_str());
+                const bool keep = it->second.body > 0 && !scene.was_removed(mjOBJ_BODY, it->first);
+                it = keep ? std::next(it) : external_wrenches_.erase(it);
+            }
             for (auto it = harnesses_.begin(); it != harnesses_.end();)
             {
                 it->second.body = mj_name2id(m_, mjOBJ_BODY, it->first.c_str());
                 const bool keep = it->second.body > 0 && !scene.was_removed(mjOBJ_BODY, it->first);
                 it = keep ? std::next(it) : harnesses_.erase(it);
             }
-            xfrc_without_harnesses_.assign(6 * m_->nbody, 0);
+            xfrc_before_wrenches_.assign(6 * m_->nbody, 0);
         }
         {
             // The same with the centers of mass and the support polygons
             auto update_bodies = [&](auto& items) {
+                follow_names(items);
                 for (auto it = items.begin(); it != items.end();)
                 {
                     it->second.body = mj_name2id(m_, mjOBJ_BODY, it->first.c_str());
@@ -1356,15 +1386,30 @@ public:
         {
             // The body and site ids can change. The trails whose source was removed stay as they are.
             std::lock_guard<std::mutex> trajectories_lock(trajectories_mutex_);
+            const auto new_name_of = [](const std::map<std::string, std::string>& renamed, const std::string& name) {
+                for (const auto& [new_name, old_name] : renamed)
+                    if (old_name == name)
+                        return new_name;
+                return name;
+            };
             _for_each_trajectory([&](Trajectory& t) {
                 if (!t.has_source || t.source == TRAIL_SOURCE::REFERENCE_FRAME)
                     return;
+                t.source_name = new_name_of(t.source == TRAIL_SOURCE::BODY ? scene.renamed_bodies_ : scene.renamed_sites_,
+                                            t.source_name);
                 const mjtObj type = t.source == TRAIL_SOURCE::BODY ? mjOBJ_BODY : mjOBJ_SITE;
                 t.source_id = mj_name2id(m_, type, t.source_name.c_str());
                 t.has_source = t.source_id >= 0 && !scene.was_removed(type, t.source_name);
             });
+            for (const bool of_site : {false, true})
+                for (const auto& [new_name, old_name] : of_site ? scene.renamed_sites_ : scene.renamed_bodies_)
+                    if (auto trail = trajectories_.extract(gui_trail_name(of_site, old_name)))
+                    {
+                        trail.key() = gui_trail_name(of_site, new_name);
+                        trajectories_.insert(std::move(trail));
+                    }
             // Those of the GUI are edited with their body: they are removed with it
-            std::erase_if(gui_trails_, [](const auto& t) { return !t.second.has_source; });
+            std::erase_if(trajectories_, [](const auto& t) { return !t.second.has_source && is_gui_trail(t.first); });
         }
         max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
         if (m_->opt.timestep != old_timestep)
@@ -1392,7 +1437,9 @@ public:
         for (int i = 0; i < m_->nsite; i++)
         {
             const char* name = mj_id2name(m_, mjOBJ_SITE, i);
-            auto it = name ? site_poses.find(name) : site_poses.end();
+            const auto renamed = name ? scene.renamed_sites_.find(name) : scene.renamed_sites_.end();
+            auto it = name ? site_poses.find(renamed != scene.renamed_sites_.end() ? renamed->second : name)
+                           : site_poses.end();
             if (it == site_poses.end() || scene.was_removed(mjOBJ_SITE, name) || scene.attached_sites_.count(name))
                 continue;  // a new site, or one with a new pose (attach_site())
             std::copy(it->second.pos.begin(), it->second.pos.end(), m_->site_pos + 3 * i);
@@ -1697,15 +1744,13 @@ public:
     }
 
     /**
-     * @brief _for_each_trajectory calls a function with each trajectory of the program and each trail of the GUI.
+     * @brief _for_each_trajectory calls a function with each trajectory and each trail.
      *        The caller must hold trajectories_mutex_.
      */
     template <typename Function>
     void _for_each_trajectory(Function&& function)
     {
         for (auto& [name, t] : trajectories_)
-            function(t);
-        for (auto& [source, t] : gui_trails_)
             function(t);
     }
 
@@ -1755,6 +1800,22 @@ public:
         for (int k = 0; k < 4; k++)
             trajectory.rgba[k] = static_cast<float>(rgba(k));
         trajectory.line_width = static_cast<float>(line_width);
+    }
+
+    /**
+     * @brief _set_trail_length checks and sets how many points a trail keeps, and their distance.
+     */
+    static void _set_trail_length(Trajectory& trail, const int& max_points, const double& min_distance,
+                                  const std::string& function_name)
+    {
+        if (max_points < 2)
+            throw std::invalid_argument(function_name + ". max_points must be at least 2.");
+        if (!std::isfinite(min_distance) || min_distance < 0)
+            throw std::invalid_argument(function_name + ". The minimum distance must be non-negative.");
+        trail.max_points = static_cast<std::size_t>(max_points);
+        trail.min_distance = min_distance;
+        while (trail.points.size() > trail.max_points)
+            trail.points.pop_front();
     }
 
     // The caller must hold trajectories_mutex_
@@ -1879,6 +1940,50 @@ public:
         scn_.flags[mjRND_WIREFRAME] = mode == VIEW_MODE::WIREFRAME ? 1 : 0;
     }
 
+    /**
+     * @brief _camera_view returns the point of view of the window. The caller must hold viewer_mutex_.
+     */
+    CameraView _camera_view() const
+    {
+        return {DQ(0, cam_.lookat[0], cam_.lookat[1], cam_.lookat[2]), cam_.distance, cam_.azimuth, cam_.elevation};
+    }
+
+    /**
+     * @brief _set_camera_view changes the point of view of the window. While it follows a body, the target is that body.
+     *        The caller must hold viewer_mutex_.
+     */
+    void _set_camera_view(const CameraView& view)
+    {
+        if (cam_.type != mjCAMERA_TRACKING)
+        {
+            cam_.type = mjCAMERA_FREE;
+            const VectorXd target = view.target.vec3();
+            mju_copy3(cam_.lookat, target.data());
+        }
+        cam_.distance = view.distance;
+        cam_.azimuth = view.azimuth;
+        cam_.elevation = view.elevation;
+    }
+
+    // The byte with the groups of a type of element that are drawn
+    mjtByte* _view_groups(const VIEW_GROUP& type)
+    {
+        return type == VIEW_GROUP::GEOMETRIES ? opt_.geomgroup : type == VIEW_GROUP::SITES ? opt_.sitegroup : opt_.jointgroup;
+    }
+
+    static DQ_MujocoSceneBuilder::SITE_SHAPE _site_shape(const int& type)
+    {
+        using SITE_SHAPE = DQ_MujocoSceneBuilder::SITE_SHAPE;
+        switch (type)
+        {
+        case mjGEOM_CAPSULE:   return SITE_SHAPE::CAPSULE;
+        case mjGEOM_CYLINDER:  return SITE_SHAPE::CYLINDER;
+        case mjGEOM_ELLIPSOID: return SITE_SHAPE::ELLIPSOID;
+        case mjGEOM_BOX:       return SITE_SHAPE::BOX;
+        default:               return SITE_SHAPE::SPHERE;
+        }
+    }
+
     //----------------------------------------------------------------------------------------------
     // Viewer thread
     //----------------------------------------------------------------------------------------------
@@ -1980,7 +2085,7 @@ public:
                 const std::vector<MujocoGui::Harness> gui_harnesses = _gui_harnesses(harnesses, harness_points);
                 signals_.take(signal_samples_);
                 gui->add_samples(signal_samples_, [this](const int& id) { return signals_.program_name(id); });
-                viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_, camera_tracking_body_,
+                viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_,
                                              center_of_mass_projection_, support_polygon_view_, statistics,
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
@@ -2019,6 +2124,7 @@ public:
                 _joint(gui->joint_input());
                 _harness(gui->harness_input());
                 _trajectory_input(gui->trajectory_input());
+                _camera_input(gui->camera_input());
                 if (gui->plots_changed())
                 {
                     std::lock_guard<std::mutex> physics_lock(physics_mutex_);
@@ -2366,7 +2472,7 @@ public:
         if (gui_)
         {
             _run_gui_requests();
-            _keep_gui_changes();
+            _keep_changes();
             _update_document();
         }
 #endif
@@ -2394,13 +2500,13 @@ public:
             switch (request.action)
             {
             case Action::NEW:
-                load_model(_new_scene());
+                interface_->load_model(_new_scene());
                 break;
             case Action::OPEN:
-                load_model(request.file);
+                interface_->load_model(request.file);
                 break;
             case Action::SAVE:
-                _save_model(request.file);
+                interface_->save_model(request.file);
                 document_file_ = std::filesystem::absolute(request.file).lexically_normal().string();
                 document_saved_ = true;
                 saved_revision_ = revision_;
@@ -2408,7 +2514,7 @@ public:
                 break;
             case Action::QUIT:
                 saved_revision_ = revision_;
-                glfwSetWindowShouldClose(window_, GLFW_TRUE);
+                interface_->close_window();
                 break;
             case Action::NONE:
                 break;
@@ -2506,16 +2612,16 @@ public:
         std::lock_guard<std::mutex> lock(physics_mutex_);
         if (input.moved && input.body > 0 && input.body < m_->nbody)
         {
-            const MujocoGui::Movable movable = MujocoGui::movable(m_, input.body);
-            if (movable != MujocoGui::Movable::NONE)
+            const Movable type = movable(m_, input.body);
+            if (type != Movable::NONE)
             {
                 if (!gizmo_hold_.active || gizmo_hold_.body != input.body)
                     gizmo_hold_.before = _read_values(mjOBJ_BODY, input.body);
                 gizmo_hold_.active = true;
                 gizmo_hold_.body = input.body;
-                gizmo_hold_.movable = movable;
+                gizmo_hold_.movable = type;
                 // Before the simulation starts, free and kinematic bodies are placed where they will start
-                if (movable != MujocoGui::Movable::FIXED && !simulation_running_ && d_->time == 0)
+                if (type != Movable::FIXED && !simulation_running_ && d_->time == 0)
                 {
                     _move_initial_pose(input.body, d_->xpos + 3 * input.body, d_->xquat + 4 * input.body,
                                        input.pos, input.quat);
@@ -2535,11 +2641,11 @@ public:
         }
         if (input.end && gizmo_hold_.active)
         {
-            if (gizmo_hold_.movable == MujocoGui::Movable::FIXED || gizmo_hold_.initial)
+            if (gizmo_hold_.movable == Movable::FIXED || gizmo_hold_.initial)
             {
                 const int body = gizmo_hold_.body;
                 const char* name = mj_id2name(m_, mjOBJ_BODY, body);
-                gizmo_moved_bodies_.push_back(body);
+                moved_bodies_.push_back(body);
                 value_changes_.push_back({mjOBJ_BODY, name ? name : "", body, -1, gizmo_hold_.before,
                                           _read_values(mjOBJ_BODY, body)});
             }
@@ -2548,85 +2654,10 @@ public:
     }
 
     /**
-     * @brief _move_initial_pose changes where a free or a kinematic body starts, after a reset too: with the motion from
-     *        a pose, where it is now, to a new one. In the keyframes, where it can start somewhere else, it moves in the
-     *        same way. The caller must hold physics_mutex_.
-     * @param move_state Move also the current state, in the same way.
-     */
-    void _move_initial_pose(const int& body, const mjtNum from_pos[3], const mjtNum from_quat[4],
-                            const mjtNum pos[3], const mjtNum quat[4], const bool& move_state = false)
-    {
-        // The motion from the previous pose to the new one, in the world
-        mjtNum inverse_pos[3], inverse_quat[4], motion_pos[3], motion_quat[4];
-        mju_negPose(inverse_pos, inverse_quat, from_pos, from_quat);
-        mju_mulPose(motion_pos, motion_quat, pos, quat, inverse_pos, inverse_quat);
-        auto move = [&](mjtNum* p, mjtNum* q) {
-            mjtNum new_pos[3], new_quat[4];
-            mju_mulPose(new_pos, new_quat, motion_pos, motion_quat, p, q);
-            mju_normalize4(new_quat);
-            mju_copy3(p, new_pos);
-            mju_copy4(q, new_quat);
-        };
-        const int mocap = m_->body_mocapid[body];
-        if (mocap >= 0)
-        {
-            move(m_->body_pos + 3 * body, m_->body_quat + 4 * body);
-            for (int k = 0; k < m_->nkey; k++)
-                move(m_->key_mpos + 3 * (k * m_->nmocap + mocap), m_->key_mquat + 4 * (k * m_->nmocap + mocap));
-            if (move_state)
-                move(d_->mocap_pos + 3 * mocap, d_->mocap_quat + 4 * mocap);
-            return;
-        }
-        const int adr = m_->jnt_qposadr[m_->body_jntadr[body]];
-        move(m_->qpos0 + adr, m_->qpos0 + adr + 3);
-        mju_copy3(m_->body_pos + 3 * body, m_->qpos0 + adr);
-        mju_copy4(m_->body_quat + 4 * body, m_->qpos0 + adr + 3);
-        for (int k = 0; k < m_->nkey; k++)
-            move(m_->key_qpos + k * m_->nq + adr, m_->key_qpos + k * m_->nq + adr + 3);
-        if (move_state)
-            move(d_->qpos + adr, d_->qpos + adr + 3);
-    }
-
-    /**
-     * @brief _read_values the pose and the shape of a site, a camera or a light in the model, or the pose of a body.
-     */
-    MujocoGui::SiteInput _read_values(const mjtObj& type, const int& id) const
-    {
-        MujocoGui::SiteInput values;
-        values.moved = true;
-        values.type = type;
-        values.id = id;
-        if (type == mjOBJ_LIGHT)
-        {
-            mju_copy3(values.pos, m_->light_pos + 3 * id);
-            MujocoGui::light_quat(m_->light_dir + 3 * id, values.quat);
-            values.light_type = m_->light_type[id];
-            values.active = m_->light_active[id];
-            values.shadows = m_->light_castshadow[id];
-            values.cutoff = m_->light_cutoff[id];
-            std::copy(m_->light_diffuse + 3 * id, m_->light_diffuse + 3 * id + 3, values.rgba);
-            return values;
-        }
-        const mjtNum* pos = type == mjOBJ_BODY ? m_->body_pos : (type == mjOBJ_SITE ? m_->site_pos : m_->cam_pos);
-        const mjtNum* quat = type == mjOBJ_BODY ? m_->body_quat : (type == mjOBJ_SITE ? m_->site_quat : m_->cam_quat);
-        mju_copy3(values.pos, pos + 3 * id);
-        mju_copy4(values.quat, quat + 4 * id);
-        if (type == mjOBJ_CAMERA)
-            values.fovy = m_->cam_fovy[id];
-        if (type == mjOBJ_SITE)
-        {
-            values.shape = m_->site_type[id];
-            mju_copy3(values.size, m_->site_size + 3 * id);
-            std::copy(m_->site_rgba + 4 * id, m_->site_rgba + 4 * id + 4, values.rgba);
-        }
-        return values;
-    }
-
-    /**
      * @brief _site moves a site, a camera or a light, or changes its shape, field of view, etc., as asked in the GUI. As
      *        with the fixed bodies, reset() does not put it back. Viewer thread, with viewer_mutex_ held.
      */
-    void _site(const MujocoGui::SiteInput& input)
+    void _site(const ElementValues& input)
     {
         const int i = input.id;
         if ((!input.moved && !input.new_shape) || i < 0
@@ -2641,83 +2672,10 @@ public:
             || value_changes_.back().interaction != interaction)
             value_changes_.push_back({input.type, name, i, interaction, _read_values(input.type, i), {}});
         ValueChange& change = value_changes_.back();
-        _set_site_values(input);
+        _set_element_values(input);
         const bool new_shape = change.before.new_shape || input.new_shape;
         change.after = _read_values(input.type, i);
         change.before.new_shape = change.after.new_shape = new_shape;
-    }
-
-    /**
-     * @brief _set_site_values gives a site, a camera or a light, which has a name, its pose and its shape, etc. The caller
-     *        must hold viewer_mutex_ and physics_mutex_.
-     */
-    void _set_site_values(const MujocoGui::SiteInput& input)
-    {
-        const bool is_site = input.type == mjOBJ_SITE;
-        const int i = input.id;
-        if (input.type == mjOBJ_LIGHT)
-            _set_light_values(input);
-        else if (input.moved && !is_site)
-        {
-            const int body = m_->cam_bodyid[i];
-            mjtNum quat[4];
-            mju_copy3(m_->cam_pos + 3 * i, input.pos);
-            mju_copy4(m_->cam_quat + 4 * i, input.quat);
-            mju_mulPose(d_->cam_xpos + 3 * i, quat, d_->xpos + 3 * body, d_->xquat + 4 * body, input.pos, input.quat);
-            mju_quat2Mat(d_->cam_xmat + 9 * i, quat);
-        }
-        else if (input.moved)
-        {
-            // As _set_site_pose(), with the pose in the frame of its body
-            mju_copy3(m_->site_pos + 3 * i, input.pos);
-            mju_copy4(m_->site_quat + 4 * i, input.quat);
-            m_->site_sameframe[i] = mjSAMEFRAME_NONE;
-            mju_copy3(site_pos0_.data() + 3 * i, input.pos);
-            mju_copy4(site_quat0_.data() + 4 * i, input.quat);
-            site_sameframe0_[i] = mjSAMEFRAME_NONE;
-            const int body = m_->site_bodyid[i];
-            mjtNum quat[4];
-            mju_mulPose(d_->site_xpos + 3 * i, quat, d_->xpos + 3 * body, d_->xquat + 4 * body, input.pos, input.quat);
-            mju_quat2Mat(d_->site_xmat + 9 * i, quat);
-        }
-        if (input.new_shape && input.type == mjOBJ_CAMERA)
-            m_->cam_fovy[i] = input.fovy;
-        else if (input.new_shape && is_site)
-        {
-            m_->site_type[i] = input.shape;
-            mju_copy3(m_->site_size + 3 * i, input.size);
-            std::copy(input.rgba, input.rgba + 4, m_->site_rgba + 4 * i);
-        }
-        gui_changed_sites_[{input.type, mj_id2name(m_, input.type, i)}] |= input.new_shape;
-        if (simulation_running_)
-            _publish_state();
-        else
-        {
-            mj_forward(m_, d_);
-            _update_trails();
-        }
-    }
-
-    void _set_light_values(const MujocoGui::SiteInput& input)
-    {
-        const int i = input.id;
-        if (input.moved)
-        {
-            const int body = m_->light_bodyid[i];
-            mju_copy3(m_->light_pos + 3 * i, input.pos);
-            MujocoGui::light_direction(input.quat, m_->light_dir + 3 * i);
-            mju_rotVecQuat(d_->light_xpos + 3 * i, input.pos, d_->xquat + 4 * body);
-            mju_addTo3(d_->light_xpos + 3 * i, d_->xpos + 3 * body);
-            mju_rotVecQuat(d_->light_xdir + 3 * i, m_->light_dir + 3 * i, d_->xquat + 4 * body);
-        }
-        if (input.new_shape)
-        {
-            m_->light_type[i] = input.light_type;
-            m_->light_active[i] = input.active;
-            m_->light_castshadow[i] = input.shadows;
-            m_->light_cutoff[i] = input.cutoff;
-            std::copy(input.rgba, input.rgba + 3, m_->light_diffuse + 3 * i);
-        }
     }
 
     /**
@@ -2790,15 +2748,16 @@ public:
         {
             if (h.body != g.body)
                 continue;
-            mju_copy3(h.anchor, g.anchor);
-            h.length = std::max(0.0, g.length);
-            h.stiffness = std::max(0.0, g.stiffness);
-            h.damping = std::max(0.0, g.damping);
-            h.swing_damping = std::max(0.0, g.swing_damping);
-            h.type = g.spring ? HARNESS_TYPE::SPRING : HARNESS_TYPE::ROPE;
-            h.enabled = g.enabled;
-        }
-    }
+            DQ_MujocoInterface::Harness values = _harness_values(h);
+            values.anchor = DQ(0, g.anchor[0], g.anchor[1], g.anchor[2]);
+            values.length = std::max(0.0, g.length);
+            values.stiffness = std::max(0.0, g.stiffness);
+            values.damping = std::max(0.0, g.damping);
+            values.swing_damping = std::max(0.0, g.swing_damping);
+            values.type = g.spring ? HARNESS_TYPE::SPRING : HARNESS_TYPE::ROPE;
+            values.enabled = g.enabled;
+            _set_harness_values(h, values, "Bad harness in the GUI");
+        }    }
 
     /**
      * @brief _gui_trajectories returns the trajectories and the trails as the GUI lists them: first those of the
@@ -2807,97 +2766,60 @@ public:
     std::vector<MujocoGui::Trajectory> _gui_trajectories()
     {
         std::vector<MujocoGui::Trajectory> trajectories;
-        auto add = [&](const std::string& name, const Trajectory& t, const bool& of_gui) {
-            MujocoGui::Trajectory& g = trajectories.emplace_back();
-            g.name = name;
-            g.of_gui = of_gui;
-            g.is_trail = t.is_trail;
-            g.of_site = t.source == TRAIL_SOURCE::SITE;
-            if (t.has_source && t.source != TRAIL_SOURCE::REFERENCE_FRAME)
-                g.source_id = t.source_id;
-            g.rgba = t.rgba;
-            g.line_width = t.line_width;
-            g.length = static_cast<float>(t.is_trail ? (t.max_points - 1) * t.min_distance : 0);
-            g.hidden = t.hidden;
-        };
         std::lock_guard<std::mutex> lock(trajectories_mutex_);
-        for (const auto& [name, t] : trajectories_)
-            add(name, t, false);
-        for (const auto& [source, t] : gui_trails_)
-            add(source.second, t, true);
+        for (const bool of_gui : {false, true})
+            for (const auto& [name, t] : trajectories_)
+            {
+                if (is_gui_trail(name) != of_gui)
+                    continue;
+                MujocoGui::Trajectory& g = trajectories.emplace_back();
+                g.name = name;
+                g.of_gui = of_gui;
+                g.is_trail = t.is_trail;
+                g.of_site = t.source == TRAIL_SOURCE::SITE;
+                if (t.has_source && t.source != TRAIL_SOURCE::REFERENCE_FRAME)
+                    g.source_id = t.source_id;
+                g.rgba = t.rgba;
+                g.line_width = t.line_width;
+                g.length = static_cast<float>(t.is_trail ? (t.max_points - 1) * t.min_distance : 0);
+                g.hidden = t.hidden;
+            }
         return trajectories;
     }
 
     /**
-     * @brief _trajectory_input applies the changes of the trajectories made in the GUI. Those of the program can only
-     *        be hidden, and their trails cleared. Viewer thread, with viewer_mutex_ held.
+     * @brief _trajectory_input applies the style of a trail while it is changed in the GUI, as set_trajectory_style() and
+     *        set_trail_length(). Viewer thread, with viewer_mutex_ held.
      */
     void _trajectory_input(const MujocoGui::TrajectoryInput& input)
     {
-        using Action = MujocoGui::TrajectoryInput::Action;
-        if (input.action == Action::NONE)
+        if (!input.changed)
             return;
-        if (input.action == Action::CLEAR_TRAILS)
-        {
-            _clear_trails();
-            return;
-        }
-
         const MujocoGui::Trajectory& g = input.trajectory;
-        const TRAIL_SOURCE source = g.of_site ? TRAIL_SOURCE::SITE : TRAIL_SOURCE::BODY;
-        std::lock_guard<std::mutex> physics_lock(physics_mutex_);  // for the first point of a new trail
         std::lock_guard<std::mutex> lock(trajectories_mutex_);
-        if (input.action == Action::HIDE_ALL)
-        {
-            _for_each_trajectory([&](Trajectory& t) { t.hidden = g.hidden; });
+        const auto it = trajectories_.find(g.name);
+        if (it == trajectories_.end() || !it->second.is_trail)
             return;
-        }
-        if (!g.of_gui)
-        {
-            const auto it = trajectories_.find(g.name);
-            if (it != trajectories_.end())
-                it->second.hidden = g.hidden;
-            return;
-        }
+        const std::string function_name = "Bad trail in the GUI";
+        const Vector4d rgba(g.rgba[0], g.rgba[1], g.rgba[2], g.rgba[3]);
+        _set_trajectory_style(it->second, rgba.cwiseMax(0).cwiseMin(1), g.line_width, function_name);
+        int max_points;
+        double min_distance;
+        MujocoGui::trail_points(g.length, max_points, min_distance);
+        _set_trail_length(it->second, max_points, min_distance, function_name);
+    }
 
-        const std::pair<TRAIL_SOURCE, std::string> key{source, g.name};
-        if (input.action == Action::ADD)
-        {
-            Trajectory trail;
-            trail.is_trail = true;
-            trail.source = source;
-            trail.source_name = g.name;
-            trail.source_id = mj_name2id(m_, g.of_site ? mjOBJ_SITE : mjOBJ_BODY, g.name.c_str());
-            trail.has_source = trail.source_id >= 0;
-            if (!trail.has_source)
-                return;
-            gui_trails_[key] = std::move(trail);
-        }
-        const auto it = gui_trails_.find(key);
-        if (it == gui_trails_.end())
+    /**
+     * @brief _camera_input turns the view as the navigation gizmo of the GUI. Viewer thread, with viewer_mutex_ held.
+     */
+    void _camera_input(const MujocoGui::CameraInput& input)
+    {
+        if (!input.changed)
             return;
-        Trajectory& trail = it->second;
-        switch (input.action)
-        {
-        case Action::REMOVE:
-            gui_trails_.erase(it);
-            return;
-        case Action::CLEAR:
-            trail.points.clear();
-            return;
-        default:
-            break;
-        }
-        trail.rgba = g.rgba;
-        trail.line_width = g.line_width;
-        trail.hidden = g.hidden;
-        // At most 2000 points: those of a long trail are farther from each other
-        trail.min_distance = std::max(0.002, g.length / 2000.0);
-        trail.max_points = static_cast<std::size_t>(std::lround(std::max(0.01f, g.length) / trail.min_distance)) + 1;
-        while (trail.points.size() > trail.max_points)
-            trail.points.pop_front();
-        if (input.action == Action::ADD)
-            trail.add_trail_point(_trail_position(trail));
+        CameraView view = _camera_view();
+        view.azimuth = input.azimuth;
+        view.elevation = input.elevation;
+        _set_camera_view(view);
     }
 
     /**
@@ -2921,7 +2843,7 @@ public:
         const int body = gizmo_hold_.body;
         switch (gizmo_hold_.movable)
         {
-        case MujocoGui::Movable::FREE:
+        case Movable::FREE:
         {
             const int joint = m_->body_jntadr[body];
             mjtNum* qpos = d_->qpos + m_->jnt_qposadr[joint];
@@ -2930,28 +2852,248 @@ public:
             mju_zero(d_->qvel + m_->jnt_dofadr[joint], 6);
             break;
         }
-        case MujocoGui::Movable::KINEMATIC:
+        case Movable::KINEMATIC:
         {
             const int mocap = m_->body_mocapid[body];
             mju_copy3(d_->mocap_pos + 3 * mocap, gizmo_hold_.pos);
             mju_copy4(d_->mocap_quat + 4 * mocap, gizmo_hold_.quat);
             break;
         }
-        case MujocoGui::Movable::FIXED:  // its parent is the world: the pose in the world
+        case Movable::FIXED:  // its parent is the world: the pose in the world
             mju_copy3(m_->body_pos + 3 * body, gizmo_hold_.pos);
             mju_copy4(m_->body_quat + 4 * body, gizmo_hold_.quat);
             break;
-        case MujocoGui::Movable::NONE:
+        case Movable::NONE:
             break;
         }
     }
 
+#endif
+
+    //----------------------------------------------------------------------------------------------
+    // Changes of the model without recompiling it, of the program or of the GUI
+    //----------------------------------------------------------------------------------------------
+
     /**
-     * @brief _keep_gui_changes writes the fixed bodies, the sites, the cameras and the lights changed in the GUI in
+     * @brief _element_values returns the values of a site, a camera or a light, by its name.
+     * @throws std::invalid_argument if it does not exist.
+     */
+    ElementValues _element_values(const mjtObj& type, const std::string& name, const std::string& function_name)
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        const int id = name.empty() ? -1 : mj_name2id(m_, type, name.c_str());
+        if (id < 0)
+            throw std::invalid_argument(function_name + ". There is no " + mju_type2Str(type) + " \"" + name
+                                        + "\" in the scene.");
+        return _read_values(type, id);
+    }
+
+    /**
+     * @brief _change_model runs a change of the model made by the program, which does not recompile it. Main thread only.
+     */
+    template <typename F>
+    void _change_model(F&& change)
+    {
+#ifdef DQ_MUJOCO_HAS_GUI
+        _keep_changes();  // those of the GUI until now
+#endif
+        {
+            std::lock_guard<std::mutex> viewer_lock(viewer_mutex_);
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            change();
+        }
+#ifdef DQ_MUJOCO_HAS_GUI
+        _forget_history();  // undoing what was changed in the window before could undo this too
+#endif
+    }
+
+    /**
+     * @brief _set_initial_pose places a body where it starts, in the model. The caller must hold physics_mutex_.
+     */
+    void _set_initial_pose(const std::string& bodyname, const DQ& pose, const std::string& function_name)
+    {
+        const int body = mj_name2id(m_, mjOBJ_BODY, bodyname.c_str());
+        if (body < 0)
+            throw std::invalid_argument(function_name + ". There is no body \"" + bodyname + "\" in the scene.");
+        const Movable type = movable(m_, body);
+        if (type == Movable::NONE)
+            throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" is not attached to the world, or it "
+                                        "is moved by its joints.");
+        mjtNum pos[3], quat[4];
+        pose_to_mujoco(pose, pos, quat);
+        if (type == Movable::FIXED)
+        {
+            mju_copy3(m_->body_pos + 3 * body, pos);
+            mju_copy4(m_->body_quat + 4 * body, quat);
+        }
+        else
+            _move_initial_pose(body, m_->body_pos + 3 * body, m_->body_quat + 4 * body, pos, quat,
+                               !simulation_running_ && d_->time == 0);
+        if (std::find(moved_bodies_.begin(), moved_bodies_.end(), body) == moved_bodies_.end())
+            moved_bodies_.push_back(body);
+        if (simulation_running_)
+            _publish_state();
+        else
+        {
+            mj_forward(m_, d_);
+            _update_trails();
+        }
+    }
+
+    /**
+     * @brief _move_initial_pose changes where a free or a kinematic body starts, after a reset too: with the motion from
+     *        a pose, where it is now, to a new one. In the keyframes, where it can start somewhere else, it moves in the
+     *        same way. The caller must hold physics_mutex_.
+     * @param move_state Move also the current state, in the same way.
+     */
+    void _move_initial_pose(const int& body, const mjtNum from_pos[3], const mjtNum from_quat[4],
+                            const mjtNum pos[3], const mjtNum quat[4], const bool& move_state = false)
+    {
+        // The motion from the previous pose to the new one, in the world
+        mjtNum inverse_pos[3], inverse_quat[4], motion_pos[3], motion_quat[4];
+        mju_negPose(inverse_pos, inverse_quat, from_pos, from_quat);
+        mju_mulPose(motion_pos, motion_quat, pos, quat, inverse_pos, inverse_quat);
+        auto move = [&](mjtNum* p, mjtNum* q) {
+            mjtNum new_pos[3], new_quat[4];
+            mju_mulPose(new_pos, new_quat, motion_pos, motion_quat, p, q);
+            mju_normalize4(new_quat);
+            mju_copy3(p, new_pos);
+            mju_copy4(q, new_quat);
+        };
+        const int mocap = m_->body_mocapid[body];
+        if (mocap >= 0)
+        {
+            move(m_->body_pos + 3 * body, m_->body_quat + 4 * body);
+            for (int k = 0; k < m_->nkey; k++)
+                move(m_->key_mpos + 3 * (k * m_->nmocap + mocap), m_->key_mquat + 4 * (k * m_->nmocap + mocap));
+            if (move_state)
+                move(d_->mocap_pos + 3 * mocap, d_->mocap_quat + 4 * mocap);
+            return;
+        }
+        const int adr = m_->jnt_qposadr[m_->body_jntadr[body]];
+        move(m_->qpos0 + adr, m_->qpos0 + adr + 3);
+        mju_copy3(m_->body_pos + 3 * body, m_->qpos0 + adr);
+        mju_copy4(m_->body_quat + 4 * body, m_->qpos0 + adr + 3);
+        for (int k = 0; k < m_->nkey; k++)
+            move(m_->key_qpos + k * m_->nq + adr, m_->key_qpos + k * m_->nq + adr + 3);
+        if (move_state)
+            move(d_->qpos + adr, d_->qpos + adr + 3);
+    }
+
+    /**
+     * @brief _read_values the pose and the shape of a site, a camera or a light in the model, or the pose of a body.
+     */
+    ElementValues _read_values(const mjtObj& type, const int& id) const
+    {
+        ElementValues values;
+        values.moved = true;
+        values.type = type;
+        values.id = id;
+        if (type == mjOBJ_LIGHT)
+        {
+            mju_copy3(values.pos, m_->light_pos + 3 * id);
+            light_quat(m_->light_dir + 3 * id, values.quat);
+            values.light_type = m_->light_type[id];
+            values.active = m_->light_active[id];
+            values.shadows = m_->light_castshadow[id];
+            values.cutoff = m_->light_cutoff[id];
+            std::copy(m_->light_diffuse + 3 * id, m_->light_diffuse + 3 * id + 3, values.rgba);
+            return values;
+        }
+        const mjtNum* pos = type == mjOBJ_BODY ? m_->body_pos : (type == mjOBJ_SITE ? m_->site_pos : m_->cam_pos);
+        const mjtNum* quat = type == mjOBJ_BODY ? m_->body_quat : (type == mjOBJ_SITE ? m_->site_quat : m_->cam_quat);
+        mju_copy3(values.pos, pos + 3 * id);
+        mju_copy4(values.quat, quat + 4 * id);
+        if (type == mjOBJ_CAMERA)
+            values.fovy = m_->cam_fovy[id];
+        if (type == mjOBJ_SITE)
+        {
+            values.shape = m_->site_type[id];
+            mju_copy3(values.size, m_->site_size + 3 * id);
+            std::copy(m_->site_rgba + 4 * id, m_->site_rgba + 4 * id + 4, values.rgba);
+        }
+        return values;
+    }
+
+    /**
+     * @brief _set_element_values gives a site, a camera or a light, which has a name, its pose and its shape, etc. The caller
+     *        must hold viewer_mutex_ and physics_mutex_.
+     */
+    void _set_element_values(const ElementValues& input)
+    {
+        const bool is_site = input.type == mjOBJ_SITE;
+        const int i = input.id;
+        if (input.type == mjOBJ_LIGHT)
+            _set_light_values(input);
+        else if (input.moved && !is_site)
+        {
+            const int body = m_->cam_bodyid[i];
+            mjtNum quat[4];
+            mju_copy3(m_->cam_pos + 3 * i, input.pos);
+            mju_copy4(m_->cam_quat + 4 * i, input.quat);
+            mju_mulPose(d_->cam_xpos + 3 * i, quat, d_->xpos + 3 * body, d_->xquat + 4 * body, input.pos, input.quat);
+            mju_quat2Mat(d_->cam_xmat + 9 * i, quat);
+        }
+        else if (input.moved)
+        {
+            // As _set_site_pose(), with the pose in the frame of its body
+            mju_copy3(m_->site_pos + 3 * i, input.pos);
+            mju_copy4(m_->site_quat + 4 * i, input.quat);
+            m_->site_sameframe[i] = mjSAMEFRAME_NONE;
+            mju_copy3(site_pos0_.data() + 3 * i, input.pos);
+            mju_copy4(site_quat0_.data() + 4 * i, input.quat);
+            site_sameframe0_[i] = mjSAMEFRAME_NONE;
+            const int body = m_->site_bodyid[i];
+            mjtNum quat[4];
+            mju_mulPose(d_->site_xpos + 3 * i, quat, d_->xpos + 3 * body, d_->xquat + 4 * body, input.pos, input.quat);
+            mju_quat2Mat(d_->site_xmat + 9 * i, quat);
+        }
+        if (input.new_shape && input.type == mjOBJ_CAMERA)
+            m_->cam_fovy[i] = input.fovy;
+        else if (input.new_shape && is_site)
+        {
+            m_->site_type[i] = input.shape;
+            mju_copy3(m_->site_size + 3 * i, input.size);
+            std::copy(input.rgba, input.rgba + 4, m_->site_rgba + 4 * i);
+        }
+        changed_elements_[{input.type, mj_id2name(m_, input.type, i)}] |= input.new_shape;
+        if (simulation_running_)
+            _publish_state();
+        else
+        {
+            mj_forward(m_, d_);
+            _update_trails();
+        }
+    }
+
+    void _set_light_values(const ElementValues& input)
+    {
+        const int i = input.id;
+        if (input.moved)
+        {
+            const int body = m_->light_bodyid[i];
+            mju_copy3(m_->light_pos + 3 * i, input.pos);
+            light_direction(input.quat, m_->light_dir + 3 * i);
+            mju_rotVecQuat(d_->light_xpos + 3 * i, input.pos, d_->xquat + 4 * body);
+            mju_addTo3(d_->light_xpos + 3 * i, d_->xpos + 3 * body);
+            mju_rotVecQuat(d_->light_xdir + 3 * i, m_->light_dir + 3 * i, d_->xquat + 4 * body);
+        }
+        if (input.new_shape)
+        {
+            m_->light_type[i] = input.light_type;
+            m_->light_active[i] = input.active;
+            m_->light_castshadow[i] = input.shadows;
+            m_->light_cutoff[i] = input.cutoff;
+            std::copy(input.rgba, input.rgba + 3, m_->light_diffuse + 3 * i);
+        }
+    }
+
+    /**
+     * @brief _keep_changes writes the bodies, the sites, the cameras and the lights changed without recompiling in
      *        the specification, so that edit_scene() (which compiles it) keeps them. Main thread only (it owns the
      *        specification).
      */
-    void _keep_gui_changes()
+    void _keep_changes()
     {
         struct Change
         {
@@ -2962,16 +3104,20 @@ public:
             mjtNum pos[3], quat[4], size[3], fovy = 0;
             int shape = 0;
             float rgba[4];
-            MujocoGui::SiteInput light;
+            ElementValues light;
         };
         std::vector<Change> changes;
         bool new_keyframes = false;  // the bodies start at other poses
         std::vector<double> key_qpos, key_mpos, key_mquat;
+#ifdef DQ_MUJOCO_HAS_GUI
         std::vector<ValueChange> value_changes;
+#endif
         {
             std::lock_guard<std::mutex> lock(physics_mutex_);
+#ifdef DQ_MUJOCO_HAS_GUI
             value_changes.swap(value_changes_);
-            for (const int& body : gizmo_moved_bodies_)
+#endif
+            for (const int& body : moved_bodies_)
             {
                 Change& change = changes.emplace_back();
                 change.id = body;
@@ -2979,7 +3125,7 @@ public:
                 change.name = name ? name : "";
                 mju_copy3(change.pos, m_->body_pos + 3 * body);
                 mju_copy4(change.quat, m_->body_quat + 4 * body);
-                if (MujocoGui::movable(m_, body) != MujocoGui::Movable::FIXED)
+                if (movable(m_, body) != Movable::FIXED)
                     new_keyframes = true;
             }
             if (new_keyframes)
@@ -2988,7 +3134,7 @@ public:
                 key_mpos.assign(m_->key_mpos, m_->key_mpos + 3 * m_->nkey * m_->nmocap);
                 key_mquat.assign(m_->key_mquat, m_->key_mquat + 4 * m_->nkey * m_->nmocap);
             }
-            for (const auto& [object, new_shape] : gui_changed_sites_)
+            for (const auto& [object, new_shape] : changed_elements_)
             {
                 const auto& [type, name] = object;
                 const int id = mj_name2id(m_, type, name.c_str());
@@ -3017,11 +3163,13 @@ public:
                 change.shape = m_->site_type[id];
                 std::copy(m_->site_rgba + 4 * id, m_->site_rgba + 4 * id + 4, change.rgba);
             }
-            gizmo_moved_bodies_.clear();
-            gui_changed_sites_.clear();
+            moved_bodies_.clear();
+            changed_elements_.clear();
         }
+#ifdef DQ_MUJOCO_HAS_GUI
         for (ValueChange& change : value_changes)
             _remember_values(change);
+#endif
         int key = 0;
         for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY); new_keyframes && e; e = mjs_nextElement(spec_, e), key++)
         {
@@ -3059,7 +3207,7 @@ public:
             {
                 mjsLight* light = mjs_asLight(element);
                 mju_copy3(light->pos, change.pos);
-                MujocoGui::light_direction(change.quat, light->dir);
+                light_direction(change.quat, light->dir);
                 if (change.new_shape)
                 {
                     light->type = static_cast<mjtLightType>(change.light.light_type);
@@ -3109,7 +3257,55 @@ public:
         mju_copy4(quat, q);
         return true;
     }
-#endif
+
+    /**
+     * @brief _named_keyframes the keyframes of the model (their names and values), to keep them when a joint is added or
+     *        removed, with _set_named_keyframes().
+     */
+    std::vector<std::pair<std::string, NamedState>> _named_keyframes()
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        const std::unique_ptr<mjData, decltype(&mj_deleteData)> data(mj_makeData(m_), &mj_deleteData);
+        std::vector<std::pair<std::string, NamedState>> keyframes;
+        for (int k = 0; k < m_->nkey; k++)
+        {
+            const char* name = mj_id2name(m_, mjOBJ_KEY, k);
+            mj_resetDataKeyframe(m_, data.get(), k);
+            keyframes.emplace_back(name ? name : "", _named_state(m_, data.get()));
+        }
+        return keyframes;
+    }
+
+    void _set_named_keyframes(const std::vector<std::pair<std::string, NamedState>>& keyframes)
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        const std::unique_ptr<mjData, decltype(&mj_deleteData)> data(mj_makeData(m_), &mj_deleteData);
+        std::size_t unnamed = 0;  // these are found by their order
+        mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY);
+        for (int k = 0; k < m_->nkey && e; k++, e = mjs_nextElement(spec_, e))
+        {
+            const char* id_name = mj_id2name(m_, mjOBJ_KEY, k);
+            const std::string name = id_name ? id_name : "";
+            std::size_t i = name.empty() ? unnamed : 0;
+            while (i < keyframes.size() && keyframes[i].first != name)
+                i++;
+            if (name.empty())
+                unnamed = i + 1;
+            if (i >= keyframes.size())
+                continue;
+            mj_resetDataKeyframe(m_, data.get(), k);
+            _set_named_state(m_, data.get(), keyframes[i].second);
+            const mjsKey* key = mjs_asKey(e);
+            auto set = [&](mjDoubleVec* part, mjtNum* values, const mjtNum* from, const int& size) {
+                mju_copy(values + k * size, from, size);
+                mjs_setDouble(part, from, size);
+            };
+            set(key->qpos, m_->key_qpos, data->qpos, m_->nq);
+            set(key->qvel, m_->key_qvel, data->qvel, m_->nv);
+            set(key->mpos, m_->key_mpos, data->mocap_pos, 3 * m_->nmocap);
+            set(key->mquat, m_->key_mquat, data->mocap_quat, 4 * m_->nmocap);
+        }
+    }
 
     /**
      * @brief A change of the scene to a model that was checked (compiled) before. While it exists, it pauses only what
@@ -3169,9 +3365,7 @@ public:
     void _edit_scene(const std::function<void(DQ_MujocoSceneBuilder&)>& edit, mjSpec** previous = nullptr)
     {
         Impl& impl = *this;
-#ifdef DQ_MUJOCO_HAS_GUI
-        _keep_gui_changes();  // what was moved in the GUI stays where it is
-#endif
+        _keep_changes();  // what was moved in the GUI, or with set_initial_pose(), etc., stays where it is
 
         // Edit the specification, and check the result before changing the model, since a failed
         // mj_recompile() would leave the model and the data invalid. The checks compile a copy: the
@@ -3195,6 +3389,37 @@ public:
         {
             DQ_MujocoSceneBuilder scene(std::make_unique<DQ_MujocoSceneBuilder::Impl>(impl.spec_, impl.m_));
             edit(scene);
+
+            // An object with another type of body (set_body()) stays where it is now
+            for (const std::string& name : scene.impl_->retyped_bodies_)
+            {
+                const auto renamed = scene.impl_->renamed_bodies_.find(name);
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                const int id = mj_name2id(m_, mjOBJ_BODY,
+                                          (renamed != scene.impl_->renamed_bodies_.end() ? renamed->second : name).c_str());
+                mjsBody* body = mjs_findBody(spec_, name.c_str());
+                if (id < 0 || !body || scene.impl_->was_removed(mjOBJ_BODY, name))
+                    continue;
+                mjtNum pos[3], quat[4];
+                mju_copy3(pos, d_->xpos + 3 * id);
+                mju_copy4(quat, d_->xquat + 4 * id);
+                if (!_to_spec_frame(body->element, name, pos, quat))
+                    continue;
+                mju_copy3(body->pos, pos);
+                mju_copy4(body->quat, quat);
+            }
+            // MuJoCo does not adapt the keyframes to a joint that is added to a body, or removed from it
+            std::vector<std::pair<std::string, NamedState>> keyframes;
+            if (scene.impl_->new_body_types_)
+            {
+                keyframes = _named_keyframes();
+                for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY); e; e = mjs_nextElement(spec_, e))
+                {
+                    const mjsKey* key = mjs_asKey(e);
+                    for (mjDoubleVec* part : {key->qpos, key->qvel, key->mpos, key->mquat})
+                        mjs_setDouble(part, nullptr, 0);
+                }
+            }
 
             // The files of the robots added by the edit (meshes, textures). A model loaded from a file
             // has no virtual file system: the one created here falls back to the file system.
@@ -3225,6 +3450,8 @@ public:
 
             const SceneChange change(impl, check.model);
             impl.recompile(*scene.impl_, change.rebuild_gpu_context);
+            if (scene.impl_->new_body_types_)
+                _set_named_keyframes(keyframes);
             impl.memory_files_.insert(scene.impl_->assets_.begin(), scene.impl_->assets_.end());
         }
         catch (...)
@@ -3256,9 +3483,7 @@ public:
             throw std::invalid_argument(function_name + ". The name of the file \"" + file_name + "\" must end in .xml.");
         if (!fs::is_directory(folder))
             throw std::invalid_argument(function_name + ". There is no folder \"" + folder.string() + "\".");
-#ifdef DQ_MUJOCO_HAS_GUI
-        _keep_gui_changes();
-#endif
+        _keep_changes();
         const DQ_MujocoSceneBuilder::Impl::SavedScene scene =
             DQ_MujocoSceneBuilder::Impl::save(spec_, memory_files_, model_folder_, folder);
 
@@ -3300,7 +3525,7 @@ public:
         {
             try
             {
-                _keep_gui_changes();  // they are before this one in the history
+                _keep_changes();  // they are before this one in the history
                 HistoryEntry entry = _run_scene_edit(edit);
                 _add_to_history(std::move(entry));
             }
@@ -3321,6 +3546,11 @@ public:
     {
         using Action = MujocoGui::SceneEdit::Action;
         using Sensor = MujocoGui::SceneEdit::Sensor;
+        using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
+        auto element_of = [](const mjtObj& type) {
+            return type == mjOBJ_BODY ? ELEMENT::BODY : type == mjOBJ_SITE ? ELEMENT::SITE
+                   : type == mjOBJ_CAMERA ? ELEMENT::CAMERA : ELEMENT::LIGHT;
+        };
         std::string name = edit.name;
         HistoryEntry entry;
         entry.redo = entry.undo = edit;
@@ -3347,6 +3577,7 @@ public:
             entry.label = "add " + name;
             const Vector4d rgba(edit.rgba[0], edit.rgba[1], edit.rgba[2], edit.rgba[3]);
             const DQ pose = pose_from_mujoco(edit.pos, edit.quat);
+            const Vector3d size(edit.size[0], edit.size[1], edit.size[2]);
             _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
                 if (edit.type == mjOBJ_CAMERA)
                     scene.add_camera(name, pose, edit.parent);
@@ -3362,14 +3593,16 @@ public:
                 else if (edit.sensor == Sensor::FORCE_TORQUE)
                     scene.add_force_torque_sensor(name, pose, edit.parent);
                 else if (edit.sensor == Sensor::TOUCH)
-                    scene.add_touch_sensor(name, pose, Vector3d(edit.size[0], edit.size[1], edit.size[2]), edit.parent);
+                    scene.add_touch_sensor(name, pose, size, edit.parent);
                 else if (edit.sensor == Sensor::RANGEFINDER)
                     scene.add_rangefinder(name, pose, edit.parent == "world" ? "" : edit.parent);
                 else if (edit.type == mjOBJ_SITE)
-                    scene.impl_->add_site(name, pose, edit.shape, edit.size, rgba, edit.parent);
+                    scene.add_site(name, pose, _site_shape(edit.shape), size, rgba, edit.parent);
                 else
-                    scene.impl_->add_primitive(name, pose, edit.shape, edit.size, DQ_MujocoSceneBuilder::BODY::FREE,
-                                               rgba, 1.0, "");
+                {
+                    scene.add_box(name, pose, size, DQ_MujocoSceneBuilder::BODY::FREE, rgba, 1.0);
+                    scene.set_shape(name, _site_shape(edit.shape), size);
+                }
             });
             break;
         }
@@ -3381,10 +3614,7 @@ public:
                 entry.state = _named_state(m_, d_);
             }
             _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
-                if (edit.type == mjOBJ_SITE)
-                    scene.impl_->remove_site(name);
-                else
-                    scene.impl_->remove(edit.type, name);
+                scene.remove(name, element_of(edit.type));
             }, &previous);
             break;
         }
@@ -3400,7 +3630,7 @@ public:
             for (int a = 0; a < m_->nu; a++)
                 if (const char* actuator = mj_id2name(m_, mjOBJ_ACTUATOR, a))
                     old_actuators.insert(actuator);
-            _edit_scene([&](DQ_MujocoSceneBuilder& scene) { name = scene.impl_->duplicate(edit.type, edit.name, pose); });
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) { name = scene.duplicate(edit.name, pose, element_of(edit.type)); });
             if (edit.type == mjOBJ_BODY)
                 _copy_joint_positions(name, old_actuators);
             entry.undo.action = Action::REMOVE;
@@ -3423,8 +3653,8 @@ public:
             object.mass = edit.mass;
             object.friction = edit.friction;
             object.collides = edit.collides;
-            object.body = edit.body == MujocoGui::Movable::FREE        ? DQ_MujocoSceneBuilder::BODY::FREE
-                          : edit.body == MujocoGui::Movable::KINEMATIC ? DQ_MujocoSceneBuilder::BODY::KINEMATIC
+            object.body = edit.body == Movable::FREE        ? DQ_MujocoSceneBuilder::BODY::FREE
+                          : edit.body == Movable::KINEMATIC ? DQ_MujocoSceneBuilder::BODY::KINEMATIC
                                                                        : DQ_MujocoSceneBuilder::BODY::FIXED;
             {
                 std::lock_guard<std::mutex> lock(physics_mutex_);
@@ -3444,23 +3674,12 @@ public:
             mju_copy3(entry.redo.pos, p.data());
             mju_copy4(entry.redo.quat, q.data());
             entry.redo.has_pose = true;
-            // MuJoCo does not adapt the keyframes to a joint that is added or removed
-            const std::vector<std::pair<std::string, NamedState>> keyframes =
-                edit.new_body ? _named_keyframes() : std::vector<std::pair<std::string, NamedState>>();
             auto values = std::make_shared<DQ_MujocoSceneBuilder::Impl::ObjectValues>();
             _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
                 *values = scene.impl_->object_values(name);
                 scene.impl_->edit_object(name, object);
-                for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY); edit.new_body && e; e = mjs_nextElement(spec_, e))
-                {
-                    const mjsKey* key = mjs_asKey(e);
-                    for (mjDoubleVec* part : {key->qpos, key->qvel, key->mpos, key->mquat})
-                        mjs_setDouble(part, nullptr, 0);
-                }
             }, edit.new_body ? &previous : nullptr);
-            if (edit.new_body)
-                _set_named_keyframes(keyframes);
-            else
+            if (!edit.new_body)
                 entry.object = values;
             break;
         }
@@ -3473,7 +3692,7 @@ public:
                 // To the body and the pose that it has now
                 std::lock_guard<std::mutex> lock(physics_mutex_);
                 const int id = mj_name2id(m_, edit.type, name.c_str());
-                const MujocoGui::SiteInput values = _read_values(edit.type, id);
+                const ElementValues values = _read_values(edit.type, id);
                 const int body = (edit.type == mjOBJ_SITE     ? m_->site_bodyid
                                   : edit.type == mjOBJ_CAMERA ? m_->cam_bodyid : m_->light_bodyid)[id];
                 const char* parent = mj_id2name(m_, mjOBJ_BODY, body);
@@ -3502,23 +3721,14 @@ public:
             std::swap(entry.undo.name, entry.undo.new_name);
             if (edit.type == mjOBJ_BODY)
             {
-                _rename_gui_trail(name, edit.new_name, TRAIL_SOURCE::BODY);
-                try
-                {
-                    _edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.impl_->rename_body(name, edit.new_name); });
-                }
-                catch (...)
-                {
-                    _rename_gui_trail(edit.new_name, name, TRAIL_SOURCE::BODY);
-                    throw;
-                }
+                _edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.rename(name, edit.new_name, ELEMENT::BODY); });
                 name = edit.new_name;
                 break;
             }
             if (edit.type == mjOBJ_CAMERA)
             {
                 _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
-                    scene.impl_->rename_camera(name, edit.new_name);
+                    scene.rename(name, edit.new_name, ELEMENT::CAMERA);
                 });
                 name = edit.new_name;
                 break;
@@ -3542,19 +3752,10 @@ public:
                     throw std::runtime_error("There is no site \"" + name + "\" in the scene.");
                 pose = pose_from_mujoco(m_->site_pos + 3 * id, m_->site_quat + 4 * id);
             }
-            _rename_gui_trail(name, edit.new_name);
-            try
-            {
-                _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
-                    scene.attach_site(name, pose, edit.parent);
-                    scene.impl_->rename_site(name, edit.new_name);
-                });
-            }
-            catch (...)
-            {
-                _rename_gui_trail(edit.new_name, name);
-                throw;
-            }
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                scene.attach_site(name, pose, edit.parent);
+                scene.rename(name, edit.new_name, ELEMENT::SITE);
+            });
             name = edit.new_name;
             break;
         }
@@ -3616,7 +3817,7 @@ public:
             last->revision = revision_ = ++last_revision_;
             return;
         }
-        const auto same = [](const MujocoGui::SiteInput& a, const MujocoGui::SiteInput& b) {
+        const auto same = [](const ElementValues& a, const ElementValues& b) {
             return std::equal(a.pos, a.pos + 3, b.pos) && std::equal(a.quat, a.quat + 4, b.quat);
         };
         if (same(change.before, change.after) && !change.after.new_shape)
@@ -3630,49 +3831,39 @@ public:
     }
 
     /**
-     * @brief _step_history undoes (steps < 0) or redoes changes made in the window. Main thread only.
+     * @brief _step_history undoes or redoes a change made in the window. Main thread only.
+     * @return false if there is none.
      */
-    void _step_history(int steps)
+    bool _step_history(const bool& undo)
     {
-        const bool undo = steps < 0;
-        try
+        _keep_changes();
+        if (history_position_ == (undo ? 0 : history_.size()))
+            return false;
+        HistoryEntry& entry = history_[undo ? history_position_ - 1 : history_position_];
+        if (entry.is_value)
+            _set_values(entry.value, undo);
+        else if (undo && entry.scene)
+            _restore_scene(entry);
+        else if (undo && entry.object)
         {
-            _keep_gui_changes();
-            for (; steps != 0; steps += undo ? 1 : -1)
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                scene.impl_->set_object_values(entry.undo.name, *entry.object);
+            });
+            std::lock_guard<std::mutex> lock(viewer_mutex_);
+            gui_->scene_edited(entry.undo, entry.undo.name, m_);
+        }
+        else
+        {
+            HistoryEntry done = _run_scene_edit(undo ? entry.undo : entry.redo);
+            if (!undo)
             {
-                if (history_position_ == (undo ? 0 : history_.size()))
-                    return;
-                HistoryEntry& entry = history_[undo ? history_position_ - 1 : history_position_];
-                if (entry.is_value)
-                    _set_values(entry.value, undo);
-                else if (undo && entry.scene)
-                    _restore_scene(entry);
-                else if (undo && entry.object)
-                {
-                    _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
-                        scene.impl_->set_object_values(entry.undo.name, *entry.object);
-                    });
-                    std::lock_guard<std::mutex> lock(viewer_mutex_);
-                    gui_->scene_edited(entry.undo, entry.undo.name, m_);
-                }
-                else
-                {
-                    HistoryEntry done = _run_scene_edit(undo ? entry.undo : entry.redo);
-                    if (!undo)
-                    {
-                        entry.scene = std::move(done.scene);
-                        entry.state = std::move(done.state);
-                    }
-                }
-                history_position_ += undo ? -1 : 1;
-                revision_ = undo ? entry.previous_revision : entry.revision;
+                entry.scene = std::move(done.scene);
+                entry.state = std::move(done.state);
             }
         }
-        catch (const std::exception& e)
-        {
-            std::cerr << "DQ_MujocoInterface: " << e.what() << std::endl;
-            gui_->show_message(undo ? "The change was not undone" : "The change was not redone", e.what(), true);
-        }
+        history_position_ += undo ? -1 : 1;
+        revision_ = undo ? entry.previous_revision : entry.revision;
+        return true;
     }
 
     /**
@@ -3680,8 +3871,8 @@ public:
      */
     void _set_values(const ValueChange& change, const bool& undo)
     {
-        MujocoGui::SiteInput values = undo ? change.before : change.after;
-        const MujocoGui::SiteInput& from = undo ? change.after : change.before;
+        ElementValues values = undo ? change.before : change.after;
+        const ElementValues& from = undo ? change.after : change.before;
         {
             std::lock_guard<std::mutex> viewer_lock(viewer_mutex_);
             std::lock_guard<std::mutex> lock(physics_mutex_);
@@ -3690,11 +3881,11 @@ public:
                 throw std::runtime_error("There is no \"" + change.name + "\" in the scene.");
             values.id = id;
             if (change.type != mjOBJ_BODY)
-                _set_site_values(values);
+                _set_element_values(values);
             else
             {
                 gizmo_hold_ = GizmoHold();
-                if (MujocoGui::movable(m_, id) != MujocoGui::Movable::FIXED)
+                if (movable(m_, id) != Movable::FIXED)
                     _move_initial_pose(id, from.pos, from.quat, values.pos, values.quat,
                                        !simulation_running_ && d_->time == 0);
                 mju_copy3(m_->body_pos + 3 * id, values.pos);
@@ -3705,7 +3896,7 @@ public:
                     mju_copy3(qpos0, values.pos);
                     mju_copy4(qpos0 + 3, values.quat);
                 }
-                gizmo_moved_bodies_.push_back(id);
+                moved_bodies_.push_back(id);
                 if (simulation_running_)
                     _publish_state();
                 else
@@ -3716,7 +3907,7 @@ public:
             }
             gui_->select_object(m_, change.type, id);
         }
-        _keep_gui_changes();
+        _keep_changes();
     }
 
     /**
@@ -3758,7 +3949,7 @@ public:
         if (type == mjOBJ_LIGHT)
         {
             // Two lights in the same place would look like a brighter one
-            MujocoGui::SiteInput values = _read_values(type, id);
+            ElementValues values = _read_values(type, id);
             values.pos[0] += 0.5;
             return pose_from_mujoco(values.pos, values.quat);
         }
@@ -3823,55 +4014,6 @@ public:
             _publish_state();
     }
 
-    /**
-     * @brief _named_keyframes the keyframes of the model (their names and values), to keep them when a joint is added or
-     *        removed, with _set_named_keyframes().
-     */
-    std::vector<std::pair<std::string, NamedState>> _named_keyframes()
-    {
-        std::lock_guard<std::mutex> lock(physics_mutex_);
-        const std::unique_ptr<mjData, decltype(&mj_deleteData)> data(mj_makeData(m_), &mj_deleteData);
-        std::vector<std::pair<std::string, NamedState>> keyframes;
-        for (int k = 0; k < m_->nkey; k++)
-        {
-            const char* name = mj_id2name(m_, mjOBJ_KEY, k);
-            mj_resetDataKeyframe(m_, data.get(), k);
-            keyframes.emplace_back(name ? name : "", _named_state(m_, data.get()));
-        }
-        return keyframes;
-    }
-
-    void _set_named_keyframes(const std::vector<std::pair<std::string, NamedState>>& keyframes)
-    {
-        std::lock_guard<std::mutex> lock(physics_mutex_);
-        const std::unique_ptr<mjData, decltype(&mj_deleteData)> data(mj_makeData(m_), &mj_deleteData);
-        std::size_t unnamed = 0;  // these are found by their order
-        mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY);
-        for (int k = 0; k < m_->nkey && e; k++, e = mjs_nextElement(spec_, e))
-        {
-            const char* id_name = mj_id2name(m_, mjOBJ_KEY, k);
-            const std::string name = id_name ? id_name : "";
-            std::size_t i = name.empty() ? unnamed : 0;
-            while (i < keyframes.size() && keyframes[i].first != name)
-                i++;
-            if (name.empty())
-                unnamed = i + 1;
-            if (i >= keyframes.size())
-                continue;
-            mj_resetDataKeyframe(m_, data.get(), k);
-            _set_named_state(m_, data.get(), keyframes[i].second);
-            const mjsKey* key = mjs_asKey(e);
-            auto set = [&](mjDoubleVec* part, mjtNum* values, const mjtNum* from, const int& size) {
-                mju_copy(values + k * size, from, size);
-                mjs_setDouble(part, from, size);
-            };
-            set(key->qpos, m_->key_qpos, data->qpos, m_->nq);
-            set(key->qvel, m_->key_qvel, data->qvel, m_->nv);
-            set(key->mpos, m_->key_mpos, data->mocap_pos, 3 * m_->nmocap);
-            set(key->mquat, m_->key_mquat, data->mocap_quat, 4 * m_->nmocap);
-        }
-    }
-
     // The direction of a light, which is along the -z axis of its pose
     static DQ _light_direction(const DQ& pose)
     {
@@ -3890,7 +4032,7 @@ public:
         mjtNum quat[4], inverse_pos[3], inverse_quat[4], local_pos[3], local_quat[4];
         const mjtNum* pos = (type == mjOBJ_SITE ? d_->site_xpos : type == mjOBJ_CAMERA ? d_->cam_xpos : d_->light_xpos) + 3 * id;
         if (type == mjOBJ_LIGHT)
-            MujocoGui::light_quat(d_->light_xdir + 3 * id, quat);
+            light_quat(d_->light_xdir + 3 * id, quat);
         else
             mju_mat2Quat(quat, (type == mjOBJ_SITE ? d_->site_xmat : d_->cam_xmat) + 9 * id);
         mju_negPose(inverse_pos, inverse_quat, d_->xpos + 3 * body, d_->xquat + 4 * body);
@@ -3899,19 +4041,6 @@ public:
         return pose_from_mujoco(local_pos, local_quat);
     }
 
-    void _rename_gui_trail(const std::string& name, const std::string& new_name,
-                           const TRAIL_SOURCE& source = TRAIL_SOURCE::SITE)
-    {
-        std::lock_guard<std::mutex> lock(trajectories_mutex_);
-        if (gui_trails_.count({source, new_name}))
-            return;
-        auto trail = gui_trails_.extract({source, name});
-        if (trail.empty())
-            return;
-        trail.key().second = new_name;
-        trail.mapped().source_name = new_name;
-        gui_trails_.insert(std::move(trail));
-    }
 #endif
 
     /**
@@ -3969,18 +4098,26 @@ public:
                 step_simulation();
             if (requests.reset)
                 reset(requests.reset_keyframe);
-            if (requests.view_mode)
-                _set_view_mode(*requests.view_mode);
+            for (const MujocoGui::Call& call : gui_->take_calls())
+            {
+                try
+                {
+                    call.run(*interface_);
+                }
+                catch (const std::exception& e)
+                {
+                    std::cerr << "DQ_MujocoInterface: " << e.what() << std::endl;
+                    gui_->show_message(call.error, e.what(), true);
+                }
+            }
             _run_gui_capture(gui_->take_capture_request());
             _run_scene_edits();
-            if (requests.history != 0)
-                _step_history(requests.history);
             _run_file_request(gui_->take_file_request());
             // The cameras of the windows that were opened or closed. If the program turned the shadows off
             // (e.g., without a GPU), they are rendered in the fast way too.
             std::map<std::string, bool> windows;
             if (gui_enabled_ && gui_->take_camera_windows(windows) && (cameras_ || !windows.empty()))
-                _camera_renderer().show_in_windows(windows, shadows_enabled_ ? CAMERA_QUALITY::FULL
+                _camera_renderer().show_in_windows(windows, effects_[mjRND_SHADOW] ? CAMERA_QUALITY::FULL
                                                                              : CAMERA_QUALITY::FAST);
         }
         catch (const std::exception& e)
@@ -4176,20 +4313,34 @@ public:
     }
 
     /**
-     * @brief _apply_harnesses adds the wrench of each harness to d_->xfrc_applied, whose values are
-     *        restored after the step with _remove_harnesses(). The caller must hold physics_mutex_.
+     * @brief _apply_wrenches adds the wrenches of set_external_wrench() and of the harnesses to d_->xfrc_applied, whose values are
+     *        restored after the step with _remove_wrenches(). The caller must hold physics_mutex_.
      */
-    void _apply_harnesses()
+    void _apply_wrenches()
     {
         std::lock_guard<std::mutex> lock(command_mutex_);
-        mju_copy(xfrc_without_harnesses_.data(), d_->xfrc_applied, 6 * m_->nbody);
-        if (std::none_of(harnesses_.begin(), harnesses_.end(), [](const auto& h) { return h.second.enabled; }))
+        mju_copy(xfrc_before_wrenches_.data(), d_->xfrc_applied, 6 * m_->nbody);
+        const bool no_harness = std::none_of(harnesses_.begin(), harnesses_.end(),
+                                             [](const auto& h) { return h.second.enabled; });
+        if (no_harness && external_wrenches_.empty())
             return;
 
         // After a step, the poses and velocities of the bodies are those before it. With them, the
         // force would be late, which adds energy: the body would swing more and more
         mj_kinematics(m_, d_);
         mj_comPos(m_, d_);
+        for (const auto& [name, w] : external_wrenches_)
+        {
+            // xfrc_applied acts at the center of mass of the body
+            mjtNum arm[3], torque[3];
+            mju_sub3(arm, d_->xpos + 3 * w.body, d_->xipos + 3 * w.body);
+            mju_cross(torque, arm, w.force);
+            mju_addTo3(d_->xfrc_applied + 6 * w.body, w.force);
+            mju_addTo3(d_->xfrc_applied + 6 * w.body + 3, w.torque);
+            mju_addTo3(d_->xfrc_applied + 6 * w.body + 3, torque);
+        }
+        if (no_harness)
+            return;
         mj_comVel(m_, d_);
         mj_subtreeVel(m_, d_);
         for (const auto& [name, h] : harnesses_)
@@ -4245,13 +4396,13 @@ public:
     }
 
     /**
-     * @brief _remove_harnesses removes the wrenches that _apply_harnesses() added. They are not
+     * @brief _remove_wrenches removes the wrenches that _apply_wrenches() added. They are not
      *        subtracted, since MuJoCo clears xfrc_applied when it resets an unstable simulation during
      *        the step. The caller must hold physics_mutex_.
      */
-    void _remove_harnesses()
+    void _remove_wrenches()
     {
-        mju_copy(d_->xfrc_applied, xfrc_without_harnesses_.data(), 6 * m_->nbody);
+        mju_copy(d_->xfrc_applied, xfrc_before_wrenches_.data(), 6 * m_->nbody);
     }
 
     /**
@@ -4317,6 +4468,34 @@ public:
         return it->second;
     }
 
+    static DQ_MujocoInterface::Harness _harness_values(const Harness& h)
+    {
+        return {DQ(0, h.anchor[0], h.anchor[1], h.anchor[2]), h.length, h.stiffness, h.damping, h.type,
+                DQ(0, h.attachment[0], h.attachment[1], h.attachment[2]), h.swing_damping, h.enabled};
+    }
+
+    /**
+     * @brief _set_harness_values checks and sets the values of a harness, except its body. The caller must hold
+     *        command_mutex_.
+     */
+    static void _set_harness_values(Harness& h, const DQ_MujocoInterface::Harness& values, const std::string& function_name)
+    {
+        if (!is_pure_quaternion(values.anchor) || !is_pure_quaternion(values.attachment))
+            throw std::runtime_error(function_name + ". The anchor and the attachment point must be pure quaternions!");
+        if (!(values.length >= 0 && values.stiffness >= 0 && values.damping >= 0 && values.swing_damping >= 0))
+            throw std::invalid_argument(function_name + ". The length, stiffness, damping and swing damping must be "
+                                        "non-negative.");
+        const VectorXd anchor = values.anchor.vec3(), attachment = values.attachment.vec3();
+        mju_copy3(h.anchor, anchor.data());
+        mju_copy3(h.attachment, attachment.data());
+        h.length = values.length;
+        h.stiffness = values.stiffness;
+        h.damping = values.damping;
+        h.swing_damping = values.swing_damping;
+        h.type = values.type;
+        h.enabled = values.enabled;
+    }
+
     /**
      * @brief _step steps the simulation and measures the computation time. The caller must hold
      *        physics_mutex_.
@@ -4346,7 +4525,7 @@ public:
             _apply_joint_hold();
 #endif
         _apply_motor_commands();
-        _apply_harnesses();
+        _apply_wrenches();
 #ifdef DQ_MUJOCO_HAS_GUI
         std::array<mjTimerStat, mjNTIMER> timers;
         std::copy(d_->timer, d_->timer + mjNTIMER, timers.begin());
@@ -4361,7 +4540,7 @@ public:
 #else
         (void)time_before;
 #endif
-        _remove_harnesses();
+        _remove_wrenches();
         _update_trails();
         computation_time_ = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
         const double& N = computation_time_samples_;
@@ -5308,6 +5487,7 @@ DQ_MujocoInterface::DQ_MujocoInterface(const RENDERING& rendering,
                                        const int& window_height)
 {
     impl_ = std::make_unique<DQ_MujocoInterface::Impl>(rendering, window_title, window_width, window_height);
+    impl_->interface_ = this;
 }
 
 // Defined here, where Impl is a complete type (required by std::unique_ptr<Impl>)
@@ -5480,6 +5660,23 @@ bool DQ_MujocoInterface::should_close_window() const
 }
 
 /**
+ * @brief Close the window, as its close button: should_close_window() is true from then on, so the main loop of the program ends
+ *
+ * If the GUI is an editor (see set_editor_enabled()) and the model has changes that are not saved, the window asks first.
+ * Call it from the main thread. It has no effect in HEADLESS mode.
+ */
+void DQ_MujocoInterface::close_window()
+{
+    if (!impl_->window_)
+        return;
+    glfwSetWindowShouldClose(impl_->window_, GLFW_TRUE);
+#ifdef DQ_MUJOCO_HAS_GUI
+    if (impl_->gui_)
+        impl_->_update_document();
+#endif
+}
+
+/**
  * @brief Chooses how the window draws the scene, as the buttons in the top-right corner of its 3D view.
  * @param mode See VIEW_MODE. It is NORMAL by default.
  *
@@ -5503,6 +5700,207 @@ DQ_MujocoInterface::VIEW_MODE DQ_MujocoInterface::get_view_mode() const
 {
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     return impl_->view_mode_;
+}
+
+/**
+ * @brief Show or hide something in the window, as the checkboxes of the Visualization panel of the GUI
+ * @param option See VIEW_OPTION.
+ * @param flag true to show it.
+ *
+ * Example usage:
+ * @code
+ * mi.set_view_option(DQ_MujocoInterface::VIEW_OPTION::CONTACT_POINTS, true);
+ * mi.set_view_option(DQ_MujocoInterface::VIEW_OPTION::FOG, false);
+ * @endcode
+ *
+ * It only changes the drawing. The effects of the rendering (SHADOWS, REFLECTIONS, SKYBOX, HAZE and FOG) can be set before
+ * load_model(), and are kept when another model is loaded. The others start again with each model. All of them are kept when
+ * the scene is edited.
+ *
+ * @throws std::runtime_error If no model is loaded (except the effects of the rendering)
+ */
+void DQ_MujocoInterface::set_view_option(const VIEW_OPTION& option, const bool& flag)
+{
+    const ViewFlag place = view_flag(option);
+    if (!place.is_effect)
+        _check_model();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    const mjtByte value = flag ? 1 : 0;
+    if (place.is_effect)
+        impl_->effects_[place.index] = impl_->scn_.flags[place.index] = value;
+    else if (place.index >= 0)
+        impl_->opt_.flags[place.index] = value;
+    else if (option == VIEW_OPTION::GROUND_PROJECTIONS)
+        impl_->center_of_mass_projection_ = flag;
+    else
+        impl_->support_polygon_view_ = flag;
+}
+
+/**
+ * @brief Whether the window shows something (see set_view_option()), including a change made in the GUI
+ */
+bool DQ_MujocoInterface::get_view_option(const VIEW_OPTION& option) const
+{
+    const ViewFlag place = view_flag(option);
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (place.index >= 0)
+        return (place.is_effect ? impl_->effects_[place.index] : impl_->opt_.flags[place.index]) != 0;
+    return option == VIEW_OPTION::GROUND_PROJECTIONS ? impl_->center_of_mass_projection_ : impl_->support_polygon_view_;
+}
+
+/**
+ * @brief Choose the elements of the model whose frames are drawn (those of the sites, by default)
+ * @param frames See VIEW_FRAMES.
+ * @throws std::runtime_error If no model is loaded
+ */
+void DQ_MujocoInterface::set_view_frames(const VIEW_FRAMES& frames)
+{
+    _check_model();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->opt_.frame = static_cast<int>(frames);
+}
+
+/**
+ * @brief The elements whose frames are drawn, including a change made in the GUI
+ */
+DQ_MujocoInterface::VIEW_FRAMES DQ_MujocoInterface::get_view_frames() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return static_cast<VIEW_FRAMES>(impl_->opt_.frame);
+}
+
+/**
+ * @brief Choose the elements of the model whose names are written in the window (none, by default)
+ * @param labels See VIEW_LABELS.
+ * @throws std::runtime_error If no model is loaded
+ */
+void DQ_MujocoInterface::set_view_labels(const VIEW_LABELS& labels)
+{
+    _check_model();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->opt_.label = static_cast<int>(labels);
+}
+
+/**
+ * @brief The elements whose names are written, including a change made in the GUI
+ */
+DQ_MujocoInterface::VIEW_LABELS DQ_MujocoInterface::get_view_labels() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return static_cast<VIEW_LABELS>(impl_->opt_.label);
+}
+
+/**
+ * @brief Show or hide a group of elements. The models usually have their collision geometries in one of them (e.g., 3), which
+ *        is hidden by default, as the groups 3, 4 and 5 of everything.
+ * @param type See VIEW_GROUP.
+ * @param group From 0 to 5 (the attribute group of the elements in the XML).
+ * @param flag true to show it.
+ * @throws std::invalid_argument If there is no such group
+ * @throws std::runtime_error If no model is loaded
+ */
+void DQ_MujocoInterface::set_view_group(const VIEW_GROUP& type, const int& group, const bool& flag)
+{
+    _check_model();
+    if (group < 0 || group >= mjNGROUP)
+        throw std::invalid_argument(error_msg_layout_ + "set_view_group. The group must be between 0 and 5.");
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->_view_groups(type)[group] = flag ? 1 : 0;
+}
+
+/**
+ * @brief Whether a group of elements is shown, including a change made in the GUI
+ * @throws std::invalid_argument If there is no such group
+ */
+bool DQ_MujocoInterface::get_view_group(const VIEW_GROUP& type, const int& group) const
+{
+    if (group < 0 || group >= mjNGROUP)
+        throw std::invalid_argument(error_msg_layout_ + "get_view_group. The group must be between 0 and 5.");
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->_view_groups(type)[group] != 0;
+}
+
+/**
+ * @brief Set the point of view of the window, as the mouse and the navigation gizmo of the GUI
+ * @param view See CameraView. To change only a part of it, start from get_camera_view().
+ *
+ * Example usage:
+ * @code
+ * mi.set_camera_view({0.5*k_, 2.0, 135, -20});  // 2 m away from the point (0, 0, 0.5)
+ * @endcode
+ *
+ * While the view follows a body (see set_camera_tracking()), it goes on, and the target is not used. The view of a camera of
+ * the model (see set_view_camera()) is free again.
+ *
+ * @throws std::invalid_argument If the target is not a pure quaternion, the distance is not positive, or the elevation is not
+ *         between -90 and 90
+ * @throws std::runtime_error If no model is loaded
+ */
+void DQ_MujocoInterface::set_camera_view(const CameraView& view)
+{
+    _check_model();
+    const std::string function_name = error_msg_layout_ + "set_camera_view";
+    if (!is_pure_quaternion(view.target) || !view.target.q.allFinite())
+        throw std::invalid_argument(function_name + ". The target must be a pure quaternion.");
+    if (!std::isfinite(view.distance) || view.distance <= 0)
+        throw std::invalid_argument(function_name + ". The distance must be positive.");
+    if (!std::isfinite(view.azimuth) || !(std::abs(view.elevation) <= 90))
+        throw std::invalid_argument(function_name + ". The elevation must be between -90 and 90 degrees.");
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->_set_camera_view(view);
+}
+
+/**
+ * @brief The point of view of the window, including the changes made with the mouse. While the window shows the view of a
+ *        camera of the model, it is the one from before.
+ */
+DQ_MujocoInterface::CameraView DQ_MujocoInterface::get_camera_view() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->_camera_view();
+}
+
+/**
+ * @brief The body that the view follows (see set_camera_tracking()), or an empty name
+ */
+std::string DQ_MujocoInterface::get_camera_tracking() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->cam_.type == mjCAMERA_TRACKING ? impl_->camera_tracking_body_ : "";
+}
+
+/**
+ * @brief Show the scene as a camera of the model sees it
+ * @param cameraname The camera (see get_camera_names()), or an empty name to have the free view again.
+ *
+ * It is the window that looks from there: to get the images of a camera, see start_camera(), and to show them in a floating
+ * window, set_camera_window().
+ * @throws std::invalid_argument If there is no such camera
+ * @throws std::runtime_error If no model is loaded
+ */
+void DQ_MujocoInterface::set_view_camera(const std::string& cameraname)
+{
+    _check_model();
+    const int camera = cameraname.empty() ? -1 : mj_name2id(impl_->m_, mjOBJ_CAMERA, cameraname.c_str());
+    if (camera < 0 && !cameraname.empty())
+        throw std::invalid_argument(error_msg_layout_ + "set_view_camera. There is no camera \"" + cameraname
+                                    + "\" in the model.");
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->camera_tracking_body_.clear();
+    impl_->cam_.trackbodyid = -1;
+    impl_->cam_.fixedcamid = camera;
+    impl_->cam_.type = camera >= 0 ? mjCAMERA_FIXED : mjCAMERA_FREE;
+}
+
+/**
+ * @brief The camera of the model whose view the window shows (see set_view_camera()), or an empty name
+ */
+std::string DQ_MujocoInterface::get_view_camera() const
+{
+    _check_model();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    const char* name = impl_->cam_.type == mjCAMERA_FIXED ? mj_id2name(impl_->m_, mjOBJ_CAMERA, impl_->cam_.fixedcamid) : nullptr;
+    return name ? name : "";
 }
 
 /**
@@ -5542,9 +5940,7 @@ void DQ_MujocoInterface::set_wireframe_view(const bool &flag)
  */
 void DQ_MujocoInterface::set_shadows_enabled(const bool &flag)
 {
-    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    impl_->shadows_enabled_ = flag;
-    impl_->scn_.flags[mjRND_SHADOW] = flag ? 1 : 0;
+    set_view_option(VIEW_OPTION::SHADOWS, flag);
 }
 
 /**
@@ -5552,9 +5948,7 @@ void DQ_MujocoInterface::set_shadows_enabled(const bool &flag)
  */
 bool DQ_MujocoInterface::is_shadows_enabled() const
 {
-    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    // Before the scene of the window is made (and always in HEADLESS mode), the value set by the program
-    return impl_->scn_.maxgeom > 0 ? impl_->scn_.flags[mjRND_SHADOW] != 0 : impl_->shadows_enabled_;
+    return get_view_option(VIEW_OPTION::SHADOWS);
 }
 
 /**
@@ -5565,9 +5959,7 @@ bool DQ_MujocoInterface::is_shadows_enabled() const
  */
 void DQ_MujocoInterface::set_reflections_enabled(const bool &flag)
 {
-    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    impl_->reflections_enabled_ = flag;
-    impl_->scn_.flags[mjRND_REFLECTION] = flag ? 1 : 0;
+    set_view_option(VIEW_OPTION::REFLECTIONS, flag);
 }
 
 /**
@@ -5575,9 +5967,7 @@ void DQ_MujocoInterface::set_reflections_enabled(const bool &flag)
  */
 bool DQ_MujocoInterface::is_reflections_enabled() const
 {
-    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    // Before the scene of the window is made (and always in HEADLESS mode), the value set by the program
-    return impl_->scn_.maxgeom > 0 ? impl_->scn_.flags[mjRND_REFLECTION] != 0 : impl_->reflections_enabled_;
+    return get_view_option(VIEW_OPTION::REFLECTIONS);
 }
 
 
@@ -5616,9 +6006,7 @@ bool DQ_MujocoInterface::is_reflections_enabled() const
  */
 void DQ_MujocoInterface::set_joint_view(const bool &flag)
 {
-    _check_model();
-    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    impl_->opt_.flags[mjVIS_JOINT] = flag ? 1 : 0; // Enable visualization of joint axes
+    set_view_option(VIEW_OPTION::JOINTS, flag);
 }
 
 /**
@@ -5628,9 +6016,7 @@ void DQ_MujocoInterface::set_joint_view(const bool &flag)
  */
 void DQ_MujocoInterface::set_contact_view(const bool &flag)
 {
-    _check_model();
-    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    impl_->opt_.flags[mjVIS_CONTACTFORCE] = flag ? 1 : 0;
+    set_view_option(VIEW_OPTION::CONTACT_FORCES, flag);
 }
 
 /**
@@ -5642,9 +6028,7 @@ void DQ_MujocoInterface::set_contact_view(const bool &flag)
  */
 void DQ_MujocoInterface::set_center_of_mass_view(const bool &flag)
 {
-    _check_model();
-    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    impl_->opt_.flags[mjVIS_COM] = flag ? 1 : 0;
+    set_view_option(VIEW_OPTION::CENTERS_OF_MASS, flag);
 }
 
 /**
@@ -5655,9 +6039,7 @@ void DQ_MujocoInterface::set_center_of_mass_view(const bool &flag)
  */
 void DQ_MujocoInterface::set_support_polygon_view(const bool& flag)
 {
-    _check_model();
-    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    impl_->support_polygon_view_ = flag;
+    set_view_option(VIEW_OPTION::SUPPORT_POLYGONS, flag);
 }
 
 /**
@@ -5669,9 +6051,7 @@ void DQ_MujocoInterface::set_support_polygon_view(const bool& flag)
  */
 void DQ_MujocoInterface::set_site_frame_view(const bool &flag)
 {
-    _check_model();
-    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    impl_->opt_.frame = flag ? mjFRAME_SITE : mjFRAME_NONE;
+    set_view_frames(flag ? VIEW_FRAMES::SITES : VIEW_FRAMES::NONE);
 }
 
 
@@ -6279,6 +6659,7 @@ DQ_MujocoInterface::CameraImage DQ_MujocoInterface::get_camera_image(const std::
  * @brief Show or hide the floating window of a camera in the GUI, with its images or its depth
  * @param cameraname Name of a camera of the model (see get_camera_names()).
  * @param flag true to open the window, false to close it.
+ * @param show_depth true to show the depth, in gray, instead of the colors.
  *
  * The user can also open and close it in the GUI (View > Camera windows). It needs no start_camera(): the
  * camera is then rendered for the window, 30 times per second. If the program started the camera, the
@@ -6289,7 +6670,7 @@ DQ_MujocoInterface::CameraImage DQ_MujocoInterface::get_camera_image(const std::
  *
  * @throws std::invalid_argument If there is no such camera
  */
-void DQ_MujocoInterface::set_camera_window(const std::string& cameraname, const bool& flag)
+void DQ_MujocoInterface::set_camera_window(const std::string& cameraname, const bool& flag, const bool& show_depth)
 {
     _check_model();
     if (mj_name2id(impl_->m_, mjOBJ_CAMERA, cameraname.c_str()) < 0)
@@ -6298,9 +6679,14 @@ void DQ_MujocoInterface::set_camera_window(const std::string& cameraname, const 
 #ifdef DQ_MUJOCO_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
+    {
         impl_->gui_->show_camera_window(cameraname, flag);
+        if (flag)
+            impl_->gui_->show_camera_depth(cameraname, show_depth);
+    }
 #else
     static_cast<void>(flag);
+    static_cast<void>(show_depth);
 #endif
 }
 
@@ -6511,16 +6897,11 @@ void DQ_MujocoInterface::add_trail_trajectory(const std::string& name,
     const std::string function_name = error_msg_layout_ + "add_trail_trajectory";
     Impl::Trajectory trail;
     impl_->_set_trajectory_style(trail, rgba, line_width, function_name);
-    if (max_points < 2)
-        throw std::invalid_argument(function_name + ". max_points must be at least 2.");
-    if (!std::isfinite(min_distance) || min_distance < 0)
-        throw std::invalid_argument(function_name + ". The minimum distance must be non-negative.");
+    impl_->_set_trail_length(trail, max_points, min_distance, function_name);
     trail.is_trail = true;
     trail.has_source = true;
     trail.source = source;
     trail.source_name = source_name;
-    trail.max_points = static_cast<std::size_t>(max_points);
-    trail.min_distance = min_distance;
 
     if (source == TRAIL_SOURCE::REFERENCE_FRAME)
     {
@@ -6583,6 +6964,89 @@ void DQ_MujocoInterface::remove_trajectory(const std::string& name)
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     impl_->_trajectory(name, error_msg_layout_ + "remove_trajectory");  // throws if it does not exist
     impl_->trajectories_.erase(name);
+}
+
+/**
+ * @brief The names of the trajectories and the trails. Those of the trails that were added in the GUI are gui:body: or
+ *        gui:site:, and the name of the body or of the site.
+ */
+std::vector<std::string> DQ_MujocoInterface::get_trajectory_names() const
+{
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    std::vector<std::string> names;
+    for (const auto& [name, t] : impl_->trajectories_)
+        names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief Change the color and the width of a trajectory or a trail
+ * @param name Name of the trajectory.
+ * @param rgba Red, green, blue and opacity, between 0 and 1.
+ * @param line_width In pixels.
+ * @throws std::runtime_error If the trajectory does not exist
+ * @throws std::invalid_argument If the color or the width are not valid
+ */
+void DQ_MujocoInterface::set_trajectory_style(const std::string& name, const Vector4d& rgba, const double& line_width)
+{
+    const std::string function_name = error_msg_layout_ + "set_trajectory_style";
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    impl_->_set_trajectory_style(impl_->_trajectory(name, function_name), rgba, line_width, function_name);
+}
+
+/**
+ * @brief Show or hide a trajectory or a trail. A hidden trail keeps growing.
+ * @throws std::runtime_error If the trajectory does not exist
+ */
+void DQ_MujocoInterface::set_trajectory_visible(const std::string& name, const bool& flag)
+{
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    impl_->_trajectory(name, error_msg_layout_ + "set_trajectory_visible").hidden = !flag;
+}
+
+/**
+ * @brief Whether a trajectory or a trail is shown, including a change made in the GUI
+ * @throws std::runtime_error If the trajectory does not exist
+ */
+bool DQ_MujocoInterface::is_trajectory_visible(const std::string& name) const
+{
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    return !impl_->_trajectory(name, error_msg_layout_ + "is_trajectory_visible").hidden;
+}
+
+/**
+ * @brief Show or hide all the trajectories and trails that there are now
+ */
+void DQ_MujocoInterface::set_trajectories_visible(const bool& flag)
+{
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    impl_->_for_each_trajectory([&](Impl::Trajectory& t) { t.hidden = !flag; });
+}
+
+/**
+ * @brief Change how long a trail is
+ * @param name Name of the trail.
+ * @param max_points The points that it keeps, at least 2.
+ * @param min_distance The distance between them, in meters. The trail is about max_points*min_distance long.
+ * @throws std::runtime_error If the trail does not exist
+ * @throws std::invalid_argument If it is not a trail, or a value is not valid
+ */
+void DQ_MujocoInterface::set_trail_length(const std::string& name, const int& max_points, const double& min_distance)
+{
+    const std::string function_name = error_msg_layout_ + "set_trail_length";
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    Impl::Trajectory& trail = impl_->_trajectory(name, function_name);
+    if (!trail.is_trail)
+        throw std::invalid_argument(function_name + ". The trajectory \"" + name + "\" is not a trail.");
+    impl_->_set_trail_length(trail, max_points, min_distance, function_name);
+}
+
+/**
+ * @brief Remove the points of all the trails, which start again from where their bodies, sites and reference frames are
+ */
+void DQ_MujocoInterface::clear_trails()
+{
+    impl_->_clear_trails();
 }
 
 /**
@@ -6887,30 +7351,14 @@ void DQ_MujocoInterface::add_harness(const std::string& bodyname,
                                      const double& swing_damping)
 {
     _check_model();
-    if (!is_pure_quaternion(anchor) || !is_pure_quaternion(attachment))
-        throw std::runtime_error(error_msg_layout_ + "add_harness. The anchor and the attachment point must be "
-                                 "pure quaternions!");
-    if (length < 0 || stiffness < 0 || damping < 0 || swing_damping < 0)
-        throw std::invalid_argument(error_msg_layout_ + "add_harness. The length, stiffness, damping and "
-                                    "swing damping must be non-negative.");
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "add_harness. The world cannot have a harness.");
 
     Impl::Harness harness;
     harness.body = body;
-    const VectorXd p = anchor.vec3();
-    const VectorXd a = attachment.vec3();
-    for (int k = 0; k < 3; k++)
-    {
-        harness.anchor[k] = p(k);
-        harness.attachment[k] = a(k);
-    }
-    harness.length = length;
-    harness.stiffness = stiffness;
-    harness.damping = damping;
-    harness.swing_damping = swing_damping;
-    harness.type = type;
+    impl_->_set_harness_values(harness, {anchor, length, stiffness, damping, type, attachment, swing_damping, true},
+                               error_msg_layout_ + "add_harness");
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     impl_->harnesses_[bodyname] = harness;
 }
@@ -6948,6 +7396,44 @@ void DQ_MujocoInterface::remove_harness(const std::string& bodyname)
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     impl_->_harness(bodyname);
     impl_->harnesses_.erase(bodyname);
+}
+
+/**
+ * @brief The names of the bodies that have a harness
+ */
+std::vector<std::string> DQ_MujocoInterface::get_harness_names() const
+{
+    std::lock_guard<std::mutex> lock(impl_->command_mutex_);
+    std::vector<std::string> names;
+    for (const auto& [name, harness] : impl_->harnesses_)
+        names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief The values of the harness of a body, including the changes made in the GUI
+ * @throws std::runtime_error if the body has no harness
+ */
+DQ_MujocoInterface::Harness DQ_MujocoInterface::get_harness(const std::string& bodyname) const
+{
+    std::lock_guard<std::mutex> lock(impl_->command_mutex_);
+    return impl_->_harness_values(impl_->_harness(bodyname));
+}
+
+/**
+ * @brief Change the values of the harness of a body, as the Properties panel of the GUI, also while the simulation runs
+ * @code
+ * DQ_MujocoInterface::Harness harness = mi.get_harness("trunk");
+ * harness.anchor = harness.anchor + 0.1*i_;
+ * mi.set_harness("trunk", harness);
+ * @endcode
+ * @throws std::runtime_error if the body has no harness, or a point is not a pure quaternion
+ * @throws std::invalid_argument if a value is negative
+ */
+void DQ_MujocoInterface::set_harness(const std::string& bodyname, const Harness& harness)
+{
+    std::lock_guard<std::mutex> lock(impl_->command_mutex_);
+    impl_->_set_harness_values(impl_->_harness(bodyname), harness, error_msg_layout_ + "set_harness");
 }
 
 /**
@@ -7250,6 +7736,195 @@ void DQ_MujocoInterface::set_body_pose(const std::string& bodyname, const DQ& po
 }
 
 /**
+ * @brief Set where a body starts: its pose in the model, which it has after reset_simulation() and in save_model()
+ * @param bodyname A body of the world: an object, a robot fixed to the world or a floating base.
+ * @param pose The pose in the world.
+ *
+ * - A FIXED body, e.g., the base of an arm, with all its links, has the new pose at once, also while the simulation runs.
+ * - A FREE or a KINEMATIC body is only moved now if the simulation has not started (its time is 0). In the keyframes, where it
+ *   can start somewhere else, it is moved in the same way. To move it now, see set_base_pose() and set_body_pose().
+ *
+ * It is what the gizmo of the GUI does before the simulation starts. Call it from the main thread. As edit_scene(), it makes the
+ * GUI forget the changes that it could undo.
+ *
+ * @throws std::invalid_argument If there is no such body, or it is moved by its joints
+ * @throws std::runtime_error If the pose is not a unit dual quaternion
+ */
+void DQ_MujocoInterface::set_initial_pose(const std::string& bodyname, const DQ& pose)
+{
+    _check_model();
+    const std::string function_name = error_msg_layout_ + "set_initial_pose";
+    if (!is_unit_pose(pose))
+        throw std::runtime_error(function_name + ". The pose must be a unit dual quaternion!");
+    impl_->_change_model([&]() { impl_->_set_initial_pose(bodyname, pose, function_name); });
+}
+
+/**
+ * @brief Apply a wrench to a body from now on, e.g., to push a robot, as dragging it with the mouse in the GUI (Ctrl + drag)
+ * @param bodyname The body.
+ * @param wrench f + E_*tau, as in get_wrench(): the force (N) and the torque (N m) about the origin of the body, both in the
+ *        world frame. DQ(0) stops it.
+ *
+ * It replaces the previous one of the same body, and it acts together with the harness of the body, if it has one. It is
+ * removed by reset_simulation().
+ *
+ * @throws std::invalid_argument If the wrench is not a pure dual quaternion, or the body is the world
+ * @throws std::runtime_error If there is no such body
+ */
+void DQ_MujocoInterface::set_external_wrench(const std::string& bodyname, const DQ& wrench)
+{
+    _check_model();
+    const std::string function_name = error_msg_layout_ + "set_external_wrench";
+    if (!is_pure(wrench) || !wrench.q.allFinite())
+        throw std::invalid_argument(function_name + ". The wrench must be a pure dual quaternion.");
+    const int body = impl_->_get_body_handle(bodyname);
+    if (body == 0)
+        throw std::invalid_argument(function_name + ". The world cannot be pushed.");
+    Impl::ExternalWrench external{body, {wrench.q(1), wrench.q(2), wrench.q(3)}, {wrench.q(5), wrench.q(6), wrench.q(7)}};
+    std::lock_guard<std::mutex> lock(impl_->command_mutex_);
+    if (wrench.q.isZero(0))
+        impl_->external_wrenches_.erase(bodyname);
+    else
+        impl_->external_wrenches_[bodyname] = external;
+}
+
+/**
+ * @brief The values of a site, including the changes made in the GUI and with set_site_pose()
+ * @throws std::invalid_argument If there is no such site
+ */
+DQ_MujocoInterface::SiteProperties DQ_MujocoInterface::get_site_properties(const std::string& sitename) const
+{
+    _check_model();
+    const ElementValues v = impl_->_element_values(mjOBJ_SITE, sitename, error_msg_layout_ + "get_site_properties");
+    return {pose_from_mujoco(v.pos, v.quat), impl_->_site_shape(v.shape), Vector3d(v.size[0], v.size[1], v.size[2]),
+            Vector4d(v.rgba[0], v.rgba[1], v.rgba[2], v.rgba[3])};
+}
+
+/**
+ * @brief Change the pose, the shape, the size and the color of a site, as the Properties panel of the GUI
+ * @code
+ * auto target = mi.get_site_properties("target");
+ * target.rgba = {0, 1, 0, 0.5};
+ * mi.set_site_properties("target", target);
+ * @endcode
+ *
+ * The scene is not recompiled, so it is fast, and it can be called while the simulation runs, from the main thread. The site is
+ * like that from then on: also after reset_simulation() and edit_scene(), and in save_model(). (The pose of set_site_pose() is
+ * lost in a reset.) As edit_scene(), it makes the GUI forget the changes that it could undo.
+ *
+ * @throws std::invalid_argument If there is no such site, or a value is not valid
+ */
+void DQ_MujocoInterface::set_site_properties(const std::string& sitename, const SiteProperties& properties)
+{
+    _check_model();
+    const std::string function_name = error_msg_layout_ + "set_site_properties";
+    ElementValues values = impl_->_element_values(mjOBJ_SITE, sitename, function_name);
+    if (!is_unit_pose(properties.pose))
+        throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
+    if (!(properties.rgba.array() >= 0 && properties.rgba.array() <= 1).all())
+        throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+    values.shape = DQ_MujocoSceneBuilder::Impl::to_mujoco(properties.shape);
+    const int sizes = values.shape == mjGEOM_SPHERE ? 1
+                      : values.shape == mjGEOM_CAPSULE || values.shape == mjGEOM_CYLINDER ? 2 : 3;
+    for (int k = 0; k < sizes; k++)
+        if (!std::isfinite(properties.size(k)) || !(properties.size(k) > 0))
+            throw std::invalid_argument(function_name + ". The size must be positive.");
+    pose_to_mujoco(properties.pose, values.pos, values.quat);
+    std::copy(properties.size.data(), properties.size.data() + 3, values.size);
+    for (int k = 0; k < 4; k++)
+        values.rgba[k] = static_cast<float>(properties.rgba(k));
+    values.moved = values.new_shape = true;
+    impl_->_change_model([&]() { impl_->_set_element_values(values); });
+}
+
+/**
+ * @brief The values of a camera of the model, including the changes made in the GUI
+ * @throws std::invalid_argument If there is no such camera
+ */
+DQ_MujocoInterface::CameraProperties DQ_MujocoInterface::get_camera_properties(const std::string& cameraname) const
+{
+    _check_model();
+    const ElementValues v = impl_->_element_values(mjOBJ_CAMERA, cameraname, error_msg_layout_ + "get_camera_properties");
+    return {pose_from_mujoco(v.pos, v.quat), v.fovy};
+}
+
+/**
+ * @brief Change the pose and the field of view of a camera of the model, as the Properties panel of the GUI. See
+ *        set_site_properties().
+ *
+ * If the model gives the focal length of the camera and the size of its sensor, its field of view cannot be changed.
+ * @throws std::invalid_argument If there is no such camera, or a value is not valid
+ */
+void DQ_MujocoInterface::set_camera_properties(const std::string& cameraname, const CameraProperties& properties)
+{
+    _check_model();
+    const std::string function_name = error_msg_layout_ + "set_camera_properties";
+    ElementValues values = impl_->_element_values(mjOBJ_CAMERA, cameraname, function_name);
+    if (!is_unit_pose(properties.pose))
+        throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
+    if (!(properties.fovy > 0 && properties.fovy < 180))
+        throw std::invalid_argument(function_name + ". The field of view must be between 0 and 180 degrees.");
+    pose_to_mujoco(properties.pose, values.pos, values.quat);
+    values.moved = true;
+    values.new_shape = values.fovy != properties.fovy;
+    values.fovy = properties.fovy;
+    impl_->_change_model([&]() { impl_->_set_element_values(values); });
+}
+
+/**
+ * @brief The values of a light of the model, including the changes made in the GUI
+ * @throws std::invalid_argument If there is no such light
+ */
+DQ_MujocoInterface::LightProperties DQ_MujocoInterface::get_light_properties(const std::string& lightname) const
+{
+    _check_model();
+    const ElementValues v = impl_->_element_values(mjOBJ_LIGHT, lightname, error_msg_layout_ + "get_light_properties");
+    mjtNum direction[3];
+    light_direction(v.quat, direction);
+    return {DQ(0, v.pos[0], v.pos[1], v.pos[2]), DQ(0, direction[0], direction[1], direction[2]),
+            v.light_type == mjLIGHT_DIRECTIONAL, v.active, v.shadows, v.cutoff, Vector3d(v.rgba[0], v.rgba[1], v.rgba[2])};
+}
+
+/**
+ * @brief Change a light of the model, as the Properties panel of the GUI: its position, direction, color, etc. See
+ *        set_site_properties().
+ * @code
+ * auto lamp = mi.get_light_properties("lamp");
+ * lamp.enabled = false;
+ * mi.set_light_properties("lamp", lamp);
+ * @endcode
+ * @throws std::invalid_argument If there is no such light, or a value is not valid
+ */
+void DQ_MujocoInterface::set_light_properties(const std::string& lightname, const LightProperties& properties)
+{
+    _check_model();
+    const std::string function_name = error_msg_layout_ + "set_light_properties";
+    ElementValues values = impl_->_element_values(mjOBJ_LIGHT, lightname, function_name);
+    if (!is_pure_quaternion(properties.position) || !is_pure_quaternion(properties.direction)
+        || !properties.position.q.allFinite() || !properties.direction.q.allFinite() || !(properties.direction.q.norm() > mjMINVAL))
+        throw std::invalid_argument(function_name + ". The position and the direction must be pure quaternions, and the "
+                                    "direction not zero.");
+    if (!(properties.color.array() >= 0 && properties.color.array() <= 1).all())
+        throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+    if (!(properties.cutoff > 0 && properties.cutoff <= 180))
+        throw std::invalid_argument(function_name + ". The cutoff must be between 0 and 180 degrees.");
+    const VectorXd position = properties.position.vec3(), direction = properties.direction.vec3();
+    mju_copy3(values.pos, position.data());
+    light_quat(direction.data(), values.quat);
+    if (properties.directional)
+        values.light_type = mjLIGHT_DIRECTIONAL;
+    else if (values.light_type == mjLIGHT_DIRECTIONAL)
+        values.light_type = mjLIGHT_SPOT;
+    values.active = properties.enabled;
+    values.shadows = properties.shadows;
+    values.cutoff = static_cast<float>(properties.cutoff);
+    for (int k = 0; k < 3; k++)
+        values.rgba[k] = static_cast<float>(properties.color(k));
+    values.moved = values.new_shape = true;
+    impl_->_change_model([&]() { impl_->_set_element_values(values); });
+}
+
+/**
  * @brief Make the viewer camera follow a body
  * @param bodyname Name of the body to follow (e.g., the floating base). An empty name releases
  *        the camera, which then stays where it is.
@@ -7315,6 +7990,133 @@ void DQ_MujocoInterface::plot(const std::string& name, const VectorXd& values)
         throw std::invalid_argument(error_msg_layout_ + "plot. The signal \"" + name + "\" has no values.");
     if (impl_->signals_.is_enabled())
         impl_->signals_.add(name, get_simulation_time(), values.data(), static_cast<std::size_t>(values.size()));
+}
+
+/**
+ * @brief Plot a joint in the Plots panel of the GUI, sampled at each step, as its Add button
+ * @param jointname A joint with a degree of freedom (hinge or slide).
+ * @param signal See JOINT_SIGNAL.
+ *
+ * Call it from the main thread, after load_model(), which removes the plots. Without the GUI it does nothing.
+ * @throws std::runtime_error If there is no such joint
+ * @throws std::invalid_argument If it is a ball or a free joint
+ */
+void DQ_MujocoInterface::plot_joint(const std::string& jointname, const JOINT_SIGNAL& signal)
+{
+    _check_model();
+    const int joint = mj_name2id(impl_->m_, mjOBJ_JOINT, jointname.c_str());
+    if (joint < 0)
+        throw std::runtime_error(error_msg_layout_ + "plot_joint. There is no joint \"" + jointname + "\" in the model.");
+    if (impl_->m_->jnt_type[joint] != mjJNT_HINGE && impl_->m_->jnt_type[joint] != mjJNT_SLIDE)
+        throw std::invalid_argument(error_msg_layout_ + "plot_joint. The joint \"" + jointname + "\" has more than one "
+                                    "degree of freedom.");
+#ifdef DQ_MUJOCO_HAS_GUI
+    using Kind = MujocoGui::PlotSource::Kind;
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->add_plot(impl_->m_, signal == JOINT_SIGNAL::POSITION   ? Kind::JOINT_POSITION
+                                         : signal == JOINT_SIGNAL::VELOCITY ? Kind::JOINT_VELOCITY
+                                                                            : Kind::JOINT_FORCE, joint);
+#else
+    static_cast<void>(signal);
+#endif
+}
+
+/**
+ * @brief Plot a sensor in the Plots panel of the GUI, sampled at each step (see plot_joint())
+ * @param sensorname The sensor (see get_sensor_names()).
+ * @throws std::runtime_error If there is no such sensor
+ */
+void DQ_MujocoInterface::plot_sensor(const std::string& sensorname)
+{
+    _check_model();
+    const int sensor = mj_name2id(impl_->m_, mjOBJ_SENSOR, sensorname.c_str());
+    if (sensor < 0)
+        throw std::runtime_error(error_msg_layout_ + "plot_sensor. There is no sensor \"" + sensorname + "\" in the model.");
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->add_plot(impl_->m_, MujocoGui::PlotSource::Kind::SENSOR, sensor);
+#endif
+}
+
+/**
+ * @brief Remove the plots of a joint, a sensor, or a signal of plot(), as their close button. It does nothing if there are none.
+ *
+ * A signal of the program is only hidden: the user can show it again.
+ */
+void DQ_MujocoInterface::remove_plot([[maybe_unused]] const std::string& name)
+{
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->remove_plot(name);
+#endif
+}
+
+/**
+ * @brief Remove all the plots, as the button of the Plots panel (see remove_plot())
+ */
+void DQ_MujocoInterface::remove_plots()
+{
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->remove_plots();
+#endif
+}
+
+/**
+ * @brief Set how many seconds of simulation the plots show (10, by default)
+ * @param seconds From 1 to 60.
+ * @throws std::invalid_argument If it is not in that range
+ */
+void DQ_MujocoInterface::set_plot_time(const int& seconds)
+{
+    if (seconds < 1 || seconds > 60)
+        throw std::invalid_argument(error_msg_layout_ + "set_plot_time. The time must be between 1 and 60 seconds.");
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->set_plot_time(seconds);
+#endif
+}
+
+/**
+ * @brief Freeze the plots, to look at them while the simulation goes on, or show the last values again
+ */
+void DQ_MujocoInterface::set_plots_frozen([[maybe_unused]] const bool& flag)
+{
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->set_plots_frozen(flag);
+#endif
+}
+
+/**
+ * @brief Save the values of the plots, in the times that they show, in a CSV file: a column for the time, and one for each line
+ * @param file The file, which must end in .csv and is overwritten if it exists. Its folder must exist.
+ *
+ * The plots receive the samples with each frame of the window, so those of the last hundredths of a second can be missing.
+ * @throws std::invalid_argument If the file does not end in .csv, or its folder does not exist
+ * @throws std::runtime_error If there are no plots with values (e.g., without the GUI), or the file cannot be written
+ */
+void DQ_MujocoInterface::save_plots(const std::string& file)
+{
+    const std::string function_name = error_msg_layout_ + "save_plots";
+    check_capture_file(file, {".csv"});
+    std::function<void(const std::string&)> save;
+#ifdef DQ_MUJOCO_HAS_GUI
+    {
+        std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+        if (impl_->gui_)
+            save = impl_->gui_->plots_to_save();
+    }
+#endif
+    if (!save)
+        throw std::runtime_error(function_name + ". There are no plots with values to save.");
+    save(file);
 }
 
 /**
@@ -7475,6 +8277,93 @@ bool DQ_MujocoInterface::is_editor_enabled() const
 }
 
 /**
+ * @brief Show or hide a panel of the GUI, or its navigation gizmo, as its View menu
+ * @param panel See PANEL.
+ * @param flag true to show it.
+ *
+ * Call it after load_model(), which opens the window. Without the GUI (see is_gui_enabled()) it has no effect.
+ * @throws std::runtime_error If no model is loaded
+ */
+void DQ_MujocoInterface::set_panel_visible([[maybe_unused]] const PANEL& panel, [[maybe_unused]] const bool& flag)
+{
+    _check_model();
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->panel(panel) = flag;
+#endif
+}
+
+/**
+ * @brief Whether a panel of the GUI is shown. Always false without the GUI.
+ */
+bool DQ_MujocoInterface::is_panel_visible([[maybe_unused]] const PANEL& panel) const
+{
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        return impl_->gui_->panel(panel);
+#endif
+    return false;
+}
+
+/**
+ * @brief Put the panels and the windows of the cameras in their places, as View > Reset layout
+ */
+void DQ_MujocoInterface::reset_panels()
+{
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->reset_panels();
+#endif
+}
+
+/**
+ * @brief Select a body, a site, a camera or a light in the GUI, as a click on it: the Properties panel shows it
+ * @param name Its name. If it is empty, nothing is selected.
+ * @param type Its type, only needed if something else has the same name.
+ * @throws std::invalid_argument If there is nothing with that name
+ * @throws std::runtime_error If no model is loaded
+ */
+void DQ_MujocoInterface::select(const std::string& name, const DQ_MujocoSceneBuilder::ELEMENT& type)
+{
+    _check_model();
+    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
+    mjtObj found = mjOBJ_UNKNOWN;
+    for (const ELEMENT& t : {ELEMENT::BODY, ELEMENT::SITE, ELEMENT::CAMERA, ELEMENT::LIGHT})
+        if ((type == ELEMENT::ANY || type == t) && found == mjOBJ_UNKNOWN && !name.empty()
+            && mj_name2id(impl_->m_, DQ_MujocoSceneBuilder::Impl::to_mujoco(t), name.c_str()) >= 0)
+            found = DQ_MujocoSceneBuilder::Impl::to_mujoco(t);
+    if (found == mjOBJ_UNKNOWN && !name.empty())
+        throw std::invalid_argument(error_msg_layout_ + "select. There is no \"" + name + "\" in the scene.");
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (!impl_->gui_)
+        return;
+    if (name.empty())
+        impl_->gui_->deselect();
+    else
+        impl_->gui_->select_object(impl_->m_, found, mj_name2id(impl_->m_, found, name.c_str()));
+#endif
+}
+
+/**
+ * @brief The body that is selected in the GUI, e.g., with a click in the 3D view, or an empty name
+ */
+std::string DQ_MujocoInterface::get_selected_body() const
+{
+    _check_model();
+    const char* name = nullptr;
+#ifdef DQ_MUJOCO_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_ && impl_->gui_->selected_body() > 0)
+        name = mj_id2name(impl_->m_, mjOBJ_BODY, impl_->gui_->selected_body());
+#endif
+    return name ? name : "";
+}
+
+/**
  * @brief Edit the loaded scene, also while the simulation runs: add or remove objects, sites,
  *        lights and robots
  * @param edit A function that edits the scene with the methods of DQ_MujocoSceneBuilder, e.g.,
@@ -7513,6 +8402,39 @@ void DQ_MujocoInterface::edit_scene(const std::function<void(DQ_MujocoSceneBuild
     impl_->_edit_scene(edit);
 #ifdef DQ_MUJOCO_HAS_GUI
     impl_->_forget_history();  // undoing what was changed in the window before would undo this too
+#endif
+}
+
+/**
+ * @brief Undo the last change of the scene that the user made in the GUI, as Edit > Undo
+ * @return true if a change was undone, and false if there was none. The changes made by the program (e.g., with edit_scene())
+ *         cannot be undone, nor those that the user made before them.
+ *
+ * Call it from the main thread, also while the simulation runs.
+ * @throws std::runtime_error If the change cannot be undone
+ */
+bool DQ_MujocoInterface::undo()
+{
+    _check_model();
+#ifdef DQ_MUJOCO_HAS_GUI
+    return impl_->_step_history(true);
+#else
+    return false;
+#endif
+}
+
+/**
+ * @brief Make again the last change that was undone, as Edit > Redo (see undo())
+ * @return true if there was one.
+ * @throws std::runtime_error If the change cannot be made again
+ */
+bool DQ_MujocoInterface::redo()
+{
+    _check_model();
+#ifdef DQ_MUJOCO_HAS_GUI
+    return impl_->_step_history(false);
+#else
+    return false;
 #endif
 }
 

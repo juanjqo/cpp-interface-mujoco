@@ -89,6 +89,44 @@ void add_invisible_geoms(const mjModel* m, const mjData* d, const mjvOption& opt
 }
 }  // namespace
 
+ViewFlag view_flag(const DQ_MujocoInterface::VIEW_OPTION& option)
+{
+    using VIEW_OPTION = DQ_MujocoInterface::VIEW_OPTION;
+    switch (option)
+    {
+    case VIEW_OPTION::SHADOWS:             return {true, mjRND_SHADOW};
+    case VIEW_OPTION::REFLECTIONS:         return {true, mjRND_REFLECTION};
+    case VIEW_OPTION::SKYBOX:              return {true, mjRND_SKYBOX};
+    case VIEW_OPTION::HAZE:                return {true, mjRND_HAZE};
+    case VIEW_OPTION::FOG:                 return {true, mjRND_FOG};
+    case VIEW_OPTION::JOINTS:              return {false, mjVIS_JOINT};
+    case VIEW_OPTION::ACTUATORS:           return {false, mjVIS_ACTUATOR};
+    case VIEW_OPTION::INERTIAS:            return {false, mjVIS_INERTIA};
+    case VIEW_OPTION::CONTACT_POINTS:      return {false, mjVIS_CONTACTPOINT};
+    case VIEW_OPTION::CONTACT_FORCES:      return {false, mjVIS_CONTACTFORCE};
+    case VIEW_OPTION::TRANSPARENT:         return {false, mjVIS_TRANSPARENT};
+    case VIEW_OPTION::CONVEX_HULLS:        return {false, mjVIS_CONVEXHULL};
+    case VIEW_OPTION::CAMERAS:             return {false, mjVIS_CAMERA};
+    case VIEW_OPTION::LIGHTS:              return {false, mjVIS_LIGHT};
+    case VIEW_OPTION::TENDONS:             return {false, mjVIS_TENDON};
+    case VIEW_OPTION::RANGEFINDERS:        return {false, mjVIS_RANGEFINDER};
+    case VIEW_OPTION::CONSTRAINTS:         return {false, mjVIS_CONSTRAINT};
+    case VIEW_OPTION::STATIC_BODIES:       return {false, mjVIS_STATIC};
+    case VIEW_OPTION::TEXTURES:            return {false, mjVIS_TEXTURE};
+    case VIEW_OPTION::PERTURBED_BODY:      return {false, mjVIS_PERTOBJ};
+    case VIEW_OPTION::PERTURBATION_FORCES: return {false, mjVIS_PERTFORCE};
+    case VIEW_OPTION::CENTERS_OF_MASS:     return {false, mjVIS_COM};
+    case VIEW_OPTION::GROUND_PROJECTIONS:
+    case VIEW_OPTION::SUPPORT_POLYGONS:    break;
+    }
+    return {};
+}
+
+// VIEW_FRAMES and VIEW_LABELS are mjtFrame and mjtLabel, in the same order
+static_assert(static_cast<int>(DQ_MujocoInterface::VIEW_FRAMES::WORLD) == mjFRAME_WORLD && mjFRAME_WORLD + 1 == mjNFRAME);
+static_assert(static_cast<int>(DQ_MujocoInterface::VIEW_LABELS::ISLANDS) == mjLABEL_ISLAND && mjLABEL_ISLAND + 1 == mjNLABEL);
+static_assert(static_cast<int>(DQ_MujocoInterface::VIEW_LABELS::SELECTION) == mjLABEL_SELECTION);
+
 mjvOption view_mode_options(const VIEW_MODE& mode, const mjvOption& options)
 {
     mjvOption result = options;

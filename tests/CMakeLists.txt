@@ -155,6 +155,16 @@ set(TESTS
     shadows_and_reflections_in_window_mode
     view_modes
     view_modes_in_window
+    view_options
+    camera_view
+    trajectory_styles
+    harness_values
+    external_wrench
+    initial_poses
+    element_properties
+    change_objects
+    window_functions_without_window
+    gui_functions_in_window
 )
 foreach(test_name IN LISTS TESTS)
     add_test(NAME ${test_name}

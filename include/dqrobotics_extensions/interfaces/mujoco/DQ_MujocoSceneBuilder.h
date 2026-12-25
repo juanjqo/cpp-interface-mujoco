@@ -91,6 +91,20 @@ public:
         BOX
     };
 
+    /**
+     * @brief The type of an element of the scene, for the methods that find it by its name. ANY is the first one with that
+     *        name, in this order: a body (an object or a robot), a site, a camera and a light. It is only needed if two
+     *        elements of different types have the same name.
+     */
+    enum class ELEMENT
+    {
+        ANY,
+        BODY,
+        SITE,
+        CAMERA,
+        LIGHT
+    };
+
     explicit DQ_MujocoSceneBuilder(const std::string& name = "scene");
     ~DQ_MujocoSceneBuilder();
     DQ_MujocoSceneBuilder(const DQ_MujocoSceneBuilder&) = delete;
@@ -219,8 +233,18 @@ public:
 
     // Remove an object, a site, a sensor (by its site), a camera, a light, a weld, the floor, or a robot
     // (by the prefixed name of its root body)
-    void remove(const std::string& name);
+    void remove(const std::string& name, const ELEMENT& type = ELEMENT::ANY);
+    // Change the name of a body, a site, a camera or a light, and wherever the scene uses it
+    void rename(const std::string& name, const std::string& new_name, const ELEMENT& type = ELEMENT::ANY);
+    // Add a copy of a site, a camera or a light, on the same body, or of a body of the world with everything on it (an
+    // object or a robot). Returns its name: box_2 for a copy of box
+    std::string duplicate(const std::string& name, const DQ_robotics::DQ& pose, const ELEMENT& type = ELEMENT::ANY);
 
+    // Change an object: a body with a single geometry, as those of add_box(), etc.
+    void set_shape(const std::string& name, const SITE_SHAPE& shape, const Eigen::Vector3d& size);
+    void set_color(const std::string& name, const Eigen::Vector4d& rgba);
+    void set_mass(const std::string& name, const double& mass);
+    void set_body(const std::string& name, const BODY& body);  // how it moves
     // Whether the geometries of a body collide (e.g., false for a KINEMATIC handle that is only seen
     // and dragged in the GUI)
     void set_collisions(const std::string& bodyname, const bool& flag);

@@ -4984,6 +4984,554 @@ static void view_modes()
     CHECK(mi.get_view_mode() == VIEW_MODE::NORMAL);
 }
 
+// What the Visualization panel of the GUI changes
+static void view_options()
+{
+    using OPTION = DQ_MujocoInterface::VIEW_OPTION;
+    using FRAMES = DQ_MujocoInterface::VIEW_FRAMES;
+    using LABELS = DQ_MujocoInterface::VIEW_LABELS;
+    using GROUP = DQ_MujocoInterface::VIEW_GROUP;
+    DQ_MujocoInterface mi(HEADLESS);
+    for (const OPTION option : {OPTION::SHADOWS, OPTION::REFLECTIONS, OPTION::SKYBOX, OPTION::HAZE})
+        CHECK(mi.get_view_option(option));
+    CHECK(!mi.get_view_option(OPTION::FOG));
+    mi.set_view_option(OPTION::FOG, true);  // before load_model(), and kept
+    mi.set_view_option(OPTION::SKYBOX, false);
+    CHECK_THROWS(std::runtime_error, mi.set_view_option(OPTION::JOINTS, true));
+    CHECK_THROWS(std::runtime_error, mi.set_view_frames(FRAMES::BODIES));
+    mi.load_model("test_scene.xml");
+    CHECK(mi.get_view_option(OPTION::FOG));
+    CHECK(!mi.get_view_option(OPTION::SKYBOX));
+
+    // Each one changes only itself
+    const int count = static_cast<int>(OPTION::SUPPORT_POLYGONS) + 1;
+    auto all = [&]() {
+        std::vector<bool> values;
+        for (int i = 0; i < count; i++)
+            values.push_back(mi.get_view_option(static_cast<OPTION>(i)));
+        return values;
+    };
+    for (int i = 0; i < count; i++)
+    {
+        std::vector<bool> expected = all();
+        expected[i] = !expected[i];
+        mi.set_view_option(static_cast<OPTION>(i), expected[i]);
+        CHECK(all() == expected);
+    }
+
+    // The shorthands
+    mi.set_joint_view(true);
+    CHECK(mi.get_view_option(OPTION::JOINTS));
+    mi.set_contact_view(true);
+    CHECK(mi.get_view_option(OPTION::CONTACT_FORCES));
+    mi.set_center_of_mass_view(true);
+    CHECK(mi.get_view_option(OPTION::CENTERS_OF_MASS));
+    mi.set_support_polygon_view(false);
+    CHECK(!mi.get_view_option(OPTION::SUPPORT_POLYGONS));
+    mi.set_shadows_enabled(false);
+    CHECK(!mi.get_view_option(OPTION::SHADOWS));
+
+    CHECK(mi.get_view_frames() == FRAMES::SITES);  // the default
+    mi.set_view_frames(FRAMES::WORLD);
+    CHECK(mi.get_view_frames() == FRAMES::WORLD);
+    mi.set_site_frame_view(false);
+    CHECK(mi.get_view_frames() == FRAMES::NONE);
+    CHECK(mi.get_view_labels() == LABELS::NONE);
+    mi.set_view_labels(LABELS::JOINTS);
+    CHECK(mi.get_view_labels() == LABELS::JOINTS);
+
+    CHECK(mi.get_view_group(GROUP::GEOMETRIES, 0));
+    CHECK(!mi.get_view_group(GROUP::GEOMETRIES, 3));
+    mi.set_view_group(GROUP::GEOMETRIES, 3, true);
+    mi.set_view_group(GROUP::SITES, 0, false);
+    CHECK(mi.get_view_group(GROUP::GEOMETRIES, 3));
+    CHECK(!mi.get_view_group(GROUP::SITES, 3));
+    CHECK(!mi.get_view_group(GROUP::SITES, 0));
+    CHECK(mi.get_view_group(GROUP::JOINTS, 0));
+    CHECK_THROWS(std::invalid_argument, mi.set_view_group(GROUP::JOINTS, 6, true));
+    CHECK_THROWS(std::invalid_argument, mi.get_view_group(GROUP::JOINTS, -1));
+
+    // Another model starts with the default options, and keeps the effects
+    mi.load_model("test_scene.xml");
+    CHECK(!mi.get_view_option(OPTION::JOINTS));
+    CHECK(!mi.get_view_option(OPTION::SHADOWS));
+    CHECK(mi.get_view_frames() == FRAMES::SITES);
+    CHECK(!mi.get_view_group(GROUP::GEOMETRIES, 3));
+}
+
+static void camera_view()
+{
+    DQ_MujocoSceneBuilder scene("views");
+    scene.add_sphere("ball", DQ(1), 0.1, BODY::KINEMATIC);
+    scene.add_camera("front", 1 + E_*0.5*(2*i_));
+    DQ_MujocoInterface mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.set_camera_view({}));
+    mi.load_model(scene.build());
+
+    DQ_MujocoInterface::CameraView view = mi.get_camera_view();
+    view.target = 0.5*k_ + 0.1*i_;
+    view.distance = 3;
+    view.azimuth = 30;
+    view.elevation = -10;
+    mi.set_camera_view(view);
+    view = mi.get_camera_view();
+    CHECK(view.target == 0.5*k_ + 0.1*i_);
+    CHECK_NEAR(view.distance, 3.0);
+    CHECK_NEAR(view.azimuth, 30.0);
+    CHECK_NEAR(view.elevation, -10.0);
+
+    // While it follows a body, it can turn
+    mi.set_camera_tracking("ball");
+    CHECK(mi.get_camera_tracking() == "ball");
+    mi.set_camera_view({0.5*j_, 2, 60, -20});
+    CHECK(mi.get_camera_tracking() == "ball");
+    CHECK_NEAR(mi.get_camera_view().azimuth, 60.0);
+    CHECK(mi.get_camera_view().target == 0.5*k_ + 0.1*i_);
+
+    mi.set_view_camera("front");
+    CHECK(mi.get_view_camera() == "front");
+    CHECK(mi.get_camera_tracking().empty());
+    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.add_camera("a_first", DQ(1)); });
+    CHECK(mi.get_view_camera() == "front" || mi.get_view_camera().empty());  // HEADLESS has no view to keep
+    mi.set_view_camera("");
+    CHECK(mi.get_view_camera().empty());
+    mi.set_view_camera("front");
+    mi.set_camera_view(view);  // free again
+    CHECK(mi.get_view_camera().empty());
+
+    CHECK_THROWS(std::invalid_argument, mi.set_view_camera("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.set_camera_view({DQ(1), 1, 0, 0}));
+    CHECK_THROWS(std::invalid_argument, mi.set_camera_view({DQ(0), 0, 0, 0}));
+    CHECK_THROWS(std::invalid_argument, mi.set_camera_view({DQ(0), 1, 0, 91}));
+}
+
+static void trajectory_styles()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model("test_scene.xml");
+    mi.add_reference_frame("x");
+    mi.add_trajectory("line", {DQ(0), 1*i_});
+    mi.add_trail_trajectory("trail", "x", TRAIL::REFERENCE_FRAME, 100, 0.01);
+    CHECK(mi.get_trajectory_names() == (std::vector<std::string>{"line", "trail"}));
+
+    CHECK(mi.is_trajectory_visible("line"));
+    mi.set_trajectory_visible("line", false);
+    CHECK(!mi.is_trajectory_visible("line"));
+    CHECK(mi.is_trajectory_visible("trail"));
+    mi.set_trajectories_visible(false);
+    CHECK(!mi.is_trajectory_visible("trail"));
+    for (int i = 1; i <= 20; i++)
+        mi.set_reference_frame_pose("x", 1 + E_*0.5*(0.1*i*i_));
+    CHECK(mi.get_trajectory("trail").size() == 21);  // hidden, it grows
+    mi.set_trajectories_visible(true);
+    CHECK(mi.is_trajectory_visible("line"));
+
+    mi.set_trail_length("trail", 5, 0.05);
+    CHECK(mi.get_trajectory("trail").size() == 5);
+    CHECK_NEAR(mi.get_trajectory("trail").back().q(1), 2.0);  // the last ones
+    mi.set_reference_frame_pose("x", 1 + E_*0.5*(2.02*i_));
+    CHECK_NEAR(mi.get_trajectory("trail").back().q(1), 2.0);  // too close
+    mi.clear_trails();
+    CHECK(mi.get_trajectory("trail").empty());
+    CHECK(mi.get_trajectory("line").size() == 2);
+
+    mi.set_trajectory_style("line", {0, 1, 0, 1}, 5);
+    CHECK_THROWS(std::invalid_argument, mi.set_trajectory_style("line", {0, 2, 0, 1}));
+    CHECK_THROWS(std::invalid_argument, mi.set_trajectory_style("line", {0, 1, 0, 1}, 0));
+    CHECK_THROWS(std::invalid_argument, mi.set_trail_length("line", 10));
+    CHECK_THROWS(std::invalid_argument, mi.set_trail_length("trail", 1));
+    CHECK_THROWS(std::runtime_error, mi.set_trajectory_visible("unknown", true));
+    CHECK_THROWS(std::runtime_error, mi.is_trajectory_visible("unknown"));
+}
+
+static void harness_values()
+{
+    DQ_MujocoSceneBuilder scene("harness");
+    scene.add_sphere("ball", 1 + E_*0.5*(1*k_), 0.1, BODY::FREE);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene.build());
+    CHECK(mi.get_harness_names().empty());
+    CHECK_THROWS(std::runtime_error, mi.get_harness("ball"));
+    mi.add_harness("ball", 2*k_, 0.5);
+    CHECK(mi.get_harness_names() == std::vector<std::string>{"ball"});
+
+    DQ_MujocoInterface::Harness harness = mi.get_harness("ball");
+    CHECK(harness.anchor == 2*k_);
+    CHECK_NEAR(harness.length, 0.5);
+    CHECK_NEAR(harness.stiffness, 200.0);
+    CHECK(harness.enabled);
+    harness.anchor = 3*k_;
+    harness.length = 1;
+    harness.stiffness = 1000;
+    harness.type = DQ_MujocoInterface::HARNESS_TYPE::SPRING;
+    mi.set_harness("ball", harness);
+    CHECK(mi.get_harness("ball").type == DQ_MujocoInterface::HARNESS_TYPE::SPRING);
+    for (int i = 0; i < 5000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - (2 - 9.81/1000)) < 1e-3);
+
+    harness.damping = -1;
+    CHECK_THROWS(std::invalid_argument, mi.set_harness("ball", harness));
+    harness.damping = 1;
+    harness.anchor = DQ(1);
+    CHECK_THROWS(std::runtime_error, mi.set_harness("ball", harness));
+    CHECK(mi.get_harness("ball").anchor == 3*k_);
+
+    // It goes with the body to its new name
+    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.rename("ball", "weight"); });
+    CHECK(mi.get_harness_names() == std::vector<std::string>{"weight"});
+}
+
+static void external_wrench()
+{
+    DQ_MujocoModel model;
+    model.name = "wrench.xml";
+    model.xml = R"(<mujoco><option gravity="0 0 0" timestep="0.001"/><worldbody>
+      <body name="b"><freejoint/><geom type="box" size=".1 .1 .1" pos=".2 0 0" mass="2"/></body>
+      </worldbody></mujoco>)";
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(model);
+    auto step = [&](const int& n) {
+        for (int i = 0; i < n; i++)
+            mi.trigger_next_simulation_step();
+    };
+    // A force through the center of mass, which is 0.2 m away from the origin of the body: with its torque about the
+    // origin, the body does not turn. v = f*t/m
+    mi.set_external_wrench("b", 4*j_ + E_*(0.8*k_));
+    step(100);
+    const DQ w = mi.get_base_twist("b").P();
+    CHECK(w.q.norm() < 1e-9);
+    CHECK(std::abs(mi.get_base_pose("b").translation().q(2) - 0.5*2*0.01) < 2e-4);
+    mi.set_external_wrench("b", DQ(0));
+    const double v = mi.get_base_twist("b").D().q(2);
+    step(100);
+    CHECK_NEAR(mi.get_base_twist("b").D().q(2), v);
+    CHECK(std::abs(v - 0.2) < 1e-6);
+
+    // The force alone, at the origin, turns it
+    mi.reset_simulation();
+    mi.set_external_wrench("b", 4*j_);
+    step(10);
+    CHECK(mi.get_base_twist("b").P().q(3) < -0.1);
+    mi.reset_simulation();  // and stops it
+    step(10);
+    CHECK(mi.get_base_twist("b").q.norm() < 1e-12);
+
+    CHECK_THROWS(std::invalid_argument, mi.set_external_wrench("b", DQ(1)));
+    CHECK_THROWS(std::invalid_argument, mi.set_external_wrench("world", 1*i_));
+    CHECK_THROWS(std::runtime_error, mi.set_external_wrench("unknown", 1*i_));
+}
+
+static void initial_poses()
+{
+    DQ_MujocoSceneBuilder scene("start");
+    scene.set_gravity({0, 0, 0});
+    scene.add_box("table", DQ(1), {0.1, 0.1, 0.1});
+    scene.add_sphere("ball", 1 + E_*0.5*(1*k_), 0.1, BODY::FREE);
+    scene.add_sphere("target", 1 + E_*0.5*(2*k_), 0.1, BODY::KINEMATIC);
+    scene.add_robot(GenericManipulatorRobot::description(), "arm_", 1 + E_*0.5*(3*i_));
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene.build());
+    const DQ x = (1 + E_*0.5*(1*i_ + 2*j_ + 0.5*k_))*(std::cos(0.3) + std::sin(0.3)*k_);
+    // Each one apart from the others, so that they do not collide
+    const std::map<std::string, DQ> apart{{"table", DQ(1)}, {"ball", 1 + E_*0.5*(-3*i_)}, {"target", 1 + E_*0.5*(-6*i_)}};
+    for (const std::string name : {"table", "ball", "target"})
+    {
+        mi.set_initial_pose(name, apart.at(name)*x);
+        CHECK((mi.get_body_pose(name) - apart.at(name)*x).q.norm() < 1e-9);  // the simulation has not started
+    }
+    mi.trigger_next_simulation_step();
+    const DQ x2 = 1 + E_*0.5*(1*j_ + 1*k_);
+    for (const std::string name : {"table", "ball", "target"})
+        mi.set_initial_pose(name, apart.at(name)*x2);
+    CHECK((mi.get_body_pose("table") - apart.at("table")*x2).q.norm() < 1e-9);
+    CHECK((mi.get_body_pose("ball") - apart.at("ball")*x).q.norm() < 1e-9);  // only when it starts
+    for (const std::string keyframe : {"", "home"})
+    {
+        if (keyframe.empty())
+            mi.reset_simulation();
+        else
+            mi.reset_simulation(keyframe);
+        for (const std::string name : {"table", "ball", "target"})
+            CHECK((mi.get_body_pose(name) - apart.at(name)*x2).q.norm() < 1e-9);
+    }
+
+    // An arm with its links, and also after an edit
+    const std::vector<std::string> sites = GenericManipulatorRobot::description().end_effector_sites;
+    const std::string site = "arm_" + sites.at(0);
+    const DQ before = mi.get_site_pose(site);
+    std::string base;
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& s) {
+        base = s.add_robot(GenericManipulatorRobot::description(), "other_").joint_names.at(0);
+        s.remove("table");
+    });
+    CHECK((mi.get_body_pose("ball") - apart.at("ball")*x2).q.norm() < 1e-9);
+    mi.reset_simulation("home");
+    CHECK((mi.get_body_pose("target") - apart.at("target")*x2).q.norm() < 1e-9);
+    CHECK((mi.get_site_pose(site) - before).q.norm() < 1e-9);
+
+    CHECK_THROWS(std::invalid_argument, mi.set_initial_pose("unknown", x));
+    CHECK_THROWS(std::invalid_argument, mi.set_initial_pose("world", x));
+    CHECK_THROWS(std::runtime_error, mi.set_initial_pose("ball", DQ(2)));
+}
+
+// The values of the sites, the cameras and the lights: at once, after a reset, after an edit, and in a file
+static void element_properties()
+{
+    using SHAPE = DQ_MujocoSceneBuilder::SITE_SHAPE;
+    const std::filesystem::path folder = empty_folder("element_properties");
+    DQ_MujocoSceneBuilder scene("properties");
+    scene.add_box("box", 1 + E_*0.5*(1*k_), {0.1, 0.1, 0.1}, BODY::KINEMATIC);
+    scene.add_site("s", 1 + E_*0.5*(0.1*i_), 0.02, {1, 0, 0, 1}, "box");
+    scene.add_camera("c", DQ(1), "box", 60);
+    scene.add_light("l", 2*k_);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene.build());
+
+    auto s = mi.get_site_properties("s");
+    CHECK(s.shape == SHAPE::SPHERE);
+    CHECK_NEAR(s.size(0), 0.02);
+    CHECK((s.pose - (1 + E_*0.5*(0.1*i_))).q.norm() < 1e-12);
+    s = {(1 + E_*0.5*(0.3*j_))*(std::cos(0.2) + std::sin(0.2)*i_), SHAPE::BOX, {0.1, 0.2, 0.3}, {0, 1, 0, 0.5}};
+    mi.set_site_properties("s", s);
+    auto c = mi.get_camera_properties("c");
+    CHECK_NEAR(c.fovy, 60.0);
+    c = {1 + E_*0.5*(0.4*j_), 30};
+    mi.set_camera_properties("c", c);
+    auto l = mi.get_light_properties("l");
+    CHECK(!l.directional);
+    CHECK(l.enabled);
+    CHECK((l.position - 2*k_).q.norm() < 1e-9);
+    CHECK((l.direction + 1*k_).q.norm() < 1e-9);
+    l.position = 1*i_ + 1*k_;
+    l.direction = -2*i_;
+    l.directional = true;
+    l.enabled = false;
+    l.shadows = false;
+    l.cutoff = 20;
+    l.color = {0.25, 0.5, 1};
+    mi.set_light_properties("l", l);
+
+    auto check = [&](DQ_MujocoInterface& i) {
+        const auto s2 = i.get_site_properties("s");
+        CHECK((s2.pose - s.pose).q.norm() < 1e-9);
+        CHECK(s2.shape == SHAPE::BOX);
+        CHECK((s2.size - s.size).norm() < 1e-9);
+        CHECK((s2.rgba - s.rgba).norm() < 1e-6);
+        CHECK((i.get_site_pose("s") - i.get_body_pose("box")*s.pose).q.norm() < 1e-9);
+        const auto c2 = i.get_camera_properties("c");
+        CHECK((c2.pose - c.pose).q.norm() < 1e-9);
+        CHECK_NEAR(c2.fovy, 30.0);
+        const auto l2 = i.get_light_properties("l");
+        CHECK((l2.position - l.position).q.norm() < 1e-9);
+        CHECK((l2.direction + 1*i_).q.norm() < 1e-9);
+        CHECK(l2.directional && !l2.enabled && !l2.shadows);
+        CHECK(std::abs(l2.cutoff - 20) < 1e-5);
+        CHECK((l2.color - l.color).norm() < 1e-6);
+    };
+    check(mi);
+    mi.trigger_next_simulation_step();
+    check(mi);
+    mi.reset_simulation();
+    check(mi);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& b) { b.add_site("a", DQ(1), 0.01); });
+    check(mi);
+    const std::string file = (folder / "scene.xml").string();
+    mi.save_model(file);
+    DQ_MujocoInterface other(HEADLESS);
+    other.load_model(file);
+    check(other);
+
+    // A value that is not valid changes nothing
+    const auto valid = std::make_tuple(s, c, l);
+    CHECK_THROWS(std::invalid_argument, mi.get_site_properties("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.set_camera_properties("s", {}));
+    s.size(2) = 0;
+    CHECK_THROWS(std::invalid_argument, mi.set_site_properties("s", s));
+    c.fovy = 180;
+    CHECK_THROWS(std::invalid_argument, mi.set_camera_properties("c", c));
+    l.direction = DQ(0);
+    CHECK_THROWS(std::invalid_argument, mi.set_light_properties("l", l));
+    std::tie(s, c, l) = valid;
+    check(mi);
+}
+
+static void change_objects()
+{
+    using SHAPE = DQ_MujocoSceneBuilder::SITE_SHAPE;
+    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
+    DQ_MujocoSceneBuilder scene("objects");
+    scene.add_floor();
+    scene.add_box("a", 1 + E_*0.5*(1*k_), {0.1, 0.1, 0.1}, BODY::FREE, {1, 0, 0, 1}, 2);
+    scene.add_box("b", 1 + E_*0.5*(1*i_ + 1*k_), {0.1, 0.1, 0.1});
+    scene.add_site("a", DQ(1), 0.01);  // with the name of a body
+    // In the builder
+    scene.set_shape("a", SHAPE::SPHERE, {0.2, 0, 0});
+    scene.set_mass("a", 3);
+    scene.rename("b", "wall");
+    CHECK(scene.duplicate("wall", 1 + E_*0.5*(2*i_ + 1*k_)) == "wall_2");
+    CHECK(scene.duplicate("a", DQ(1), ELEMENT::SITE) == "a_2");
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene.build());
+    CHECK_NEAR(mi.get_mass_matrix(mi.get_joint_names(true)).size() * 1.0, 0.0);
+    CHECK((mi.get_body_pose("wall_2").translation() - (2*i_ + 1*k_)).q.norm() < 1e-9);
+    CHECK(mi.get_site_properties("a_2").shape == SHAPE::SPHERE);
+    // Its size: it rests on the floor at the height of its radius
+    for (int i = 0; i < 3000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_base_pose("a").translation().q(3) - 0.2) < 5e-3);
+
+    // In the scene of the interface, with its state
+    mi.add_trail_trajectory("trail", "a", TRAIL::BODY);
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& s) {
+        s.rename("a", "ball", ELEMENT::BODY);
+        s.set_color("ball", {0, 0, 1, 1});
+        s.remove("a", ELEMENT::SITE);
+        s.set_body("wall", BODY::FREE);
+        s.set_mass("wall", 1);
+    });
+    CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - 0.2) < 5e-3);
+    CHECK_THROWS(std::runtime_error, mi.get_site_pose("a"));
+    const std::size_t points = mi.get_trajectory("trail").size();
+    mi.set_base_pose("ball", 1 + E_*0.5*(-1*i_ + 0.5*k_));
+    CHECK(mi.get_trajectory("trail").size() == points + 1);  // it follows the body with its new name
+    CHECK((mi.get_base_pose("wall").translation() - (1*i_ + 1*k_)).q.norm() < 1e-9);
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    const DQ fallen = mi.get_base_pose("wall");
+    CHECK(fallen.translation().q(3) < 0.2);
+
+    // Another type of body: it stays where it is now, and the keyframe has it there
+    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.set_body("wall", BODY::KINEMATIC); });
+    CHECK((mi.get_body_pose("wall") - fallen).q.norm() < 1e-9);
+    mi.reset_simulation("home");
+    CHECK((mi.get_body_pose("wall") - fallen).q.norm() < 1e-9);
+    CHECK_NEAR(mi.get_base_pose("ball").translation().q(3), 1.0);
+    mi.set_body_pose("wall", DQ(1));
+
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.rename("ball", "wall"); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.rename("ball", ""); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.duplicate("ball", DQ(1), ELEMENT::LIGHT); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.set_mass("ball", 0); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.set_shape("unknown", SHAPE::BOX, {1, 1, 1}); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.set_color("ball", {2, 0, 0, 1}); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.remove("ball", ELEMENT::CAMERA); }));
+}
+
+// What only the window has: without it, the same program works
+static void window_functions_without_window()
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.close_window();
+    mi.remove_plots();
+    mi.load_model("test_scene.xml");
+    mi.close_window();
+    CHECK(!mi.should_close_window());
+    CHECK(!mi.undo());
+    CHECK(!mi.redo());
+    mi.set_panel_visible(DQ_MujocoInterface::PANEL::PLOTS, true);
+    CHECK(!mi.is_panel_visible(DQ_MujocoInterface::PANEL::PLOTS));
+    mi.reset_panels();
+    mi.select("");
+    CHECK(mi.get_selected_body().empty());
+    CHECK_THROWS(std::invalid_argument, mi.select("unknown"));
+    CHECK_THROWS(std::runtime_error, mi.plot_joint("unknown"));
+    CHECK_THROWS(std::runtime_error, mi.plot_sensor("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.set_plot_time(0));
+    CHECK_THROWS(std::invalid_argument, mi.save_plots("plots.txt"));
+    CHECK_THROWS(std::runtime_error, mi.save_plots("plots.csv"));
+}
+
+static void gui_functions_in_window()
+{
+    using PANEL = DQ_MujocoInterface::PANEL;
+    using OPTION = DQ_MujocoInterface::VIEW_OPTION;
+    if (!DQ_MujocoInterface::is_gui_available())
+        return;
+    const std::filesystem::path folder = empty_folder("gui_functions_in_window");
+    glfwSetErrorCallback(count_glfw_error);
+    DQ_MujocoSceneBuilder scene("gui");
+    scene.add_floor();
+    scene.add_box("box", 1 + E_*0.5*(0.5*k_), {0.1, 0.1, 0.1}, BODY::FREE);
+    scene.add_camera("camera", 1 + E_*0.5*(2*k_));
+    scene.add_imu("imu", DQ(1), "box");
+    scene.add_light("lamp", 0.5*i_ + 3*k_);
+    const auto arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_", 1 + E_*0.5*(1*i_));
+    DQ_MujocoInterface mi;
+    mi.load_model(scene.build());
+    auto image = [&](const std::string& name) {
+        const std::string file = (folder / name).string();
+        mi.save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+        return read_binary(file);
+    };
+
+    // The view
+    image("first.png");
+    const std::string before = image("before.png");
+    mi.set_view_option(OPTION::SHADOWS, false);
+    CHECK(image("shadows.png") != before);
+    mi.set_view_option(OPTION::SHADOWS, true);
+    CHECK(image("same.png") == before);
+    const DQ_MujocoInterface::CameraView view = mi.get_camera_view();
+    mi.set_camera_view({0.5*k_, 2, 45, -20});
+    CHECK(image("view.png") != before);
+    mi.set_camera_view(view);
+    image("back.png");  // MuJoCo centers the infinite floor with the camera of the previous frame
+    CHECK(image("same_view.png") == before);
+    mi.set_view_camera("camera");
+    CHECK(image("camera.png") != before);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.add_camera("a_first", DQ(1)); });
+    CHECK(mi.get_view_camera() == "camera");  // with another id
+    mi.set_view_camera("");
+
+    // The panels and the selection
+    for (const PANEL panel : {PANEL::SCENE, PANEL::JOINTS, PANEL::NAVIGATION_GIZMO})
+    {
+        CHECK(mi.is_panel_visible(panel));
+        mi.set_panel_visible(panel, false);
+        CHECK(!mi.is_panel_visible(panel));
+    }
+    show_for(mi, 0.1);
+    mi.reset_panels();
+    CHECK(mi.is_panel_visible(PANEL::SCENE));
+    mi.select("box");
+    CHECK(mi.get_selected_body() == "box");
+    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.rename("box", "cube"); });
+    CHECK(mi.get_selected_body() == "cube" || mi.get_selected_body().empty());
+    mi.select("camera");
+    CHECK(mi.get_selected_body().empty());
+    mi.select("");
+    mi.set_camera_window("camera", true, true);
+
+    // The plots
+    CHECK(!mi.is_panel_visible(PANEL::PLOTS));
+    mi.plot_joint(arm.joint_names.at(0), DQ_MujocoInterface::JOINT_SIGNAL::VELOCITY);
+    mi.plot_sensor("imu_angular_velocity");
+    CHECK(mi.is_panel_visible(PANEL::PLOTS));
+    mi.set_plot_time(1);
+    show_for(mi, 0.2);
+    for (int i = 0; i < 100; i++)
+        mi.trigger_next_simulation_step();
+    show_for(mi, 0.2);
+    mi.set_plots_frozen(true);
+    const std::string file = (folder / "plots.csv").string();
+    mi.save_plots(file);
+    const std::string csv = read_binary(file);
+    CHECK(csv.find(arm.joint_names.at(0) + ".velocity") != std::string::npos);
+    CHECK(csv.find("imu_angular_velocity") != std::string::npos);
+    CHECK(std::count(csv.begin(), csv.end(), '\n') > 90);
+    mi.remove_plot("imu_angular_velocity");
+    mi.save_plots(file);
+    CHECK(read_binary(file).find("imu_angular_velocity") == std::string::npos);
+    mi.remove_plots();
+    CHECK_THROWS(std::runtime_error, mi.save_plots(file));
+
+    CHECK(!mi.undo());
+    CHECK(!mi.should_close_window());
+    mi.close_window();
+    CHECK(mi.should_close_window());
+}
+
 // What each mode draws, seen in the images of the 3D view: whether they change when an object is moved
 static void view_modes_in_window()
 {
@@ -5323,6 +5871,16 @@ int main(int argc, char** argv)
         {"shadows_and_reflections_in_window_mode", shadows_and_reflections_in_window_mode},
         {"view_modes", view_modes},
         {"view_modes_in_window", view_modes_in_window},
+        {"view_options", view_options},
+        {"camera_view", camera_view},
+        {"trajectory_styles", trajectory_styles},
+        {"harness_values", harness_values},
+        {"external_wrench", external_wrench},
+        {"initial_poses", initial_poses},
+        {"element_properties", element_properties},
+        {"change_objects", change_objects},
+        {"window_functions_without_window", window_functions_without_window},
+        {"gui_functions_in_window", gui_functions_in_window},
     };
 
     std::vector<std::string> selected;

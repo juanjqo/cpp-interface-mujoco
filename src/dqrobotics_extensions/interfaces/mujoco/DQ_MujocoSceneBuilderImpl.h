@@ -52,6 +52,12 @@ public:
 
     // The bodies whose name was changed, by their new name: edit_scene() gives them their state
     std::map<std::string, std::string> renamed_bodies_;
+    std::map<std::string, std::string> renamed_sites_;
+
+    // An object has another type of body: MuJoCo does not adapt the keyframes, so edit_scene() does it. And the objects
+    // that set_body() changed, which edit_scene() leaves where they are now.
+    bool new_body_types_ = false;
+    std::set<std::string> retyped_bodies_;
 
     // The sites moved with attach_site(): edit_scene() does not give them the pose set with set_site_pose()
     std::set<std::string> attached_sites_;
@@ -96,6 +102,11 @@ public:
     static void set_light_pose(mjsLight* light, const DQ_robotics::DQ& position, const DQ_robotics::DQ& direction);
     // A light without a name is found by its id, to give it one (and without new_name, it has none again)
     void rename_light(const std::string& name, const std::string& new_name, const int& id = -1);
+    void rename(const mjtObj& type, const std::string& name, const std::string& new_name);
+    // The type of the element with that name (see ELEMENT)
+    mjtObj find_type(const std::string& name, const ELEMENT& type, const std::string& function_name) const;
+    static mjtObj to_mujoco(const ELEMENT& type);  // mjOBJ_UNKNOWN: ANY
+    static mjtGeom to_mujoco(const SITE_SHAPE& shape);
     // Changes the name of a site, and of its sensors that are named after it
     void rename_site(const std::string& name, const std::string& new_name);
 
@@ -117,6 +128,7 @@ public:
         double geom_pos[3] = {0, 0, 0}, geom_quat[4] = {1, 0, 0, 0};  // where the geometry is now
         float rgba[4] = {0, 0, 0, 1};
         double mass = 0;  // its mass now, or the new one: a new shape keeps the mass
+        bool default_mass = false;  // mass is not used: it has none, and MuJoCo computes it with its density
         double friction = 0;
         bool collides = true;
         BODY body = BODY::FIXED;

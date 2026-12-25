@@ -20,6 +20,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <string>
 #include <vector>
 #include "mujoco/mujoco.h"
+#include "DQ_MujocoElementValues.h"
 #include "DQ_MujocoSignals.h"
 #include "DQ_MujocoViewMode.h"
 
@@ -122,7 +123,7 @@ public:
      */
     struct Trajectory
     {
-        std::string name;       // of a trail of the GUI, the name of its body or site
+        std::string name;       // for the methods of DQ_MujocoInterface (see gui_trail_name())
         bool of_gui = false;    // added in the GUI: the others are of the program, and can only be hidden
         bool is_trail = false;
         bool of_site = false;   // the trail of a site, instead of a body
@@ -135,18 +136,19 @@ public:
 
     /**
      * @brief What the viewer thread gives the GUI to draw a frame. The caller holds the viewer lock,
-     *        which protects m (its structure), opt, scn, cam and tracking_body.
+     *        which protects m (its structure), opt, scn and cam. The GUI only shows them: to change something, it calls
+     *        the methods of DQ_MujocoInterface (see Call), or while it is dragged, it gives it to the viewer thread
+     *        (gizmo_input(), camera_input(), ...), which does the same as those methods.
      */
     struct Frame
     {
         const mjModel* m;
         const State& state;
-        mjvOption& opt;
-        mjvScene& scn;
-        mjvCamera& cam;
-        std::string& tracking_body;  // body followed by the camera (empty: none)
-        bool& center_of_mass_projection;  // with the centers of mass (mjVIS_COM)
-        bool& support_polygons;  // of the robots with a floating base
+        const mjvOption& opt;
+        const mjvScene& scn;
+        const mjvCamera& cam;
+        bool center_of_mass_projection;  // with the centers of mass (mjVIS_COM)
+        bool support_polygons;  // of the robots with a floating base
         Statistics statistics;
         int window_width, window_height;            // screen coordinates (mouse, layout)
         int framebuffer_width, framebuffer_height;  // pixels (rendering)
@@ -169,8 +171,15 @@ public:
         bool step = false;               // trigger_next_simulation_step(), if not running
         bool reset = false;              // reset_simulation(), to reset_keyframe if >= 0
         int reset_keyframe = -1;
-        int history = 0;                 // changes of the scene to undo (< 0) or to redo
-        std::optional<DQ_MujocoInterface::VIEW_MODE> view_mode = std::nullopt;  // set_view_mode()
+    };
+
+    /**
+     * @brief A call of the methods of DQ_MujocoInterface asked in the GUI, which the main thread runs as if the program did it.
+     */
+    struct Call
+    {
+        std::function<void(DQ_MujocoInterface&)> run;
+        std::string error;  // shown in the status bar if it throws
     };
 
     /**
@@ -245,21 +254,6 @@ public:
     };
 
     /**
-     * @brief The bodies that the gizmo moves: FREE bodies (a free joint: objects, floating bases),
-     *        KINEMATIC bodies (mocap), and FIXED bodies attached to the world (e.g., the base of a
-     *        fixed robot, which moves the whole robot). Bodies moved by their joints have no gizmo.
-     */
-    enum class Movable { NONE, FREE, KINEMATIC, FIXED };
-    static Movable movable(const mjModel* m, const int& body);
-
-    /**
-     * @brief A light has a direction, instead of a rotation. To move it as the others, it has the rotation of a frame that
-     *        looks along the light, as the cameras: along its -z axis. Its turn about that axis has no effect.
-     */
-    static void light_quat(const mjtNum dir[3], mjtNum quat[4]);
-    static void light_direction(const mjtNum quat[4], mjtNum dir[3]);
-
-    /**
      * @brief The pose given to a body with the gizmo in the last frame. While the gizmo is dragged,
      *        the body is held at that pose.
      */
@@ -270,29 +264,6 @@ public:
         int body = -1;
         mjtNum pos[3] = {0, 0, 0};
         mjtNum quat[4] = {1, 0, 0, 0};
-    };
-
-    /**
-     * @brief The pose (in the frame of its body) and the shape given to a site in the last frame, with the gizmo or in
-     *        the Properties panel. Or those of a camera, whose shape is its field of view, or a light (see light_quat()).
-     */
-    struct SiteInput
-    {
-        bool moved = false;
-        bool new_shape = false;
-        mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA or mjOBJ_LIGHT
-        int id = -1;
-        mjtNum pos[3] = {0, 0, 0};
-        mjtNum quat[4] = {1, 0, 0, 0};
-        int shape = mjGEOM_SPHERE;
-        mjtNum size[3] = {0, 0, 0};
-        float rgba[4] = {0, 0, 0, 1};  // also of a light (its diffuse color)
-        mjtNum fovy = 45;  // degrees
-        // Of a light
-        int light_type = mjLIGHT_SPOT;
-        bool active = true;
-        bool shadows = true;
-        float cutoff = 45;  // half of the angle of the cone of a spot light, in degrees
     };
 
     /**
@@ -348,22 +319,23 @@ public:
     };
 
     /**
-     * @brief The change of the trajectories asked in the last frame.
+     * @brief A trail whose color, width or length was changed in the last frame.
      */
     struct TrajectoryInput
     {
-        enum class Action
-        {
-            NONE,
-            ADD,           // a trail of the GUI, with the values of trajectory
-            REMOVE,        // a trail of the GUI
-            CLEAR,         // the points of a trail of the GUI
-            CHANGE,        // to the values of trajectory (only hidden, if it is of the program)
-            CLEAR_TRAILS,  // the points of all the trails
-            HIDE_ALL       // or show them, as trajectory.hidden
-        };
-        Action action = Action::NONE;
+        bool changed = false;
         Trajectory trajectory;
+    };
+    // The points of a trail of the GUI with that length (m), at most 2000: those of a long one are farther from each other
+    static void trail_points(const float& length, int& max_points, double& min_distance);
+
+    /**
+     * @brief The direction given to the view with the navigation gizmo in the last frame (degrees).
+     */
+    struct CameraInput
+    {
+        bool changed = false;
+        double azimuth = 0, elevation = 0;
     };
 
     /**
@@ -388,6 +360,7 @@ public:
     // Whether a body is selected: Ctrl + drag in the 3D view is then for the body, not the camera
     bool has_selection() const { return has_selection_; }
     Requests take_requests();
+    std::vector<Call> take_calls();
     CaptureRequest take_capture_request();
     std::vector<SceneEdit> take_scene_edits();
     FileRequest take_file_request();
@@ -423,6 +396,17 @@ public:
     void scene_edit_failed();
     void clear_profiler();  // another model was loaded
     void clear_plots();
+    void deselect();
+    bool& panel(const DQ_MujocoInterface::PANEL& panel);  // whether it is shown
+    void reset_panels();
+    // The Plots panel. The signals of the program are hidden instead of removed, since their samples keep coming.
+    void add_plot(const mjModel* m, const PlotSource::Kind& kind, const int& object);
+    void remove_plot(const std::string& name);
+    void remove_plots();
+    void set_plot_time(const int& seconds);
+    void set_plots_frozen(const bool& frozen);
+    // Writes in a file what the plots show, with all their samples. Empty if there is nothing
+    std::function<void(const std::string&)> plots_to_save() const;
     // The samples of the plots since the last frame, and the names of those of the program
     void add_samples(const SignalBuffer::Samples& samples, const std::function<std::string(const int&)>& program_name);
     bool plots_changed() const { return plots_changed_; }
@@ -430,6 +414,7 @@ public:
     // those that are gone are removed. Returns what must be sampled.
     std::vector<PlotSource> update_plots(const mjModel* m);
     void show_camera_window(const std::string& camera, const bool& show);
+    void show_camera_depth(const std::string& camera, const bool& depth);  // instead of the colors
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
@@ -440,11 +425,14 @@ public:
     // The pose given to a body with the gizmo or the Pose fields of the Properties panel
     const GizmoInput& gizmo_input() const { return gizmo_; }
     const JointInput& joint_input() const { return joint_; }
-    const SiteInput& site_input() const { return site_; }
+    // The pose (in the frame of its body) and the shape given to a site, a camera or a light in the last frame, with the gizmo
+    // or in the Properties panel
+    const ElementValues& site_input() const { return site_; }
     // Changes with each click, and each time that another field is edited: what changes in between is one change
     int interaction() const { return interaction_; }
     const HarnessInput& harness_input() const { return harness_; }
     const TrajectoryInput& trajectory_input() const { return trajectory_; }
+    const CameraInput& camera_input() const { return camera_; }
     // Makes the geoms of the selected body and of its children glow, in the selection color (amber) (call it
     // after mjv_updateScene(), which makes the geoms of the frame)
     void highlight_selection(const mjModel* m, mjvScene& scn) const;
@@ -471,6 +459,7 @@ private:
 
     std::mutex requests_mutex_;
     Requests requests_;
+    std::vector<Call> calls_;
     CaptureRequest capture_request_;
     std::vector<SceneEdit> scene_edits_;
     FileRequest file_request_;
@@ -521,7 +510,7 @@ private:
     };
     Object object_;
     std::set<std::pair<int, std::string>> added_;  // the sites and the bodies added in the GUI
-    SiteInput site_;
+    ElementValues site_;
     bool site_in_body_ = true;     // its Pose fields are relative to its body, instead of the world
     char edited_name_[128] = "";     // while it is edited
     std::pair<int, std::string> edited_name_of_{0, ""};  // the type and the name of its object
@@ -575,7 +564,8 @@ private:
     // The harness edited in the Properties panel
     HarnessInput harness_;
 
-    // The trajectory changed in the Properties or the Visualization panel
+    CameraInput camera_;
+    // The trail changed in the Properties panel
     TrajectoryInput trajectory_;
     int trails_added_ = 0;  // each new trail has the next color
     bool show_scene_ = true;
@@ -650,6 +640,9 @@ private:
     void _process_events();
     void _apply_style();
     void _request(const Requests& request);
+    void _call(std::function<void(DQ_MujocoInterface&)> run, const std::string& error = "The action failed");
+    void _undo();
+    void _redo();
     void _request_capture(const CaptureRequest::Action& action,
                           const std::function<void(const std::string&)>& save = nullptr);
 
@@ -703,14 +696,12 @@ private:
     void _visualization_panel(const Frame& frame);
     void _update_profiler(const State& state);
     void _profiler_panel(const Frame& frame);
-    void _add_plot(const mjModel* m, const PlotSource::Kind& kind, const int& object);
     void _joint_plot_menu(const mjModel* m, const int& joint);
     void _plots_panel(const Frame& frame);
     void _plots_bar(const Frame& frame);
     void _add_plot_menu(const mjModel* m);
     // Draws a plot, and returns whether it was closed. Sets hovered if the mouse is over it.
     bool _draw_plot(const mjModel* m, const Plot& plot, const float& width, const float& height, bool& hovered);
-    void _save_plots();
     void _profiler_chart(const float& height);
     void _about_window();
     void _draw_logo(const float& size);

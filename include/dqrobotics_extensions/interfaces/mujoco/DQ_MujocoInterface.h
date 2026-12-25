@@ -112,6 +112,134 @@ public:
     };
 
     /**
+     * @brief What the window can draw (see set_view_option()), as the checkboxes of the Visualization panel of the GUI.
+     *
+     * - SHADOWS, REFLECTIONS, SKYBOX, HAZE, FOG: effects of the rendering.
+     * - JOINTS, ACTUATORS, INERTIAS, CONTACT_POINTS, CONTACT_FORCES, CAMERAS, LIGHTS, TENDONS, RANGEFINDERS, CONSTRAINTS:
+     *   the elements of the model with that name.
+     * - TRANSPARENT: the moving bodies are translucent.
+     * - CONVEX_HULLS: the meshes that collide are drawn as their convex hulls.
+     * - STATIC_BODIES: the bodies that are fixed to the world.
+     * - TEXTURES: of the materials.
+     * - PERTURBED_BODY, PERTURBATION_FORCES: the body dragged with the mouse, and the force on it.
+     * - CENTERS_OF_MASS: that of each robot (see set_center_of_mass_view()), and GROUND_PROJECTIONS, their projections.
+     * - SUPPORT_POLYGONS: that of each robot with a floating base (see set_support_polygon_view()).
+     */
+    enum class VIEW_OPTION
+    {
+        SHADOWS,
+        REFLECTIONS,
+        SKYBOX,
+        HAZE,
+        FOG,
+        JOINTS,
+        ACTUATORS,
+        INERTIAS,
+        CONTACT_POINTS,
+        CONTACT_FORCES,
+        TRANSPARENT,
+        CONVEX_HULLS,
+        CAMERAS,
+        LIGHTS,
+        TENDONS,
+        RANGEFINDERS,
+        CONSTRAINTS,
+        STATIC_BODIES,
+        TEXTURES,
+        PERTURBED_BODY,
+        PERTURBATION_FORCES,
+        CENTERS_OF_MASS,
+        GROUND_PROJECTIONS,
+        SUPPORT_POLYGONS
+    };
+
+    /**
+     * @brief The elements whose frames are drawn (see set_view_frames()).
+     */
+    enum class VIEW_FRAMES
+    {
+        NONE,
+        BODIES,
+        GEOMETRIES,
+        SITES,
+        CAMERAS,
+        LIGHTS,
+        CONTACTS,
+        WORLD
+    };
+
+    /**
+     * @brief The elements whose names, or values, are written in the view (see set_view_labels()).
+     */
+    enum class VIEW_LABELS
+    {
+        NONE,
+        BODIES,
+        JOINTS,
+        GEOMETRIES,
+        SITES,
+        CAMERAS,
+        LIGHTS,
+        TENDONS,
+        ACTUATORS,
+        CONSTRAINTS,
+        FLEXES,
+        SKINS,
+        SELECTION,
+        SELECTION_POINT,
+        CONTACTS,
+        CONTACT_FORCES,
+        ISLANDS
+    };
+
+    /**
+     * @brief The elements that MuJoCo has in groups, from 0 to 5, to show or hide them (see set_view_group()).
+     */
+    enum class VIEW_GROUP
+    {
+        GEOMETRIES,
+        SITES,
+        JOINTS
+    };
+
+    /**
+     * @brief The point of view of the window (see set_camera_view()): it looks at a point from a distance.
+     */
+    struct CameraView
+    {
+        DQ_robotics::DQ target{0};  ///< the point it looks at: a pure quaternion, in meters, in the world
+        double distance = 2;        ///< from the target, in meters
+        double azimuth = 90;        ///< of the direction it looks along, in degrees: 0 along the x axis, 90 along y
+        double elevation = -45;     ///< of that direction, in degrees: negative to look down, -90 from above
+    };
+
+    /**
+     * @brief The panels of the GUI, and its gizmo to turn the view (see set_panel_visible()).
+     */
+    enum class PANEL
+    {
+        SCENE,
+        PROPERTIES,
+        JOINTS,
+        SENSORS,
+        VISUALIZATION,
+        PROFILER,
+        PLOTS,
+        NAVIGATION_GIZMO
+    };
+
+    /**
+     * @brief What is plotted of a joint (see plot_joint()): its position or its velocity, with the ones that its actuator
+     *        moves it to, or the force of the actuator.
+     */
+    enum class JOINT_SIGNAL
+    {
+        POSITION,
+        VELOCITY,
+        FORCE
+    };
+
+    /**
      * @brief How a harness pulls its body (see add_harness()).
      *
      * - ROPE: only when it is taut (longer than its length), and it never pushes.
@@ -121,6 +249,55 @@ public:
     {
         ROPE,
         SPRING
+    };
+
+    /**
+     * @brief The values of a harness (see add_harness(), get_harness() and set_harness()).
+     */
+    struct Harness
+    {
+        DQ_robotics::DQ anchor{0};      ///< the point of the world it hangs from: a pure quaternion, in meters
+        double length = 0;              ///< in meters
+        double stiffness = 200;         ///< in N/m
+        double damping = 100;           ///< in N s/m
+        HARNESS_TYPE type = HARNESS_TYPE::ROPE;
+        DQ_robotics::DQ attachment{0};  ///< where it holds the body: a pure quaternion, in the frame of the body
+        double swing_damping = 0.5;     ///< in 1/s
+        bool enabled = true;            ///< false: the body is released
+    };
+
+    /**
+     * @brief The values of a site (see get_site_properties() and set_site_properties()).
+     */
+    struct SiteProperties
+    {
+        DQ_robotics::DQ pose{1};  ///< in the frame of its body
+        DQ_MujocoSceneBuilder::SITE_SHAPE shape = DQ_MujocoSceneBuilder::SITE_SHAPE::SPHERE;
+        Eigen::Vector3d size{0.02, 0.02, 0.02};  ///< in meters, as SITE_SHAPE describes
+        Eigen::Vector4d rgba{1, 0, 0, 0.5};
+    };
+
+    /**
+     * @brief The values of a camera of the model (see get_camera_properties() and set_camera_properties()).
+     */
+    struct CameraProperties
+    {
+        DQ_robotics::DQ pose{1};  ///< in the frame of its body. It looks along the -z axis
+        double fovy = 45;         ///< its vertical field of view, in degrees
+    };
+
+    /**
+     * @brief The values of a light (see get_light_properties() and set_light_properties()).
+     */
+    struct LightProperties
+    {
+        DQ_robotics::DQ position{0};                ///< in the frame of its body, in meters
+        DQ_robotics::DQ direction{0, 0, 0, -1};     ///< in the frame of its body
+        bool directional = false;                   ///< as the sun, instead of a spot light
+        bool enabled = true;
+        bool shadows = true;
+        double cutoff = 45;                         ///< of a spot light: half of the angle of its cone, in degrees
+        Eigen::Vector3d color{0.7, 0.7, 0.7};
     };
 
     /**
@@ -201,6 +378,9 @@ public:
     // Each edit stalls the simulation while it is recompiled (longer with meshes): prefer building
     // the scene before the control loop starts.
     void edit_scene(const std::function<void(DQ_MujocoSceneBuilder&)>& edit);
+    // Undo and redo the changes of the scene made in the GUI, as its Edit menu. False if there is nothing to undo or redo
+    bool undo();
+    bool redo();
     // Save the scene in a file, with its meshes and textures next to it, to load it later with load_model()
     void save_model(const std::string& file);
 
@@ -219,18 +399,35 @@ public:
 
     // Processes the window events: call it regularly from the main thread (e.g., as the loop condition)
     bool should_close_window() const;
+    void close_window();  // as its close button: should_close_window() is then true
 
     //Visualization tools
     // How the window draws the scene, as the buttons of the GUI. It can be set before load_model().
     void set_view_mode(const VIEW_MODE& mode);
     VIEW_MODE get_view_mode() const;
+    // What it draws, as the checkboxes of the Visualization panel of the GUI
+    void set_view_option(const VIEW_OPTION& option, const bool& flag);
+    bool get_view_option(const VIEW_OPTION& option) const;
+    void set_view_frames(const VIEW_FRAMES& frames);
+    VIEW_FRAMES get_view_frames() const;
+    void set_view_labels(const VIEW_LABELS& labels);
+    VIEW_LABELS get_view_labels() const;
+    void set_view_group(const VIEW_GROUP& type, const int& group, const bool& flag);
+    bool get_view_group(const VIEW_GROUP& type, const int& group) const;
+    // Shorthands of the most common ones
     void set_wireframe_view(const bool& flag);
     void set_joint_view(const bool& flag);
     void set_contact_view(const bool &flag);
     void set_center_of_mass_view(const bool& flag);
     void set_support_polygon_view(const bool& flag);
     void set_site_frame_view(const bool& flag);
+    // The point of view: free (it can be moved with the mouse), following a body, or that of a camera of the model
+    void set_camera_view(const CameraView& view);
+    CameraView get_camera_view() const;
     void set_camera_tracking(const std::string& bodyname);
+    std::string get_camera_tracking() const;
+    void set_view_camera(const std::string& cameraname);  // empty: free again
+    std::string get_view_camera() const;
     // Shadows and reflections of the window, as the checkboxes of the GUI. Turning them off makes the
     // rendering faster, e.g. without a GPU. They can be set before load_model().
     void set_shadows_enabled(const bool& flag);
@@ -247,11 +444,25 @@ public:
     // The GUI as an editor of models (as the program mujoco_editor), which can also open other ones
     void set_editor_enabled(const bool& flag);
     bool is_editor_enabled() const;
+    // The panels, as its View menu, and what is selected
+    void set_panel_visible(const PANEL& panel, const bool& flag);
+    bool is_panel_visible(const PANEL& panel) const;
+    void reset_panels();  // to their places
+    void select(const std::string& name,  // empty: nothing
+                const DQ_MujocoSceneBuilder::ELEMENT& type = DQ_MujocoSceneBuilder::ELEMENT::ANY);
+    std::string get_selected_body() const;
 
     // Signals of the program (e.g., the error of the controller) in the Plots panel of the GUI, which can also show the
     // joints and the sensors
     void plot(const std::string& name, const double& value);
     void plot(const std::string& name, const VectorXd& values);
+    void plot_joint(const std::string& jointname, const JOINT_SIGNAL& signal = JOINT_SIGNAL::POSITION);
+    void plot_sensor(const std::string& sensorname);
+    void remove_plot(const std::string& name);  // those of a joint, a sensor or a signal
+    void remove_plots();
+    void set_plot_time(const int& seconds);     // shown in the plots
+    void set_plots_frozen(const bool& flag);
+    void save_plots(const std::string& file);   // the times shown, in a .csv file
 
     // Screenshots (.png) and videos (.mp4 or .gif, with ffmpeg) of the window
     void save_screenshot(const std::string& file, const CAPTURE_AREA& area = CAPTURE_AREA::WINDOW);
@@ -305,9 +516,24 @@ public:
     DQ_robotics::DQ get_body_pose(const std::string& bodyname) const;
     // Moves a KINEMATIC body (a MuJoCo mocap body), also while the simulation runs
     void            set_body_pose(const std::string& bodyname, const DQ_robotics::DQ& pose);
+    // Where a body starts, also after a reset and in save_model(), as the gizmo of the GUI before the simulation
+    // starts. A FIXED body of the world (e.g., the base of an arm) moves at once
+    void            set_initial_pose(const std::string& bodyname, const DQ_robotics::DQ& pose);
+    // A wrench f + E_*tau (in the world, about the origin of the body) that acts on a body from now on, until it is
+    // DQ(0) or the simulation is reset
+    void            set_external_wrench(const std::string& bodyname, const DQ_robotics::DQ& wrench);
 
     DQ_robotics::DQ get_site_pose(const std::string& objectname) const;
     void set_site_pose(const std::string& objectname, const DQ_robotics::DQ& pose);
+
+    // The values of the sites, the cameras and the lights, as the Properties panel of the GUI. They change at once,
+    // without recompiling the scene, and they are kept by reset_simulation(), edit_scene() and save_model()
+    SiteProperties get_site_properties(const std::string& sitename) const;
+    void set_site_properties(const std::string& sitename, const SiteProperties& properties);
+    CameraProperties get_camera_properties(const std::string& cameraname) const;
+    void set_camera_properties(const std::string& cameraname, const CameraProperties& properties);
+    LightProperties get_light_properties(const std::string& lightname) const;
+    void set_light_properties(const std::string& lightname, const LightProperties& properties);
 
     // Sensors (MuJoCo <sensor> elements, or added with DQ_MujocoSceneBuilder::add_imu(), ...), also
     // while the simulation runs. Any sensor by its name, or the common ones by their site:
@@ -331,7 +557,7 @@ public:
     void stop_camera(const std::string& cameraname);
     CameraImage get_camera_image(const std::string& cameraname) const;
     // Shows the images of a camera in a floating window of the GUI (it does not need start_camera())
-    void set_camera_window(const std::string& cameraname, const bool& flag);
+    void set_camera_window(const std::string& cameraname, const bool& flag, const bool& show_depth = false);
 
     // Reference frames: created at runtime and only drawn in the viewer (no XML, no physics)
     void add_reference_frame(const std::string& name,
@@ -362,6 +588,14 @@ public:
     std::vector<DQ_robotics::DQ> get_trajectory(const std::string& name) const;
     void clear_trajectory(const std::string& name);  // removes its points: a trail starts again
     void remove_trajectory(const std::string& name);
+    std::vector<std::string> get_trajectory_names() const;
+    void set_trajectory_style(const std::string& name, const Eigen::Vector4d& rgba, const double& line_width = 3.0);
+    void set_trajectory_visible(const std::string& name, const bool& flag);
+    bool is_trajectory_visible(const std::string& name) const;
+    void set_trajectories_visible(const bool& flag);  // all of them
+    // Only trails: how many points they keep, and their distance. And to start all of them again
+    void set_trail_length(const std::string& name, const int& max_points, const double& min_distance = 0.002);
+    void clear_trails();
 
     // Center of mass of a body and everything attached below it (e.g., the floating base: the whole
     // robot), in the world (a pure quaternion), also while the simulation runs
@@ -407,6 +641,9 @@ public:
     void set_harness_length(const std::string& bodyname, const double& length);
     void set_harness_enabled(const std::string& bodyname, const bool& flag);
     void remove_harness(const std::string& bodyname);
+    std::vector<std::string> get_harness_names() const;  // the bodies that have one
+    Harness get_harness(const std::string& bodyname) const;
+    void set_harness(const std::string& bodyname, const Harness& harness);  // all its values
 
     // Welds (added with DQ_MujocoSceneBuilder::add_weld(), or MuJoCo <weld> elements), also while the
     // simulation runs: while a weld is enabled, its bodies keep the relative pose they had when it was
