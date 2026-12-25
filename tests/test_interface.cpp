@@ -6289,6 +6289,20 @@ static void replay_in_real_time()
     mi.set_replay_time(0);
     CHECK(std::abs(replayed(2, 0.2) - 2) < 0.4);
 
+    // The speed can change all the time, also when the replay takes longer than that to move one step
+    const double slow = 0.1;
+    mi.set_replay_time(0);
+    mi.start_simulation();
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 300; i++)
+    {
+        mi.set_replay_speed(i % 2 == 0 ? slow : 1.2*slow);
+        sleep_for(0.001);
+    }
+    mi.stop_simulation();
+    const double slow_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(std::abs(mi.get_replay_time()/slow_time - 1.1*slow) < 0.3*slow);
+
     // It stops at the ends, and it can go on from there
     mi.set_replay_speed(20);
     mi.start_simulation();

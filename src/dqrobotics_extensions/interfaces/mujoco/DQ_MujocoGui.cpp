@@ -3250,7 +3250,7 @@ void MujocoGui::_replay_bar(const Frame& frame, const float view_rect[4])
         const bool running = frame.statistics.running;
         char time[64], speed[32];
         std::snprintf(time, sizeof(time), "%.2f / %.2f s", replay_dragged_ ? replay_drag_ : replay.time, replay.duration);
-        std::snprintf(speed, sizeof(speed), "%gx###speed", replay.speed);
+        std::snprintf(speed, sizeof(speed), "%.3gx###speed", replay.speed);
 
         // What fits
         const float spacing = style.ItemSpacing.x;

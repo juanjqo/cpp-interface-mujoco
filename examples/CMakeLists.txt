@@ -19,6 +19,7 @@ set(ROBOT_EXAMPLES
     force_sensor
     save_signals
     record_and_replay
+    dodge_ball
     cameras
     mobile_manipulator
     demo

@@ -5681,6 +5681,26 @@ public:
         return replaying_ && (replay_speed_ > 0 ? replay_step_ >= replay_steps_ : replay_step_ == 0);
     }
 
+    /**
+     * @brief _set_replay_speed changes the speed from now on. The caller must hold physics_mutex_.
+     */
+    void _set_replay_speed(const double& speed)
+    {
+        const double previous_speed = replay_speed_.exchange(speed);
+        if (!model_loaded_)
+            return;
+        const double anchor_step = anchor_replay_step_;
+        const auto anchor_time = anchor_wall_time_;
+        _anchor_real_time();
+        // The part of a step already elapsed is kept: otherwise, a slow replay whose speed changes often does not advance
+        if (replaying_ && simulation_running_)
+        {
+            const double step = anchor_replay_step_;
+            const double elapsed_time = std::chrono::duration<double>(anchor_wall_time_ - anchor_time).count();
+            anchor_replay_step_ = std::clamp(anchor_step + previous_speed * elapsed_time / replay_timestep_, step - 1, step + 1);
+        }
+    }
+
     void _set_replay_step(const long& step)
     {
         std::lock_guard<std::mutex> lock(physics_mutex_);
@@ -8857,9 +8877,7 @@ void DQ_MujocoInterface::set_replay_speed(const double& speed)
     if (!std::isfinite(speed) || speed == 0)
         throw std::invalid_argument(error_msg_layout_ + "set_replay_speed. The speed must be finite, and not zero.");
     std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
-    impl_->replay_speed_ = speed;
-    if (impl_->model_loaded_)
-        impl_->_anchor_real_time();
+    impl_->_set_replay_speed(speed);
 }
 
 double DQ_MujocoInterface::get_replay_speed() const
