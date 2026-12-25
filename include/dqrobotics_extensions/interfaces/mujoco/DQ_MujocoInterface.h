@@ -99,7 +99,8 @@ public:
      * - WIREFRAME: the edges of the geometries.
      * - NORMAL: as the model defines it.
      * - DYNAMIC: each body with the color of how it moves: by the physics (green), by the program
-     *   (kinematic, purple), or not at all (fixed, gray and translucent; the ground, darker).
+     *   (kinematic, purple), or not at all (fixed, gray and translucent; the ground, darker). It shows the
+     *   centers of mass and the support polygons of the robots, which can be hidden with set_view_option().
      * - COLLISION: only the geometries that can collide, also if the model hides them. The meshes are
      *   drawn as MuJoCo uses them: their convex hulls.
      */

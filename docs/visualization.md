@@ -18,6 +18,10 @@ mi.set_view_mode(VIEW_MODE::COLLISION);
 | `DYNAMIC` | Each body with the color of how it moves: by the physics (green), by the program (`KINEMATIC`, purple) or not at all (gray and translucent; the ground, darker) |
 | `COLLISION` | Only the geometries that can collide (in CoppeliaSim, the respondable shapes), also if the model hides them in a group or makes them transparent. The meshes are drawn as MuJoCo uses them: their convex hulls |
 
+`DYNAMIC` also shows the [centers of mass](#center-of-mass) of the robots, and the [support polygons](#support-polygon) of
+those with a floating base. They can be hidden with the checkboxes of the Visualization panel or with `set_view_option()`. When
+the mode ends, they are hidden again, unless you had chosen to show them.
+
 `COLLISION` shows, e.g., why two bodies touch before their meshes do, or pass through each other. If the model has no
 separate collision geometries, as the generic robots, it draws the same shapes as `NORMAL` in one color.
 

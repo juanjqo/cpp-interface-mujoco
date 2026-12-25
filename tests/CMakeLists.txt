@@ -154,6 +154,7 @@ set(TESTS
     shadows_and_reflections
     shadows_and_reflections_in_window_mode
     view_modes
+    dynamic_mode_options
     view_modes_in_window
     view_options
     camera_view

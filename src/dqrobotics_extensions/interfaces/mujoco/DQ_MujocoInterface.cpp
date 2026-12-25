@@ -327,6 +327,9 @@ public:
     // The effects of the rendering (mjRND_*: shadows, fog, ...), which the scene of each model takes
     std::array<mjtByte, mjNRNDFLAG> effects_{};
     VIEW_MODE view_mode_{VIEW_MODE::NORMAL};  // of set_view_mode(), with viewer_mutex_
+    // What the mode DYNAMIC turned on, and turns off when it ends
+    bool dynamic_shows_centers_of_mass_{false};
+    bool dynamic_shows_support_polygons_{false};
 
     // Physics thread
     std::unique_ptr<ThreadManager> physics_thread_;
@@ -963,6 +966,8 @@ public:
         opt_.frame = mjFRAME_SITE;
         support_polygon_view_ = false;
         center_of_mass_projection_ = true;
+        dynamic_shows_centers_of_mass_ = dynamic_shows_support_polygons_ = false;
+        _show_dynamic_options();
         if (rendering_ == RENDERING::WINDOW)
         {
             // When no title was given: the model name (<mujoco model="...">), if it has one, and the
@@ -1936,8 +1941,31 @@ public:
     void _set_view_mode(const VIEW_MODE& mode)
     {
         std::lock_guard<std::mutex> lock(viewer_mutex_);
+        if (mode != VIEW_MODE::DYNAMIC)
+        {
+            if (dynamic_shows_centers_of_mass_)
+                opt_.flags[mjVIS_COM] = 0;
+            if (dynamic_shows_support_polygons_)
+                support_polygon_view_ = false;
+            dynamic_shows_centers_of_mass_ = dynamic_shows_support_polygons_ = false;
+        }
         view_mode_ = mode;
         scn_.flags[mjRND_WIREFRAME] = mode == VIEW_MODE::WIREFRAME ? 1 : 0;
+        _show_dynamic_options();
+    }
+
+    /**
+     * @brief _show_dynamic_options shows the centers of mass and the support polygons, if the mode is DYNAMIC, until it
+     *        ends or they are hidden with set_view_option(). The caller must hold viewer_mutex_.
+     */
+    void _show_dynamic_options()
+    {
+        if (view_mode_ != VIEW_MODE::DYNAMIC)
+            return;
+        if (!opt_.flags[mjVIS_COM])
+            opt_.flags[mjVIS_COM] = dynamic_shows_centers_of_mass_ = true;
+        if (!support_polygon_view_)
+            support_polygon_view_ = dynamic_shows_support_polygons_ = true;
     }
 
     /**
@@ -5685,6 +5713,9 @@ void DQ_MujocoInterface::close_window()
  * mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::COLLISION);  // what the physics sees
  * @endcode
  *
+ * DYNAMIC also shows the centers of mass and the support polygons of the robots, and hides them again when it ends, unless they
+ * were already shown or they are changed in the meantime with set_view_option() or in the GUI.
+ *
  * It only changes the drawing: neither the simulation nor the images of the cameras. It can be called before
  * load_model(), and it is kept when the scene is edited or another model is loaded.
  */
@@ -5729,11 +5760,18 @@ void DQ_MujocoInterface::set_view_option(const VIEW_OPTION& option, const bool& 
     if (place.is_effect)
         impl_->effects_[place.index] = impl_->scn_.flags[place.index] = value;
     else if (place.index >= 0)
+    {
         impl_->opt_.flags[place.index] = value;
+        if (option == VIEW_OPTION::CENTERS_OF_MASS)
+            impl_->dynamic_shows_centers_of_mass_ = false;  // chosen by the user, also when the mode ends
+    }
     else if (option == VIEW_OPTION::GROUND_PROJECTIONS)
         impl_->center_of_mass_projection_ = flag;
     else
+    {
         impl_->support_polygon_view_ = flag;
+        impl_->dynamic_shows_support_polygons_ = false;
+    }
 }
 
 /**

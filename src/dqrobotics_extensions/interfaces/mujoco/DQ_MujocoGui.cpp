@@ -1748,7 +1748,8 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
         ImGui::SameLine();
         button("##dynamic", Icon::VIEW_DYNAMIC, VIEW_MODE::DYNAMIC,
                "Dynamic: how each body moves\n"
-               "Green: by the physics\nPurple: by the program (kinematic)\nGray: it is fixed");
+               "Green: by the physics\nPurple: by the program (kinematic)\nGray: it is fixed\n"
+               "It shows the centers of mass and the support polygons\n(see the Visualization panel)");
         ImGui::SameLine();
         button("##collision", Icon::VIEW_COLLISION, VIEW_MODE::COLLISION,
                "Collision: only the geometries that can collide,\nand the meshes as their convex hulls");

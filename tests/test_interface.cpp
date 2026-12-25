@@ -4984,6 +4984,62 @@ static void view_modes()
     CHECK(mi.get_view_mode() == VIEW_MODE::NORMAL);
 }
 
+// DYNAMIC shows the centers of mass and the support polygons, but the user decides
+static void dynamic_mode_options()
+{
+    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
+    using OPTION = DQ_MujocoInterface::VIEW_OPTION;
+    // Each one by itself: what is done with it does not change the other
+    for (const auto& [option, other] : {std::make_pair(OPTION::CENTERS_OF_MASS, OPTION::SUPPORT_POLYGONS),
+                                        std::make_pair(OPTION::SUPPORT_POLYGONS, OPTION::CENTERS_OF_MASS)})
+    {
+        DQ_MujocoInterface mi(HEADLESS);
+        auto check = [&, option = option, other = other](const bool& shown, const bool& other_shown) {
+            CHECK(mi.get_view_option(option) == shown);
+            CHECK(mi.get_view_option(other) == other_shown);
+        };
+        mi.set_view_mode(VIEW_MODE::DYNAMIC);  // before the model
+        mi.load_model("test_scene.xml");
+        check(true, true);
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_site("new_site", DQ(1)); });
+        check(true, true);
+        mi.set_view_mode(VIEW_MODE::NORMAL);
+        check(false, false);
+
+        // Hidden in the mode, until it is chosen again
+        mi.set_view_mode(VIEW_MODE::DYNAMIC);
+        mi.set_view_option(option, false);
+        check(false, true);
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("new_site"); });
+        check(false, true);
+        mi.set_view_mode(VIEW_MODE::DYNAMIC);
+        check(true, true);
+        mi.set_view_mode(VIEW_MODE::COLLISION);
+        check(false, false);
+
+        // Shown by the user, before or in the mode: it stays
+        mi.set_view_option(option, true);
+        mi.set_view_mode(VIEW_MODE::DYNAMIC);
+        mi.set_view_mode(VIEW_MODE::NORMAL);
+        check(true, false);
+        mi.set_view_option(option, false);
+        mi.set_view_mode(VIEW_MODE::DYNAMIC);
+        mi.set_view_option(option, true);
+        mi.set_view_mode(VIEW_MODE::NORMAL);
+        check(true, false);
+
+        // Another model starts with the default options, those of the mode
+        mi.load_model("test_scene.xml");
+        check(false, false);
+        mi.set_view_mode(VIEW_MODE::DYNAMIC);
+        mi.set_view_option(option, false);
+        mi.load_model("test_scene.xml");
+        check(true, true);
+        mi.set_view_mode(VIEW_MODE::NORMAL);
+        check(false, false);
+    }
+}
+
 // What the Visualization panel of the GUI changes
 static void view_options()
 {
@@ -5870,6 +5926,7 @@ int main(int argc, char** argv)
         {"shadows_and_reflections", shadows_and_reflections},
         {"shadows_and_reflections_in_window_mode", shadows_and_reflections_in_window_mode},
         {"view_modes", view_modes},
+        {"dynamic_mode_options", dynamic_mode_options},
         {"view_modes_in_window", view_modes_in_window},
         {"view_options", view_options},
         {"camera_view", camera_view},

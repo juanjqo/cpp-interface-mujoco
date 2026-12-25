@@ -46,7 +46,7 @@ simulation runs (free bodies are released with zero velocity). Fixed bodies, sit
 axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or drag the gizmo to turn the camera.
 
 The four buttons beside it (below it, if the 3D view is narrow) choose how the scene is drawn: **wireframe**,
-**normal**, **dynamic** (how each body moves) and **collision** (only what can collide). They are the
+**normal**, **dynamic** (how each body moves, the centers of mass and the support polygons) and **collision** (only what can collide). They are the
 [view modes](visualization.md#view-modes) of `set_view_mode()`.
 
 ## Adding and changing objects
