@@ -11,6 +11,12 @@ its license notice when a thread is created. The model of `GenericHumanoidRobot`
 G1 model of [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco) (BSD-3-Clause, see
 [its license](../cmake/third_party/unitree_mujoco/LICENSE)). It is not a product of Unitree Robotics.
 
+The GUI is made with [Dear ImGui](https://github.com/ocornut/imgui), [ImPlot](https://github.com/epezent/implot),
+[ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) and [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) (all
+MIT), which are downloaded at build time and built into the library. Its font is
+[Roboto](https://fonts.google.com/specimen/Roboto) (Apache-2.0, see
+[its notice](../cmake/third_party/roboto/NOTICE)), from the sources of Dear ImGui.
+
 The installation includes the licenses, in `share/doc/dqrobotics-interface-mujoco`: those of this library, and those
 of MuJoCo and of the libraries built into it (`third_party/`: libccd, LodePNG, MarchingCubeCpp, miniz, Qhull,
-tinyobjloader and TinyXML-2), and of the G1 model.
+tinyobjloader and TinyXML-2), of the libraries and the font of the GUI, and of the G1 model.
