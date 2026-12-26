@@ -3781,8 +3781,8 @@ static void scene_builder_textures()
     mj_deleteModel(m);
 }
 
-// An image of one pixel, without compression
-static std::string png_pixel(const int& r, const int& g, const int& b)
+// An image without compression, from its pixels (r, g, b), by rows
+static std::string png_image(const int& width, const int& height, const std::vector<std::array<int, 3>>& pixels)
 {
     auto number = [](const std::uint32_t& x) {
         return std::string{static_cast<char>(x >> 24), static_cast<char>(x >> 16), static_cast<char>(x >> 8), static_cast<char>(x)};
@@ -3797,16 +3797,31 @@ static std::string png_pixel(const int& r, const int& g, const int& b)
         }
         return number(static_cast<std::uint32_t>(data.size())) + type + data + number(~crc);
     };
-    const std::string row = {0, static_cast<char>(r), static_cast<char>(g), static_cast<char>(b)};
+    std::string rows;
+    for (std::size_t i = 0; i < pixels.size(); i++)
+    {
+        if (i % static_cast<std::size_t>(width) == 0)
+            rows += '\0';
+        for (const int& value : pixels[i])
+            rows += static_cast<char>(value);
+    }
     std::uint32_t sum1 = 1, sum2 = 0;
-    for (const char c : row)
+    for (const char c : rows)
     {
         sum1 = (sum1 + static_cast<unsigned char>(c)) % 65521;
         sum2 = (sum2 + sum1) % 65521;
     }
-    const std::string stored = std::string("\x78\x01\x01\x04\x00\xfb\xff", 7) + row + number((sum2 << 16) | sum1);
-    return "\x89PNG\r\n\x1a\n" + chunk("IHDR", number(1) + number(1) + std::string("\x08\x02\x00\x00\x00", 5))
+    const std::size_t size = rows.size();
+    const std::string stored = std::string("\x78\x01\x01", 3) + static_cast<char>(size & 255) + static_cast<char>(size >> 8)
+                               + static_cast<char>(~size & 255) + static_cast<char>((~size >> 8) & 255) + rows
+                               + number((sum2 << 16) | sum1);
+    return "\x89PNG\r\n\x1a\n" + chunk("IHDR", number(static_cast<std::uint32_t>(width)) + number(static_cast<std::uint32_t>(height)) + std::string("\x08\x02\x00\x00\x00", 5))
            + chunk("IDAT", stored) + chunk("IEND", "");
+}
+
+static std::string png_pixel(const int& r, const int& g, const int& b)
+{
+    return png_image(1, 1, {{r, g, b}});
 }
 
 // The relief and the roughness maps
@@ -3888,6 +3903,103 @@ static void scene_builder_maps()
     CHECK(m->mat_metallic[floor] >= 0 && m->mat_roughness[floor] >= 0);
     check(m->site_matid[mj_name2id(m, mjOBJ_SITE, "mark")], -1, 204, -1);
     mj_deleteModel(m);
+}
+
+// The images around the scene. Each one is seen where it must be, also in a scene that is edited or saved
+static void scene_builder_sky()
+{
+    const TestDirectory directory("dq_mujoco_test_sky");
+    using Color = std::array<int, 3>;
+    const Color red{255, 0, 0}, green{0, 255, 0}, blue{0, 0, 255}, yellow{255, 255, 0}, pink{255, 0, 255}, cyan{0, 255, 255};
+    // Each quarter of an image has a different brightness, to know if it is flipped or turned
+    auto part_of = [](const Color& c, const bool& low, const bool& right) {
+        const int parts = 4 - 2*low - right;
+        return Color{c[0]*parts/4, c[1]*parts/4, c[2]*parts/4};
+    };
+    auto image_file = [&](const std::string& name, const Color& c) {
+        std::vector<Color> pixels;
+        for (int row = 0; row < 16; row++)
+            for (int col = 0; col < 16; col++)
+                pixels.push_back(part_of(c, row >= 8, col >= 8));
+        return directory.write(name, png_image(16, 16, pixels));
+    };
+    const DQ_MujocoSceneBuilder::SkyImages images{
+        .right = image_file("right.PNG", red), .left = image_file("left.png", green), .up = image_file("up.png", blue),
+        .down = image_file("down.png", yellow), .front = image_file("front.png", pink), .back = image_file("back.png", cyan)};
+    struct Side
+    {
+        std::string name;
+        DQ direction, up;
+        Color color;
+    };
+    const std::vector<Side> sides = {{"right", -1*i_, k_, red}, {"left", i_, k_, green},  {"up", k_, j_, blue},
+                                     {"down", -1*k_, -1*j_, yellow}, {"front", -1*j_, k_, pink}, {"back", j_, k_, cyan}};
+    auto check_sky = [&](const DQ_MujocoModel& model) {
+        DQ_MujocoInterface mi(HEADLESS);
+        mi.load_model(model);
+        for (const Side& side : sides)
+        {
+            mi.start_camera(side.name, 100.0);
+            const auto image = wait_for_image(mi, side.name, 1);
+            for (const bool low : {false, true})
+                for (const bool right : {false, true})
+                {
+                    const Color seen = pixel(image, low ? 24 : 8, right ? 24 : 8), color = part_of(side.color, low, right);
+                    for (int k = 0; k < 3; k++)
+                        CHECK(std::abs(seen[k] - color[k]) < 12);
+                }
+            mi.stop_camera(side.name);
+        }
+    };
+
+    DQ_MujocoSceneBuilder scene;
+    scene.add_box("box", 1 + 0.5*E_*(5.0*i_ + 5.0*j_), {0.1, 0.1, 0.1});
+    for (const Side& side : sides)
+        scene.add_camera(side.name, DQ_MujocoSceneBuilder::look_at(DQ(0), side.direction, side.up), "", 45, 32, 32);
+    const DQ_MujocoModel without = scene.build();
+    CHECK(without.assets.empty());
+
+    // What is wrong changes nothing
+    auto wrong = images;
+    wrong.up = "";
+    CHECK_THROWS(std::invalid_argument, scene.set_sky(wrong));
+    wrong.up = directory.write("up.jpg", png_pixel(0, 0, 0));
+    CHECK_THROWS(std::invalid_argument, scene.set_sky(wrong));
+    wrong.up = (directory.path / "missing.png").string();
+    CHECK_THROWS(std::runtime_error, scene.set_sky(wrong));
+    wrong.up = directory.write("not_square.png", png_file());
+    CHECK_THROWS(std::runtime_error, scene.set_sky(wrong));
+    CHECK(scene.build().xml == without.xml);
+
+    scene.set_sky(images);
+    CHECK(scene.build().assets.size() == 6);
+    check_sky(scene.build());
+
+    // Another one replaces it, with its files. The same file can be in several sides
+    const std::string gray = image_file("gray.png", {90, 90, 90});
+    scene.set_sky({.right = gray, .left = gray, .up = gray, .down = gray, .front = gray, .back = gray});
+    CHECK(scene.build().assets.size() == 1);
+
+    // In a loaded scene, and saved
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene.build());
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& s) { s.set_sky(images); });
+    const std::filesystem::path folder = directory.path / "saved";
+    std::filesystem::create_directories(folder);
+    mi.save_model((folder / "scene.xml").string());
+    std::ifstream file(folder / "scene.xml");
+    DQ_MujocoModel saved;
+    saved.name = "scene.xml";
+    saved.xml = std::string(std::istreambuf_iterator<char>(file), {});
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(folder))
+        if (entry.is_regular_file() && entry.path().filename() != "scene.xml")
+        {
+            std::ifstream asset(entry.path(), std::ios::binary);
+            saved.assets[entry.path().lexically_relative(folder).generic_string()] =
+                std::vector<unsigned char>(std::istreambuf_iterator<char>(asset), {});
+        }
+    CHECK(saved.assets.size() == 6);
+    check_sky(saved);
 }
 
 static void edit_scene_textures()
@@ -8175,6 +8287,7 @@ int main(int argc, char** argv)
         {"edit_scene_meshes", edit_scene_meshes},
         {"scene_builder_textures", scene_builder_textures},
         {"scene_builder_maps", scene_builder_maps},
+        {"scene_builder_sky", scene_builder_sky},
         {"edit_scene_textures", edit_scene_textures},
         {"edit_scene_floor", edit_scene_floor},
         {"weld_grasp_and_release", weld_grasp_and_release},

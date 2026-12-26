@@ -101,6 +101,7 @@ set(TESTS
     edit_scene_meshes
     scene_builder_textures
     scene_builder_maps
+    scene_builder_sky
     edit_scene_textures
     edit_scene_floor
     weld_grasp_and_release

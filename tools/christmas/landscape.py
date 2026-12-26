@@ -208,12 +208,12 @@ def sky(d):
 
 
 def face(name, size):
-    """A side of the sky box (MuJoCo's names)."""
+    """A side of the sky box (the names of DQ_MujocoSceneBuilder::set_sky())."""
     s = 2*(np.arange(size) + 0.5)/size - 1
     v, u = np.meshgrid(-s, s, indexing='ij')   # up, and to the right, as seen from the center
     o = np.ones_like(u)
-    d = unit(np.stack({'front': (u, o, v), 'back': (-u, -o, v), 'right': (o, -u, v), 'left': (-o, u, v), 'up': (u, -v, o),
-                       'down': (u, v, -o)}[name], -1))
+    d = unit(np.stack({'front': (-u, -o, v), 'back': (u, o, v), 'right': (-o, u, v), 'left': (o, -u, v), 'up': (-u, v, o),
+                       'down': (-u, -v, -o)}[name], -1))
     color, angle = sky(d)
     # The stars: only the pixels around each one
     right, down, axis = (unit(a) for a in (d[size//2, -1] - d[size//2, 0], d[-1, size//2] - d[0, size//2], d[size//2, size//2]))

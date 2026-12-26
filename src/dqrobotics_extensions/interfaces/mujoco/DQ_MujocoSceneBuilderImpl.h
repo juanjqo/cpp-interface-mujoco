@@ -153,6 +153,10 @@ public:
     const mjsMaterial* find_material(const std::string& name) const;  // or nullptr
     // Gives to a geometry or a site a copy of its material (or a new one) with that name, and changes the copy
     void change_material(const Look& look, const std::string& new_name, const std::function<void(mjsMaterial*)>& change);
+    static void check_is_png(const std::string& file, const std::string& function_name);
+    // Removes from assets_ the files that no element has
+    void remove_unused_files();
+    void set_sky(const SkyImages& images, const std::string& function_name);
     // Adds an image, and returns the name of its texture
     std::string add_texture_asset(const std::string& file, const std::string& function_name);
     // set_normal_map() (role: mjTEXROLE_NORMAL) and set_roughness_map() (mjTEXROLE_ROUGHNESS)

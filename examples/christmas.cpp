@@ -36,9 +36,7 @@ The window is drawn with the realistic images (Filament), if they are available.
 #include <cmath>
 #include <csignal>
 #include <exception>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -269,22 +267,6 @@ static void set_shining(std::string& xml, const std::string& geometry, const std
     xml.replace(text, xml.find('"', text) - text, "shining_" + geometry);
     replace(xml, "</asset>", "<material name=\"shining_" + geometry + "\" emission=\"" + emission
                              + "\" metallic=\"0\" roughness=\"0.4\"/>\n</asset>");
-}
-
-/// The sky, whose images are in the folder christmas_scene, and are added to the files of the model
-static std::string sky(DQ_MujocoModel& model)
-{
-    std::string xml = "<texture name=\"night_sky\" type=\"skybox\" colorspace=\"sRGB\"";
-    for (const std::string side : {"right", "left", "up", "down", "front", "back"})
-    {
-        const std::string name = "sky_" + side + ".png";
-        std::ifstream file(SCENE + name, std::ios::binary);
-        if (!file)
-            throw std::runtime_error("The file " + SCENE + name + " was not found.");
-        model.assets[name] = std::vector<unsigned char>(std::istreambuf_iterator<char>(file), {});
-        xml += " file" + side + "=\"" + name + "\"";
-    }
-    return xml + "/>\n";
 }
 
 /// Adds something to a body, at its start
@@ -533,6 +515,9 @@ int main(int argc, char** argv)
         scene.set_texture("floor", "");
         scene.set_color("floor", {0.86, 0.89, 0.95, 1});
         scene.set_material("floor", 0, 0.62);
+        scene.set_sky({.right = SCENE + "sky_right.png", .left = SCENE + "sky_left.png",
+                       .up = SCENE + "sky_up.png", .down = SCENE + "sky_down.png",
+                       .front = SCENE + "sky_front.png", .back = SCENE + "sky_back.png"});
         scene.add_model_from_file(SCENE + "forest.xml", "forest_");  // with the Christmas tree, the moon and the other lights
         add_sled(scene);
         const auto humanoid = scene.add_robot(GenericHumanoidRobot::description(), "humanoid_", on_the_path(-2, 0, 0));
@@ -584,12 +569,6 @@ int main(int argc, char** argv)
         for (const std::string y : {"0.36", "-0.36"})
             add_to_body(model.xml, "sled", "<light type=\"point\" pos=\"0.60 " + y + " 0.45\" diffuse=\"1 0.60 0.25\" "
                                            "intensity=\"4000\" range=\"5\" castshadow=\"false\"/>\n");
-        // The sky, instead of that of the builder
-        const std::size_t builder_sky = model.xml.find("<texture type=\"skybox\"");
-        if (builder_sky == std::string::npos)
-            throw std::runtime_error("The scene does not have a sky.");
-        model.xml.erase(builder_sky, model.xml.find("/>", builder_sky) + 2 - builder_sky);
-        replace(model.xml, "<asset>", "<asset>\n" + sky(model));
         // The size of what is around the sled, and not of all the hills: the shadows of MuJoCo's renderer are finer
         replace(model.xml, "<asset>", "<statistic extent=\"7\" center=\"0 0 1\"/>\n<asset>");
         replace(model.xml, "<visual>", "<visual>\n<quality shadowsize=\"8192\"/>");

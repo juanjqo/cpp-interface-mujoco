@@ -90,6 +90,7 @@ The documentation of each class and method, with all its details, is at
 | `DQ_MujocoSceneBuilder(name)` | An empty scene with a sky and a headlight (timestep 0.002 s, `IMPLICITFAST` integrator) |
 | `set_timestep(dt)` / `set_integrator(integrator)` / `set_gravity(g)` | Physics options of the scene |
 | `add_floor(name)` | An infinite checkered floor at z = 0 |
+| `set_sky(images)` | The sky: six PNG images around the scene, instead of the blue gradient |
 | `add_light(name, position, direction, directional, parent)` | A spot or directional light, on a body (or in the world) |
 | `add_box/sphere/cylinder/capsule(name, x, sizes..., body, rgba, mass, parent)` | A primitive object, `FIXED`, `KINEMATIC` or `FREE`, or `FIXED` to the body `parent` |
 | `add_mesh(name, x, file, body, rgba, mass, scale, parent, origin)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull). `origin` is the point of the file placed at `x` |

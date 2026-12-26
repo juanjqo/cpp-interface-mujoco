@@ -131,6 +131,19 @@ public:
         GOLD
     };
 
+    /**
+     * @brief The files (.png) of the sides of a sky, for set_sky(): square images of the same size, seen from the center.
+     */
+    struct SkyImages
+    {
+        std::string right;  ///< Towards -x
+        std::string left;   ///< Towards +x
+        std::string up;     ///< Towards +z
+        std::string down;   ///< Towards -z
+        std::string front;  ///< Towards -y
+        std::string back;   ///< Towards +y
+    };
+
     explicit DQ_MujocoSceneBuilder(const std::string& name = "scene");
     ~DQ_MujocoSceneBuilder();
     DQ_MujocoSceneBuilder(const DQ_MujocoSceneBuilder&) = delete;
@@ -145,6 +158,8 @@ public:
 
     // Environment
     void add_floor(const std::string& name = "floor");
+    // The images around the scene (a sky box), instead of the blue gradient
+    void set_sky(const SkyImages& images);
     void add_light(const std::string& name,
                    const DQ_robotics::DQ& position,
                    const DQ_robotics::DQ& direction = DQ_robotics::DQ(0, 0, 0, -1),

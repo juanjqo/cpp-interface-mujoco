@@ -1545,7 +1545,7 @@ void DQ_MujocoSceneBuilder::Impl::add_primitive(const std::string& name, const D
         geom->mass = mass;
 }
 
-std::string DQ_MujocoSceneBuilder::Impl::add_texture_asset(const std::string& file, const std::string& function_name)
+void DQ_MujocoSceneBuilder::Impl::check_is_png(const std::string& file, const std::string& function_name)
 {
     std::string extension = std::filesystem::path(file).extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
@@ -1553,6 +1553,80 @@ std::string DQ_MujocoSceneBuilder::Impl::add_texture_asset(const std::string& fi
     if (extension != ".png")
         throw std::invalid_argument(function_name + ". The image \"" + file + "\" must be a PNG file, the only format of "
                                     "MuJoCo.");
+}
+
+void DQ_MujocoSceneBuilder::Impl::remove_unused_files()
+{
+    std::set<std::string> files;
+    for (const mjtObj& type : file_types)
+        for (mjsElement* e : elements_of(spec_, type))
+            for (const std::string* file : files_of(e))
+                files.insert(*file);
+    for (auto it = assets_.begin(); it != assets_.end();)
+        it = files.count(it->first) ? std::next(it) : assets_.erase(it);
+}
+
+void DQ_MujocoSceneBuilder::Impl::set_sky(const SkyImages& images, const std::string& function_name)
+{
+    // In the order of MuJoCo: right, left, up, down, front and back. It draws the images as in a mirror, as if they were seen
+    // from outside of the cube. Flipped, and with right and left exchanged, they are seen as in their files, without seams.
+    const std::string* const files[6] = {&images.left, &images.right, &images.up, &images.down, &images.front, &images.back};
+    std::array<std::string, 6> paths;
+    std::map<std::string, std::vector<unsigned char>> contents;
+    for (std::size_t i = 0; i < paths.size(); i++)
+    {
+        if (files[i]->empty())
+            throw std::invalid_argument(function_name + ". The six images of the sky are needed.");
+        check_is_png(*files[i], function_name);
+        std::vector<unsigned char> content = read_file(*files[i], function_name);
+        paths[i] = scene_path(*files[i], content);
+        contents[paths[i]] = std::move(content);
+    }
+    auto add_to = [&](mjSpec* spec, const std::string& name) {
+        mjsTexture* texture = mjs_addTexture(spec, nullptr);
+        mjs_setName(texture->element, name.c_str());
+        texture->type = mjTEXTURE_SKYBOX;
+        texture->colorspace = mjCOLORSPACE_SRGB;
+        texture->hflip = 1;
+        mjs_setString(texture->content_type, "image/png");  // also with other extension, e.g., .PNG
+        for (std::size_t i = 0; i < paths.size(); i++)
+            mjs_setInStringVec(texture->cubefiles, static_cast<int>(i), paths[i].c_str());
+    };
+
+    // Compile it alone first, to tell now if the files are not valid
+    ScopedVFS vfs;
+    for (const auto& [path, content] : contents)
+        if (!vfs.add(path, content.data(), content.size()))
+            throw std::runtime_error(function_name + ". Failed to read the file \"" + path + "\".");
+    const std::unique_ptr<mjSpec, void (*)(mjSpec*)> spec(mj_makeSpec(), mj_deleteSpec);
+    add_to(spec.get(), "skybox");
+    const std::unique_ptr<mjModel, void (*)(mjModel*)> model(mj_compile(spec.get(), &vfs.vfs), mj_deleteModel);
+    if (!model)
+        throw std::runtime_error(function_name + ". The images of the sky are not valid (they must be square, and of the same "
+                                 "size): " + mjs_getError(spec.get()));
+
+    // Instead of the previous one, with its name, since a light can use it
+    std::string name;
+    for (mjsElement* e : elements_of(spec_, mjOBJ_TEXTURE))
+        if (mjs_asTexture(e)->type == mjTEXTURE_SKYBOX)
+        {
+            if (name.empty())
+                name = mjs_getString(mjs_getName(e));
+            mjs_delete(spec_, e);
+        }
+    if (name.empty())
+        name = "skybox";
+    while (mjs_findElement(spec_, mjOBJ_TEXTURE, name.c_str()))
+        name += "_";
+    add_to(spec_, name);
+    for (auto& [path, content] : contents)
+        assets_[path] = std::move(content);
+    remove_unused_files();
+}
+
+std::string DQ_MujocoSceneBuilder::Impl::add_texture_asset(const std::string& file, const std::string& function_name)
+{
+    check_is_png(file, function_name);
     const std::vector<unsigned char> content = read_file(file, function_name);
     const std::string path = scene_path(file, content);
     const std::string name = image_prefix + std::filesystem::path(path).stem().string();
@@ -2032,13 +2106,7 @@ bool DQ_MujocoSceneBuilder::Impl::remove(const mjtObj& type, const std::string& 
             for (mjsElement* e : assets_before)
                 if (!assets_after.count(e))
                     mjs_delete(spec_, e);
-            std::set<std::string> files;
-            for (const mjtObj& file_type : file_types)
-                for (mjsElement* e : elements_of(spec_, file_type))
-                    for (const std::string* file : files_of(e))
-                        files.insert(*file);
-            for (auto it = assets_.begin(); it != assets_.end();)
-                it = files.count(it->first) ? std::next(it) : assets_.erase(it);
+            remove_unused_files();
 
             // The names that are gone, and their home values
             for (const auto& [named_type, names] : names_before)
@@ -2454,6 +2522,32 @@ void DQ_MujocoSceneBuilder::add_floor(const std::string& name)
     floor->size[1] = 0;
     floor->size[2] = 0.05;
     mjs_setString(floor->material, material_name.c_str());
+}
+
+/**
+ * @brief Set the sky: six images around the scene, always far away, instead of the blue gradient of the scene (or of the sky
+ *        that it has)
+ * @param images A PNG file for each side of a cube (a sky box, or cube map), as it is seen from its center. The front is
+ *        towards -y, and then the right is towards -x. The lower side of the image up is next to the image front, and also the
+ *        upper side of the image down. They must be square, and of the same size. They are read now and stored in the scene.
+ *
+ * It is only what is seen behind the scene: it does not light the objects. With Filament, the light of a sky, which is also
+ * reflected in the metals, needs a light of MuJoCo of the type "image", in the XML of the model.
+ *
+ * MuJoCo draws the images of a sky box as in a mirror. Here, they are seen as in their files.
+ *
+ * Example usage:
+ * @code
+ * scene.set_sky({.right = "right.png", .left = "left.png", .up = "up.png",
+ *                .down = "down.png", .front = "front.png", .back = "back.png"});
+ * @endcode
+ *
+ * @throws std::invalid_argument If one of the files is missing in images, or is not a PNG
+ * @throws std::runtime_error If a file cannot be read, or the images are not valid (e.g., of different sizes)
+ */
+void DQ_MujocoSceneBuilder::set_sky(const SkyImages& images)
+{
+    impl_->set_sky(images, error_msg_layout_ + "set_sky");
 }
 
 /**

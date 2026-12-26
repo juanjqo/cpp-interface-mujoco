@@ -139,11 +139,21 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 
   They are repeated with the image, but they do not need it. The relief only changes the light: the shape and the collisions are the
   same. The roughness of `set_material()` multiplies the map (`set_roughness_map()` sets it to 1). An empty file removes each one.
+- **Sky:** six square PNG images of the same size, one for each side of a cube seen from its center (a sky box, or cube map):
+
+  ```cpp
+  scene.set_sky({.right = "right.png", .left = "left.png",     // towards -x and +x
+                 .up = "up.png", .down = "down.png",           // towards +z and -z
+                 .front = "front.png", .back = "back.png"});   // towards -y and +y
+  ```
+
+  They are seen as in their files (MuJoCo draws those of a `skybox` texture as in a mirror). It is only the background, in all the
+  views: it does not light the objects.
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
 - **Robots with meshes and textures** (e.g., those of cpp-interface-mujoco-robots) must have their files in the
-  assets of their model (`add_robot_from_file()` reads them). The scene keeps them, and those of `add_mesh()`, `set_texture()`, its maps and
-  `add_terrain()`, under `robot_assets/`, with the hash of their content in the name, so a file used several times is
+  assets of their model (`add_robot_from_file()` reads them). The scene keeps them, and those of `add_mesh()`, `set_texture()`, its maps,
+  `set_sky()` and `add_terrain()`, under `robot_assets/`, with the hash of their content in the name, so a file used several times is
   stored once. `build()` returns them in its `assets`: to save the scene, write the `xml` and each asset at its path,
   relative to the XML file.
 
