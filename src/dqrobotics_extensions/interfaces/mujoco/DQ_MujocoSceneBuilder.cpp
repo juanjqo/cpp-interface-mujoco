@@ -1780,13 +1780,11 @@ void DQ_MujocoSceneBuilder::Impl::add_asset(const std::string& name, const std::
     DQ_MujocoRobotDescription object;
     object.model.name = xml->first;
     object.model.xml.assign(xml->second.begin(), xml->second.end());
-    const bool is_plane = object.model.xml.find("type=\"plane\"") != std::string::npos;
-    if (is_plane)
-    {
-        if (body && *body != BODY::FIXED)
-            throw std::invalid_argument(function_name + ". A floor can only be FIXED.");
+    const bool is_floor = asset.rfind("floor_", 0) == 0;
+    if ((is_floor || asset.rfind("environment_", 0) == 0) && body && *body != BODY::FIXED)
+        throw std::invalid_argument(function_name + ". A floor or an environment can only be FIXED.");
+    if (is_floor)
         check_name_is_free(mjOBJ_GEOM, name);
-    }
     // Only its files, of those of all the assets
     const std::regex file_attribute("file=\"([^\"]*)\"");
     for (std::sregex_iterator i(object.model.xml.begin(), object.model.xml.end(), file_attribute), end; i != end; ++i)
@@ -1796,7 +1794,7 @@ void DQ_MujocoSceneBuilder::Impl::add_asset(const std::string& name, const std::
 
     // The body of the asset is its only one, and has the name of the object
     rename_body(prefix + asset_body_name, name);
-    if (is_plane)
+    if (is_floor)
     {
         // A geometry of the world, as that of add_floor(): MuJoCo would take the size of the scene from its body, which has none
         mjsBody* carrier = mjs_findBody(spec_, name.c_str());
@@ -3087,13 +3085,14 @@ std::vector<std::string> DQ_MujocoSceneBuilder::add_model_from_file(const std::s
 }
 
 /**
- * @brief Add an object of the library: furniture, glassware, a floor, or Suzanne, the monkey of Blender
+ * @brief Add an object of the library: furniture, glassware, a floor, Suzanne (the monkey of Blender), or an environment
  * @param name Name of the object: its body, for DQ_MujocoInterface::get_body_pose(), remove(), etc.
- * @param asset One of get_asset_names(), e.g., "table", "chair", "beaker", "suzanne_gold" or "floor_concrete".
+ * @param asset One of get_asset_names(), e.g., "table", "chair", "beaker", "suzanne_gold", "floor_concrete" or
+ *        "environment_laboratory".
  * @param pose Pose of the object in the world. Its origin is at the center of its base, with z up, so that at z = 0 it is on
  *        the floor.
  * @param body See BODY. By default, what is light (chairs, stools, glassware and Suzanne) is FREE, and the rest is FIXED. A
- *        floor can only be FIXED.
+ *        floor or an environment can only be FIXED.
  *
  * The assets are in the library, so no files are needed. Their materials have what the realistic images use: relief and
  * roughness maps, and metals (see DQ_MujocoInterface::set_image_renderer()). Their contacts use simple shapes, which are in the
@@ -3102,15 +3101,22 @@ std::vector<std::string> DQ_MujocoSceneBuilder::add_model_from_file(const std::s
  * The floors are infinite planes. As that of add_floor(), they are a geometry of the world, not a body, and the scene should
  * have only one: remove() the other one first.
  *
+ * The environments (environment_*) are complete: a room or a hall with its floor and its lights, whose center is at the origin of the
+ * object. The scene does not need add_floor() nor add_light(), and should have only one. They are made for the realistic images
+ * (VIEW_MODE::REALISTIC and RENDERER::FILAMENT). Their light comes from an image, which does not turn with them: only move them.
+ *
  * Example:
  * @code
  * scene.add_asset("floor", "floor_concrete");
  * scene.add_asset("table", "table", 1 + 0.5*E_*(0.5*i_));
  * scene.add_asset("monkey", "suzanne_gold", 1 + 0.5*E_*(0.5*i_ + 0.74*k_));  // on the table
+ *
+ * DQ_MujocoSceneBuilder other;
+ * other.add_asset("laboratory", "environment_laboratory");  // with its floor and its lights
  * @endcode
  *
  * @throws std::invalid_argument If there is no such asset, the name is empty or already used, the pose is not a unit dual
- *         quaternion, or a floor is not FIXED
+ *         quaternion, or a floor or an environment is not FIXED
  */
 void DQ_MujocoSceneBuilder::add_asset(const std::string& name, const std::string& asset, const DQ& pose,
                                       const std::optional<BODY>& body)

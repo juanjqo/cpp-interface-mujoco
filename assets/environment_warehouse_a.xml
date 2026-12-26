@@ -1,0 +1,175 @@
+<!-- A warehouse with its lights: a hall of 16 x 12 x 6 m, with its center at the origin, and racks with pallets along a wall. Made
+     for the realistic images -->
+<mujoco model="environment_warehouse_a">
+  <default>
+    <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+    <default class="collision">
+      <geom type="box" contype="1" conaffinity="1" group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="around" type="2d" file="files/warehouse.ktx"/>
+    <texture name="shell_light" type="2d" file="files/warehouse_shell.png" colorspace="sRGB"/>
+    <texture name="goods_light" type="2d" file="files/warehouse_goods.png" colorspace="sRGB"/>
+    <texture name="concrete_color" type="2d" file="files/concrete_color.png" colorspace="sRGB"/>
+    <texture name="concrete_roughness" type="2d" file="files/concrete_roughness.png" colorspace="linear"/>
+
+    <!-- The light on them comes from Blender (Cycles), in two images. The colors are what MuJoCo's renderer shows -->
+    <material name="goods_beam" rgba="0.109 0.0581 0.0182 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="goods_light"/>
+    </material>
+    <material name="goods_cardboard" rgba="0.0866 0.0711 0.0539 1" metallic="0" roughness="0.9" emission="6.87">
+      <layer role="emissive" texture="goods_light"/>
+    </material>
+    <material name="goods_gray" rgba="0.0701 0.0711 0.0721 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="goods_light"/>
+    </material>
+    <material name="goods_rack" rgba="0.0228 0.0419 0.0742 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="goods_light"/>
+    </material>
+    <material name="goods_tape" rgba="0.0971 0.0858 0.069 1" metallic="0" roughness="0.4" emission="6.87">
+      <layer role="emissive" texture="goods_light"/>
+    </material>
+    <material name="goods_tote" rgba="0.0297 0.0732 0.0524 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="goods_light"/>
+    </material>
+    <material name="goods_wood" rgba="0.0898 0.0761 0.0581 1" metallic="0" roughness="0.9" emission="6.87">
+      <layer role="emissive" texture="goods_light"/>
+    </material>
+    <material name="goods_yellow" rgba="0.112 0.0928 0.0182 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="goods_light"/>
+    </material>
+    <material name="shell_gate" rgba="0.0999 0.101 0.102 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="shell_light"/>
+    </material>
+    <material name="shell_gray" rgba="0.0701 0.0711 0.0721 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="shell_light"/>
+    </material>
+    <material name="shell_panel" rgba="0.0312 0.0633 0.069 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="shell_light"/>
+    </material>
+    <material name="shell_red" rgba="0.0971 0.0228 0.0182 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="shell_light"/>
+    </material>
+    <material name="shell_roof" rgba="0.0882 0.0898 0.0906 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="shell_light"/>
+    </material>
+    <material name="shell_steel" rgba="0.0816 0.0833 0.0842 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="shell_light"/>
+    </material>
+    <material name="shell_wall" rgba="0.109 0.109 0.108 1" metallic="0" roughness="0.6" emission="6.87">
+      <layer role="emissive" texture="shell_light"/>
+    </material>
+    <material name="shell_yellow" rgba="0.112 0.0928 0.0182 1" metallic="0" roughness="0.45" emission="6.87">
+      <layer role="emissive" texture="shell_light"/>
+    </material>
+    <material name="concrete" metallic="0" roughness="1" reflectance="0.06" texrepeat="0.33333 0.33333" texuniform="true">
+      <layer role="rgb" texture="concrete_color"/>
+      <layer role="roughness" texture="concrete_roughness"/>
+    </material>
+    <material name="paint" rgba="0.85 0.6 0.05 1" metallic="0" roughness="0.6"/>
+    <material name="lamp" rgba="1 0.97 0.92 1" metallic="0" roughness="1" emission="17.2"/>
+
+    <mesh name="goods_beam" file="files/warehouse_goods_beam.obj" inertia="shell"/>
+    <mesh name="goods_cardboard" file="files/warehouse_goods_cardboard.obj" inertia="shell"/>
+    <mesh name="goods_gray" file="files/warehouse_goods_gray.obj" inertia="shell"/>
+    <mesh name="goods_rack" file="files/warehouse_goods_rack.obj" inertia="shell"/>
+    <mesh name="goods_tape" file="files/warehouse_goods_tape.obj" inertia="shell"/>
+    <mesh name="goods_tote" file="files/warehouse_goods_tote.obj" inertia="shell"/>
+    <mesh name="goods_wood" file="files/warehouse_goods_wood.obj" inertia="shell"/>
+    <mesh name="goods_yellow" file="files/warehouse_goods_yellow.obj" inertia="shell"/>
+    <mesh name="shell_gate" file="files/warehouse_shell_gate.obj" inertia="shell"/>
+    <mesh name="shell_gray" file="files/warehouse_shell_gray.obj" inertia="shell"/>
+    <mesh name="shell_panel" file="files/warehouse_shell_panel.obj" inertia="shell"/>
+    <mesh name="shell_red" file="files/warehouse_shell_red.obj" inertia="shell"/>
+    <mesh name="shell_roof" file="files/warehouse_shell_roof.obj" inertia="shell"/>
+    <mesh name="shell_steel" file="files/warehouse_shell_steel.obj" inertia="shell"/>
+    <mesh name="shell_wall" file="files/warehouse_shell_wall.obj" inertia="shell"/>
+    <mesh name="shell_yellow" file="files/warehouse_shell_yellow.obj" inertia="shell"/>
+    <mesh name="lamps" file="files/warehouse_lamps.obj" inertia="shell"/>
+    <mesh name="lines" file="files/warehouse_lines.obj" inertia="shell"/>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <light name="around" type="image" texture="around" intensity="52455"/>
+      <light name="lamps" type="directional" pos="0 0 4.9" dir="0 0 -1" diffuse="1 0.97 0.92" intensity="61600" castshadow="true"/>
+
+      <geom name="floor" type="plane" size="8 6 0.05" material="concrete" contype="1" conaffinity="1" group="0"/>
+      <geom name="lines" mesh="lines" material="paint"/>
+      <geom name="lamps" mesh="lamps" material="lamp"/>
+      <geom name="goods_beam" mesh="goods_beam" material="goods_beam"/>
+      <geom name="goods_cardboard" mesh="goods_cardboard" material="goods_cardboard"/>
+      <geom name="goods_gray" mesh="goods_gray" material="goods_gray"/>
+      <geom name="goods_rack" mesh="goods_rack" material="goods_rack"/>
+      <geom name="goods_tape" mesh="goods_tape" material="goods_tape"/>
+      <geom name="goods_tote" mesh="goods_tote" material="goods_tote"/>
+      <geom name="goods_wood" mesh="goods_wood" material="goods_wood"/>
+      <geom name="goods_yellow" mesh="goods_yellow" material="goods_yellow"/>
+      <geom name="shell_gate" mesh="shell_gate" material="shell_gate"/>
+      <geom name="shell_gray" mesh="shell_gray" material="shell_gray"/>
+      <geom name="shell_panel" mesh="shell_panel" material="shell_panel"/>
+      <geom name="shell_red" mesh="shell_red" material="shell_red"/>
+      <geom name="shell_roof" mesh="shell_roof" material="shell_roof"/>
+      <geom name="shell_steel" mesh="shell_steel" material="shell_steel"/>
+      <geom name="shell_wall" mesh="shell_wall" material="shell_wall"/>
+      <geom name="shell_yellow" mesh="shell_yellow" material="shell_yellow"/>
+
+      <geom name="wall_west" class="collision" size="0.05 6.1 3" pos="-8.05 0 3"/>
+      <geom name="wall_east" class="collision" size="0.05 6.1 3" pos="8.05 0 3"/>
+      <geom name="wall_south" class="collision" size="8 0.05 3" pos="0 -6.05 3"/>
+      <geom name="wall_north" class="collision" size="8 0.05 3" pos="0 6.05 3"/>
+      <!-- The contacts of the columns, the racks and what they hold: see tools/laboratory/warehouse.py -->
+      <geom class="collision" size="0.1 0.13 1.5" pos="-4 -5.87 1.5"/>
+      <geom class="collision" size="0.1 0.13 1.5" pos="-4 5.87 1.5"/>
+      <geom class="collision" size="0.1 0.13 1.5" pos="0 -5.87 1.5"/>
+      <geom class="collision" size="0.1 0.13 1.5" pos="0 5.87 1.5"/>
+      <geom class="collision" size="0.1 0.13 1.5" pos="4 -5.87 1.5"/>
+      <geom class="collision" size="0.1 0.13 1.5" pos="4 5.87 1.5"/>
+      <geom class="collision" size="0.13 0.3 0.45" pos="-7.87 -3.2 1.45"/>
+      <geom class="collision" size="0.045 0.535 2.1" pos="-5.8 5.15 2.1"/>
+      <geom class="collision" size="0.07 0.05 0.2" pos="-5.8 4.55 0.2"/>
+      <geom class="collision" size="0.045 0.535 2.1" pos="-3.1 5.15 2.1"/>
+      <geom class="collision" size="0.07 0.05 0.2" pos="-3.1 4.55 0.2"/>
+      <geom class="collision" size="0.045 0.535 2.1" pos="-0.4 5.15 2.1"/>
+      <geom class="collision" size="0.07 0.05 0.2" pos="-0.4 4.55 0.2"/>
+      <geom class="collision" size="0.045 0.535 2.1" pos="2.3 5.15 2.1"/>
+      <geom class="collision" size="0.07 0.05 0.2" pos="2.3 4.55 0.2"/>
+      <geom class="collision" size="0.045 0.535 2.1" pos="5 5.15 2.1"/>
+      <geom class="collision" size="0.07 0.05 0.2" pos="5 4.55 0.2"/>
+      <geom class="collision" size="1.305 0.525 0.055" pos="-4.45 5.15 1.495"/>
+      <geom class="collision" size="1.305 0.525 0.055" pos="-4.45 5.15 2.995"/>
+      <geom class="collision" size="0.6 0.4 0.282" pos="-5.1 5.15 0.282"/>
+      <geom class="collision" size="0.6 0.4 0.342" pos="-3.8 5.15 0.342"/>
+      <geom class="collision" size="0.6 0.4 0.342" pos="-5.1 5.15 1.892"/>
+      <geom class="collision" size="0.6 0.4 0.492" pos="-3.8 5.15 2.042"/>
+      <geom class="collision" size="0.6 0.4 0.492" pos="-5.1 5.15 3.542"/>
+      <geom class="collision" size="1.305 0.525 0.055" pos="-1.75 5.15 1.495"/>
+      <geom class="collision" size="1.305 0.525 0.055" pos="-1.75 5.15 2.995"/>
+      <geom class="collision" size="0.6 0.4 0.492" pos="-1.1 5.15 0.492"/>
+      <geom class="collision" size="0.6 0.4 0.282" pos="-2.4 5.15 1.832"/>
+      <geom class="collision" size="0.6 0.4 0.392" pos="-1.1 5.15 1.942"/>
+      <geom class="collision" size="0.6 0.4 0.342" pos="-2.4 5.15 3.392"/>
+      <geom class="collision" size="0.6 0.4 0.282" pos="-1.1 5.15 3.332"/>
+      <geom class="collision" size="1.305 0.525 0.055" pos="0.95 5.15 1.495"/>
+      <geom class="collision" size="1.305 0.525 0.055" pos="0.95 5.15 2.995"/>
+      <geom class="collision" size="0.6 0.4 0.342" pos="0.3 5.15 0.342"/>
+      <geom class="collision" size="0.6 0.4 0.072" pos="1.6 5.15 0.072"/>
+      <geom class="collision" size="0.6 0.4 0.392" pos="0.3 5.15 1.942"/>
+      <geom class="collision" size="0.6 0.4 0.492" pos="0.3 5.15 3.542"/>
+      <geom class="collision" size="0.6 0.4 0.342" pos="1.6 5.15 3.392"/>
+      <geom class="collision" size="1.305 0.525 0.055" pos="3.65 5.15 1.495"/>
+      <geom class="collision" size="1.305 0.525 0.055" pos="3.65 5.15 2.995"/>
+      <geom class="collision" size="0.6 0.4 0.392" pos="3 5.15 0.392"/>
+      <geom class="collision" size="0.6 0.4 0.492" pos="4.3 5.15 0.492"/>
+      <geom class="collision" size="0.6 0.4 0.342" pos="3 5.15 1.892"/>
+      <geom class="collision" size="0.6 0.4 0.342" pos="4.3 5.15 1.892"/>
+      <geom class="collision" size="0.6 0.4 0.392" pos="4.3 5.15 3.442"/>
+      <geom class="collision" size="0.4 0.6 0.432" pos="-7 -4.9 0.432"/>
+      <geom class="collision" size="0.6 0.4 0.492" pos="-5.7 -5.2 0.492"/>
+      <geom class="collision" size="0.07 0.07 0.5" pos="7.55 -1.95 0.5"/>
+      <geom class="collision" size="0.07 0.07 0.5" pos="7.55 1.95 0.5"/>
+    </body>
+  </worldbody>
+</mujoco>

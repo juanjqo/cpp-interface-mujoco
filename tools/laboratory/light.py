@@ -1,4 +1,8 @@
-"""Turns what Cycles computed (.npy) into the images of the model, and the panorama into the light around the objects (.ktx)."""
+"""
+Turns what Cycles computed (.npy) into the images of the model, and the panorama into the light around the objects (.ktx).
+
+    python3 light.py OUT [empty | warehouse]
+"""
 import os
 import struct
 import sys
@@ -6,6 +10,8 @@ import numpy as np
 from PIL import Image
 
 OUT = sys.argv[1]
+EMPTY = 'empty' in sys.argv   # as in laboratory.py
+WAREHOUSE = 'warehouse' in sys.argv   # the output of warehouse.py
 load = lambda name: np.load(os.path.join(OUT, name + '.npy')).astype(np.float64)
 rng = np.random.default_rng(0)
 
@@ -34,24 +40,45 @@ def denoise(x, radius=2, strength=0.10):
 
 
 # The materials divide them by what an image can hold: see the attribute emission of the materials
-room = load('room_light')
-for radius, strength in ((2, 0.25), (4, 0.10), (5, 0.05)):
-    room = denoise(room, radius, strength)
-save('room_light', srgb(room/1.6), 0.5)
-amber = denoise(load('amber_light'), 1)
-red = amber[..., 0]
-amber[..., 1] = np.minimum(1.75*amber[..., 1], (0.36 + 0.20*np.clip(red, 0, 1))*red)   # golden, and brown in the shade
-amber = 0.72*amber**1.3
-save('amber_light', srgb(amber/1.25), 1)
-for name in ('marble_color', 'walnut_color'):
-    save(name, srgb(load(name)))
-for name in ('hammered_normal', 'hide_normal'):
-    save(name, load(name))
+if WAREHOUSE:
+    for name, passes in (('warehouse_shell', ((2, 0.10), (3, 0.05))), ('warehouse_goods', ((2, 0.10),))):
+        image = load(name)
+        for radius, strength in passes:
+            image = denoise(image, radius, strength)
+        save(name, srgb(image/1.6))
+else:
+    room = load('room_light')
+    for radius, strength in ((2, 0.25), (4, 0.10), (5, 0.05)):
+        room = denoise(room, radius, strength)
+    save('room_light', srgb(room/1.6), 0.5)
+if not EMPTY and not WAREHOUSE:
+    amber = denoise(load('amber_light'), 1)
+    red = amber[..., 0]
+    amber[..., 1] = np.minimum(1.75*amber[..., 1], (0.36 + 0.20*np.clip(red, 0, 1))*red)   # golden, and brown in the shade
+    amber = 0.72*amber**1.3
+    save('amber_light', srgb(amber/1.25), 1)
+    for name in ('marble_color', 'walnut_color'):
+        save(name, srgb(load(name)))
+    for name in ('hammered_normal', 'hide_normal'):
+        save(name, load(name))
 
 # ---------------------------------------------------------------------------------------------- The light around
 panorama = load('panorama')
-panorama = np.minimum(panorama, 60)
 H, W = panorama.shape[:2]
+
+
+def received(image):
+    """The light that the floor receives (its irradiance), without shadows."""
+    angle = (np.arange(H) + 0.5)/H*np.pi
+    weight = np.maximum(np.cos(angle), 0)*np.sin(angle)*(np.pi/H)*(2*np.pi/W)
+    return (image*weight[:, None, None]).sum((0, 1))
+
+
+if WAREHOUSE:   # what is left out of the lamps comes from a light of the model, which makes shadows
+    lamps = received(panorama)
+    panorama = np.minimum(panorama, 40)
+    print('The intensity of the light with shadows:', 52456*(lamps - received(panorama)), 'of', 52456*lamps)
+panorama = np.minimum(panorama, 60)
 
 
 def pyramid(image):
@@ -138,12 +165,12 @@ def pack(color):
     return small(color[..., 0], 6) | small(color[..., 1], 6) << 11 | small(color[..., 2], 5) << 22
 
 
-SIZE, LEVELS = 256, 6
+SIZE, LEVELS = 128 if WAREHOUSE else 256, 6
 sh = harmonics()
 entry = b'sh\0' + ''.join('%.6g %.6g %.6g\n' % tuple(c) for c in sh).encode() + b'\0'
 length = len(entry)
 entry += b'\0'*(-length % 4)
-with open(os.path.join(OUT, 'laboratory.ktx'), 'wb') as f:
+with open(os.path.join(OUT, 'warehouse.ktx' if WAREHOUSE else 'laboratory.ktx'), 'wb') as f:
     f.write(b'\xabKTX 11\xbb\r\n\x1a\n')
     f.write(struct.pack('<13I', 0x04030201, 0x8C3A, 1, 0x1907, 0x8C3A, 0x8C3A, SIZE, SIZE, 0, 0, 6, LEVELS, 4 + len(entry)))
     f.write(struct.pack('<I', length) + entry)
@@ -154,6 +181,9 @@ with open(os.path.join(OUT, 'laboratory.ktx'), 'wb') as f:
         for face in range(6):
             f.write(pack(reflection(cube(face, size), roughness, 48 << min(level, 3)).astype(np.float32)).tobytes())
 print('The light that the floor receives, over pi:', sh[0] + sh[2]*0 + sh[1] - sh[6])
+
+if EMPTY or WAREHOUSE:
+    sys.exit()
 
 # The shadows of the furniture on the floor: a veil over it, since the light around is the same everywhere
 light = denoise(load('floor_light'), 3, 0.3).mean(-1)

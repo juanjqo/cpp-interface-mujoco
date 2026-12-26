@@ -4362,10 +4362,11 @@ public:
         }
         case Action::ADD_ASSET:
         {
-            // A floor replaces those of the scene: the planes of its world, at the same height and looking up
-            const bool is_floor = edit.type == mjOBJ_GEOM;
-            std::vector<std::string> old_floors;
-            if (is_floor)
+            // A floor replaces those of the scene: the planes of its world, at the same height and looking up. An environment
+            // has its floor and its lights: it also replaces the other environment, and the lights of the world
+            const bool is_floor = edit.type == mjOBJ_GEOM, is_environment = edit.asset.rfind("environment_", 0) == 0;
+            std::set<std::string> old_floors;
+            if (is_floor || is_environment)
             {
                 std::lock_guard<std::mutex> lock(physics_mutex_);
                 for (int g = 0; g < m_->ngeom; g++)
@@ -4374,9 +4375,14 @@ public:
                     if (m_->geom_type[g] != mjGEOM_PLANE || m_->body_weldid[body] != 0 || m_->body_parentid[body] != 0
                         || std::abs(d_->geom_xpos[3 * g + 2]) > 1e-3 || d_->geom_xmat[9 * g + 8] < 0.9999)
                         continue;
-                    if (const char* old = body == 0 ? mj_id2name(m_, mjOBJ_GEOM, g) : mj_id2name(m_, mjOBJ_BODY, body))
-                        old_floors.push_back(old);
+                    const bool only_floor = body == 0 || (is_floor && m_->body_geomnum[body] > 1);  // of an environment
+                    if (const char* old = only_floor ? mj_id2name(m_, mjOBJ_GEOM, g) : mj_id2name(m_, mjOBJ_BODY, body))
+                        old_floors.insert(old);
                 }
+                for (int i = 0; i < m_->nlight && is_environment; i++)  // the other one may have no floor
+                    if (const int body = m_->light_bodyid[i]; m_->light_type[i] == mjLIGHT_IMAGE && m_->body_parentid[body] == 0)
+                        if (const char* old = body > 0 ? mj_id2name(m_, mjOBJ_BODY, body) : nullptr)
+                            old_floors.insert(old);
             }
             // The first free name: chair, chair_2, ...
             auto is_used = [&]() {
@@ -4389,7 +4395,7 @@ public:
                 name = edit.name + "_" + std::to_string(k);
             entry.label = "add " + name;
             double reach = 0;
-            if (is_floor)
+            if (is_floor || is_environment)
                 mju_zero3(entry.redo.pos);
             else if (!edit.has_pose)
             {
@@ -4404,8 +4410,13 @@ public:
             _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
                 for (const std::string& old : old_floors)
                     scene.remove(old);
+                if (is_environment)
+                    while (mjsElement* light = mjs_firstChild(scene.impl_->world(), mjOBJ_LIGHT, 0))
+                        mjs_delete(scene.impl_->spec_, light);
                 scene.add_asset(name, edit.asset, pose);
             }, &previous);
+            if (is_environment)
+                _show_environment(name);
             show_up_to(reach);
             break;
         }
@@ -4802,11 +4813,17 @@ public:
      */
     static std::vector<Box> _boxes_of(const mjModel* m, const mjData* d, const bool& with_world)
     {
+        // The environments, whose light is an image: what is added goes inside them, away from what has contacts (e.g., a rack)
+        std::set<int> environments;
+        for (int i = 0; i < m->nlight; i++)
+            if (m->light_type[i] == mjLIGHT_IMAGE)
+                environments.insert(m->light_bodyid[i]);
         std::vector<Box> boxes;
         for (int g = 0; g < m->ngeom; g++)
         {
             if (m->geom_type[g] == mjGEOM_PLANE || m->geom_type[g] == mjGEOM_HFIELD
-                || (!with_world && m->geom_bodyid[g] == 0))
+                || (!with_world && m->geom_bodyid[g] == 0)
+                || (environments.count(m->geom_bodyid[g]) && !m->geom_contype[g] && !m->geom_conaffinity[g]))
                 continue;
             // The box of the geometry (geom_aabb: its center and its half sizes in its frame), in the world
             const mjtNum *box = m->geom_aabb + 6 * g, *x = d->geom_xpos + 3 * g, *r = d->geom_xmat + 9 * g;
@@ -4852,6 +4869,30 @@ public:
                 all.high[k] = i == 0 ? added[i].high[k] : std::max(all.high[k], added[i].high[k]);
             }
         return all;
+    }
+
+    /**
+     * @brief _show_environment puts the camera inside an environment that was added, and tells how to see its light.
+     */
+    void _show_environment(const std::string& name)
+    {
+        double size = 3;  // the shortest half side of its floor
+        {
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            const int body = mj_name2id(m_, mjOBJ_BODY, name.c_str());
+            for (int g = 0; g < m_->ngeom; g++)
+                if (m_->geom_bodyid[g] == body && m_->geom_type[g] == mjGEOM_PLANE)
+                    size = std::min(m_->geom_size[3 * g], m_->geom_size[3 * g + 1]);
+        }
+        bool is_realistic = false;
+        {
+            std::lock_guard<std::mutex> lock(viewer_mutex_);
+            cam_.type = mjCAMERA_FREE;
+            _set_camera_view({DQ(0, 0, 0, 1), 0.87 * size, 133, -10});
+            is_realistic = view_mode_ == VIEW_MODE::REALISTIC;
+        }
+        if (!is_realistic && is_renderer_available(RENDERER::FILAMENT))
+            gui_->show_message("Added " + name, "Its light is that of the view mode Realistic", false);
     }
 
     /**

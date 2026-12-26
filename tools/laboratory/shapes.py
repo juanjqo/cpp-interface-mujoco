@@ -20,12 +20,12 @@ def new_object(name, bm, mat):
     return o
 
 
-def box(name, center, half, mat, bevel=0.0):
+def box(name, center, half, mat, bevel=0.0, segments=3):
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=2)
     bmesh.ops.transform(bm, matrix=Matrix.Translation(center) @ Matrix.Diagonal((*half, 1)), verts=bm.verts)
     if bevel:
-        bmesh.ops.bevel(bm, geom=bm.edges[:], offset=bevel, segments=3, profile=0.5, affect='EDGES', clamp_overlap=True)
+        bmesh.ops.bevel(bm, geom=bm.edges[:], offset=bevel, segments=segments, profile=0.5, affect='EDGES', clamp_overlap=True)
     return new_object(name, bm, mat)
 
 

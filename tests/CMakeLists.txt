@@ -133,6 +133,7 @@ set(TESTS
     generic_differential_kinematics
     scene_builder_mounted_robot
     scene_builder_assets
+    scene_builder_environments
     sensors_of_a_model
     scene_builder_sensors
     edit_scene_sensors_while_running

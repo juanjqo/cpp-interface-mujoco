@@ -21,6 +21,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include "implot.h"
 #include "GLFW/glfw3.h"  // key codes and the OpenGL 1.1 functions (glClear, ...)
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cfloat>
 #include <cmath>
@@ -1696,6 +1697,9 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
     const bool is_body = root > 0 && root < m->nbody;
     if (!is_body && object_.type != mjOBJ_GEOM)
         return;  // a site has a mark over it (_object_overlay()), and its own color
+    for (int i = 0; i < m->nlight && is_body; i++)
+        if (m->light_type[i] == mjLIGHT_IMAGE && m->light_bodyid[i] == root)
+            return;  // an environment: it would be the whole view
     const ImVec4 highlight = color(SELECTION);
     // The object whose properties are being edited, as it will be
     const char* name = is_body ? mj_id2name(m, mjOBJ_BODY, root) : nullptr;
@@ -3377,13 +3381,18 @@ void MujocoGui::_menu_bar(const Frame& frame)
             _add_asset_menu(frame.cam);
             ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu("Environment"))
+        {
+            _add_asset_menu(frame.cam, true);
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Robot or model..."))
             _open_file_dialog(FileRequest::Action::ADD, "", "");
         if (ImGui::MenuItem("Mesh..."))
             _open_file_dialog(FileRequest::Action::ADD_MESH, "", "");
         bool has_floor = false;
-        for (int g = m->body_geomadr[0]; g < m->body_geomadr[0] + m->body_geomnum[0]; g++)
-            has_floor |= m->geom_type[g] == mjGEOM_PLANE;
+        for (int g = 0; g < m->ngeom; g++)  // also that of an environment, which is in its body
+            has_floor |= m->geom_type[g] == mjGEOM_PLANE && m->body_weldid[m->geom_bodyid[g]] == 0;
         if (ImGui::MenuItem("Floor", nullptr, false, !has_floor))
         {
             SceneEdit edit;
@@ -4140,12 +4149,18 @@ void MujocoGui::_add_object_menu(const mjvCamera& cam)
  * @brief _add_asset_menu shows the objects of the library. Those whose names start with the same word (e.g., floor_oak and
  *        floor_concrete) are in a menu.
  */
-void MujocoGui::_add_asset_menu(const mjvCamera& cam)
+void MujocoGui::_add_asset_menu(const mjvCamera& cam, const bool& environments)
 {
-    static const std::map<std::string, std::vector<std::string>> groups = [] {
-        std::map<std::string, std::vector<std::string>> found;
+    // By the first word of their names: floor_oak is in Floor. Those of the environments follow environment_
+    static const std::string prefix = "environment_";
+    static const std::array<std::map<std::string, std::vector<std::string>>, 2> all_groups = [] {
+        std::array<std::map<std::string, std::vector<std::string>>, 2> found;
         for (const std::string& asset : DQ_MujocoSceneBuilder::get_asset_names())
-            found[asset.substr(0, asset.find('_'))].push_back(asset);
+        {
+            const bool is_environment = asset.rfind(prefix, 0) == 0;
+            const std::string label = is_environment ? asset.substr(prefix.size()) : asset;
+            found[is_environment][label.substr(0, label.find('_'))].push_back(label);
+        }
         return found;
     }();
     auto label_of = [](std::string text) {
@@ -4158,16 +4173,17 @@ void MujocoGui::_add_asset_menu(const mjvCamera& cam)
             return;
         SceneEdit edit;
         edit.action = SceneEdit::Action::ADD_ASSET;
-        const bool is_floor = asset.rfind("floor_", 0) == 0;
+        const bool is_floor = !environments && asset.rfind("floor_", 0) == 0;
         edit.type = is_floor ? mjOBJ_GEOM : mjOBJ_BODY;
-        edit.asset = asset;
+        edit.asset = environments ? prefix + asset : asset;
         edit.name = is_floor ? "floor" : asset;
         mju_copy3(edit.pos, cam.lookat);
         _request_edit(edit);
     };
-    for (const auto& [group, assets] : groups)
+    for (const auto& [group, assets] : all_groups[environments])
     {
-        if (assets.size() == 1)
+        // An environment with a letter, e.g., warehouse_a, is one of several
+        if (assets.size() == 1 && (!environments || assets[0] == group))
             add_item(assets[0], label_of(assets[0]));
         else if (ImGui::BeginMenu(label_of(group).c_str()))
         {
@@ -4335,6 +4351,8 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
 void MujocoGui::_scene_tree(const Frame& frame)
 {
     const mjModel* m = frame.m;
+    // Those of the world, e.g., the floor, have no body that shows them: they are always in the tree
+    auto is_geom_shown = [&](const int& g) { return show_tree_geoms_ || m->geom_bodyid[g] == 0; };
     // What is on each body, and the sensors of each object
     struct Children { std::vector<int> bodies, sites, cameras, lights, geoms; };
     std::vector<Children> children(m->nbody);
@@ -4346,16 +4364,17 @@ void MujocoGui::_scene_tree(const Frame& frame)
         children[m->cam_bodyid[i]].cameras.push_back(i);
     for (int i = 0; i < m->nlight && show_tree_lights_; i++)
         children[m->light_bodyid[i]].lights.push_back(i);
-    for (int i = 0; i < m->ngeom && show_tree_geoms_; i++)
-        children[m->geom_bodyid[i]].geoms.push_back(i);
+    for (int i = 0; i < m->ngeom; i++)
+        if (is_geom_shown(i))
+            children[m->geom_bodyid[i]].geoms.push_back(i);
     // A sensor is on its object if it is shown, or else on its body, or in the world (e.g., a clock)
-    auto is_shown = [&](const int& type) {
+    auto is_shown = [&](const int& type, const int& id) {
         return (type == mjOBJ_JOINT && show_tree_joints_) || (type == mjOBJ_SITE && show_tree_sites_)
-               || (type == mjOBJ_CAMERA && show_tree_cameras_) || (type == mjOBJ_GEOM && show_tree_geoms_);
+               || (type == mjOBJ_CAMERA && show_tree_cameras_) || (type == mjOBJ_GEOM && is_geom_shown(id));
     };
     auto sensor_parent = [&](const int& sensor) {
         const int type = m->sensor_objtype[sensor], id = m->sensor_objid[sensor];
-        return is_shown(type) && id >= 0 ? std::make_pair(type, id)
+        return id >= 0 && is_shown(type, id) ? std::make_pair(type, id)
                                          : std::make_pair(static_cast<int>(mjOBJ_BODY),
                                                           std::max(0, object_body(m, mjOBJ_SENSOR, sensor)));
     };
@@ -4450,6 +4469,7 @@ void MujocoGui::_scene_panel(const Frame& frame)
             ImGui::Checkbox("Lights", &show_tree_lights_);
             ImGui::Checkbox("Sensors", &show_tree_sensors_);
             ImGui::Checkbox("Geometries", &show_tree_geoms_);
+            ImGui::SetItemTooltip("Those of the bodies. Those of the world, e.g., the floor, are always shown");
             ImGui::EndPopup();
         }
 
@@ -4462,13 +4482,14 @@ void MujocoGui::_scene_panel(const Frame& frame)
                 const std::pair<int, bool> kinds[] = {
                     {mjOBJ_BODY, true}, {mjOBJ_JOINT, show_tree_joints_}, {mjOBJ_SITE, show_tree_sites_},
                     {mjOBJ_CAMERA, show_tree_cameras_}, {mjOBJ_LIGHT, show_tree_lights_},
-                    {mjOBJ_SENSOR, show_tree_sensors_}, {mjOBJ_GEOM, show_tree_geoms_}};
+                    {mjOBJ_SENSOR, show_tree_sensors_}, {mjOBJ_GEOM, true}};
                 for (const auto& [type, shown] : kinds)
                     for (int i = 0; shown && i < object_count(m, type); i++)
                     {
                         const std::string label = type == mjOBJ_BODY ? body_label(m, i)
                             : object_label(m, static_cast<mjtObj>(type), i, object_kind(type));
-                        if (contains_case_insensitive(label, filter_) && (type != mjOBJ_JOINT || m->jnt_type[i] != mjJNT_FREE))
+                        if (contains_case_insensitive(label, filter_) && (type != mjOBJ_JOINT || m->jnt_type[i] != mjJNT_FREE)
+                            && (type != mjOBJ_GEOM || show_tree_geoms_ || m->geom_bodyid[i] == 0))
                             _scene_node(frame, type, i, false, false);
                     }
             }

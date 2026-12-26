@@ -1237,7 +1237,7 @@ static void scene_builder_assets()
     scene.add_asset("ground", "floor_concrete");
     std::map<std::string, DQ> placed;
     for (std::size_t i = 0; i < names.size(); i++)
-        if (names[i].rfind("floor_", 0) != 0)
+        if (names[i].rfind("floor_", 0) != 0 && names[i].rfind("environment_", 0) != 0)
             placed[names[i]] = 1 + 0.5*E_*(3.0*(i % 5)*i_ + 3.0*(i / 5)*j_);
     placed["chair_two"] = 1 + 0.5*E_*(-3*i_);
     for (const auto& [name, pose] : placed)
@@ -1296,6 +1296,63 @@ static void scene_builder_assets()
     other.remove("floor");
     other.add_asset("floor", "floor_concrete");
     mi.load_model(other.build());
+}
+
+// A room with its floor and its lights: what is inside stays there
+static void scene_builder_environments()
+{
+    using BODY = DQ_MujocoSceneBuilder::BODY;
+    const std::vector<std::string> names = DQ_MujocoSceneBuilder::get_asset_names();
+    // Each one has its light, and room for an object at its center, on its floor
+    int environments = 0;
+    for (const std::string& name : names)
+    {
+        if (name.rfind("environment_", 0) != 0)
+            continue;
+        environments++;
+        DQ_MujocoSceneBuilder alone;
+        alone.add_asset("place", name);
+        alone.add_asset("chair", "chair");
+        DQ_MujocoInterface mi(HEADLESS);
+        mi.load_model(alone.build());
+        for (int i = 0; i < 500; i++)
+            mi.trigger_next_simulation_step();
+        CHECK(translation(mi.get_body_pose("chair")).vec3().norm() < 0.02);
+        mi.get_light_properties("place_around");  // it throws if there is none
+    }
+    CHECK(environments >= 2);
+    for (const std::string expected : {"environment_laboratory", "environment_warehouse_a"})
+        CHECK(std::count(names.begin(), names.end(), expected) == 1);
+    DQ_MujocoSceneBuilder scene;
+    scene.add_asset("laboratory", "environment_laboratory", 1 + 0.5*E_*(10*i_));
+    scene.add_asset("chair", "chair", 1 + 0.5*E_*(10*i_));
+    CHECK_THROWS(std::invalid_argument, scene.add_asset("x", "environment_laboratory", DQ(1), BODY::FREE));
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene.build());
+    CHECK(mi.get_light_properties("laboratory_sun").directional);
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK((translation(mi.get_body_pose("chair")) - 10*i_).vec3().norm() < 0.02);
+    // The walls stop what moves
+    mi.edit_scene([](DQ_MujocoSceneBuilder& edit) {
+        edit.add_box("block", 1 + 0.5*E_*(12.5*i_ + 0.1*k_), Vector3d(0.1, 0.1, 0.1), BODY::FREE);
+    });
+    mi.set_base_twist("block", E_*(20*i_));
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    const double x = translation(mi.get_body_pose("block")).vec3()(0);
+    CHECK(x > 7 && x < 13.5);
+
+    // Another floor instead of its own, and without the room
+    mi.edit_scene([](DQ_MujocoSceneBuilder& edit) {
+        edit.remove("laboratory_floor");
+        edit.add_asset("floor", "floor_oak");
+    });
+    mi.edit_scene([](DQ_MujocoSceneBuilder& edit) { edit.remove("laboratory"); });
+    CHECK_THROWS(std::invalid_argument, mi.get_light_properties("laboratory_sun"));
+    CHECK_THROWS(std::runtime_error, mi.get_body_pose("laboratory"));
+    mi.get_body_pose("chair");
 }
 
 static void generic_manipulator_kinematics()
@@ -8090,6 +8147,7 @@ int main(int argc, char** argv)
         {"generic_manipulator_description", generic_manipulator_description},
         {"generic_manipulator_kinematics", generic_manipulator_kinematics},
         {"scene_builder_assets", scene_builder_assets},
+        {"scene_builder_environments", scene_builder_environments},
 #ifdef HAS_UMIROBOT
         {"umirobot", umirobot},
 #endif

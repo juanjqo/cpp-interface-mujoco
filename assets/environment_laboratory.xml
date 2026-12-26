@@ -1,0 +1,72 @@
+<!-- An empty laboratory with its lights: a room of 7 x 6 x 3.2 m, with its center at the origin. Made for the realistic images -->
+<mujoco model="environment_laboratory">
+  <default>
+    <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+    <default class="collision">
+      <geom type="box" contype="1" conaffinity="1" group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="around" type="2d" file="files/laboratory.ktx"/>
+    <texture name="room_light" type="2d" file="files/laboratory_light.png" colorspace="sRGB"/>
+    <texture name="concrete_color" type="2d" file="files/concrete_color.png" colorspace="sRGB"/>
+    <texture name="concrete_roughness" type="2d" file="files/concrete_roughness.png" colorspace="linear"/>
+    <texture name="door_color" type="2d" file="files/door_color.png" colorspace="sRGB"/>
+    <texture name="door_normal" type="2d" file="files/door_normal.png" colorspace="linear"/>
+    <texture name="door_roughness" type="2d" file="files/door_roughness.png" colorspace="linear"/>
+    <texture name="galvanized_color" type="2d" file="files/galvanized_color.png" colorspace="sRGB"/>
+    <texture name="galvanized_roughness" type="2d" file="files/galvanized_roughness.png" colorspace="linear"/>
+
+    <!-- The light on the walls comes from Blender (Cycles), in an image. The color is what MuJoCo's renderer shows -->
+    <material name="room" rgba="0.1 0.1 0.1 1" metallic="0" roughness="0.7" emission="6.87">
+      <layer role="emissive" texture="room_light"/>
+    </material>
+    <material name="concrete" metallic="0" roughness="1" reflectance="0.06" texrepeat="0.33333 0.33333" texuniform="true">
+      <layer role="rgb" texture="concrete_color"/>
+      <layer role="roughness" texture="concrete_roughness"/>
+    </material>
+    <material name="door" metallic="0" roughness="1">
+      <layer role="rgb" texture="door_color"/>
+      <layer role="normal" texture="door_normal"/>
+      <layer role="roughness" texture="door_roughness"/>
+    </material>
+    <material name="galvanized" metallic="1" roughness="1">
+      <layer role="rgb" texture="galvanized_color"/>
+      <layer role="roughness" texture="galvanized_roughness"/>
+    </material>
+    <material name="black" rgba="0.02 0.02 0.022 1" metallic="0" roughness="0.45"/>
+    <material name="white" rgba="0.8 0.8 0.8 1" metallic="0" roughness="0.9"/>
+    <material name="lamp" rgba="1 0.97 0.92 1" metallic="0" roughness="1" emission="17.2"/>
+    <material name="sky" rgba="0.07 0.08 0.09 1" metallic="0" roughness="1" emission="12.9"/>
+
+    <mesh name="room" file="files/laboratory_room.obj" inertia="shell"/>
+    <mesh name="outside" file="files/laboratory_outside.obj" inertia="shell"/>
+    <mesh name="door" file="files/laboratory_door.obj" inertia="shell"/>
+    <mesh name="sky" file="files/laboratory_sky.obj" inertia="shell"/>
+    <mesh name="duct" file="files/laboratory_duct.obj" inertia="shell"/>
+    <mesh name="housings" file="files/laboratory_housings.obj" inertia="shell"/>
+    <mesh name="lamps" file="files/laboratory_lamps.obj" inertia="shell"/>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <light name="around" type="image" texture="around" intensity="52455"/>
+      <light name="sun" type="directional" pos="-2 0 3" dir="0.86 0.20 -0.46" diffuse="1 0.93 0.82" intensity="367190" castshadow="true"/>
+
+      <geom name="floor" type="plane" size="3.5 3 0.05" material="concrete" contype="1" conaffinity="1" group="0"/>
+      <geom name="room" mesh="room" material="room"/>
+      <geom name="outside" mesh="outside" material="white"/>
+      <geom name="sky" mesh="sky" material="sky"/>
+      <geom name="door" mesh="door" material="door"/>
+      <geom name="duct" mesh="duct" material="galvanized"/>
+      <geom name="housings" mesh="housings" material="black"/>
+      <geom name="lamps" mesh="lamps" material="lamp"/>
+
+      <geom name="wall_west" class="collision" size="0.14 3.1 1.6" pos="-3.64 0 1.6"/>
+      <geom name="wall_east" class="collision" size="0.05 3.1 1.6" pos="3.55 0 1.6"/>
+      <geom name="wall_south" class="collision" size="3.5 0.05 1.6" pos="0 -3.05 1.6"/>
+      <geom name="wall_north" class="collision" size="3.5 0.05 1.6" pos="0 3.05 1.6"/>
+    </body>
+  </worldbody>
+</mujoco>

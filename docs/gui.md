@@ -81,6 +81,12 @@ change only one shape, choose it in the Scene panel, with **Show > Geometries**.
 [Assets](scene_builder.md#assets)). It is placed on the ground, in the nearest free place to where the 3D view looks. A floor
 replaces that of the scene.
 
+**Add > Environment** adds a complete place with its floor and its lights, a laboratory or a warehouse (see
+[Environments](scene_builder.md#environments)). It is placed at the origin, and replaces the floor and the lights of the scene. Choose
+the view mode **Realistic** to see its light.
+
+The floor is in the Scene panel, under `world`: click it to select it, and press **Del** to delete it.
+
 **Add > Robot or model** adds to the scene all the bodies of a MuJoCo file (MJCF, `.xml`), e.g., a robot of
 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), with its joints, actuators, sensors, meshes and textures, at
 its "home" keyframe if it has one. In the [editor](#editor), you can also drop the file on the window. It asks for a name, with which
