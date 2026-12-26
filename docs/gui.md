@@ -195,7 +195,7 @@ the terminal:
 
 - the results of the actions of the window, e.g., why a model was not opened;
 - the warnings of MuJoCo, e.g., that the simulation is unstable (MuJoCo still writes them in the terminal and in
-  `MUJOCO_LOG.TXT`);
+  `MUJOCO_LOG.TXT`), except that its classic renderer skips the `.ktx` textures, if Filament can use them;
 - the messages of your program:
 
 ```cpp

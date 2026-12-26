@@ -158,6 +158,7 @@ set(TESTS
     gui_in_window_mode
     camera_windows
     window_screenshots
+    ktx_textures_warning
     realistic_light
     realistic_relief
     image_renderer

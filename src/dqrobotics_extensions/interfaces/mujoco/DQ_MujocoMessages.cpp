@@ -13,6 +13,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <string_view>
 
 namespace DQ_robotics_extensions
 {
@@ -53,8 +54,19 @@ void dispatch(const DQ_MujocoInterface::MESSAGE& type, const std::string& text, 
         log->add(type, text, details);
 }
 
+// MuJoCo warns that its classic renderer skips the textures that only Filament reads (e.g., the light around the scene, in a
+// .ktx file). It is expected in a scene made for Filament, unless it cannot be used in this computer.
+bool is_expected(const mjLogMessage* message)
+{
+    return message->level == mjLOG_WARNING
+           && std::string_view(message->subject).find("KTX/encoded textures need the Filament renderer") != std::string_view::npos
+           && DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT);
+}
+
 void on_mujoco_message(const mjLogMessage* message)
 {
+    if (is_expected(message))
+        return;
     if (message->level >= mjLOG_WARNING)
     {
         // The time is in another column: "... Time = 0.1230."

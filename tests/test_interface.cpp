@@ -5262,6 +5262,34 @@ static DQ_MujocoModel renderer_model()
     return model;
 }
 
+// MuJoCo's classic renderer cannot read the .ktx textures, which are for Filament: a warning only if it is not available
+static void ktx_textures_warning()
+{
+    const std::string xml = R"(<mujoco>
+        <asset><texture name="around" type="2d" file="around.ktx"/></asset>
+        <worldbody>
+          <geom type="box" size="0.5 0.5 0.5"/>
+          <camera name="camera" pos="-1.5 0 0" xyaxes="0 -1 0 0 0 1" resolution="64 64"/>
+        </worldbody></mujoco>)";
+    DQ_MujocoInterface mi(CAMERAS_RENDERING);
+    mi.load_model(DQ_MujocoModel{"ktx.xml", xml, {{"around.ktx", std::vector<unsigned char>(256, 'k')}}});
+    mi.start_camera("camera", 100);
+    CHECK(soon([&]() { return mi.get_camera_image("camera").count >= 1; }));
+    const auto messages = mi.get_messages();
+    if (DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    {
+        CHECK(messages.empty());
+    }
+    else
+    {
+        CHECK(messages.size() == 1);
+        CHECK(messages.back().type == DQ_MujocoInterface::MESSAGE::WARNING);
+    }
+    // The other warnings are still there
+    mju_warning("another one");
+    CHECK(mi.get_messages().back().text == "MuJoCo: another one");
+}
+
 // The light around the scene: a white object lit only by it is neither brown nor black, unless the model configures it
 static void realistic_light()
 {
@@ -8098,6 +8126,7 @@ int main(int argc, char** argv)
         {"window_screenshots", window_screenshots},
         {"scene_builder_materials", scene_builder_materials},
         {"scene_builder_colors", scene_builder_colors},
+        {"ktx_textures_warning", ktx_textures_warning},
         {"realistic_light", realistic_light},
         {"realistic_relief", realistic_relief},
         {"image_renderer", image_renderer},
