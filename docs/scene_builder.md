@@ -115,8 +115,8 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 - **Friction:** `scene.set_friction("crate", 0.05)` sets the sliding friction of the contacts of an object, a body of a
   robot or the floor (default: 1). It is used whatever the friction of the other body: by default MuJoCo uses the greatest
   of both, so a slippery object would not slide on a normal floor. If both were set with it, the greatest is used.
-- **Materials:** `scene.set_material("crate", metallic, roughness)` sets what an object, a body of a robot or the floor looks
-  made of, in the [realistic images](gui.md#realistic-images) and in the view mode `REALISTIC`. There is also a list of them, e.g.,
+- **Materials:** `scene.set_material("crate", metallic, roughness)` sets what an object, a body of a robot, a site or the floor
+  looks made of, in the [realistic images](gui.md#realistic-images) and in the view mode `REALISTIC`. There is also a list of them, e.g.,
   `scene.set_material("crate", DQ_MujocoSceneBuilder::MATERIAL::BRUSHED_METAL)`.
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.

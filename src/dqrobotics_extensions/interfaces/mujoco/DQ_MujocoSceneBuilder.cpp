@@ -1015,21 +1015,32 @@ std::vector<mjsGeom*> DQ_MujocoSceneBuilder::Impl::geoms_of(const std::string& b
     return geoms;
 }
 
-std::vector<std::string> DQ_MujocoSceneBuilder::Impl::materials_of(const std::string& bodyname) const
+std::vector<mjString*> DQ_MujocoSceneBuilder::Impl::materials_of(const std::string& name, const ELEMENT& type,
+                                                                 const std::string& function_name) const
 {
-    std::vector<std::string> materials;
-    for (const mjsGeom* geom : geoms_of(bodyname, "materials_of"))
-        materials.push_back(*geom->material);
+    if (type == ELEMENT::CAMERA || type == ELEMENT::LIGHT)
+        throw std::invalid_argument(function_name + ". The cameras and the lights have no material.");
+    mjsElement* site = name.empty() || type == ELEMENT::BODY ? nullptr : mjs_findElement(spec_, mjOBJ_SITE, name.c_str());
+    const bool other = type == ELEMENT::ANY
+                       && (mjs_findBody(spec_, name.c_str()) || mjs_findElement(spec_, mjOBJ_GEOM, name.c_str()));
+    if (site && !other)
+        return {mjs_asSite(site)->material};
+    if (type == ELEMENT::SITE)
+        throw std::invalid_argument(function_name + ". There is no site \"" + name + "\" in the scene.");
+    std::vector<mjString*> materials;
+    for (const mjsGeom* geom : geoms_of(name, function_name))
+        materials.push_back(geom->material);
     return materials;
 }
 
-void DQ_MujocoSceneBuilder::Impl::restore_materials(const std::string& bodyname, const std::vector<std::string>& materials)
+void DQ_MujocoSceneBuilder::Impl::restore_materials(const std::string& name, const ELEMENT& type,
+                                                    const std::vector<std::string>& materials)
 {
-    const std::vector<mjsGeom*> geoms = geoms_of(bodyname, "restore_materials");
-    if (geoms.size() != materials.size())
-        throw std::invalid_argument("\"" + bodyname + "\" has other geometries now.");
-    for (std::size_t i = 0; i < geoms.size(); i++)
-        mjs_setString(geoms[i]->material, materials[i].c_str());
+    const std::vector<mjString*> now = materials_of(name, type, "restore_materials");
+    if (now.size() != materials.size())
+        throw std::invalid_argument("\"" + name + "\" has other geometries now.");
+    for (std::size_t i = 0; i < now.size(); i++)
+        mjs_setString(now[i], materials[i].c_str());
 }
 
 mjsGeom* DQ_MujocoSceneBuilder::Impl::object_geom(const std::string& name) const
@@ -2939,12 +2950,15 @@ void DQ_MujocoSceneBuilder::set_friction(const std::string& bodyname, const doub
 }
 
 /**
- * @brief Set what a body looks made of, in the images rendered with Filament (see DQ_MujocoInterface::set_image_renderer())
- * @param bodyname The body (an object, or a body of the scene or of a robot), or a geometry, e.g., the floor. The children
- *        of the body are not changed.
+ * @brief Set what a body or a site looks made of, in the images rendered with Filament (see
+ *        DQ_MujocoInterface::set_image_renderer())
+ * @param name The body (an object, or a body of the scene or of a robot), a geometry, e.g., the floor, or a site. The
+ *        children of the body are not changed.
  * @param metallic 1 for a metal (its color is that of its reflections), and 0 for anything else, e.g., plastic or rubber.
  * @param roughness From 0 (polished: it reflects as a mirror) to 1 (matte). About 0.3 for machined aluminium or glossy
  *        plastic, and 0.8 for rubber or fabric.
+ * @param type Its type, only needed for a site with the name of a body or of a geometry (ELEMENT::SITE). BODY is also for
+ *        the geometries.
  *
  * It keeps its color and its textures. The classic renderer does not show it: see also VIEW_MODE::REALISTIC, for the window.
  *
@@ -2954,21 +2968,23 @@ void DQ_MujocoSceneBuilder::set_friction(const std::string& bodyname, const doub
  * scene.set_material("ball", 1.0, 0.2);  // gold
  * @endcode
  *
- * @throws std::invalid_argument If there is no body with that name, it has no geometries, or a value is not between 0 and 1
+ * @throws std::invalid_argument If there is nothing with that name, the body has no geometries, or a value is not between
+ *         0 and 1
  */
-void DQ_MujocoSceneBuilder::set_material(const std::string& bodyname, const double& metallic, const double& roughness)
+void DQ_MujocoSceneBuilder::set_material(const std::string& name, const double& metallic, const double& roughness,
+                                         const ELEMENT& type)
 {
     const std::string function_name = error_msg_layout_ + "set_material";
     if (!(metallic >= 0 && metallic <= 1 && roughness >= 0 && roughness <= 1))
         throw std::invalid_argument(function_name + ". The values must be between 0 and 1.");
     // The materials are shared (also by other bodies), so each combination is another material: a copy of the one that
-    // the geometry has
+    // the geometry or the site has
     std::ostringstream suffix;
     suffix.imbue(std::locale::classic());
     suffix << material_suffix << metallic << " roughness=" << roughness;
-    for (mjsGeom* geom : impl_->geoms_of(bodyname, function_name))
+    for (mjString* material_name : impl_->materials_of(name, type, function_name))
     {
-        const std::string old_name = *geom->material;
+        const std::string old_name = *material_name;
         const std::string new_name = old_name.substr(0, old_name.find(material_suffix)) + suffix.str();
         if (!mjs_findElement(impl_->spec_, mjOBJ_MATERIAL, new_name.c_str()))
         {
@@ -2988,7 +3004,7 @@ void DQ_MujocoSceneBuilder::set_material(const std::string& bodyname, const doub
                 material->reflectance = old->reflectance;
                 std::copy(old->rgba, old->rgba + 4, material->rgba);
             }
-            else  // the default color of the geometries, which MuJoCo replaces with that of the material
+            else  // the default color of the geometries and the sites, which MuJoCo replaces with that of the material
             {
                 const float rgba[4] = {0.5f, 0.5f, 0.5f, 1.0f};
                 std::copy(rgba, rgba + 4, material->rgba);
@@ -2996,26 +3012,27 @@ void DQ_MujocoSceneBuilder::set_material(const std::string& bodyname, const doub
             material->metallic = static_cast<float>(metallic);
             material->roughness = static_cast<float>(roughness);
         }
-        mjs_setString(geom->material, new_name.c_str());
+        mjs_setString(material_name, new_name.c_str());
     }
 }
 
 /**
- * @brief Set what a body looks made of, in the images rendered with Filament, with one of the materials of MATERIAL
- * @param bodyname The body, or a geometry, e.g., the floor
- * @param material The material. It keeps the color of the body: e.g., a yellow one makes gold with POLISHED_METAL.
+ * @brief Set what a body or a site looks made of, in the images rendered with Filament, with one of the materials of MATERIAL
+ * @param name The body, a geometry, e.g., the floor, or a site
+ * @param material The material. It keeps the color: e.g., a yellow body looks like gold with POLISHED_METAL.
+ * @param type Its type, only needed for a site with the name of a body or of a geometry (ELEMENT::SITE)
  *
  * Example usage:
  * @code
  * scene.set_material("ball", DQ_MujocoSceneBuilder::MATERIAL::POLISHED_METAL);
  * @endcode
  *
- * @throws std::invalid_argument If there is no body with that name, or it has no geometries
+ * @throws std::invalid_argument If there is nothing with that name, or the body has no geometries
  */
-void DQ_MujocoSceneBuilder::set_material(const std::string& bodyname, const MATERIAL& material)
+void DQ_MujocoSceneBuilder::set_material(const std::string& name, const MATERIAL& material, const ELEMENT& type)
 {
     const MaterialValues values = material_values(material);
-    set_material(bodyname, values.metallic, values.roughness);
+    set_material(name, values.metallic, values.roughness, type);
 }
 
 /**

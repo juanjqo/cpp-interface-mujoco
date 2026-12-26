@@ -4625,6 +4625,15 @@ static void scene_builder_materials()
     using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
     scene.set_material("arm_link3", MATERIAL::POLISHED_METAL);
     CHECK_THROWS(std::invalid_argument, scene.set_material("unknown", MATERIAL::RUBBER));
+    // The sites, also one with the name of a body
+    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
+    scene.add_site("mark", 1 + E_*0.5*(1*k_), 0.1, {0, 1, 0, 1});
+    scene.add_site("box", 1 + E_*0.5*(2*k_), 0.1);
+    scene.set_material("mark", MATERIAL::BRUSHED_METAL);
+    scene.set_material("box", 1, 0.3, ELEMENT::SITE);
+    CHECK_THROWS(std::invalid_argument, scene.set_material("gray", 1, 0.3, ELEMENT::SITE));
+    CHECK_THROWS(std::invalid_argument, scene.set_material("mark", 1, 0.3, ELEMENT::BODY));
+    CHECK_THROWS(std::invalid_argument, scene.set_material("mark", 1, 0.3, ELEMENT::LIGHT));
 
     char error[500] = "";
     const std::filesystem::path folder = empty_folder("scene_builder_materials");
@@ -4644,6 +4653,12 @@ static void scene_builder_materials()
     CHECK_NEAR(m->mat_metallic[material_of("arm_link2")], 0.5);  // it had the same material, and it is not changed
     CHECK_NEAR(m->mat_metallic[material_of("arm_link3")], 1);
     CHECK_NEAR(m->mat_roughness[material_of("arm_link3")], 0.1);
+    const int mark = m->site_matid[mj_name2id(m, mjOBJ_SITE, "mark")];
+    const int site = m->site_matid[mj_name2id(m, mjOBJ_SITE, "box")];
+    CHECK(mark >= 0 && site >= 0);
+    CHECK_NEAR(m->mat_metallic[mark], 1);
+    CHECK_NEAR(m->mat_roughness[mark], 0.4);
+    CHECK_NEAR(m->mat_roughness[site], 0.3);  // and the body keeps its own one
     // What is not used any more is not written
     CHECK(mj_name2id(m, mjOBJ_MATERIAL, " metallic=0.5 roughness=0.75") == box);
     CHECK(mj_name2id(m, mjOBJ_MATERIAL, " metallic=1 roughness=0.25") < 0);

@@ -4542,21 +4542,23 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
 }
 
 /**
- * @brief _can_set_material whether the Properties panel can change the material of a body or a geometry: in the editor, any
- *        with a name, and otherwise the objects added in the GUI.
+ * @brief _can_set_material whether the Properties panel can change the material of a site, a body or a geometry: any site
+ *        with a name. The others, in the editor, any with a name, and otherwise the objects added in the GUI.
  */
 bool MujocoGui::_can_set_material(const mjModel* m, const int& type, const int& id) const
 {
     const char* name = mj_id2name(m, type, id);
     if (!name)
         return false;
+    if (type == mjOBJ_SITE)  // as its color
+        return true;
     if (type == mjOBJ_GEOM)  // set_material() looks for a body with that name first
         return is_editor_ && mj_name2id(m, mjOBJ_BODY, name) < 0;
     return id > 0 && m->body_geomnum[id] > 0 && (is_editor_ || _was_added(m, type, id));
 }
 
 /**
- * @brief _material_section edits what a body or a geometry looks made of (DQ_MujocoSceneBuilder::set_material()).
+ * @brief _material_section edits what a body, a geometry or a site looks made of (DQ_MujocoSceneBuilder::set_material()).
  */
 void MujocoGui::_material_section(const Frame& frame, const int& type, const int& id)
 {
@@ -4573,17 +4575,19 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
     edit.name = mj_id2name(m, type, id);
 
     // The values that it has now: those of the geometries that are seen (the others are for the collisions)
-    const int first = type == mjOBJ_GEOM ? id : m->body_geomadr[id];
-    const int count = type == mjOBJ_GEOM ? 1 : m->body_geomnum[id];
+    const bool is_body = type == mjOBJ_BODY;
+    const int* const materials_of = type == mjOBJ_SITE ? m->site_matid : m->geom_matid;
+    const int first = is_body ? m->body_geomadr[id] : id;
+    const int count = is_body ? m->body_geomnum[id] : 1;
     bool any_seen = false;
-    for (int g = first; g < first + count; g++)
+    for (int g = first; is_body && g < first + count; g++)
         any_seen |= m->geom_group[g] < 3;
     bool is_default = true, is_mixed = false, is_first = true;
     for (int g = first; g < first + count; g++)
     {
         if (any_seen && m->geom_group[g] >= 3)
             continue;
-        const int material = m->geom_matid[g];
+        const int material = materials_of[g];
         const bool no_values = material < 0 || m->mat_metallic[material] < 0 || m->mat_roughness[material] < 0;
         const double metallic = no_values ? edit.metallic : m->mat_metallic[material];
         const double roughness = no_values ? edit.roughness : m->mat_roughness[material];
@@ -4929,6 +4933,11 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
             mju_copy3(input.size, size);
             std::copy(rgba, rgba + 4, input.rgba);
         }
+    }
+    if (_can_set_material(m, mjOBJ_SITE, i))
+    {
+        ImGui::SeparatorText("Material");
+        _material_section(frame, mjOBJ_SITE, i);
     }
     ImGui::Spacing();
     if (name && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))

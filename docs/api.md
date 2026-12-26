@@ -97,8 +97,8 @@ The documentation of each class and method, with all its details, is at
 | `add_terrain(name, x, heights, resolution, rgba)` | An uneven terrain, from a matrix with its heights on a grid centered at `x` |
 | `add_weld(name, body, other_body)` | A weld between two bodies, disabled at first (see `set_weld_enabled()`) |
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
-| `set_material(body, metallic, roughness)` | What a body, or a geometry (e.g., the floor), looks made of in the [images of Filament](gui.md#realistic-images) |
-| `set_material(body, material)` | The same, with one of a list: `POLISHED_METAL`, `BRUSHED_METAL`, `METALLIC_PAINT`, `GLOSSY_PLASTIC`, `MATTE_PLASTIC` or `RUBBER` |
+| `set_material(name, metallic, roughness)` | What a body, a geometry (e.g., the floor) or a site looks made of in the [images of Filament](gui.md#realistic-images) |
+| `set_material(name, material)` | The same, with one of a list: `POLISHED_METAL`, `BRUSHED_METAL`, `METALLIC_PAINT`, `GLOSSY_PLASTIC`, `MATTE_PLASTIC` or `RUBBER` |
 | `add_site(name, x, size, rgba, parent)` | A site (a frame without physics), on a body (or in the world), shown as a sphere |
 | `add_site(name, x, shape, size, rgba, parent)` | A site shown as a capsule, a cylinder, an ellipsoid or a box |
 | `attach_site(name, x, parent)` / `attach_camera(name, x, parent)` | Move a site, with its sensors, or a camera to another body |

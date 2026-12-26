@@ -4376,12 +4376,15 @@ public:
         case Action::SET_MATERIAL:
         {
             entry.label = "change the material of " + name;
+            const ELEMENT element = edit.type == mjOBJ_SITE ? ELEMENT::SITE : ELEMENT::BODY;  // or a geometry
             _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
-                entry.undo.materials = scene.impl_->materials_of(name);
+                entry.undo.materials.clear();
+                for (const std::string* material : scene.impl_->materials_of(name, element, "set_material"))
+                    entry.undo.materials.push_back(*material);
                 if (!edit.materials.empty())
-                    scene.impl_->restore_materials(name, edit.materials);
+                    scene.impl_->restore_materials(name, element, edit.materials);
                 else
-                    scene.set_material(name, edit.metallic, edit.roughness);
+                    scene.set_material(name, edit.metallic, edit.roughness, element);
             });
             break;
         }

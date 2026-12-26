@@ -55,7 +55,7 @@ The **Add** menu (or a right click on a body or a joint of the Scene panel) adds
 sphere, a capsule, a cylinder, an ellipsoid, a box or a plane (a thin box) that the body carries, without mass or
 collisions, so the robot moves as before. It is useful, e.g., to mark a link with the primitives of a constraint. Place
 it with the gizmo, or with exact values in the Properties panel, relative to the world or to its body, and change its
-name, size and color there. To move it to another body, drop it on that body (or on the joint that moves it) in the
+name, size, color and material there. To move it to another body, drop it on that body (or on the joint that moves it) in the
 Scene panel: it stays where it is in the world. The program reads its pose with `get_site_pose()`.
 
 The menu also adds **objects with physics**: a box, a sphere, a cylinder or a capsule. In the Properties panel, change their
@@ -313,7 +313,7 @@ mi.save_screenshot("robot.png");
 In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulkan, or macOS (Apple silicon), and a library
 [built](installation.md#realistic-images-filament) with `-DDQ_MUJOCO_BUILD_FILAMENT=ON`.
 
-- **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot or the floor. The
+- **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot, a site or the floor. The
   [generic robots](robots.md) have theirs: glossy white covers and metallic joints. An XML file can also have the attributes
   `metallic` and `roughness` in its `<material>`, normal maps, and lights with `intensity`.
 - **Lights:** those without `intensity` get one, and the headlight is dimmed so that they cast shadows. The light around the

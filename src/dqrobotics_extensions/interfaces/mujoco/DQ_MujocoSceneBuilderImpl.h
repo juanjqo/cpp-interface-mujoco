@@ -128,9 +128,10 @@ public:
     mjsGeom* object_geom(const std::string& name) const;
     // The geometries of a body, or the floor (a geometry of the world). It throws if there are none
     std::vector<mjsGeom*> geoms_of(const std::string& bodyname, const std::string& function_name) const;
-    // The names of the materials of those geometries (empty: without one), to undo set_material()
-    std::vector<std::string> materials_of(const std::string& bodyname) const;
-    void restore_materials(const std::string& bodyname, const std::vector<std::string>& materials);
+    // The names of the materials (empty: without one) of the geometries of a body, of a geometry or of a site. They can be
+    // changed: restore_materials() gives them those that they had, to undo set_material().
+    std::vector<mjString*> materials_of(const std::string& name, const ELEMENT& type, const std::string& function_name) const;
+    void restore_materials(const std::string& name, const ELEMENT& type, const std::vector<std::string>& materials);
     struct ObjectEdit
     {
         bool new_shape = false, new_color = false, new_mass = false, new_friction = false, new_collisions = false,

@@ -270,10 +270,11 @@ public:
     void set_collisions(const std::string& bodyname, const bool& flag);
     // Sliding friction of the contacts of a body (or the floor), whatever that of the other body
     void set_friction(const std::string& bodyname, const double& friction);
-    // What a body (or the floor) looks made of in the images of Filament: metallic is 1 for a metal and 0 for anything
-    // else, and roughness goes from 0 (polished) to 1 (matte). See DQ_MujocoInterface::set_image_renderer()
-    void set_material(const std::string& bodyname, const double& metallic, const double& roughness);
-    void set_material(const std::string& bodyname, const MATERIAL& material);
+    // What a body (or the floor) or a site looks made of in the images of Filament: metallic is 1 for a metal and 0 for
+    // anything else, and roughness goes from 0 (polished) to 1 (matte). See DQ_MujocoInterface::set_image_renderer()
+    void set_material(const std::string& name, const double& metallic, const double& roughness,
+                      const ELEMENT& type = ELEMENT::ANY);
+    void set_material(const std::string& name, const MATERIAL& material, const ELEMENT& type = ELEMENT::ANY);
 
     DQ_MujocoModel build() const;
 

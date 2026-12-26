@@ -320,7 +320,7 @@ public:
         double friction = 0;
         bool collides = true;
         Movable body = Movable::FIXED;
-        // SET_MATERIAL: of a body, or of a geometry (type mjOBJ_GEOM)
+        // SET_MATERIAL: of a body, of a geometry (type mjOBJ_GEOM) or of a site
         double metallic = 0;
         double roughness = 0.5;
         std::vector<std::string> materials;  // to undo it: the names of those that its geometries had, instead of the values
