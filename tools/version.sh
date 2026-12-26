@@ -1,34 +1,29 @@
 #!/usr/bin/env bash
-# Compute the rolling project version: YY.MM.NN
-#   YY.MM : year.month of the current date (e.g. 26.09)
-#   NN    : number of commits since the monthly version tag (e.g. 26.09).
-#           00 when no such tag exists yet.
-# The monthly tag is looked up without a "v" prefix (the project
-# convention -- the raw tag name is what sas_py's
-# setuptools-git-versioning turns into the PyPI version); a "v"-prefixed
-# tag is accepted as a fallback.
-# Output: 26.09.05
+# Compute the version of the Debian package: YY.MM.NNNN
+#   YY.MM : current year and month
+#   NNNN  : number of commits in the repository
+# Output: 26.12.0224
 set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 YYMM="$(date +%y.%m)"
 
-# Echo the first existing monthly tag (bare YY.MM, then v-prefixed).
-find_version_tag() {
-    local t
-    for t in "${YYMM}" "v${YYMM}"; do
-        if git rev-parse --verify "refs/tags/${t}" >/dev/null 2>&1; then
-            printf '%s\n' "${t}"
-            return 0
-        fi
-    done
-    return 1
-}
-
 NN=0
-if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then
-    if TAG="$(find_version_tag)"; then
-        NN="$(git rev-list "${TAG}..HEAD" --count 2>/dev/null || echo 0)"
+if [ -e "${ROOT}/.git" ] && command -v git >/dev/null 2>&1; then
+    # A shallow clone does not have all the commits.
+    if [ "$(git -C "${ROOT}" rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+        echo "ERROR: shallow clone, cannot count the commits (run git fetch --unshallow)" >&2
+        exit 1
     fi
+    NN="$(git -C "${ROOT}" rev-list HEAD --count 2>/dev/null || echo 0)"
+    if [ "${NN}" -eq 0 ]; then
+        echo "ERROR: no commits found" >&2
+        exit 1
+    fi
+else
+    echo "ERROR: git or the git history is missing" >&2
+    exit 1
 fi
 
-printf '%s.%02d\n' "${YYMM}" "${NN:-0}"
+printf '%s.%04d\n' "${YYMM}" "${NN:-0}"
