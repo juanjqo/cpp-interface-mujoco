@@ -126,6 +126,18 @@ static void sleep_for(const double& seconds)
     std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
 }
 
+/**
+ * @brief simulate_for waits until a running simulation advances some time, for what does not depend on real time: a computer
+ *        that wakes up the threads late (e.g., a virtual machine) simulates less than what it sleeps. It waits 10 s at most.
+ */
+static void simulate_for(const DQ_MujocoInterface& mi, const double& seconds)
+{
+    const double end = mi.get_simulation_time() + seconds;
+    const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (mi.get_simulation_time() < end && std::chrono::steady_clock::now() < timeout)
+        sleep_for(0.001);
+}
+
 // Lets the viewer thread draw for a while, processing the window events as a main loop would
 static void show_for(const DQ_MujocoInterface& mi, const double& seconds)
 {
@@ -579,7 +591,7 @@ static void center_of_mass()
     mi.set_joint_positions({"hinge"}, vec({M_PI/2}));  // the link points down
     check("base", -0.25*i_ + 2*j_ + (3 - 0.75)*k_);
     mi.start_simulation();
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    simulate_for(mi, 0.1);
     CHECK(mi.get_center_of_mass("base").q(3) < 2.25);  // it falls
     mi.stop_simulation();
 
@@ -2061,11 +2073,11 @@ static void weld_while_running()
         mi.set_body_pose("hand", 1 + 0.5*E_*((0.2 + 0.005*i)*k_));
         sleep_for(0.002);
     }
-    sleep_for(0.3);
+    simulate_for(mi, 0.3);
     CHECK(std::abs(mi.get_base_pose("crate").translation().q(3) - 0.55) < 0.005);
     mi.set_weld_enabled("grasp", false);
     CHECK(!mi.is_weld_enabled("grasp"));
-    sleep_for(0.5);
+    simulate_for(mi, 0.5);
     CHECK(mi.get_base_pose("crate").translation().q(3) < 0.1);
 }
 
@@ -4138,10 +4150,10 @@ static void scene_builder_terrain()
         scene.add_terrain("valley", 1 + 0.5*E_*(-0.5*k_), MatrixXd::Constant(9, 9, 0.2), 0.5);
         CHECK(scene.build().assets.size() == 1);
     });
-    sleep_for(1.0);
+    simulate_for(mi, 1.0);
     CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - (-0.3 + 0.05)) < 0.005);
     mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("valley"); });
-    sleep_for(0.5);
+    simulate_for(mi, 0.5);
     CHECK(mi.get_base_pose("ball").translation().q(3) < -0.5);
 }
 
@@ -4226,6 +4238,12 @@ static void real_time_simulation()
     sleep_for(0.3);
     const double advanced = mi.get_simulation_time() - t_restart;
     CHECK(advanced > 0.25 && advanced < 0.35);
+
+    // Also after a reset, which takes the time back
+    CHECK(exact_before_a_step([&]() { mi.reset_simulation(); }, [&]() { return mi.get_simulation_time(); }));
+    sleep_for(0.3);
+    const double t = mi.get_simulation_time();
+    CHECK(t > 0.25 && t < 0.35);
 }
 
 static void commands_and_teleports_while_running()
@@ -4237,7 +4255,7 @@ static void commands_and_teleports_while_running()
     // Commands are applied by the physics thread
     mi.set_joint_target_forces({"hinge"}, vec({3.0}));
     mi.set_joint_target_positions({"hinge2"}, vec({0.5}));
-    sleep_for(0.5);
+    simulate_for(mi, 0.5);
     CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 3.0);
     CHECK(mi.get_joint_positions({"hinge2"})(0) > 0.1);  // the servo moves the joint
 
@@ -4251,17 +4269,14 @@ static void commands_and_teleports_while_running()
     mi.set_site_pose("world_site", x);
     CHECK_NEAR(pose_error(mi.get_site_pose("world_site"), x), 0.0);
 
-    // The box falls in real time from the teleported pose
-    sleep_for(0.2);
+    // The box falls from the teleported pose
+    simulate_for(mi, 0.2);
     CHECK(mi.get_base_pose("box").translation().q(3) < x.translation().q(3) - 0.05);
 
-    // A reset takes the time back, and the simulation keeps real time from there
+    // A reset takes the time back
     CHECK(exact_before_a_step([&]() { mi.reset_simulation(); }, [&]() { return mi.get_simulation_time(); }));
     CHECK(exact_before_a_step([&]() { mi.reset_simulation(); },
                               [&]() { return std::abs(mi.get_joint_positions({"hinge"})(0)); }));
-    sleep_for(0.3);
-    const double t = mi.get_simulation_time();
-    CHECK(t > 0.25 && t < 0.35);
 
     // Loading a model stops the simulation
     mi.load_model("pendulum.xml");
@@ -4834,18 +4849,18 @@ static void motor_commands_while_running()
 
     // One command is enough: the physics thread computes the force before each step
     mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({10.0}), vec({2.0}));
-    sleep_for(2.0);
+    simulate_for(mi, 2.0);
     CHECK(std::abs(mi.get_joint_positions({"hinge"})(0) - 0.5) < 1e-3);
 
     // A force command replaces the motor command
     mi.set_joint_target_forces({"hinge"}, vec({3.0}));
-    sleep_for(0.1);
+    simulate_for(mi, 0.1);
     CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 3.0);
 
     // A reset drops the motor command, so the joint stays at zero
     mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({10.0}), vec({2.0}));
     mi.reset_simulation();
-    sleep_for(0.3);
+    simulate_for(mi, 0.3);
     CHECK_NEAR(mi.get_joint_positions({"hinge"})(0), 0.0);
     CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 0.0);
 }
@@ -6348,14 +6363,14 @@ static void state_while_running()
     mi.start_simulation();
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     const auto state = mi.get_state();
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    simulate_for(mi, 0.3);
     CHECK(mi.get_simulation_time() > state.time() + 0.2);
     mi.set_state(state);
     const double t = mi.get_simulation_time();
     CHECK(mi.is_simulation_running());
     CHECK(t >= state.time() && t < state.time() + 0.15);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    CHECK(mi.get_simulation_time() > t + 0.1);  // it goes on, in real time
+    simulate_for(mi, 0.2);
+    CHECK(mi.get_simulation_time() > t + 0.1);  // it goes on from there
     CHECK(mi.get_simulation_time() < t + 1);
     mi.stop_simulation();
 }
