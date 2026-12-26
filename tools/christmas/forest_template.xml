@@ -1,0 +1,53 @@
+<!-- The snow, the pines and the lights of the example christmas. Made by tools/christmas/landscape.py -->
+<mujoco model="forest">
+  <default>
+    <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+  </default>
+
+  <asset>
+    <texture name="around" type="2d" file="night.ktx"/>
+    <texture name="snow_normal" type="2d" file="snow_normal.png" colorspace="linear"/>
+    <material name="snow" rgba="0.86 0.89 0.95 1" metallic="0" roughness="0.62">
+      <layer role="normal" texture="snow_normal"/>
+    </material>
+    <material name="snow_soft" rgba="0.86 0.89 0.95 1" metallic="0" roughness="0.8"/>
+    <material name="pine" rgba="0.020 0.075 0.035 1" metallic="0" roughness="0.7"/>
+    <material name="pine_big" rgba="0.022 0.095 0.040 1" metallic="0" roughness="0.6"/>
+    <material name="bark" rgba="0.12 0.07 0.045 1" metallic="0" roughness="0.95"/>
+    <material name="ball_red" rgba="0.62 0.02 0.03 1" metallic="0.75" roughness="0.14"/>
+    <material name="ball_gold" rgba="0.95 0.62 0.18 1" metallic="1" roughness="0.18"/>
+    <material name="ball_silver" rgba="0.80 0.83 0.90 1" metallic="1" roughness="0.12"/>
+    <material name="tree_lights" rgba="1 0.50 0.14 1" metallic="0" roughness="1" emission="3"/>
+    <material name="star" rgba="1 0.55 0.12 1" metallic="0" roughness="0.5" emission="0.4"/>
+
+    <mesh name="snow" file="snow.msh" inertia="shell"/>
+    <mesh name="pine_big" file="pine_big.msh" scale="3.6 3.6 3.6" inertia="shell"/>
+    <mesh name="pine_big_snow" file="pine_big_snow.msh" scale="3.6 3.6 3.6" inertia="shell"/>
+    <mesh name="pine_big_trunk" file="pine_trunk.msh" scale="3.6 3.6 3.6" inertia="shell"/>
+    <mesh name="balls_red" file="balls_red.msh" inertia="shell"/>
+    <mesh name="balls_gold" file="balls_gold.msh" inertia="shell"/>
+    <mesh name="balls_silver" file="balls_silver.msh" inertia="shell"/>
+    <mesh name="tree_lights" file="tree_lights.msh" inertia="shell"/>
+    <mesh name="star" file="star.msh" inertia="shell"/>
+    <!-- meshes -->
+  </asset>
+
+  <worldbody>
+    <body name="land">
+      <light name="around" type="image" texture="around" intensity="42000"/>
+      <light name="moon" type="directional" pos="MOON_POS" dir="MOON_DIR" diffuse="0.66 0.78 1" intensity="75000" castshadow="true"/>
+      <light name="tree_low" type="point" pos="0.8 -1.1 0.7" diffuse="1 0.55 0.20" intensity="150000" castshadow="false" range="14"/>
+      <light name="tree_back" type="point" pos="-0.9 1.0 0.8" diffuse="1 0.55 0.20" intensity="150000" castshadow="false" range="14"/>
+      <geom mesh="snow" material="snow"/>
+      <geom mesh="pine_big" material="pine_big"/>
+      <geom mesh="pine_big_snow" material="snow_soft"/>
+      <geom mesh="pine_big_trunk" material="bark"/>
+      <geom mesh="balls_red" material="ball_red"/>
+      <geom mesh="balls_gold" material="ball_gold"/>
+      <geom mesh="balls_silver" material="ball_silver"/>
+      <geom mesh="tree_lights" material="tree_lights"/>
+      <geom mesh="star" material="star"/>
+      <!-- trees -->
+    </body>
+  </worldbody>
+</mujoco>

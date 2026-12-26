@@ -13,9 +13,11 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #pragma once
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h>
 #include "mujoco/mujoco.h"
+#include <array>
 #include <filesystem>
-#include <map>
 #include <functional>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -28,6 +30,7 @@ struct MaterialValues
 {
     double metallic, roughness;
     double opacity = 1;  // that of an opaque body when it gets the material
+    std::optional<std::array<float, 3>> color = std::nullopt;  // it keeps its color without it
 };
 MaterialValues material_values(const DQ_MujocoSceneBuilder::MATERIAL& material);
 

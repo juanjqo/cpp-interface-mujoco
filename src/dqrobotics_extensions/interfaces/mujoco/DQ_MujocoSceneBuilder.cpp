@@ -574,6 +574,7 @@ MaterialValues material_values(const DQ_MujocoSceneBuilder::MATERIAL& material)
     case MATERIAL::MATTE_PLASTIC:  return {0.0, 0.5};
     case MATERIAL::RUBBER:         return {0.0, 0.9};
     case MATERIAL::CRYSTAL:        return {0.0, 0.05, 0.25};
+    case MATERIAL::GOLD:           return {1.0, 0.2, 1.0, {{1.0f, 0.77f, 0.34f}}};
     }
     throw std::invalid_argument("Unknown material.");
 }
@@ -3461,7 +3462,7 @@ void DQ_MujocoSceneBuilder::set_material(const std::string& name, const double& 
 /**
  * @brief Set what a body or a site looks made of, in the images rendered with Filament, with one of the materials of MATERIAL
  * @param name The body, a geometry, e.g., the floor, or a site
- * @param material The material. It keeps the color: e.g., a yellow body looks like gold with POLISHED_METAL. CRYSTAL also
+ * @param material The material. It keeps the color, except with GOLD, which also gives its color to the body. CRYSTAL also
  *        makes it transparent, if it is opaque (its color has then an opacity of 0.25, which set_color() can change), and the
  *        other ones make it opaque again. The transparency is also seen with the classic renderer.
  * @param type Its type, only needed for a site with the name of a body or of a geometry (ELEMENT::SITE)
@@ -3488,12 +3489,14 @@ void DQ_MujocoSceneBuilder::set_material(const std::string& name, const MATERIAL
                                  && color[3] == static_cast<float>(crystal.opacity);
         if (color[3] == 1.0f || was_crystal)
             color[3] = static_cast<float>(values.opacity);
+        if (values.color)
+            std::copy(values.color->begin(), values.color->end(), color.begin());
         colors.push_back(color);
     }
     set_material(name, values.metallic, values.roughness, type);
     const std::vector<Impl::Look> looks = impl_->looks_of(name, type, function_name);
     for (std::size_t i = 0; i < looks.size(); i++)
-        if (colors[i][3] != impl_->drawn_color(looks[i])[3])
+        if (colors[i] != impl_->drawn_color(looks[i]))
             Impl::set_rgba(looks[i], colors[i].data());
 }
 

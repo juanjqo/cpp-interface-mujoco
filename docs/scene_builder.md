@@ -122,7 +122,7 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 - **Materials:** `scene.set_material("crate", metallic, roughness)` sets what an object, a body of a robot, a site or the floor
   looks made of, in the [realistic images](gui.md#realistic-images) and in the view mode `REALISTIC`. There is also a list of them, e.g.,
   `scene.set_material("crate", DQ_MujocoSceneBuilder::MATERIAL::BRUSHED_METAL)`. `CRYSTAL` is for glass or clear acrylic: it also
-  makes the object transparent, in all the views, and `set_color()` changes how much.
+  makes the object transparent, in all the views, and `set_color()` changes how much. `GOLD` also changes its color.
 - **Images:** `scene.set_texture("table", "wood.png", {2, 1})` puts a PNG image on an object, a body of a robot, a site or the
   floor, here twice along one side. It is seen in all the views. The object becomes white, to see the image as it is, and
   `set_color()` can tint it afterwards. `set_texture_repeat("table", {4, 2})` only changes how many times it is repeated, and

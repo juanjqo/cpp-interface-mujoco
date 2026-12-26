@@ -108,7 +108,7 @@ public:
 
     /**
      * @brief Some materials for set_material(), with their values of metallic and roughness. They do not change the color,
-     *        except its transparency, with CRYSTAL.
+     *        except GOLD, and CRYSTAL its transparency.
      *
      * - POLISHED_METAL: 1 and 0.1 (it reflects almost as a mirror).
      * - BRUSHED_METAL: 1 and 0.4 (e.g., machined aluminium).
@@ -117,6 +117,7 @@ public:
      * - MATTE_PLASTIC: 0 and 0.5.
      * - RUBBER: 0 and 0.9 (also for fabric or cardboard).
      * - CRYSTAL: 0 and 0.05, and transparent (e.g., glass or clear acrylic).
+     * - GOLD: 1 and 0.2, and the color of gold, which stays if another material is set afterwards.
      */
     enum class MATERIAL
     {
@@ -126,7 +127,8 @@ public:
         GLOSSY_PLASTIC,
         MATTE_PLASTIC,
         RUBBER,
-        CRYSTAL
+        CRYSTAL,
+        GOLD
     };
 
     explicit DQ_MujocoSceneBuilder(const std::string& name = "scene");

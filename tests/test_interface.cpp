@@ -3677,7 +3677,7 @@ static void scene_builder_textures()
     DQ_MujocoSceneBuilder scene;
     scene.add_floor("floor");
     scene.add_robot(GenericManipulatorRobot::description(), "arm_");
-    const std::vector<std::string> boxes = {"box", "tinted", "plain", "glass", "tried", "clear"};
+    const std::vector<std::string> boxes = {"box", "tinted", "plain", "glass", "tried", "clear", "gold", "was_gold", "clear_gold"};
     for (std::size_t i = 0; i < boxes.size(); i++)
         scene.add_box(boxes[i], 1 + 0.5*E_*(static_cast<double>(i + 1)*i_ + 0.1*k_), {0.1, 0.1, 0.1}, BODY::FREE, i < 3 ? red : glass);
     scene.add_site("mark", 1 + 0.5*E_*(1*k_), 0.1, {0, 1, 0, 0.5});
@@ -3711,6 +3711,15 @@ static void scene_builder_textures()
     scene.set_color("clear", {0.2, 0.4, 0.6, 0.1});
     scene.set_material("clear", MATERIAL::CRYSTAL);
     scene.set_material("arm_link2", MATERIAL::CRYSTAL);  // with the color of its material
+
+    // Gold has its color, which stays with the other materials. What was transparent still is
+    scene.set_material("gold", MATERIAL::GOLD);
+    scene.set_material("arm_link4", MATERIAL::GOLD);
+    scene.set_material("was_gold", MATERIAL::CRYSTAL);
+    scene.set_material("was_gold", MATERIAL::GOLD);
+    scene.set_material("was_gold", MATERIAL::RUBBER);
+    scene.set_color("clear_gold", {0.2, 0.4, 0.6, 0.1});
+    scene.set_material("clear_gold", MATERIAL::GOLD);
 
     const std::filesystem::path folder = directory.path / "scene";
     std::filesystem::create_directories(folder);
@@ -3760,6 +3769,15 @@ static void scene_builder_textures()
     CHECK(std::abs(alpha("clear") - 0.1) < 1e-6);
     CHECK_NEAR(alpha("arm_link2"), 0.25);
     CHECK(std::abs(m->geom_rgba[4*geom_of("arm_link2") + 2] - 0.8) < 1e-6);
+    for (const std::string body : {"gold", "arm_link4", "was_gold", "clear_gold"})
+    {
+        const float* const color = m->geom_rgba + 4*geom_of(body);
+        CHECK(std::abs(color[0] - 1.0) < 1e-6 && std::abs(color[1] - 0.77) < 1e-6 && std::abs(color[2] - 0.34) < 1e-6);
+        CHECK(std::abs(color[3] - (body == "clear_gold" ? 0.1 : 1.0)) < 1e-6);
+        const int material = m->geom_matid[geom_of(body)];
+        CHECK_NEAR(m->mat_metallic[material], body == "was_gold" ? 0 : 1);
+        CHECK(std::abs(m->mat_roughness[material] - (body == "was_gold" ? 0.9 : 0.2)) < 1e-6);
+    }
     mj_deleteModel(m);
 }
 

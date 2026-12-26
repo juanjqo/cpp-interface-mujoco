@@ -5015,9 +5015,9 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
     using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
     static constexpr std::pair<const char*, MATERIAL> materials[] = {
         {"Polished metal", MATERIAL::POLISHED_METAL}, {"Brushed metal", MATERIAL::BRUSHED_METAL},
-        {"Metallic paint", MATERIAL::METALLIC_PAINT}, {"Glossy plastic", MATERIAL::GLOSSY_PLASTIC},
-        {"Matte plastic", MATERIAL::MATTE_PLASTIC},   {"Rubber", MATERIAL::RUBBER},
-        {"Crystal", MATERIAL::CRYSTAL}};
+        {"Gold", MATERIAL::GOLD},                     {"Metallic paint", MATERIAL::METALLIC_PAINT},
+        {"Glossy plastic", MATERIAL::GLOSSY_PLASTIC}, {"Matte plastic", MATERIAL::MATTE_PLASTIC},
+        {"Rubber", MATERIAL::RUBBER},                 {"Crystal", MATERIAL::CRYSTAL}};
     const mjModel* m = frame.m;
     SceneEdit edit;
     edit.action = SceneEdit::Action::SET_MATERIAL;
@@ -5027,16 +5027,20 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
     // The values that it has now: those of the geometries that are seen (the others are for the collisions)
     const bool is_body = type == mjOBJ_BODY;
     const int* const materials_of = type == mjOBJ_SITE ? m->site_matid : m->geom_matid;
+    const float* const colors = type == mjOBJ_SITE ? m->site_rgba : m->geom_rgba;
     const int first = is_body ? m->body_geomadr[id] : id;
     const int count = is_body ? m->body_geomnum[id] : 1;
     bool any_seen = false;
     for (int g = first; is_body && g < first + count; g++)
         any_seen |= m->geom_group[g] < 3;
     bool is_default = true, is_mixed = false, is_first = true;
+    const float* color = nullptr;  // of the first one
     for (int g = first; g < first + count; g++)
     {
         if (any_seen && m->geom_group[g] >= 3)
             continue;
+        if (!color)
+            color = colors + 4*g;
         const int material = materials_of[g];
         const bool no_values = material < 0 || m->mat_metallic[material] < 0 || m->mat_roughness[material] < 0;
         const double metallic = no_values ? edit.metallic : m->mat_metallic[material];
@@ -5067,7 +5071,11 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
     bool changed = false;
     const char* look = is_mixed ? "Several" : is_default ? "Default" : "Custom";
     auto is_like = [&](const MATERIAL& material) {
+        if (edit.material)
+            return *edit.material == material;  // the one chosen now: the color of the model is still the old one
         const MaterialValues values = material_values(material);
+        if (values.color && !(color && std::equal(values.color->begin(), values.color->end(), color)))
+            return false;
         return !is_mixed && !is_default && std::abs(values.metallic - edit.metallic) < 1e-3
                && std::abs(values.roughness - edit.roughness) < 1e-3;
     };
@@ -5087,8 +5095,8 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
             }
         ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("It keeps its color: e.g., gold is a yellow metal. Crystal is transparent: the last value of the color\n"
-                          "is how much it is seen");
+    ImGui::SetItemTooltip("It keeps its color, except with gold. Crystal is transparent: the last value of the color is how much\n"
+                          "it is seen");
     // Two decimals: each combination is another material in the file
     auto slider = [&](const char* text, const char* id, double& value, const char* tooltip) {
         label(text);

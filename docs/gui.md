@@ -63,9 +63,9 @@ The menu also adds **objects with physics**: a box, a sphere, a cylinder or a ca
 name, shape, size, color, mass and friction, whether they collide, and their type: free, fixed or kinematic (it moves and
 pushes the others, but nothing moves it). The mass stays the same when the size changes.
 
-**Material**, below them, is what the object looks made of: metal, paint, plastic, rubber or crystal, or your own values of
-**Metallic** and **Roughness**. It keeps its color: gold is a yellow metal. It is only seen in the
-[view mode](visualization.md#view-modes) `REALISTIC` and in the [realistic images](#realistic-images), except the transparency of
+**Material**, below them, is what the object looks made of: metal, gold, paint, plastic, rubber or crystal, or your own values of
+**Metallic** and **Roughness**. It keeps its color, except with **Gold**. It is only seen in the
+[view mode](visualization.md#view-modes) `REALISTIC` and in the [realistic images](#realistic-images), except the color of **Gold** and the transparency of
 **Crystal**, for glass or clear acrylic: the last value of the color changes how much it is seen.
 
 **Image** puts a PNG image on the object, e.g., of wood, and **Repeat** sets how many times it is repeated along each side. It is seen

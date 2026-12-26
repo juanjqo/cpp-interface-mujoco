@@ -15,8 +15,8 @@ The model of the [UMIRobot](https://github.com/mmmarinho/umirobot), of Murilo Ma
 [its license](../robots/models/umirobot/LICENSE)). Only the library `dqrobotics-interface-mujoco-umirobot` contains it, and its
 files are installed in `share/dqrobotics-interface-mujoco/models/umirobot`, with the license.
 
-The [assets](scene_builder.md#assets) and the laboratory of the examples were made for this project, with the scripts of
-`tools/laboratory`, and have its license. Suzanne is the monkey of [Blender](https://www.blender.org).
+The [assets](scene_builder.md#assets), and the laboratory and the Christmas scene of the examples, were made for this project, with
+the scripts of `tools/laboratory` and `tools/christmas`, and have its license. Suzanne is the monkey of [Blender](https://www.blender.org).
 
 The GUI is made with [Dear ImGui](https://github.com/ocornut/imgui), [ImPlot](https://github.com/epezent/implot),
 [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) and [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) (all

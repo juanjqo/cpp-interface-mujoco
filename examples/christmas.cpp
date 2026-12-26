@@ -17,9 +17,13 @@ Nothing moves the sled but the reindeer: they are tied to it, and to each other,
 MuJoCo), and they push the floor with their feet. The sled slides on its runners, which have little friction. The humanoid
 is held to its seat by a weld (its seat belt), and its joints are driven by torques.
 
-The parts of the reindeer, the hat and the sled are objects added to a body of a robot (or of the sled) with
-DQ_MujocoSceneBuilder. What the builder does not have (the ropes, the trees and the colors of the materials) is added to the
-XML of the scene before it is loaded.
+The bodies of the reindeer, the hat and the sled are meshes added to the bodies of the robots (or to the sled) with
+DQ_MujocoSceneBuilder, which also sets their materials. The forest is a model, christmas_scene/forest.xml. What the builder does
+not have (the ropes, the sky, the glow of the lights and the colors of the materials of the robots) is added to the XML of the
+scene before it is loaded. The files of christmas_scene were made with the scripts of tools/christmas.
+
+The window is drawn with the realistic images (Filament), if they are available. Without a GPU they are slow:
+./christmas classic uses the renderer of MuJoCo.
 */
 
 #include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
@@ -32,7 +36,9 @@ XML of the scene before it is loaded.
 #include <cmath>
 #include <csignal>
 #include <exception>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -44,6 +50,7 @@ using namespace DQ_robotics_extensions;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
 using BODY = DQ_MujocoSceneBuilder::BODY;
+using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
 using PANEL = DQ_MujocoInterface::PANEL;
 
 /*********************************************
@@ -63,10 +70,12 @@ static void sig_int_handler(int)
 
 constexpr double SAMPLING_TIME = 0.01;  // of the control loop, in seconds
 constexpr double RADIUS = 6;            // of the path, around the tree, in meters
-constexpr int SNOWFLAKES = 200;
+constexpr int SNOWFLAKES = 350;
 
-const Vector4d RED(0.75, 0.05, 0.07, 1), WHITE(0.95, 0.95, 0.97, 1), GOLD(0.90, 0.68, 0.20, 1), GREEN(0.05, 0.40, 0.15, 1);
-const Vector4d FUR(0.45, 0.28, 0.16, 1), ANTLER(0.80, 0.68, 0.50, 1), BLACK(0.05, 0.04, 0.04, 1), WOOD(0.35, 0.20, 0.10, 1);
+const std::string SCENE = "christmas_scene/";  // the folder of its files, next to the executable
+
+const Vector4d RED(0.50, 0.015, 0.025, 1), WHITE(0.90, 0.90, 0.93, 1), GOLD(1, 0.77, 0.34, 1), CREAM(0.75, 0.66, 0.54, 1);
+const Vector4d FUR(0.19, 0.088, 0.040, 1), ANTLER(0.42, 0.29, 0.17, 1), BLACK(0.012, 0.010, 0.010, 1);
 
 /// The pose with the rotation r (a unit quaternion) and the position p (a pure quaternion)
 static DQ pose(const DQ& r, const DQ& p)
@@ -91,41 +100,38 @@ static DQ on_the_path(const double& meters, const double& left, const double& he
  * THE SCENE
  * *******************************************/
 
-/// Adds objects that are only seen, fixed to a body
+/// Adds meshes that are only seen, fixed to a body, from the folder christmas_scene
 class Decorator
 {
 public:
-    Decorator(DQ_MujocoSceneBuilder& scene, const std::string& body): scene_(scene), body_(body) {}
+    Decorator(DQ_MujocoSceneBuilder& scene, const std::string& body, const DQ& x = DQ(1)): scene_(scene), body_(body), x_(x) {}
 
-    void sphere(const std::string& name, const DQ& p, const double& radius, const Vector4d& color)
+    void add(const std::string& mesh, const Vector4d& color, const double& metallic, const double& roughness)
     {
-        scene_.add_sphere(full_name(name), pose(DQ(1), p), radius, BODY::FIXED, color, MASS, body_);
-        scene_.set_collisions(full_name(name), false);
+        add_mesh(mesh, color);
+        scene_.set_material(full_name(mesh), metallic, roughness);
     }
 
-    /// A bar with round ends, from a point to another one
-    void bar(const std::string& name, const DQ& from, const DQ& to, const double& radius, const Vector4d& color)
+    void add(const std::string& mesh, const Vector4d& color, const DQ_MujocoSceneBuilder::MATERIAL& material)
     {
-        const DQ line = to - from;
-        const DQ direction = line.normalize();
-        const DQ r = (1 - direction*k_).normalize();  // from z to the direction (which is never -z here)
-        scene_.add_capsule(full_name(name), pose(r, 0.5*(from + to)), radius, line.vec4().norm()/2, BODY::FIXED, color, MASS,
-                           body_);
-        scene_.set_collisions(full_name(name), false);
+        add_mesh(mesh, color);
+        scene_.set_material(full_name(mesh), material);
     }
 
-    void box(const std::string& name, const DQ& x, const Vector3d& half_sizes, const Vector4d& color)
-    {
-        scene_.add_box(full_name(name), x, half_sizes, BODY::FIXED, color, MASS, body_);
-        scene_.set_collisions(full_name(name), false);
-    }
-
-    std::string full_name(const std::string& name) const { return body_ + "_" + name; }
+    std::string full_name(const std::string& mesh) const { return body_ + "_" + mesh; }
 
 private:
-    static constexpr double MASS = 0.01;  // in kg
+    static constexpr double MASS = 0.005;  // in kg
+
+    void add_mesh(const std::string& mesh, const Vector4d& color)
+    {
+        scene_.add_mesh(full_name(mesh), x_, SCENE + mesh + ".msh", BODY::FIXED, color, MASS, 1, body_);
+        scene_.set_collisions(full_name(mesh), false);
+    }
+
     DQ_MujocoSceneBuilder& scene_;
     std::string body_;
+    DQ x_;
 };
 
 struct Reindeer
@@ -135,65 +141,47 @@ struct Reindeer
     DQ_MujocoRobotDescription robot;
 };
 
-/// A quadruped with a neck, a head, antlers and a tail
+/// A quadruped with the body of a reindeer over its trunk
 static void add_reindeer(DQ_MujocoSceneBuilder& scene, Reindeer& reindeer)
 {
     const std::string prefix = reindeer.name + "_";
     reindeer.robot = scene.add_robot(GenericQuadrupedRobot::description(), prefix,
                                      on_the_path(reindeer.meters, reindeer.left, 0));
     const std::string trunk = reindeer.robot.floating_base;
-    const bool is_rudolph = reindeer.name == "Rudolph";
 
     Decorator parts(scene, trunk);
-    parts.bar("neck", 0.17*i_ + 0.02*k_, 0.27*i_ + 0.17*k_, 0.035, FUR);
-    parts.bar("head", 0.27*i_ + 0.19*k_, 0.37*i_ + 0.165*k_, 0.036, FUR);
-    parts.sphere("nose", 0.41*i_ + 0.165*k_, is_rudolph ? 0.024 : 0.015, is_rudolph ? Vector4d(1, 0.05, 0.05, 1) : BLACK);
-    parts.bar("tail", -0.20*i_ + 0.03*k_, -0.235*i_ + 0.055*k_, 0.018, WHITE);
-    parts.bar("collar", 0.195*i_ - 0.03*j_ + 0.07*k_, 0.195*i_ + 0.03*j_ + 0.07*k_, 0.030, RED);
-    for (const int side : {1, -1})
+    parts.add("reindeer_fur", FUR, 0, 0.85);
+    scene.set_normal_map(parts.full_name("reindeer_fur"), SCENE + "fur_normal.png");
+    parts.add("reindeer_ruff", CREAM, 0, 0.9);
+    parts.add("reindeer_antlers", ANTLER, 0, 0.55);
+    parts.add("reindeer_harness", RED, 0, 0.45);
+    parts.add("reindeer_bells", GOLD, MATERIAL::GOLD);
+    parts.add("reindeer_dark", BLACK, 0, 0.08);
+    if (reindeer.name == "Rudolph")
+        parts.add("rudolph_nose", {0.8, 0.004, 0.004, 1}, 0, 0.2);
+    else
+        parts.add("reindeer_nose", BLACK, 0, 0.3);
+
+    for (const std::string leg : {"FL", "FR", "RL", "RR"})
     {
-        const std::string s = side > 0 ? "left_" : "right_";
-        const DQ y = side*j_;
-        parts.sphere(s + "eye", 0.335*i_ + 0.030*y + 0.195*k_, 0.008, BLACK);
-        parts.bar(s + "ear", 0.262*i_ + 0.030*y + 0.205*k_, 0.250*i_ + 0.065*y + 0.215*k_, 0.010, FUR);
-        // The antlers: a beam with two parts, and three tines
-        const DQ base = 0.275*i_ + 0.018*y + 0.215*k_, middle = 0.235*i_ + 0.085*y + 0.300*k_, tip = 0.275*i_ + 0.120*y + 0.400*k_;
-        parts.bar(s + "beam_1", base, middle, 0.008, ANTLER);
-        parts.bar(s + "beam_2", middle, tip, 0.007, ANTLER);
-        parts.bar(s + "tine_1", 0.5*(base + middle), 0.310*i_ + 0.060*y + 0.300*k_, 0.006, ANTLER);
-        parts.bar(s + "tine_2", middle, 0.190*i_ + 0.115*y + 0.350*k_, 0.006, ANTLER);
-        parts.bar(s + "tine_3", 0.5*(middle + tip), 0.310*i_ + 0.090*y + 0.385*k_, 0.006, ANTLER);
+        Decorator thigh(scene, prefix + leg + "_thigh"), calf(scene, prefix + leg + "_calf");
+        thigh.add("leg_thigh", FUR, 0, 0.85);
+        calf.add("leg_calf", FUR, 0, 0.85);
+        calf.add("leg_hoof", BLACK, 0, 0.35);
     }
 
     // Where the ropes are tied
-    scene.add_site(prefix + "front", pose(DQ(1), 0.20*i_), 0.008, RED, trunk);
-    scene.add_site(prefix + "back", pose(DQ(1), -0.20*i_), 0.008, RED, trunk);
-    if (is_rudolph)
-    {
-        parts.sphere("nose_glow_1", 0.41*i_ + 0.165*k_, 0.040, {1, 0.1, 0.1, 0.35});
-        parts.sphere("nose_glow_2", 0.41*i_ + 0.165*k_, 0.065, {1, 0.1, 0.1, 0.20});
-    }
+    scene.add_site(prefix + "front", pose(DQ(1), 0.20*i_), 0.004, RED, trunk);
+    scene.add_site(prefix + "back", pose(DQ(1), -0.20*i_), 0.004, RED, trunk);
 }
 
-/// A curved hat, from the point of view of the head: a white brim, a red cone that falls to one side, and a white ball
+/// A hat of cloth, from the point of view of the head
 static void add_hat(DQ_MujocoSceneBuilder& scene, const std::string& body, const DQ& head)
 {
-    Decorator hat(scene, body);
-    constexpr int BRIM = 14, CONE = 9;
-    for (int n = 0; n < BRIM; n++)
-    {
-        const double a = 2*M_PI*n/BRIM;
-        hat.sphere("hat_brim_" + std::to_string(n + 1), head + 0.064*std::cos(a)*i_ + 0.064*std::sin(a)*j_ + 0.045*k_,
-                   0.022, WHITE);
-    }
-    DQ p;
-    for (int n = 0; n < CONE; n++)
-    {
-        const double s = static_cast<double>(n)/(CONE - 1);
-        p = head - (0.10*s*s)*i_ + (0.07*s*s)*j_ + (0.055 + 0.20*s - 0.07*s*s)*k_;
-        hat.sphere("hat_" + std::to_string(n + 1), p, 0.066 - 0.048*s, RED);
-    }
-    hat.sphere("hat_ball", p - 0.02*i_ + 0.012*j_ - 0.012*k_, 0.030, WHITE);
+    Decorator hat(scene, body, pose(DQ(1), head));
+    hat.add("hat_cloth", RED, 0, 0.9);
+    scene.set_normal_map(hat.full_name("hat_cloth"), SCENE + "cloth_normal.png");
+    hat.add("hat_fluff", WHITE, 0, 0.95);
 }
 
 constexpr double DECK_HEIGHT = 0.22;     // of the sled, in meters
@@ -201,58 +189,41 @@ constexpr double RUNNER_RADIUS = 0.02;
 
 static void add_sled(DQ_MujocoSceneBuilder& scene)
 {
-    scene.add_box("sled", on_the_path(0, 0, DECK_HEIGHT), {0.68, 0.28, 0.015}, BODY::FREE, WOOD, 6);
+    scene.add_box("sled", on_the_path(0, 0, DECK_HEIGHT), {0.60, 0.27, 0.015}, BODY::FREE, {0.05, 0.03, 0.02, 1}, 6);
     scene.set_collisions("sled", false);
-    Decorator parts(scene, "sled");
-    const double floor = -DECK_HEIGHT + RUNNER_RADIUS;
     for (const int side : {1, -1})
     {
-        const std::string s = side > 0 ? "left_" : "right_";
-        const DQ y = 0.24*side*j_;
+        const std::string name = side > 0 ? "sled_left_" : "sled_right_";
         // The only part that touches the floor
-        scene.add_capsule("sled_" + s + "runner", pose(rotation(M_PI/2, j_), y + floor*k_), RUNNER_RADIUS, 0.66, BODY::FIXED,
-                          GOLD, 1.5, "sled");
-        scene.set_friction("sled_" + s + "runner", 0.03);
-        // Its curved front
-        DQ from = 0.66*i_ + y + floor*k_;
-        for (int n = 1; n <= 7; n++)
-        {
-            const double a = n*M_PI/6;
-            const DQ to = (0.66 + 0.15*std::sin(a))*i_ + y + (floor + 0.15*(1 - std::cos(a)))*k_;
-            if (n < 7)
-                parts.bar(s + "curl_" + std::to_string(n), from, to, RUNNER_RADIUS, GOLD);
-            else
-                parts.sphere(s + "curl_7", from, 0.03, GOLD);
-            from = to;
-        }
-        for (const double x : {-0.5, 0.0, 0.5})
-            parts.bar(s + "post_" + std::to_string(static_cast<int>(10*x + 6)), x*i_ + y + floor*k_, x*i_ + y, 0.014, GOLD);
-        parts.box(s + "side", pose(DQ(1), -0.05*i_ + 0.28*side*j_ + 0.11*k_), {0.60, 0.015, 0.11}, RED);
-        parts.bar(s + "side_edge", -0.65*i_ + 0.28*side*j_ + 0.22*k_, 0.55*i_ + 0.28*side*j_ + 0.22*k_, 0.018, GOLD);
-        scene.add_site("sled_" + s + "front", pose(DQ(1), 0.68*i_ + 0.15*side*j_), 0.01, RED, "sled");
+        scene.add_capsule(name + "runner", pose(rotation(M_PI/2, j_), 0.24*side*j_ + (RUNNER_RADIUS - DECK_HEIGHT)*k_),
+                          RUNNER_RADIUS, 0.66, BODY::FIXED, GOLD, 1.5, "sled");
+        scene.set_material(name + "runner", MATERIAL::GOLD);
+        scene.set_friction(name + "runner", 0.03);
+        scene.add_site(name + "front", pose(DQ(1), 0.68*i_ + 0.15*side*j_), 0.005, RED, "sled");
     }
-    parts.box("front", pose(rotation(0.35, j_), 0.60*i_ + 0.13*k_), {0.015, 0.28, 0.15}, RED);
-    parts.box("seat", pose(DQ(1), 0.05*i_ + 0.15*k_), {0.17, 0.26, 0.135}, WOOD);
-    parts.box("back", pose(rotation(-0.12, j_), -0.17*i_ + 0.32*k_), {0.02, 0.27, 0.32}, RED);
-    parts.bar("back_edge", -0.21*i_ - 0.27*j_ + 0.64*k_, -0.21*i_ + 0.27*j_ + 0.64*k_, 0.022, GOLD);
 
-    // The presents, with their ribbons
-    struct Present { DQ p; double half_size; Vector4d color, ribbon; };
-    const std::vector<Present> presents = {{-0.36*i_ + 0.13*j_ + 0.115*k_, 0.10, GREEN, GOLD},
-                                           {-0.36*i_ - 0.13*j_ + 0.125*k_, 0.11, {0.10, 0.25, 0.65, 1}, WHITE},
-                                           {-0.56*i_ + 0.13*j_ + 0.105*k_, 0.09, WHITE, RED},
-                                           {-0.56*i_ - 0.12*j_ + 0.105*k_, 0.09, {0.55, 0.15, 0.55, 1}, GOLD},
-                                           {-0.42*i_ + 0.02*j_ + 0.325*k_, 0.09, RED, WHITE}};
-    for (std::size_t n = 0; n < presents.size(); n++)
-    {
-        const auto& [p, h, color, ribbon] = presents[n];
-        const std::string name = "present_" + std::to_string(n + 1);
-        parts.box(name, pose(DQ(1), p), Vector3d::Constant(h), color);
-        parts.box(name + "_ribbon_1", pose(DQ(1), p), {0.015, h + 0.003, h + 0.003}, ribbon);
-        parts.box(name + "_ribbon_2", pose(DQ(1), p), {h + 0.003, 0.015, h + 0.003}, ribbon);
-        parts.sphere(name + "_bow_1", p + 0.022*i_ + (h + 0.015)*k_, 0.02, ribbon);
-        parts.sphere(name + "_bow_2", p - 0.022*i_ + (h + 0.015)*k_, 0.02, ribbon);
-    }
+    Decorator parts(scene, "sled");
+    parts.add("sled_paint", {0.42, 0.012, 0.018, 1}, 0.25, 0.16);  // lacquered
+    parts.add("sled_back", {0.42, 0.012, 0.018, 1}, 0.25, 0.16);
+    parts.add("sled_gold", GOLD, MATERIAL::GOLD);
+    parts.add("sled_trim", GOLD, MATERIAL::GOLD);
+    parts.add("sled_wood", WHITE, 0, 1);
+    scene.set_texture(parts.full_name("sled_wood"), "laboratory_scene/oak_color.png");
+    scene.set_normal_map(parts.full_name("sled_wood"), "laboratory_scene/oak_normal.png");
+    scene.set_roughness_map(parts.full_name("sled_wood"), "laboratory_scene/oak_roughness.png");
+    parts.add("sled_leather", {0.16, 0.035, 0.025, 1}, 0, 0.45);
+    scene.set_normal_map(parts.full_name("sled_leather"), "laboratory_scene/leather_normal.png");
+    parts.add("lantern_metal", {0.10, 0.08, 0.06, 1}, 1, 0.45);
+    parts.add("lantern_flame", {1, 0.50, 0.14, 1}, 0, 1);
+
+    // The presents
+    parts.add("paper_green", {0.02, 0.19, 0.07, 1}, 0.2, 0.32);
+    parts.add("paper_blue", {0.03, 0.08, 0.34, 1}, 0.2, 0.32);
+    parts.add("paper_white", {0.80, 0.80, 0.84, 1}, 0, 0.4);
+    parts.add("paper_red", {0.50, 0.02, 0.03, 1}, 0.2, 0.32);
+    parts.add("ribbon_gold", GOLD, MATERIAL::GOLD);
+    parts.add("ribbon_silver", {0.85, 0.87, 0.92, 1}, 1, 0.3);
+    parts.add("ribbon_red", {0.60, 0.02, 0.03, 1}, 0, 0.3);
 }
 
 /*********************************************
@@ -287,63 +258,55 @@ static void set_fur(std::string& xml, const std::string& material, const std::st
     set_material_attribute(xml, material, "roughness", "0.9");
 }
 
-/// Adds the cones of a tree to the assets, and returns the tree: a trunk and three cones with snow
-static std::string tree(std::string& assets, const std::string& name, const double& x, const double& y, const double& height)
+/// Gives a geometry a material that emits light, with the color that it has
+static void set_shining(std::string& xml, const std::string& geometry, const std::string& emission)
 {
-    std::ostringstream body, cones;
-    body << "<body name=\"" << name << "\" pos=\"" << x << " " << y << " 0\">\n"
-         << "<geom type=\"cylinder\" size=\"" << 0.05*height << " " << 0.1*height << "\" pos=\"0 0 " << 0.1*height
-         << "\" rgba=\"0.3 0.18 0.1 1\" contype=\"0\" conaffinity=\"0\"/>\n";
-    for (int n = 0; n < 3; n++)
-        for (const bool snow : {false, true})
-        {
-            const double size = height*(1 - 0.24*n)*(snow ? 0.62 : 1);  // the snow covers the top of each cone
-            const std::string cone = name + (snow ? "_snow_" : "_cone_") + std::to_string(n + 1);
-            const double top = height*(0.60 + 0.20*n) + (snow ? 0.012*height : 0);
-            cones << "<mesh name=\"" << cone << "\" builtin=\"cone\" params=\"24 0\" scale=\"" << 0.30*size << " " << 0.30*size
-                  << " " << 0.22*size << "\"/>\n";
-            body << "<geom type=\"mesh\" mesh=\"" << cone << "\" pos=\"0 0 " << top - 0.22*size << "\" rgba=\""
-                 << (snow ? "0.93 0.95 1 1" : "0.04 0.30 0.13 1") << "\" contype=\"0\" conaffinity=\"0\"/>\n";
-        }
-    assets += cones.str();
-    return body.str();  // still open, to decorate it
+    const std::size_t start = xml.find("<geom name=\"" + geometry + "\"");
+    const std::size_t found = xml.find(" material=\"", start);
+    if (start == std::string::npos || found == std::string::npos || found > xml.find('>', start))
+        throw std::runtime_error("The scene does not have the material of " + geometry);
+    const std::size_t text = found + 11;
+    xml.replace(text, xml.find('"', text) - text, "shining_" + geometry);
+    replace(xml, "</asset>", "<material name=\"shining_" + geometry + "\" emission=\"" + emission
+                             + "\" metallic=\"0\" roughness=\"0.4\"/>\n</asset>");
 }
 
-static std::string trees(std::string& assets)
+/// The sky, whose images are in the folder christmas_scene, and are added to the files of the model
+static std::string sky(DQ_MujocoModel& model)
 {
-    // The Christmas tree, with its balls and its star
-    const double height = 3.6;
-    std::ostringstream xml;
-    xml << tree(assets, "christmas_tree", 0, 0, height);
-    const std::vector<std::string> colors = {"0.9 0.1 0.1 1", "0.95 0.75 0.2 1", "0.2 0.45 0.95 1", "0.85 0.3 0.8 1"};
-    int number = 0;
-    for (int n = 0; n < 3; n++)
-        for (int k = 0; k < 14 - 3*n; k++)
-        {
-            const double a = 2*M_PI*k/(14 - 3*n) + 0.4*n, size = height*(1 - 0.24*n);
-            xml << "<geom type=\"sphere\" size=\"0.06\" pos=\"" << 0.29*size*std::cos(a) << " " << 0.29*size*std::sin(a) << " "
-                << height*(0.60 + 0.20*n) - 0.43*size << "\" material=\"shining\" rgba=\"" << colors[number++ % colors.size()]
-                << "\" contype=\"0\" conaffinity=\"0\"/>\n";
-        }
-    for (int k = 0; k < 5; k++)
+    std::string xml = "<texture name=\"night_sky\" type=\"skybox\" colorspace=\"sRGB\"";
+    for (const std::string side : {"right", "left", "up", "down", "front", "back"})
     {
-        const double a = 2*M_PI*k/5;
-        xml << "<geom type=\"capsule\" size=\"0.03\" fromto=\"0 0 " << height + 0.1 << " 0 " << 0.2*std::sin(a) << " "
-            << height + 0.1 + 0.2*std::cos(a) << "\" material=\"shining\" rgba=\"1 0.85 0.2 1\" contype=\"0\" conaffinity=\"0\"/>\n";
+        const std::string name = "sky_" + side + ".png";
+        std::ifstream file(SCENE + name, std::ios::binary);
+        if (!file)
+            throw std::runtime_error("The file " + SCENE + name + " was not found.");
+        model.assets[name] = std::vector<unsigned char>(std::istreambuf_iterator<char>(file), {});
+        xml += " file" + side + "=\"" + name + "\"";
     }
-    xml << "</body>\n";
-
-    // The forest
-    std::mt19937 generator(24);
-    std::uniform_real_distribution<double> random(0, 1);
-    for (int k = 0; k < 26; k++)
-    {
-        const double a = 2*M_PI*(k + 0.6*random(generator))/26, distance = RADIUS + 7 + 5*random(generator);
-        xml << tree(assets, "tree_" + std::to_string(k + 1), distance*std::cos(a), distance*std::sin(a),
-                    2 + 2*random(generator)) << "</body>\n";
-    }
-    return xml.str();
+    return xml + "/>\n";
 }
+
+/// Adds something to a body, at its start
+static void add_to_body(std::string& xml, const std::string& body, const std::string& text)
+{
+    const std::size_t start = xml.find("<body name=\"" + body + "\"");
+    if (start == std::string::npos)
+        throw std::runtime_error("The scene does not have the body " + body);
+    xml.insert(xml.find('>', start) + 1, text);
+}
+
+/// What the camera does with the light, with Filament
+constexpr const char* CAMERA = R"(<custom>
+    <text name="filament.ao.type" data="ground_truth"/>
+    <text name="filament.ao.quality" data="high"/>
+    <numeric name="filament.ao.radius" data="0.25"/>
+    <numeric name="filament.bloom.enabled" data="1"/>
+    <numeric name="filament.bloom.strength" data="0.12"/>
+    <text name="filament.bloom.quality" data="high"/>
+    <numeric name="filament.cg.exposure" data="0.45"/>
+</custom>
+)";
 
 /// A rope between two sites: it only pulls. Without a length, it does nothing (the reins)
 static std::string rope(const std::string& name, const std::string& site, const std::string& other_site, const double& length = 0)
@@ -476,7 +439,8 @@ public:
     {
         for (int n = 0; n < SNOWFLAKES; n++)
         {
-            scene.add_sphere(name(n), pose(DQ(1), -1*k_), 0.012, BODY::KINEMATIC, WHITE);
+            scene.add_sphere(name(n), pose(DQ(1), -1*k_), 0.006, BODY::KINEMATIC, WHITE);
+            scene.set_material(name(n), 0, 1);
             scene.set_collisions(name(n), false);
         }
     }
@@ -538,7 +502,7 @@ public:
         const VectorXd c = center.vec3();
         const double angle = 180/M_PI*std::atan2(c(1), c(0));
         // Towards the tree and the sled, sometimes more from the front, and sometimes more from the side
-        mi_.set_camera_view({c(0)*i_ + c(1)*j_ + 0.70*k_, 5.0, angle + 180 + 30 + 25*std::sin(0.25*t), -10});
+        mi_.set_camera_view({c(0)*i_ + c(1)*j_ + 0.95*k_, 5.5, angle + 180 + 30 + 25*std::sin(0.25*t), -8});
         view_ = mi_.get_camera_view();
         shown_ = true;
     }
@@ -550,17 +514,26 @@ private:
 };
 
 
-int main()
+int main(int argc, char** argv)
 {
     std::signal(SIGINT, sig_int_handler);
+    const bool classic = argc > 1 && std::string(argv[1]) == "classic";
+    if (argc > 1 && !classic)
+    {
+        std::cerr << "Usage: ./christmas [classic]" << std::endl;
+        return 1;
+    }
     try
     {
         //----------------------------------------------------------------------------------------
         // The scene
         //----------------------------------------------------------------------------------------
         DQ_MujocoSceneBuilder scene("christmas");
-        scene.add_floor();
-        scene.add_light("moon", 6*k_, DQ(0, 0.4, 0.3, -1), true);
+        scene.add_floor("floor");  // flat: the sled and the reindeer touch it, just under the snow
+        scene.set_texture("floor", "");
+        scene.set_color("floor", {0.86, 0.89, 0.95, 1});
+        scene.set_material("floor", 0, 0.62);
+        scene.add_model_from_file(SCENE + "forest.xml", "forest_");  // with the Christmas tree, the moon and the other lights
         add_sled(scene);
         const auto humanoid = scene.add_robot(GenericHumanoidRobot::description(), "humanoid_", on_the_path(-2, 0, 0));
         add_hat(scene, "humanoid_torso_link", 0.006*i_ + 0.385*k_);
@@ -577,8 +550,7 @@ int main()
         Snow::add(scene);
 
         DQ_MujocoModel model = scene.build();
-        std::string assets, ropes = "<tendon>\n";
-        const std::string forest = trees(assets);
+        std::string ropes = "<tendon>\n";
         auto tie = [&](const std::string& site, const DQ& p, const std::string& other_site, const DQ& other_p) {
             ropes += rope("rope_" + site, site, other_site, (p - other_p).vec4().norm() + 0.01);
         };
@@ -600,28 +572,35 @@ int main()
             }
         }
         ropes += rope("left_rein", "humanoid_left_hand", "Donner_front") + rope("right_rein", "humanoid_left_hand", "Blitzen_front");
-        assets += "<material name=\"shining\" emission=\"1\"/>\n";
-        for (const std::string part : {"nose", "nose_glow_1", "nose_glow_2"})
-        {
-            const std::string geom = "<geom name=\"Rudolph_trunk_" + part + "\"";
-            replace(model.xml, geom, geom + " material=\"shining\"");
-        }
-        replace(model.xml, "</asset>", assets + "</asset>");
-        replace(model.xml, "</worldbody>", forest + "</worldbody>");
-        replace(model.xml, "</mujoco>", ropes + "</tendon>\n</mujoco>");
+        replace(model.xml, "</mujoco>", ropes + "</tendon>\n" + CAMERA + "</mujoco>");
 
-        // Snow on the floor, and the night
-        replace(model.xml, "rgb1=\"0.2 0.3 0.4\" rgb2=\"0.1 0.2 0.3\" markrgb=\"0.8 0.8 0.8\"",
-                "rgb1=\"0.80 0.84 0.92\" rgb2=\"0.77 0.81 0.90\" markrgb=\"0.74 0.78 0.88\"");
-        replace(model.xml, "rgb1=\"0.3 0.5 0.7\" rgb2=\"0 0 0\"", "rgb1=\"0.10 0.14 0.30\" rgb2=\"0.01 0.01 0.05\"");
-        replace(model.xml, "reflectance=\"0.2\"", "reflectance=\"0\"");
-        replace(model.xml, "ambient=\"0.3 0.3 0.3\" diffuse=\"0.6 0.6 0.6\"", "ambient=\"0.25 0.25 0.30\" diffuse=\"0.25 0.25 0.25\"");
+        // What shines: the nose of Rudolph and the flames of the lanterns. Each one also has a light
+        set_shining(model.xml, "Rudolph_trunk_rudolph_nose", "0.12");
+        set_shining(model.xml, "sled_lantern_flame", "0.4");
+        // The snowflakes, a little, so that they are not dark over the snow
+        replace(model.xml, "<material name=\" metallic=0 roughness=1\"", "<material name=\" metallic=0 roughness=1\" emission=\"0.04\"");
+        add_to_body(model.xml, "Rudolph_trunk", "<light name=\"nose\" type=\"point\" pos=\"0.60 0 0.06\" diffuse=\"1 0.04 0.02\" "
+                                                "intensity=\"5000\" range=\"4\" castshadow=\"false\"/>\n");
+        for (const std::string y : {"0.36", "-0.36"})
+            add_to_body(model.xml, "sled", "<light type=\"point\" pos=\"0.60 " + y + " 0.45\" diffuse=\"1 0.60 0.25\" "
+                                           "intensity=\"4000\" range=\"5\" castshadow=\"false\"/>\n");
+        // The sky, instead of that of the builder
+        const std::size_t builder_sky = model.xml.find("<texture type=\"skybox\"");
+        if (builder_sky == std::string::npos)
+            throw std::runtime_error("The scene does not have a sky.");
+        model.xml.erase(builder_sky, model.xml.find("/>", builder_sky) + 2 - builder_sky);
+        replace(model.xml, "<asset>", "<asset>\n" + sky(model));
+        // The size of what is around the sled, and not of all the hills: the shadows of MuJoCo's renderer are finer
+        replace(model.xml, "<asset>", "<statistic extent=\"7\" center=\"0 0 1\"/>\n<asset>");
+        replace(model.xml, "<visual>", "<visual>\n<quality shadowsize=\"8192\"/>");
+        // Without Filament there is no light from the sky: only that of the headlight
+        replace(model.xml, "ambient=\"0.3 0.3 0.3\" diffuse=\"0.6 0.6 0.6\"", "ambient=\"0.25 0.27 0.35\" diffuse=\"0.25 0.25 0.25\"");
         // The colors of the reindeer
         for (const Reindeer& r : reindeer)
         {
-            set_fur(model.xml, r.name + "_trunk", "0.45 0.28 0.16 1");
-            set_fur(model.xml, r.name + "_link", "0.52 0.34 0.20 1");
-            set_fur(model.xml, r.name + "_joint", "0.28 0.16 0.09 1");
+            set_fur(model.xml, r.name + "_trunk", "0.19 0.088 0.040 1");
+            set_fur(model.xml, r.name + "_link", "0.19 0.088 0.040 1");
+            set_fur(model.xml, r.name + "_joint", "0.13 0.06 0.028 1");
         }
 
         DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 960);
@@ -630,9 +609,11 @@ int main()
         for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,
                                   PANEL::PROFILER, PANEL::PLOTS, PANEL::MESSAGES})
             mi.set_panel_visible(panel, false);
-        auto moon = mi.get_light_properties("moon");
-        moon.color = {0.45, 0.48, 0.60};
-        mi.set_light_properties("moon", moon);
+        if (!classic && DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT))
+        {
+            mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::REALISTIC);
+            mi.set_image_renderer(DQ_MujocoInterface::RENDERER::FILAMENT);
+        }
 
         //----------------------------------------------------------------------------------------
         // The controllers
@@ -647,7 +628,17 @@ int main()
             mi.reset_simulation("home");
             rider.sit(mi.get_base_pose("sled"));
         };
+        auto update = [&](const double& t) {
+            const DQ sled = mi.get_base_pose("sled");
+            for (Trot& trot : trots)
+                trot.update(t, sled);
+            rider.update(t);
+            const DQ center = 0.5*(sled.translation() + mi.get_base_pose("Rudolph_trunk").translation());
+            snow.update(t, center);
+            cameraman.update(t, center);
+        };
         start();
+        update(0);  // the first commands, before the start: the first image can take a while (Filament)
 
         mi.start_simulation();
         double previous_time = 0;
@@ -659,13 +650,7 @@ int main()
             if (t < previous_time)  // the simulation was reset (e.g., in the GUI)
                 start();
             previous_time = t;
-            const DQ sled = mi.get_base_pose("sled");
-            for (Trot& trot : trots)
-                trot.update(t, sled);
-            rider.update(t);
-            const DQ center = 0.5*(sled.translation() + mi.get_base_pose("Rudolph_trunk").translation());
-            snow.update(t, center);
-            cameraman.update(t, center);
+            update(t);
             clock.update_and_sleep();
         }
         mi.stop_simulation();

@@ -99,7 +99,7 @@ The documentation of each class and method, with all its details, is at
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
 | `set_color(name, rgba, geometry)` | The color of an object, a body of a robot or a geometry (e.g., the floor). `geometry` is the number of only one of the geometries of the body |
 | `set_material(name, metallic, roughness)` | What a body, a geometry (e.g., the floor) or a site looks made of in the [images of Filament](gui.md#realistic-images) |
-| `set_material(name, material)` | The same, with one of a list: `POLISHED_METAL`, `BRUSHED_METAL`, `METALLIC_PAINT`, `GLOSSY_PLASTIC`, `MATTE_PLASTIC`, `RUBBER` or `CRYSTAL` (transparent) |
+| `set_material(name, material)` | The same, with one of a list: `POLISHED_METAL`, `BRUSHED_METAL`, `METALLIC_PAINT`, `GLOSSY_PLASTIC`, `MATTE_PLASTIC`, `RUBBER`, `CRYSTAL` (transparent) or `GOLD` (with its color) |
 | `set_texture(name, file, repeat)` | A PNG image on a body, a geometry (e.g., the floor) or a site, repeated along each side. An empty file removes it |
 | `set_texture_repeat(name, repeat)` | How many times its image, and the maps below, are repeated |
 | `set_normal_map(name, file)` | Its relief in the [images of Filament](gui.md#realistic-images): a normal map (PNG, of the OpenGL kind) |
