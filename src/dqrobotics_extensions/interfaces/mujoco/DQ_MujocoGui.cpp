@@ -3372,6 +3372,11 @@ void MujocoGui::_menu_bar(const Frame& frame)
             _add_object_menu(frame.cam);
             ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu("Asset"))
+        {
+            _add_asset_menu(frame.cam);
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Robot or model..."))
             _open_file_dialog(FileRequest::Action::ADD, "", "");
         if (ImGui::MenuItem("Mesh..."))
@@ -4129,6 +4134,48 @@ void MujocoGui::_add_object_menu(const mjvCamera& cam)
             edit.pos[2] = std::max(edit.pos[2], 2 * r);  // not in the ground
             _request_edit(edit);
         }
+}
+
+/**
+ * @brief _add_asset_menu shows the objects of the library. Those whose names start with the same word (e.g., floor_oak and
+ *        floor_concrete) are in a menu.
+ */
+void MujocoGui::_add_asset_menu(const mjvCamera& cam)
+{
+    static const std::map<std::string, std::vector<std::string>> groups = [] {
+        std::map<std::string, std::vector<std::string>> found;
+        for (const std::string& asset : DQ_MujocoSceneBuilder::get_asset_names())
+            found[asset.substr(0, asset.find('_'))].push_back(asset);
+        return found;
+    }();
+    auto label_of = [](std::string text) {
+        std::replace(text.begin(), text.end(), '_', ' ');
+        text[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
+        return text;
+    };
+    auto add_item = [&](const std::string& asset, const std::string& label) {
+        if (!ImGui::MenuItem(label.c_str()))
+            return;
+        SceneEdit edit;
+        edit.action = SceneEdit::Action::ADD_ASSET;
+        const bool is_floor = asset.rfind("floor_", 0) == 0;
+        edit.type = is_floor ? mjOBJ_GEOM : mjOBJ_BODY;
+        edit.asset = asset;
+        edit.name = is_floor ? "floor" : asset;
+        mju_copy3(edit.pos, cam.lookat);
+        _request_edit(edit);
+    };
+    for (const auto& [group, assets] : groups)
+    {
+        if (assets.size() == 1)
+            add_item(assets[0], label_of(assets[0]));
+        else if (ImGui::BeginMenu(label_of(group).c_str()))
+        {
+            for (const std::string& asset : assets)
+                add_item(asset, label_of(asset.substr(std::min(asset.size() - 1, group.size() + 1))));
+            ImGui::EndMenu();
+        }
+    }
 }
 
 void MujocoGui::_select(const mjModel* m, const int& type, const int& id)

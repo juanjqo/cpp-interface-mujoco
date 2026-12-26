@@ -1,0 +1,39 @@
+<!-- A chair of oak, with a frame of black steel. The seat is at 0.457 m, and it looks along x -->
+<mujoco model="chair">
+  <default>
+    <default class="visual">
+      <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+    </default>
+    <default class="collision">
+      <geom group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="oak_color" type="2d" file="files/oak_color.png" colorspace="sRGB"/>
+    <texture name="oak_normal" type="2d" file="files/oak_normal.png" colorspace="linear"/>
+    <texture name="oak_roughness" type="2d" file="files/oak_roughness.png" colorspace="linear"/>
+    <material name="oak" metallic="0" roughness="1">
+      <layer role="rgb" texture="oak_color"/>
+      <layer role="normal" texture="oak_normal"/>
+      <layer role="roughness" texture="oak_roughness"/>
+    </material>
+    <material name="black" rgba="0.03 0.03 0.033 1" metallic="0" roughness="0.4"/>
+    <mesh name="chair_wood" file="files/chair_wood.obj" inertia="shell"/>
+    <mesh name="chair_frame" file="files/chair_frame.obj" inertia="shell"/>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <freejoint/>
+      <geom class="visual" mesh="chair_wood" material="oak"/>
+      <geom class="visual" mesh="chair_frame" material="black"/>
+      <geom class="collision" type="box" size="0.21 0.21 0.012" pos="0 0 0.445" mass="2"/>
+      <geom class="collision" type="box" size="0.014 0.2 0.11" pos="-0.222 0 0.74" mass="0.9" euler="0 -9 0"/>
+      <geom class="collision" type="capsule" size="0.011" fromto="0.175 0.17 0.42 0.2045 0.1895 0.011" mass="0.4"/>
+      <geom class="collision" type="capsule" size="0.011" fromto="0.175 -0.17 0.42 0.2045 -0.1895 0.011" mass="0.4"/>
+      <geom class="collision" type="capsule" size="0.011" fromto="-0.185 0.17 0.42 -0.224 0.1895 0.011" mass="0.4"/>
+      <geom class="collision" type="capsule" size="0.011" fromto="-0.185 -0.17 0.42 -0.224 -0.1895 0.011" mass="0.4"/>
+    </body>
+  </worldbody>
+</mujoco>

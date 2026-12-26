@@ -34,12 +34,20 @@ if(DQ_MUJOCO_BUILD_ROBOTS)
     list(APPEND EXAMPLES ${ROBOT_EXAMPLES})
 endif()
 
+# With the UMIRobot (DQ_MUJOCO_BUILD_UMIROBOT=ON), whose model is under the GPL
+if(TARGET dqrobotics_extensions::interface-mujoco-umirobot)
+    list(APPEND EXAMPLES laboratory)
+endif()
+
 foreach(example IN LISTS EXAMPLES)
     add_executable(${example} ${example}.cpp)
     if(example IN_LIST ROBOT_EXAMPLES)
         target_link_libraries(${example} PRIVATE dqrobotics_extensions::interface-mujoco-generic-robots)
     else()
         target_link_libraries(${example} PRIVATE dqrobotics_extensions::interface-mujoco)
+    endif()
+    if(example STREQUAL "laboratory")
+        target_link_libraries(${example} PRIVATE dqrobotics_extensions::interface-mujoco-umirobot)
     endif()
     # The examples pace their loops with a sas Clock
     target_link_libraries(${example} PRIVATE marinholab::sas::core)

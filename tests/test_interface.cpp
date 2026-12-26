@@ -29,6 +29,9 @@ ffmpeg (it is skipped without it).
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericDifferentialRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
+#ifdef HAS_UMIROBOT
+#include "dqrobotics_extensions/interfaces/mujoco/robots/UMIRobot.h"
+#endif
 #include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
 #include "DQ_MujocoMessages.h"  // internal: the log of the messages
 #include "DQ_MujocoPreview.h"  // internal: the light and the floor that are only drawn
@@ -1220,6 +1223,81 @@ static void generic_manipulator_description()
     CHECK_NEAR(p(2), 1.26);
 }
 
+static void scene_builder_assets()
+{
+    using BODY = DQ_MujocoSceneBuilder::BODY;
+    const std::vector<std::string> names = DQ_MujocoSceneBuilder::get_asset_names();
+    CHECK(names.size() >= 17);
+    CHECK(std::is_sorted(names.begin(), names.end()));
+    for (const std::string expected : {"beaker", "chair", "floor_concrete", "floor_oak", "shelf", "stool", "suzanne_gold", "table"})
+        CHECK(std::count(names.begin(), names.end(), expected) == 1);
+
+    // All together. Each one stays where it was placed, standing on the floor, and two of the same can be added
+    DQ_MujocoSceneBuilder scene;
+    scene.add_asset("ground", "floor_concrete");
+    std::map<std::string, DQ> placed;
+    for (std::size_t i = 0; i < names.size(); i++)
+        if (names[i].rfind("floor_", 0) != 0)
+            placed[names[i]] = 1 + 0.5*E_*(3.0*(i % 5)*i_ + 3.0*(i / 5)*j_);
+    placed["chair_two"] = 1 + 0.5*E_*(-3*i_);
+    for (const auto& [name, pose] : placed)
+        scene.add_asset(name, name == "chair_two" ? "chair" : name, pose);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene.build());
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    for (const auto& [name, pose] : placed)
+    {
+        const DQ x = mi.get_body_pose(name);
+        const double moved = (translation(x) - translation(pose)).vec3().norm();
+        const double tilt = std::acos(std::min(1.0, std::max(-1.0, (rotation(x)*k_*rotation(x).conj()).vec3()(2))));
+        if (moved > 0.02 || tilt > 0.09)
+            std::cerr << name << " moved " << moved << " m and tilted " << tilt << " rad" << std::endl;
+        CHECK(moved < 0.02 && tilt < 0.09);
+    }
+
+    // The kind of body, by default and chosen. On a table, what is free stays on it
+    DQ_MujocoSceneBuilder other;
+    other.add_floor();
+    other.add_asset("table", "table", 1 + 0.5*E_*(0.5*i_));
+    other.add_asset("monkey", "suzanne_gold", 1 + 0.5*E_*(0.5*i_ + 0.75*k_));
+    other.add_asset("held", "beaker", 1 + 0.5*E_*(2*k_), BODY::FIXED);
+    other.add_asset("moved", "chair", 1 + 0.5*E_*(3*i_), BODY::KINEMATIC);
+    other.add_asset("dropped", "table", 1 + 0.5*E_*(-3*i_ + 0.1*k_), BODY::FREE);
+    mi.load_model(other.build());
+    mi.set_body_pose("moved", 1 + 0.5*E_*(3*i_ + 1*k_));
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    auto height = [&](const std::string& name) { return translation(mi.get_body_pose(name)).vec3()(2); };
+    CHECK(std::abs(height("monkey") - 0.74) < 0.01);
+    CHECK_NEAR(height("held"), 2.0);
+    CHECK_NEAR(height("moved"), 1.0);
+    CHECK(std::abs(height("dropped")) < 0.005);
+
+    // In a loaded scene, saved, and removed
+    mi.edit_scene([](DQ_MujocoSceneBuilder& edit) {
+        edit.add_asset("shelf", "shelf", 1 + 0.5*E_*(2*j_));
+        edit.remove("table");
+    });
+    CHECK_NEAR(translation(mi.get_body_pose("shelf")).vec3()(1), 2.0);
+    CHECK_THROWS(std::runtime_error, mi.get_body_pose("table"));
+
+    CHECK_THROWS(std::invalid_argument, other.add_asset("x", "unknown"));
+    CHECK_THROWS(std::invalid_argument, other.add_asset("", "table"));
+    CHECK_THROWS(std::invalid_argument, other.add_asset("table", "chair"));
+    CHECK_THROWS(std::invalid_argument, other.add_asset("x", "floor_oak", DQ(1), BODY::FREE));
+    CHECK_THROWS(std::invalid_argument, other.add_asset("x", "table", DQ(2)));
+    CHECK_THROWS(std::invalid_argument, other.add_asset("floor", "floor_oak"));  // the scene has one
+
+    // A floor is a geometry of the world, which can be replaced
+    other.remove("floor");
+    other.add_asset("floor", "floor_oak");
+    CHECK(other.build().xml.find("<geom name=\"floor\"") != std::string::npos);
+    other.remove("floor");
+    other.add_asset("floor", "floor_concrete");
+    mi.load_model(other.build());
+}
+
 static void generic_manipulator_kinematics()
 {
     // The DQ Robotics model must agree with the MuJoCo model: fkm(q) is the pose of the
@@ -1258,6 +1336,52 @@ static void generic_manipulator_kinematics()
         CHECK(same_pose_error(arm.fkm(q), mi.get_site_pose(effector)) < 1e-9);
     }
 }
+
+#ifdef HAS_UMIROBOT
+static void umirobot()
+{
+    DQ_SerialManipulatorDH arm = UMIRobot::kinematics();
+    auto same_pose_error = [](const DQ& a, const DQ& b)
+    {
+        return std::min(vec8(a - b).norm(), vec8(a + b).norm());
+    };
+    for (const auto& finish : {UMIRobot::FINISH::PLASTIC, UMIRobot::FINISH::METAL})
+    {
+        const DQ_MujocoRobotDescription robot = UMIRobot::description(finish);
+        CHECK(robot.joint_names.size() == 5 && arm.get_dim_configuration_space() == 5);
+        DQ_MujocoInterface mi(HEADLESS);
+        mi.load_model(robot.model);
+        mi.reset_simulation(robot.home_keyframe);
+        const std::string& effector = robot.end_effector_sites.at(0);
+
+        // fkm(q) is the pose of the end_effector site (the angles of the XML have 6 digits)
+        std::mt19937 generator(5);
+        std::uniform_real_distribution<double> uniform(-M_PI/2, M_PI/2);
+        for (int k = 0; k < 50; k++)
+        {
+            VectorXd q(5);
+            for (int i = 0; i < 5; i++)
+                q(i) = uniform(generator);
+            mi.set_joint_positions(robot.joint_names, q);
+            CHECK(same_pose_error(arm.fkm(q), mi.get_site_pose(effector)) < 1e-5);
+        }
+
+        // Its actuators move it, and it can be placed in a scene
+        DQ_MujocoSceneBuilder scene;
+        const DQ x = 1 + 0.5*E_*(0.3*i_ + 0.5*k_);
+        const DQ_MujocoRobotDescription placed = scene.add_robot(robot, "umi_", x);
+        DQ_MujocoInterface other(HEADLESS);
+        other.load_model(scene.build());
+        const VectorXd target = vec({0.3, 0.4, -0.3, 0.5, 0.2});
+        other.set_joint_target_positions(placed.joint_names, target);
+        for (int i = 0; i < 1500; i++)
+            other.trigger_next_simulation_step();
+        const VectorXd q = other.get_joint_positions(placed.joint_names);
+        CHECK((q - target).norm() < 0.06);
+        CHECK(same_pose_error(x*arm.fkm(q), other.get_site_pose(placed.end_effector_sites.at(0))) < 1e-5);
+    }
+}
+#endif
 
 static void generic_humanoid_kinematics()
 {
@@ -7937,6 +8061,10 @@ int main(int argc, char** argv)
         {"generic_quadruped_description", generic_quadruped_description},
         {"generic_manipulator_description", generic_manipulator_description},
         {"generic_manipulator_kinematics", generic_manipulator_kinematics},
+        {"scene_builder_assets", scene_builder_assets},
+#ifdef HAS_UMIROBOT
+        {"umirobot", umirobot},
+#endif
         {"generic_quadruped_kinematics", generic_quadruped_kinematics},
         {"generic_humanoid_description", generic_humanoid_description},
         {"generic_humanoid_kinematics", generic_humanoid_kinematics},

@@ -22,6 +22,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <limits>
 #include <locale>
 #include <mutex>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -525,6 +526,35 @@ std::map<std::string, std::vector<unsigned char>> read_assets(const std::string&
                     assets[original] = read_file((std::filesystem::path(file).parent_path() / original).string(), function_name);
             }
     return assets;
+}
+}
+
+//--------------------------------------------------------------------------------------------------
+// The assets of the library
+//--------------------------------------------------------------------------------------------------
+
+// Generated from the folder assets by dq_mujoco_embed_model (see CMakeLists.txt): all its files
+namespace embedded_models
+{
+DQ_MujocoModel library_assets();
+}
+
+namespace
+{
+constexpr const char* asset_extension = ".xml";
+constexpr const char* asset_body_name = "object";  // in the file of each asset
+
+/**
+ * @brief files_of_the_assets returns the files of the assets: an MJCF file for each one, and the meshes and textures.
+ */
+const std::map<std::string, std::vector<unsigned char>>& files_of_the_assets()
+{
+    static const std::map<std::string, std::vector<unsigned char>> files = [] {
+        DQ_MujocoModel model = embedded_models::library_assets();
+        model.assets.emplace(model.name, std::vector<unsigned char>(model.xml.begin(), model.xml.end()));
+        return std::move(model.assets);
+    }();
+    return files;
 }
 }
 
@@ -1728,6 +1758,66 @@ std::vector<std::string> DQ_MujocoSceneBuilder::Impl::add_model_from_file(const 
     for (const int& b : root_bodies(parsed.model))
         names.push_back(prefix + name_of(parsed.model, mjOBJ_BODY, b));
     return names;
+}
+
+void DQ_MujocoSceneBuilder::Impl::add_asset(const std::string& name, const std::string& asset, const DQ& pose,
+                                            const std::optional<BODY>& body)
+{
+    const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::add_asset";
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name is empty.");
+    check_name_is_free(mjOBJ_BODY, name);
+    const std::map<std::string, std::vector<unsigned char>>& files = files_of_the_assets();
+    const auto xml = files.find(asset + asset_extension);
+    if (xml == files.end())
+    {
+        std::string names;
+        for (const std::string& known : DQ_MujocoSceneBuilder::get_asset_names())
+            names += (names.empty() ? "" : ", ") + known;
+        throw std::invalid_argument(function_name + ". There is no asset \"" + asset + "\". They are: " + names + ".");
+    }
+
+    DQ_MujocoRobotDescription object;
+    object.model.name = xml->first;
+    object.model.xml.assign(xml->second.begin(), xml->second.end());
+    const bool is_plane = object.model.xml.find("type=\"plane\"") != std::string::npos;
+    if (is_plane)
+    {
+        if (body && *body != BODY::FIXED)
+            throw std::invalid_argument(function_name + ". A floor can only be FIXED.");
+        check_name_is_free(mjOBJ_GEOM, name);
+    }
+    // Only its files, of those of all the assets
+    const std::regex file_attribute("file=\"([^\"]*)\"");
+    for (std::sregex_iterator i(object.model.xml.begin(), object.model.xml.end(), file_attribute), end; i != end; ++i)
+        object.model.assets.emplace((*i)[1].str(), files.at((*i)[1].str()));
+    const std::string prefix = name + "_";
+    add_robot(object, prefix, pose, "");
+
+    // The body of the asset is its only one, and has the name of the object
+    rename_body(prefix + asset_body_name, name);
+    if (is_plane)
+    {
+        // A geometry of the world, as that of add_floor(): MuJoCo would take the size of the scene from its body, which has none
+        mjsBody* carrier = mjs_findBody(spec_, name.c_str());
+        const mjsGeom* original = mjs_asGeom(mjs_firstChild(carrier, mjOBJ_GEOM, 0));
+        mjsGeom* floor = mjs_addGeom(world(), mjs_getSpecDefault(spec_));
+        mjs_setName(floor->element, name.c_str());
+        floor->type = mjGEOM_PLANE;
+        std::copy(original->size, original->size + 3, floor->size);
+        mjs_setString(floor->material, mjs_getString(original->material));
+        set_pose(floor->pos, floor->quat, pose, function_name);
+        mjs_delete(spec_, carrier->element);
+        return;
+    }
+    if (!body)
+        return;
+    mjsBody* added = mjs_findBody(spec_, name.c_str());
+    if (mjsElement* joint = mjs_firstChild(added, mjOBJ_JOINT, 0); joint && *body != BODY::FREE)
+        mjs_delete(spec_, joint);
+    else if (!joint && *body == BODY::FREE)
+        mjs_addFreeJoint(added);
+    added->mocap = *body == BODY::KINEMATIC;
 }
 
 DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::place_robot(mjSpec* child, const mjModel* model,
@@ -2994,6 +3084,50 @@ std::vector<std::string> DQ_MujocoSceneBuilder::add_model_from_file(const std::s
                                                                     const DQ& pose)
 {
     return impl_->add_model_from_file(file, prefix, pose);
+}
+
+/**
+ * @brief Add an object of the library: furniture, glassware, a floor, or Suzanne, the monkey of Blender
+ * @param name Name of the object: its body, for DQ_MujocoInterface::get_body_pose(), remove(), etc.
+ * @param asset One of get_asset_names(), e.g., "table", "chair", "beaker", "suzanne_gold" or "floor_concrete".
+ * @param pose Pose of the object in the world. Its origin is at the center of its base, with z up, so that at z = 0 it is on
+ *        the floor.
+ * @param body See BODY. By default, what is light (chairs, stools, glassware and Suzanne) is FREE, and the rest is FIXED. A
+ *        floor can only be FIXED.
+ *
+ * The assets are in the library, so no files are needed. Their materials have what the realistic images use: relief and
+ * roughness maps, and metals (see DQ_MujocoInterface::set_image_renderer()). Their contacts use simple shapes, which are in the
+ * group 3 of geometries.
+ *
+ * The floors are infinite planes. As that of add_floor(), they are a geometry of the world, not a body, and the scene should
+ * have only one: remove() the other one first.
+ *
+ * Example:
+ * @code
+ * scene.add_asset("floor", "floor_concrete");
+ * scene.add_asset("table", "table", 1 + 0.5*E_*(0.5*i_));
+ * scene.add_asset("monkey", "suzanne_gold", 1 + 0.5*E_*(0.5*i_ + 0.74*k_));  // on the table
+ * @endcode
+ *
+ * @throws std::invalid_argument If there is no such asset, the name is empty or already used, the pose is not a unit dual
+ *         quaternion, or a floor is not FIXED
+ */
+void DQ_MujocoSceneBuilder::add_asset(const std::string& name, const std::string& asset, const DQ& pose,
+                                      const std::optional<BODY>& body)
+{
+    impl_->add_asset(name, asset, pose, body);
+}
+
+/**
+ * @brief The names of the objects of the library, for add_asset(), in alphabetical order
+ */
+std::vector<std::string> DQ_MujocoSceneBuilder::get_asset_names()
+{
+    std::vector<std::string> names;
+    for (const auto& [file, content] : files_of_the_assets())
+        if (const std::filesystem::path path(file); path.extension() == asset_extension)
+            names.push_back(path.stem().string());
+    return names;
 }
 
 /**

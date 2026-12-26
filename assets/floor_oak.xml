@@ -1,0 +1,19 @@
+<!-- An infinite floor of oak boards -->
+<mujoco model="floor_oak">
+  <asset>
+    <texture name="oak_color" type="2d" file="files/oak_color.png" colorspace="sRGB"/>
+    <texture name="oak_normal" type="2d" file="files/oak_normal.png" colorspace="linear"/>
+    <texture name="oak_roughness" type="2d" file="files/oak_roughness.png" colorspace="linear"/>
+    <material name="oak" metallic="0" roughness="1" reflectance="0.04" texrepeat="0.5 1.25" texuniform="true">
+      <layer role="rgb" texture="oak_color"/>
+      <layer role="normal" texture="oak_normal"/>
+      <layer role="roughness" texture="oak_roughness"/>
+    </material>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <geom type="plane" size="0 0 0.05" material="oak"/>
+    </body>
+  </worldbody>
+</mujoco>

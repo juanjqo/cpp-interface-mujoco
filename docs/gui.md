@@ -77,6 +77,10 @@ view mode `REALISTIC` and in the realistic images.
 In the [editor](#editor), the bodies of a robot have a material too, and also a **Color**, or one for each color of their shapes. To
 change only one shape, choose it in the Scene panel, with **Show > Geometries**.
 
+**Add > Asset** adds an object of the library: furniture, glassware, a floor or a monkey (see
+[Assets](scene_builder.md#assets)). It is placed on the ground, in the nearest free place to where the 3D view looks. A floor
+replaces that of the scene.
+
 **Add > Robot or model** adds to the scene all the bodies of a MuJoCo file (MJCF, `.xml`), e.g., a robot of
 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), with its joints, actuators, sensors, meshes and textures, at
 its "home" keyframe if it has one. In the [editor](#editor), you can also drop the file on the window. It asks for a name, with which

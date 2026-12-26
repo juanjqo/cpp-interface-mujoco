@@ -1,0 +1,27 @@
+<!-- Suzanne, the monkey of Blender, made of marble. It looks along -y -->
+<mujoco model="suzanne_marble">
+  <default>
+    <default class="visual">
+      <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+    </default>
+    <default class="collision">
+      <geom group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="marble_color" type="2d" file="files/marble_color.png" colorspace="sRGB"/>
+    <material name="marble" metallic="0" roughness="0.14">
+      <layer role="rgb" texture="marble_color"/>
+    </material>
+    <mesh name="suzanne" file="files/suzanne.obj" maxhullvert="64"/>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <freejoint/>
+      <geom class="visual" mesh="suzanne" material="marble"/>
+      <geom class="collision" type="mesh" mesh="suzanne" mass="2"/>
+    </body>
+  </worldbody>
+</mujoco>

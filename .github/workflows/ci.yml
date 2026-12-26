@@ -89,6 +89,9 @@ jobs:
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/roboto/NOTICE"
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/unitree_mujoco/LICENSE"
           test -f "${{ runner.temp }}/install/share/applications/cpp-interface-mujoco.desktop"
+          test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco-umirobot.so"
+          test -f "${{ runner.temp }}/install/share/dqrobotics-interface-mujoco/models/umirobot/LICENSE"
+          test -f "${{ runner.temp }}/install/share/dqrobotics-interface-mujoco/models/umirobot/scene.xml"
           test -f "${{ runner.temp }}/install/share/icons/hicolor/scalable/apps/cpp-interface-mujoco.svg"
           # Filament and its shaders, if it was built with them
           FILAMENT="${{ runner.temp }}/install/lib/dqrobotics-interface-mujoco"
@@ -176,4 +179,5 @@ jobs:
           test -f "${{ runner.temp }}/install/lib/cmake/dqrobotics-interface-mujoco/dqrobotics-interface-mujocoConfig.cmake"
           test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco.dylib"
           test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco-generic-robots.dylib"
+          test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco-umirobot.dylib"
           test -f "${{ runner.temp }}/install/lib/dqrobotics-interface-mujoco/libmujoco_filament.dylib"

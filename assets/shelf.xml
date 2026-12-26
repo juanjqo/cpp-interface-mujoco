@@ -1,0 +1,40 @@
+<!-- A shelf with four boards of oak, at 0.12, 0.6, 1.08 and 1.56 m: 1 x 0.32 x 1.6 m. Its long side is along x -->
+<mujoco model="shelf">
+  <default>
+    <default class="visual">
+      <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+    </default>
+    <default class="collision">
+      <geom group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="oak_color" type="2d" file="files/oak_color.png" colorspace="sRGB"/>
+    <texture name="oak_normal" type="2d" file="files/oak_normal.png" colorspace="linear"/>
+    <texture name="oak_roughness" type="2d" file="files/oak_roughness.png" colorspace="linear"/>
+    <material name="oak" metallic="0" roughness="1">
+      <layer role="rgb" texture="oak_color"/>
+      <layer role="normal" texture="oak_normal"/>
+      <layer role="roughness" texture="oak_roughness"/>
+    </material>
+    <material name="black" rgba="0.03 0.03 0.033 1" metallic="0" roughness="0.4"/>
+    <mesh name="shelf_boards" file="files/shelf_boards.obj" inertia="shell"/>
+    <mesh name="shelf_frame" file="files/shelf_frame.obj" inertia="shell"/>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <geom class="visual" mesh="shelf_boards" material="oak"/>
+      <geom class="visual" mesh="shelf_frame" material="black"/>
+      <geom class="collision" type="box" size="0.47 0.16 0.0125" pos="0 0 0.1075" mass="3"/>
+      <geom class="collision" type="box" size="0.47 0.16 0.0125" pos="0 0 0.5875" mass="3"/>
+      <geom class="collision" type="box" size="0.47 0.16 0.0125" pos="0 0 1.0675" mass="3"/>
+      <geom class="collision" type="box" size="0.47 0.16 0.0125" pos="0 0 1.5475" mass="3"/>
+      <geom class="collision" type="box" size="0.015 0.015 0.8" pos="-0.485 -0.145 0.8" mass="1.5"/>
+      <geom class="collision" type="box" size="0.015 0.015 0.8" pos="-0.485 0.145 0.8" mass="1.5"/>
+      <geom class="collision" type="box" size="0.015 0.015 0.8" pos="0.485 -0.145 0.8" mass="1.5"/>
+      <geom class="collision" type="box" size="0.015 0.015 0.8" pos="0.485 0.145 0.8" mass="1.5"/>
+    </body>
+  </worldbody>
+</mujoco>

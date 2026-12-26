@@ -3,4 +3,5 @@
 cmake_language(DEFER CALL set_target_properties
     dqrobotics-interface-mujoco
     dqrobotics-interface-mujoco-generic-robots
+    dqrobotics-interface-mujoco-umirobot
     PROPERTIES SOVERSION ${DEBIAN_SOVERSION})

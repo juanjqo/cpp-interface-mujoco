@@ -5,6 +5,7 @@
 #        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
 #      To build only the library, add: -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
 #      To skip the robots library (embedded robot models), add: -DDQ_MUJOCO_BUILD_ROBOTS=OFF
+#      To skip the UMIRobot, whose model is under the GPL, add: -DDQ_MUJOCO_BUILD_UMIROBOT=OFF
 #      To build without the GUI of the viewer (Dear ImGui), add: -DDQ_MUJOCO_BUILD_GUI=OFF
 #      To build without the realistic images (Filament, a download of 30 MB), add: -DDQ_MUJOCO_BUILD_FILAMENT=OFF
 #
@@ -26,7 +27,9 @@
 #   target_link_libraries(my_app PRIVATE dqrobotics_extensions::interface-mujoco)
 # and, to use the generic robot models (e.g., GenericQuadrupedRobot::description()):
 #   target_link_libraries(my_app PRIVATE dqrobotics_extensions::interface-mujoco-generic-robots)
-# The package also provides dq_mujoco_embed_model(), to embed models in a target. Models of real
+# or, to use the UMIRobot (its model is under the GPL-3.0-or-later):
+#   target_link_libraries(my_app PRIVATE dqrobotics_extensions::interface-mujoco-umirobot)
+# The package also provides dq_mujoco_embed_model(), to embed models in a target. Models of other real
 # robots are in cpp-interface-mujoco-robots (https://github.com/juanjqo/cpp-interface-mujoco-robots).
 #---------------------------------------------------------------------------------------------------
 
@@ -61,6 +64,7 @@ endif()
 option(DQ_MUJOCO_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(DQ_MUJOCO_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 option(DQ_MUJOCO_BUILD_ROBOTS "Build the generic robots library (generic robot models embedded in the library)" ON)
+option(DQ_MUJOCO_BUILD_UMIROBOT "Build the library of the UMIRobot, whose model is under the GPL (needs the robots library)" ON)
 option(DQ_MUJOCO_BUILD_GUI "Build the GUI of the viewer (Dear ImGui, built into the library)" ON)
 # Only where the release of MuJoCo has its library (see cmake/Filament.cmake)
 set(FILAMENT_BY_DEFAULT OFF)
@@ -155,6 +159,18 @@ target_sources(${PROJECT_NAME} PRIVATE ${LOGO_SOURCES})
 if(NOT WIN32)
     set_source_files_properties(${LOGO_SOURCES} PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
 endif()
+
+# The objects of DQ_MujocoSceneBuilder::add_asset(): each one is an MJCF file of the folder assets, with a body named object.
+# They are all embedded together, since they share their textures (made by tools/laboratory)
+include(cmake/DQMujocoEmbedModel.cmake)
+file(GLOB LIBRARY_ASSETS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/assets CONFIGURE_DEPENDS assets/*.xml assets/files/*)
+list(REMOVE_ITEM LIBRARY_ASSETS beaker.xml)
+dq_mujoco_embed_model(${PROJECT_NAME}
+    FUNCTION  library_assets
+    DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/assets
+    MAIN      beaker.xml  # any of them
+    ASSETS    ${LIBRARY_ASSETS}
+)
 
 # LodePNG writes the screenshots. MuJoCo, which downloads it, does not export it: it is built into this library too
 FetchContent_GetProperties(lodepng)

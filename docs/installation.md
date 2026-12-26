@@ -52,6 +52,7 @@ cd ~/git/cpp-interface-mujoco
 #    Omit -DCMAKE_INSTALL_PREFIX to use the system default (/usr/local on Linux).
 #    To build only the library, add -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
 #    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
+#    To skip only the UMIRobot, whose model is under the GPL, add -DDQ_MUJOCO_BUILD_UMIROBOT=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
 #    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
 #    To build without the realistic images (Filament), add -DDQ_MUJOCO_BUILD_FILAMENT=OFF (see below)
@@ -76,6 +77,7 @@ sudo ldconfig
 # 1. Configure: choose Release, and install to your own prefix instead of a system path.
 #    To build only the library, add -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
 #    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
+#    To skip only the UMIRobot, whose model is under the GPL, add -DDQ_MUJOCO_BUILD_UMIROBOT=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
 #    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
 #    To build without the realistic images (Filament), add -DDQ_MUJOCO_BUILD_FILAMENT=OFF (see below)

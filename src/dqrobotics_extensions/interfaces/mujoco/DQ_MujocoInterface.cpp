@@ -4360,6 +4360,55 @@ public:
             show_up_to(reach);
             break;
         }
+        case Action::ADD_ASSET:
+        {
+            // A floor replaces those of the scene: the planes of its world, at the same height and looking up
+            const bool is_floor = edit.type == mjOBJ_GEOM;
+            std::vector<std::string> old_floors;
+            if (is_floor)
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                for (int g = 0; g < m_->ngeom; g++)
+                {
+                    const int body = m_->geom_bodyid[g];
+                    if (m_->geom_type[g] != mjGEOM_PLANE || m_->body_weldid[body] != 0 || m_->body_parentid[body] != 0
+                        || std::abs(d_->geom_xpos[3 * g + 2]) > 1e-3 || d_->geom_xmat[9 * g + 8] < 0.9999)
+                        continue;
+                    if (const char* old = body == 0 ? mj_id2name(m_, mjOBJ_GEOM, g) : mj_id2name(m_, mjOBJ_BODY, body))
+                        old_floors.push_back(old);
+                }
+            }
+            // The first free name: chair, chair_2, ...
+            auto is_used = [&]() {
+                for (const mjtObj& type : {mjOBJ_SITE, mjOBJ_BODY, mjOBJ_GEOM, mjOBJ_CAMERA, mjOBJ_LIGHT})
+                    if (mj_name2id(m_, type, name.c_str()) >= 0)
+                        return true;
+                return false;
+            };
+            for (int k = 2; is_used(); k++)
+                name = edit.name + "_" + std::to_string(k);
+            entry.label = "add " + name;
+            double reach = 0;
+            if (is_floor)
+                mju_zero3(entry.redo.pos);
+            else if (!edit.has_pose)
+            {
+                DQ_MujocoSceneBuilder alone;
+                alone.add_asset(name, edit.asset);
+                CompiledModel compiled;
+                compile_model(alone.build(), compiled);
+                reach = _find_free_place(_box_of(compiled.model), entry.redo.pos);
+            }
+            entry.redo.has_pose = true;
+            const DQ pose = pose_from_mujoco(entry.redo.pos, entry.redo.quat);
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                for (const std::string& old : old_floors)
+                    scene.remove(old);
+                scene.add_asset(name, edit.asset, pose);
+            }, &previous);
+            show_up_to(reach);
+            break;
+        }
         case Action::REMOVE:
         {
             entry.label = "delete " + name;
@@ -4564,7 +4613,8 @@ public:
         }
         {
             std::lock_guard<std::mutex> lock(viewer_mutex_);
-            gui_->scene_edited(edit.action == Action::ADD_MODEL ? entry.redo : edit, name, m_);
+            gui_->scene_edited(edit.action == Action::ADD_MODEL || edit.action == Action::ADD_ASSET ? entry.redo : edit,
+                               name, m_);
         }
         if (previous)
         {
@@ -4734,7 +4784,7 @@ public:
         MujocoGui::SceneEdit edit = entry.redo;
         if (edit.action == MujocoGui::SceneEdit::Action::REMOVE)
             edit.action = MujocoGui::SceneEdit::Action::ADD;
-        else if (edit.action == MujocoGui::SceneEdit::Action::ADD_MODEL)
+        else if (edit.action == MujocoGui::SceneEdit::Action::ADD_MODEL || edit.action == MujocoGui::SceneEdit::Action::ADD_ASSET)
             edit.action = MujocoGui::SceneEdit::Action::REMOVE;
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         gui_->scene_edited(edit, edit.name, m_);
@@ -4784,11 +4834,16 @@ public:
                                                                  mj_deleteModel);
         if (!model)
             throw std::runtime_error("Failed to load the file \"" + file + "\": " + error);
-        const std::unique_ptr<mjData, void (*)(mjData*)> data(mj_makeData(model.get()), mj_deleteData);
-        if (const int home = mj_name2id(model.get(), mjOBJ_KEY, "home"); home >= 0)
-            mj_resetDataKeyframe(model.get(), data.get(), home);
-        mj_kinematics(model.get(), data.get());
-        const std::vector<Box> added = _boxes_of(model.get(), data.get(), false);
+        return _box_of(model.get());
+    }
+
+    static Box _box_of(const mjModel* model)
+    {
+        const std::unique_ptr<mjData, void (*)(mjData*)> data(mj_makeData(model), mj_deleteData);
+        if (const int home = mj_name2id(model, mjOBJ_KEY, "home"); home >= 0)
+            mj_resetDataKeyframe(model, data.get(), home);
+        mj_kinematics(model, data.get());
+        const std::vector<Box> added = _boxes_of(model, data.get(), false);
         Box all = {{0, 0, 0}, {0, 0, 0}};
         for (std::size_t i = 0; i < added.size(); i++)
             for (int k = 0; k < 3; k++)

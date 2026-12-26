@@ -1,0 +1,41 @@
+<!-- A stool with a seat of leather, at 0.67 m, on a column of steel -->
+<mujoco model="stool">
+  <default>
+    <default class="visual">
+      <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+    </default>
+    <default class="collision">
+      <geom group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="leather_color" type="2d" file="files/leather_color.png" colorspace="sRGB"/>
+    <texture name="leather_normal" type="2d" file="files/leather_normal.png" colorspace="linear"/>
+    <texture name="leather_roughness" type="2d" file="files/leather_roughness.png" colorspace="linear"/>
+    <texture name="brushed_normal" type="2d" file="files/brushed_normal.png" colorspace="linear"/>
+    <texture name="brushed_roughness" type="2d" file="files/brushed_roughness.png" colorspace="linear"/>
+    <material name="leather" metallic="0" roughness="1">
+      <layer role="rgb" texture="leather_color"/>
+      <layer role="normal" texture="leather_normal"/>
+      <layer role="roughness" texture="leather_roughness"/>
+    </material>
+    <material name="steel" rgba="0.62 0.62 0.63 1" metallic="1" roughness="1">
+      <layer role="normal" texture="brushed_normal"/>
+      <layer role="roughness" texture="brushed_roughness"/>
+    </material>
+    <mesh name="stool_seat" file="files/stool_seat.obj" inertia="shell"/>
+    <mesh name="stool_frame" file="files/stool_frame.obj" inertia="shell"/>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <freejoint/>
+      <geom class="visual" mesh="stool_seat" material="leather"/>
+      <geom class="visual" mesh="stool_frame" material="steel"/>
+      <geom class="collision" type="cylinder" size="0.19 0.0425" pos="0 0 0.6275" mass="1.5"/>
+      <geom class="collision" type="cylinder" size="0.03 0.29" pos="0 0 0.3" mass="1.5"/>
+      <geom class="collision" type="cylinder" size="0.2 0.006" pos="0 0 0.006" mass="5"/>
+    </body>
+  </worldbody>
+</mujoco>

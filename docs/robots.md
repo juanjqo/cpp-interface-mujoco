@@ -92,3 +92,27 @@ dq_mujoco_embed_model(my_app
 namespace DQ_robotics_extensions::embedded_models { DQ_MujocoModel my_robot(); }
 mi.load_model(DQ_robotics_extensions::embedded_models::my_robot());
 ```
+
+## UMIRobot
+
+The [UMIRobot](https://mmmarinho.github.io/UMIRobot/), the open-{software, hardware} low-cost robotic manipulator for education of
+Murilo M. Marinho, has a library of its own, because its model is under the
+[GPL-3.0-or-later](../robots/models/umirobot/LICENSE): a program that links it and is distributed has to follow that license. The
+other libraries of this project do not contain it, and are under the LGPL-3.0-or-later. `-DDQ_MUJOCO_BUILD_UMIROBOT=OFF` skips it.
+
+```cmake
+target_link_libraries(${YOUR_LIBRARY} PRIVATE dqrobotics_extensions::interface-mujoco-umirobot)
+```
+
+```cpp
+#include <dqrobotics_extensions/interfaces/mujoco/robots/UMIRobot.h>
+
+const auto robot = scene.add_robot(UMIRobot::description(), "umirobot_");             // in plastic, with its colors
+const auto metal = scene.add_robot(UMIRobot::description(UMIRobot::FINISH::METAL), "metal_", x);  // of aluminium
+DQ_SerialManipulatorDH arm = UMIRobot::kinematics();
+```
+
+It has 5 joints, `UMIRobot_joint_1` to `UMIRobot_joint_5`, with position actuators, the site `end_effector` and the keyframe
+`home`. It has no gripper and no collisions. Its files are also installed, in
+`share/dqrobotics-interface-mujoco/models/umirobot`, for the programs that load a scene from a file (`scene.xml`). See
+[its README](../robots/models/umirobot/README.md) for their source.

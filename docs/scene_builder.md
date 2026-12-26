@@ -147,6 +147,34 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
   stored once. `build()` returns them in its `assets`: to save the scene, write the `xml` and each asset at its path,
   relative to the XML file.
 
+## Assets
+
+The library has objects ready to use, so no files are needed. Their materials are made for the
+[realistic images](gui.md#realistic-images), and their contacts use simple shapes, which are fast:
+
+![A table, a workbench, a chair, a stool, a shelf and a pedestal on a floor of concrete, with monkeys of several materials, a beaker and a flask](images/assets.jpg)
+
+```cpp
+scene.add_asset("floor", "floor_concrete");                              // instead of add_floor()
+scene.add_asset("table", "table", 1 + 0.5*E_*(0.5*i_));                  // its origin is at the center of its base
+scene.add_asset("monkey", "suzanne_gold", 1 + 0.5*E_*(0.5*i_ + 0.74*k_));  // on the table
+scene.add_asset("chair", "chair", x_chair, BODY::FIXED);                 // it would be FREE
+```
+
+| Asset | What it is | Body |
+|---|---|---|
+| `table`, `workbench` | Of oak and steel: 1.4 x 0.7 x 0.74 m, and 2 x 0.8 x 0.9 m with a shelf below | `FIXED` |
+| `shelf` | Four boards of oak, at 0.12, 0.6, 1.08 and 1.56 m: 1 x 0.32 x 1.6 m | `FIXED` |
+| `pedestal` | Of brick, with a slab of stone: 0.57 x 0.57 x 0.91 m | `FIXED` |
+| `chair`, `stool` | Of oak, with a seat at 0.46 m, and of leather and steel, at 0.67 m | `FREE` |
+| `beaker`, `flask` | Of glass, with a liquid (only drawn), 0.11 and 0.15 m high. The contacts of the beaker are those of a closed cylinder | `FREE` |
+| `suzanne_amber`, `_chrome`, `_copper`, `_gold`, `_leather`, `_marble`, `_walnut` | Suzanne, the monkey of Blender | `FREE` |
+| `floor_concrete`, `floor_oak` | An infinite floor. A scene should have only one: `remove()` the other one first | `FIXED` |
+
+- `DQ_MujocoSceneBuilder::get_asset_names()` returns their names. In the [editor](gui.md#adding-and-changing-objects), they are in
+  **Add > Asset**.
+- Each one is an MJCF file of the folder `assets`, with a body named `object`: a new file there is a new asset.
+
 ## Changing objects
 
 What is in the scene can be renamed, copied and changed, also in a loaded scene with `edit_scene()`:

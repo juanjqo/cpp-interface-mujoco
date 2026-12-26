@@ -1,0 +1,25 @@
+<!--
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Copyright (C) 2020-2023 Murilo Marques Marinho (www.murilomarinho.info): the UMIRobot, its URDF and meshes
+  Copyright (C) 2026 Juan Jose Quiroz Omana: this MJCF model, made from them (see README.md)
+
+  This model is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+  License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
+  version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
+  warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License (LICENSE) for
+  more details.
+-->
+<!-- The UMIRobot with position actuators, made of anodized and machined aluminium, with black servos -->
+<mujoco model="umirobot">
+  <include file="umirobot_robot.xml"/>
+
+  <asset>
+    <!-- metallic and roughness are used by the realistic images (Filament) only -->
+    <material name="black" rgba="0.025 0.025 0.028 1" metallic="0" roughness="0.42"/>
+    <material name="blue" rgba="0.56 0.57 0.59 1" metallic="1" roughness="0.3"/>
+    <material name="white" rgba="0.56 0.57 0.59 1" metallic="1" roughness="0.3"/>
+    <material name="yellow" rgba="0.03 0.20 0.62 1" metallic="1" roughness="0.25"/>
+    <material name="navy" rgba="0.95 0.62 0.25 1" metallic="1" roughness="0.2"/>
+    <material name="grey" rgba="0.56 0.57 0.59 1" metallic="1" roughness="0.15"/>
+  </asset>
+</mujoco>

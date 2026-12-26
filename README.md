@@ -21,11 +21,19 @@ Programs that use the library can be written in C++17.
   model in a file or in memory
 - **Sensors and cameras**: IMUs, force/torque and touch sensors, rangefinders, and images with depth
 - **Scene builder**: floors, terrains, lights, objects, meshes and robots placed in code, also while the simulation runs
+- **[Assets](docs/scene_builder.md#assets)**: tables, chairs, shelves, floors, glassware and more, ready to use in the code and
+  in the editor
+- **[Realistic images](docs/gui.md#realistic-images)** with [Filament](https://github.com/google/filament)
 - **Record and replay**: keep a simulation in a file, and see it again from any instant and point of view, or export it to CSV
 - **GUI and editor**: inspect and move the robots, plot signals, record videos, and edit models with `mujoco_editor`
 - **Drawing and measuring**: frames, trajectories, centers of mass, contacts, distances and support polygons
-- **Robots library**: generic arms, quadrupeds, humanoids and mobile bases, with their DQ Robotics kinematics. Models of
-  real robots are in [cpp-interface-mujoco-robots](https://github.com/juanjqo/cpp-interface-mujoco-robots)
+- **Robots library**: generic arms, quadrupeds, humanoids and mobile bases, with their DQ Robotics kinematics,
+  and the [UMIRobot](docs/robots.md#umirobot) (GPL). Models of other real robots are in [cpp-interface-mujoco-robots](https://github.com/juanjqo/cpp-interface-mujoco-robots)
+
+[Realistic images](docs/gui.md#realistic-images), also while the simulation runs (the [laboratory](examples/laboratory.cpp)
+example):
+
+![A laboratory with white walls and a big window: on a workbench of oak, in the sun, a glossy amber monkey, a small robot arm of aluminium, and a beaker and a flask with a blue liquid. Behind it, more monkeys on a shelf, of marble, copper, walnut, chrome and leather, and one of gold on a pedestal of bricks](docs/images/laboratory.jpg)
 
 [Simulate, record and replay](docs/simulation.md#record-and-replay-a-simulation) any simulation:
 
@@ -132,7 +140,8 @@ The documentation of all the classes and methods is at
 ## License
 
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana. Licensed under the [LGPL-3.0-or-later](LICENSE), which supplements
-the [GPL-3.0](COPYING).
+the [GPL-3.0](COPYING). The model of the UMIRobot, which is in a library of its own, is under the
+[GPL-3.0-or-later](robots/models/umirobot/LICENSE).
 
 This project uses [DQ Robotics](https://github.com/dqrobotics/cpp) but is not part of the DQ Robotics project. It also uses
 [MuJoCo](https://github.com/google-deepmind/mujoco) and other libraries: see

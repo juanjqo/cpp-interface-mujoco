@@ -1,0 +1,34 @@
+<!-- A pedestal of brick with a slab of stone: 0.57 x 0.57 x 0.91 m -->
+<mujoco model="pedestal">
+  <default>
+    <default class="visual">
+      <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+    </default>
+    <default class="collision">
+      <geom group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="brick_color" type="2d" file="files/brick_color.png" colorspace="sRGB"/>
+    <texture name="brick_normal" type="2d" file="files/brick_normal.png" colorspace="linear"/>
+    <texture name="brick_roughness" type="2d" file="files/brick_roughness.png" colorspace="linear"/>
+    <material name="brick" metallic="0" roughness="1">
+      <layer role="rgb" texture="brick_color"/>
+      <layer role="normal" texture="brick_normal"/>
+      <layer role="roughness" texture="brick_roughness"/>
+    </material>
+    <material name="stone" rgba="0.62 0.61 0.59 1" metallic="0" roughness="0.3"/>
+    <mesh name="pedestal_bricks" file="files/pedestal_bricks.obj" inertia="shell"/>
+    <mesh name="pedestal_slab" file="files/pedestal_slab.obj" inertia="shell"/>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <geom class="visual" mesh="pedestal_bricks" material="brick"/>
+      <geom class="visual" mesh="pedestal_slab" material="stone"/>
+      <geom class="collision" type="box" size="0.25 0.25 0.43" pos="0 0 0.43" mass="380"/>
+      <geom class="collision" type="box" size="0.285 0.285 0.025" pos="0 0 0.885" mass="42"/>
+    </body>
+  </worldbody>
+</mujoco>
