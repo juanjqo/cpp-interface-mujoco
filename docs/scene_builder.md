@@ -170,10 +170,37 @@ scene.add_asset("chair", "chair", x_chair, BODY::FIXED);                 // it w
 | `beaker`, `flask` | Of glass, with a liquid (only drawn), 0.11 and 0.15 m high. The contacts of the beaker are those of a closed cylinder | `FREE` |
 | `suzanne_amber`, `_chrome`, `_copper`, `_gold`, `_leather`, `_marble`, `_walnut` | Suzanne, the monkey of Blender | `FREE` |
 | `floor_concrete`, `floor_oak` | An infinite floor. A scene should have only one: `remove()` the other one first | `FIXED` |
+| `environment_laboratory` | An empty room of 7 x 6 x 3.2 m, with its floor and its lights: see below | `FIXED` |
+| `environment_warehouse_a` | A hall of 16 x 12 x 6 m, with racks along a wall, its floor and its lights: see below | `FIXED` |
 
 - `DQ_MujocoSceneBuilder::get_asset_names()` returns their names. In the [editor](gui.md#adding-and-changing-objects), they are in
-  **Add > Asset**.
+  **Add > Asset** and **Add > Environment**.
 - Each one is an MJCF file of the folder `assets`, with a body named `object`: a new file there is a new asset.
+
+### Environments
+
+An environment is a complete place, with its floor and its lights, so `add_floor()` and `add_light()` are not needed. There
+is an empty laboratory, with the light of the sun through its window, and a warehouse with racks and pallets, lit by its lamps:
+
+![A table, a chair, a golden monkey and a beaker in an empty laboratory, with white walls, a floor of concrete and the sun through a big window](images/environment_laboratory.jpg)
+
+![A warehouse with walls of white blocks and blue-green panels, blue and orange racks with boxes on pallets, and a floor of concrete with yellow lines](images/environment_warehouse_a.jpg)
+
+```cpp
+DQ_MujocoSceneBuilder scene;
+scene.add_asset("laboratory", "environment_laboratory");     // its center is at the origin of the world
+scene.add_robot(robot, "arm_");
+mi.load_model(scene.build());
+mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::REALISTIC);  // see is_renderer_available()
+```
+
+- It is made for the [realistic images](gui.md#realistic-images). In the other views it has simple lights.
+- A scene should have only one, and no other floor. Its floor, its walls and what stands on the floor have contacts; the ceiling, the
+  duct and the lamps do not.
+- It is a body, so `remove("laboratory")` removes everything, also its lights.
+- It can be moved, but not turned: part of its light is an image of what is around, which does not turn with it.
+- An asset whose name starts with `environment_` is an environment. Those with an image light (`<light type="image">`) let the editor
+  place the other objects inside them.
 
 ## Changing objects
 

@@ -381,8 +381,11 @@ private:
         if (balance_lights_ && strength > 0)
             for (float& x : diffuse)
                 x *= std::min(0.5f, 0.6f * strongest / strength);
+        // An image is all the light around the scene (e.g., that of an environment of the assets): the headlight, which is on by
+        // default for the classic renderer, would only remove the shades
+        const bool has_image = std::find(m_->light_type, m_->light_type + m_->nlight, mjLIGHT_IMAGE) != m_->light_type + m_->nlight;
         // A headlight that is off keeps its intensity in Filament, and could still take the shadows of the others
-        if (!model.vis.headlight.active)
+        if (!model.vis.headlight.active || has_image)
         {
             model.vis.headlight.active = 1;
             std::fill(diffuse, diffuse + 3, 0.0f);

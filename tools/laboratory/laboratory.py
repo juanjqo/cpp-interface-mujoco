@@ -3,6 +3,9 @@ Makes the laboratory in Blender: its meshes, and what Cycles computes for them (
 the maps of the small monkeys, and what the metals reflect).
 
     python3 textures.py OUT; blender -b -P laboratory.py -- OUT [quick]; python3 light.py OUT
+
+With the option empty, only the room and its light, without the furniture and the monkeys: the asset environment_laboratory (see
+environment.py). With the option meshes, it ends before the light.
 """
 import math
 import os
@@ -13,12 +16,13 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cycles_light import bake, material, panorama, start  # noqa: E402
 from shapes import (OUT, box, export, join, lathe, new_object, rounded, smooth, tube, uv_box, uv_round,  # noqa: E402
                     uv_unique)
 
 args = sys.argv[sys.argv.index('--') + 1:]
 QUICK = 'quick' in args
-SAMPLES = 64 if QUICK else 1024
+EMPTY = 'empty' in args
 
 X, Y, Z = 3.5, 3.0, 3.2                      # the room: from -X to X, from -Y to Y, from 0 to Z
 WINDOW = (-1.9, 1.7, 0.95, 2.75)             # y and z, in the wall of -X
@@ -29,48 +33,10 @@ HERO = Vector((-1.12, 0.74, 0.902))           # on the bench
 PEDESTAL = Vector((-2.75, 2.15, 0.0))
 BENCH = Vector((-0.75, 0.75, 0.0))
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
-scene = bpy.context.scene
-scene.render.engine = 'CYCLES'
-prefs = bpy.context.preferences.addons['cycles'].preferences
-for kind in ('OPTIX', 'CUDA', 'NONE'):
-    try:
-        prefs.compute_device_type = kind
-        prefs.get_devices()
-        break
-    except TypeError:
-        continue
-for d in prefs.devices:
-    d.use = d.type != 'CPU'
-scene.cycles.device = 'GPU' if any(d.use for d in prefs.devices) else 'CPU'
-print('Cycles:', scene.cycles.device, [d.name for d in prefs.devices if d.use])
-scene.cycles.samples = SAMPLES
-scene.cycles.max_bounces = 12
-scene.cycles.diffuse_bounces = 8
-scene.cycles.caustics_reflective = scene.cycles.caustics_refractive = False
-scene.cycles.sample_clamp_indirect = 4
-scene.view_settings.view_transform = 'Standard'
+scene = start(QUICK)
 
 
 # ------------------------------------------------------------------------------------------------ Materials
-def material(name, color=(0.8, 0.8, 0.8), roughness=0.5, metallic=0.0, emission=0.0, texture=None, specular=0.5):
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    b = m.node_tree.nodes['Principled BSDF']
-    b.inputs['Base Color'].default_value = (*color, 1)
-    b.inputs['Roughness'].default_value = roughness
-    b.inputs['Metallic'].default_value = metallic
-    b.inputs['Specular IOR Level'].default_value = specular
-    if emission:
-        b.inputs['Emission Color'].default_value = (*color, 1)
-        b.inputs['Emission Strength'].default_value = emission
-    if texture:
-        t = m.node_tree.nodes.new('ShaderNodeTexImage')
-        t.image = bpy.data.images.load(os.path.join(OUT, texture + '.png'), check_existing=True)
-        m.node_tree.links.new(t.outputs['Color'], b.inputs['Base Color'])
-    return m
-
-
 WHITE = material('white', (0.86, 0.855, 0.84), 0.75)
 CEILING = material('ceiling', (0.88, 0.88, 0.875), 0.9)
 FRAME = material('frame', (0.62, 0.63, 0.64), 0.5)
@@ -228,12 +194,13 @@ uv_round(stool, (0.4, 0.4), STOOL)
 
 # The duct, along x, and its rings
 DUCT_Y, DUCT_Z, DUCT_R = 1.75, 2.78, 0.19
-parts = [tube('d', (-X, DUCT_Y, DUCT_Z), (X, DUCT_Y, DUCT_Z), DUCT_R, DUCT, 64)]
+SIDES = 32 if EMPTY else 64   # a smaller file for the library
+parts = [tube('d', (-X, DUCT_Y, DUCT_Z), (X, DUCT_Y, DUCT_Z), DUCT_R, DUCT, SIDES)]
 for x in np.arange(-X + 0.55, X, 1.2):
-    parts += [tube('d', (x - 0.03, DUCT_Y, DUCT_Z), (x + 0.03, DUCT_Y, DUCT_Z), DUCT_R + 0.006, DUCT, 64),
-              tube('d', (x - 0.004, DUCT_Y, DUCT_Z), (x + 0.004, DUCT_Y, DUCT_Z), DUCT_R + 0.018, DUCT, 64)]
+    parts += [tube('d', (x - 0.03, DUCT_Y, DUCT_Z), (x + 0.03, DUCT_Y, DUCT_Z), DUCT_R + 0.006, DUCT, SIDES),
+              tube('d', (x - 0.004, DUCT_Y, DUCT_Z), (x + 0.004, DUCT_Y, DUCT_Z), DUCT_R + 0.018, DUCT, SIDES)]
 for x in np.arange(-X + 0.2, X, 0.15):   # the spiral of the sheet, as rings
-    ring = lathe('d', [(DUCT_R - 0.001, -0.004), (DUCT_R + 0.003, -0.0015), (DUCT_R + 0.003, 0.0015), (DUCT_R - 0.001, 0.004)], DUCT, segments=64)
+    ring = lathe('d', [(DUCT_R - 0.001, -0.004), (DUCT_R + 0.003, -0.0015), (DUCT_R + 0.003, 0.0015), (DUCT_R - 0.001, 0.004)], DUCT, segments=SIDES)
     ring.data.transform(Matrix.Translation((x, DUCT_Y, DUCT_Z)) @ Vector((1, 0, 0)).to_track_quat('Z', 'Y').to_matrix().to_4x4())
     parts.append(ring)
 duct = join('duct', parts)
@@ -339,35 +306,16 @@ for o in (door, top, legs, shelf, brackets, pedestal, slab, seat, stool, duct, h
 if 'meshes' in args:
     sys.exit()
 glass.hide_render = liquid.hide_render = suzanne.hide_render = outside.hide_render = True
+if EMPTY:
+    for o in (top, legs, shelf, brackets, pedestal, slab, seat, stool, hero):
+        o.hide_render = True
 
 
 # ------------------------------------------------------------------------------------------------ What Cycles computes
-def bake(o, name, size, kind, samples=SAMPLES, **options):
-    image = bpy.data.images.new(name, size, size, float_buffer=True, alpha=False, is_data=True)
-    nodes = []
-    for m in o.data.materials:
-        node = m.node_tree.nodes.new('ShaderNodeTexImage')
-        node.image = image
-        m.node_tree.nodes.active = node
-        nodes.append((m, node))
-    bpy.ops.object.select_all(action='DESELECT')
-    o.select_set(True)
-    bpy.context.view_layer.objects.active = o
-    scene.cycles.samples = samples
-    bpy.ops.object.bake(type=kind, margin=max(4, size//128), margin_type='EXTEND', use_clear=True, **options)
-    for m, node in nodes:
-        m.node_tree.nodes.remove(node)
-    pixels = np.empty(size*size*4, np.float32)
-    image.pixels.foreach_get(pixels)
-    pixels = pixels.reshape(size, size, 4)[::-1, :, :3].copy()
-    np.save(os.path.join(OUT, name + '.npy'), pixels)
-    print('BAKED', name, pixels.mean((0, 1)), np.percentile(pixels, 99))
-    return pixels
-
-
 if 'nobake' not in args:
     k = 2 if QUICK else 1
     bake(room, 'room_light', 2048//k, 'DIFFUSE', pass_filter={'DIRECT', 'INDIRECT', 'COLOR'})
+if not EMPTY and 'nobake' not in args:
     bake(hero, 'amber_light', 1024//k, 'COMBINED', pass_filter={'DIRECT', 'INDIRECT', 'DIFFUSE', 'TRANSMISSION', 'EMIT'})
     sun_object.hide_render = True    # Filament draws the sun on the floor, with the shadows of what moves
     uv = floor.data.uv_layers.new(name='plan')
@@ -475,26 +423,9 @@ if 'nobake' not in args:
 
 # What is around the objects, for the reflections and the light on them
 hero.hide_render = True
-camera = bpy.data.cameras.new('panorama')
-camera.type = 'PANO'
-camera.panorama_type = 'EQUIRECTANGULAR'
-camera_object = bpy.data.objects.new('panorama', camera)
-camera_object.location = (-0.45, 0.45, 1.22)
-camera_object.rotation_euler = (math.pi/2, 0, -math.pi/2)   # the center of the image looks to +x
-scene.collection.objects.link(camera_object)
-scene.camera = camera_object
-r = scene.render
-r.resolution_x, r.resolution_y = (1024, 512) if QUICK else (2048, 1024)
-scene.cycles.samples = SAMPLES
-scene.cycles.use_denoising = True
-r.image_settings.file_format = 'OPEN_EXR'
-r.image_settings.color_depth = '32'
-r.filepath = os.path.join(OUT, 'panorama.exr')
-bpy.ops.render.render(write_still=True)
-image = bpy.data.images.load(r.filepath)
-pixels = np.empty(r.resolution_x*r.resolution_y*4, np.float32)
-image.pixels.foreach_get(pixels)
-np.save(os.path.join(OUT, 'panorama.npy'), pixels.reshape(r.resolution_y, r.resolution_x, 4)[::-1, :, :3])
+panorama((0, 0, 1.2) if EMPTY else (-0.45, 0.45, 1.22), QUICK)
+if EMPTY:
+    sys.exit()
 
 # The same view, as Cycles draws it: to compare
 for o in (hero, pedestal, slab, seat, stool):
@@ -507,6 +438,7 @@ eye_object.location = EYE
 eye_object.rotation_euler = (Vector((-0.92, 0.95, 1.04)) - EYE).to_track_quat('-Z', 'Y').to_euler()
 scene.collection.objects.link(eye_object)
 scene.camera = eye_object
+r = scene.render
 r.resolution_x, r.resolution_y = 1280, 720
 scene.cycles.samples = 128
 r.image_settings.file_format = 'PNG'

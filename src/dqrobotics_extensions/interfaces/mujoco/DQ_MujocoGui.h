@@ -742,7 +742,7 @@ private:
     char filter_[128] = "";
     // What the Scene panel shows, besides the bodies
     bool show_tree_joints_ = true, show_tree_sites_ = true, show_tree_cameras_ = true, show_tree_lights_ = true;
-    bool show_tree_sensors_ = true, show_tree_geoms_ = false;
+    bool show_tree_sensors_ = true, show_tree_geoms_ = false;  // geoms: those of the bodies
 
     void _push(const Event& event);
     void _process_events();
@@ -819,7 +819,7 @@ private:
     void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);
     void _add_sensor_menu(const Frame& frame, const int& body);
     void _add_light_menu(const Frame& frame, const int& body);
-    void _add_asset_menu(const mjvCamera& cam);
+    void _add_asset_menu(const mjvCamera& cam, const bool& environments = false);  // or all but them
     void _add_object_menu(const mjvCamera& cam);
     bool _was_added(const mjModel* m, const int& type, const int& id) const;
     void _remove_selection(const mjModel* m);
