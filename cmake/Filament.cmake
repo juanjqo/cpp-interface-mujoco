@@ -9,10 +9,16 @@
 # It defines the target dq_mujoco_filament (objects of this library), and FILAMENT_LIBRARY and
 # FILAMENT_ASSETS (its shaders), to be installed.
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT BUILD_SHARED_LIBS)
-    message(FATAL_ERROR "DQ_MUJOCO_BUILD_FILAMENT is only available on Linux, with BUILD_SHARED_LIBS.")
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$" OR NOT BUILD_SHARED_LIBS)
+    message(FATAL_ERROR "DQ_MUJOCO_BUILD_FILAMENT is only available on Linux and macOS, with BUILD_SHARED_LIBS.")
 endif()
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+if(APPLE)  # experimental
+    if(NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+        message(FATAL_ERROR "DQ_MUJOCO_BUILD_FILAMENT: the release of MuJoCo for macOS is only for Apple silicon.")
+    endif()
+    set(FILAMENT_PLATFORM macos-arm64)
+    set(FILAMENT_HASH 88957351b58ed052e06d1c905083f745796ea2b61119800ff3b32c311047f5bf)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
     set(FILAMENT_PLATFORM linux-x86_64)
     set(FILAMENT_HASH dcee29be206ff8a6505e976c92276943eefc5b7dc74a5ff3cd2522ef03df3152)
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
@@ -23,16 +29,19 @@ else()
 endif()
 
 # The hashes are those of this version: update them with it
-FetchContent_Declare(
-    mujoco_release
-    URL https://github.com/google-deepmind/mujoco/releases/download/4.2.0/mujoco-4.2.0-${FILAMENT_PLATFORM}.tar.gz
-    URL_HASH SHA256=${FILAMENT_HASH}
-    SOURCE_SUBDIR none  # only download it
-)
 if(NOT MUJOCO_VERSION STREQUAL "4.2.0")
     message(FATAL_ERROR "cmake/Filament.cmake must use the release of MuJoCo ${MUJOCO_VERSION}.")
 endif()
-FetchContent_MakeAvailable(mujoco_release)
+set(FILAMENT_URL https://github.com/google-deepmind/mujoco/releases/download/4.2.0/mujoco-4.2.0-${FILAMENT_PLATFORM})
+if(NOT APPLE)
+    FetchContent_Declare(
+        mujoco_release
+        URL ${FILAMENT_URL}.tar.gz
+        URL_HASH SHA256=${FILAMENT_HASH}
+        SOURCE_SUBDIR none  # only download it
+    )
+    FetchContent_MakeAvailable(mujoco_release)
+endif()
 
 # The math headers, of the version of Filament that MuJoCo uses (cmake/third_party_deps/filament.cmake)
 set(FILAMENT_COMMIT f39ed466a0ed281d933e92cd91fd615f7cb616ea)
@@ -64,11 +73,17 @@ endwhile()
 # Next to MuJoCo's library, in a folder of its own with its shaders, where it looks for them
 set(FILAMENT_LIBRARY_DIR ${PROJECT_NAME})  # from the folder of this library
 set(FILAMENT_BUILD_DIR ${CMAKE_BINARY_DIR}/${CMAKE_INSTALL_LIBDIR}/${FILAMENT_LIBRARY_DIR})
-file(GLOB FILAMENT_ASSETS ${mujoco_release_SOURCE_DIR}/bin/assets/*.filamat)
-list(APPEND FILAMENT_ASSETS ${mujoco_release_SOURCE_DIR}/bin/assets/ibl.ktx)
-file(COPY ${mujoco_release_SOURCE_DIR}/lib/libmujoco_filament.so DESTINATION ${FILAMENT_BUILD_DIR})
+if(APPLE)
+    include(${CMAKE_CURRENT_LIST_DIR}/FilamentMacOS.cmake)
+    set(FILAMENT_LIBRARY ${FILAMENT_BUILD_DIR}/libmujoco_filament.dylib)
+    file(GLOB FILAMENT_ASSETS ${FILAMENT_RELEASE_DIR}/assets/*.filamat ${FILAMENT_RELEASE_DIR}/assets/ibl.ktx)
+else()
+    set(FILAMENT_RELEASE_DIR ${mujoco_release_SOURCE_DIR})
+    file(GLOB FILAMENT_ASSETS ${FILAMENT_RELEASE_DIR}/bin/assets/*.filamat ${FILAMENT_RELEASE_DIR}/bin/assets/ibl.ktx)
+    file(COPY ${FILAMENT_RELEASE_DIR}/lib/libmujoco_filament.so DESTINATION ${FILAMENT_BUILD_DIR})
+    set(FILAMENT_LIBRARY ${FILAMENT_BUILD_DIR}/libmujoco_filament.so)
+endif()
 file(COPY ${FILAMENT_ASSETS} DESTINATION ${FILAMENT_BUILD_DIR}/assets)
-set(FILAMENT_LIBRARY ${FILAMENT_BUILD_DIR}/libmujoco_filament.so)
 
 set(FILAMENT_SUPPORT_DIR ${mujoco_SOURCE_DIR}/src/render/filament/support)
 add_library(dq_mujoco_filament OBJECT
@@ -92,5 +107,12 @@ target_include_directories(dq_mujoco_filament SYSTEM PRIVATE ${FILAMENT_MATH_DIR
 # its own copy of these classes
 target_compile_definitions(dq_mujoco_filament PRIVATE MJRF_STATIC DQ_MUJOCO_HAS_FILAMENT)
 target_compile_options(dq_mujoco_filament PRIVATE -fvisibility=hidden)
+# Filament uses Vulkan on Linux and OpenGL on macOS, which has no Vulkan. This option is only to test on Linux what is
+# done for macOS
+option(DQ_MUJOCO_FILAMENT_OPENGL "Use Filament with OpenGL also on Linux" OFF)
+mark_as_advanced(DQ_MUJOCO_FILAMENT_OPENGL)
+if(APPLE OR DQ_MUJOCO_FILAMENT_OPENGL)
+    target_compile_definitions(dq_mujoco_filament PRIVATE DQ_MUJOCO_FILAMENT_OPENGL)
+endif()
 file(GLOB FILAMENT_SUPPORT_SOURCES ${FILAMENT_SUPPORT_DIR}/*.cc)
 set_source_files_properties(${FILAMENT_SUPPORT_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")

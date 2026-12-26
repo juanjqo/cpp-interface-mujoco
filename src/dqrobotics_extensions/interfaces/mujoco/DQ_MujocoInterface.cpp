@@ -2835,7 +2835,18 @@ public:
         screenshot->area = area;
         std::unique_lock<std::mutex> lock(capture_mutex_);
         screenshots_.push_back(screenshot);
-        capture_condition_.wait_for(lock, std::chrono::seconds(10), [&]() { return screenshot->done || closing_; });
+        const auto done = [&]() { return screenshot->done || closing_; };
+        if constexpr (FilamentRenderer::needs_main_thread)
+            for (const auto start = steady_clock::now();
+                 !capture_condition_.wait_for(lock, std::chrono::milliseconds(2), done)
+                 && steady_clock::now() - start < std::chrono::seconds(10);)
+            {
+                lock.unlock();
+                FilamentRenderer::serve_main_thread();
+                lock.lock();
+            }
+        else
+            capture_condition_.wait_for(lock, std::chrono::seconds(10), done);
         if (!screenshot->done)
         {
             screenshots_.erase(std::remove(screenshots_.begin(), screenshots_.end(), screenshot), screenshots_.end());
@@ -9975,8 +9986,8 @@ DQ_MujocoInterface::RENDERER DQ_MujocoInterface::get_image_renderer() const
 /**
  * @brief Whether set_image_renderer() can use a renderer in this computer.
  *
- * CLASSIC is always available. FILAMENT needs a library built with the option DQ_MUJOCO_BUILD_FILAMENT of CMake (Linux) and
- * Vulkan: a GPU with its drivers, or Mesa's software renderer, which is much slower.
+ * CLASSIC is always available. FILAMENT needs a library built with the option DQ_MUJOCO_BUILD_FILAMENT of CMake (Linux, and macOS,
+ * which is experimental). On Linux it needs Vulkan: a GPU with its drivers, or Mesa's software renderer, which is much slower.
  */
 bool DQ_MujocoInterface::is_renderer_available(const RENDERER& renderer)
 {

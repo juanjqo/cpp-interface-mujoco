@@ -1908,7 +1908,7 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
         const bool filament = DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT);
         button("##realistic", Icon::VIEW_REALISTIC, VIEW_MODE::REALISTIC,
                filament ? "Realistic: with a physically based renderer (Filament)"
-                        : "Realistic: it needs Vulkan, and a library built with DQ_MUJOCO_BUILD_FILAMENT", filament);
+                        : "Realistic: it needs a library built with DQ_MUJOCO_BUILD_FILAMENT (and Vulkan, on Linux)", filament);
     }
     ImGui::End();
     ImGui::PopStyleVar(3);
@@ -3191,7 +3191,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("%s", available ? "The screenshots, the videos and the cameras, with a physically based renderer.\n"
                                                 "The window does not change"
-                                              : "It needs Vulkan, and a library built with DQ_MUJOCO_BUILD_FILAMENT");
+                                              : "It needs a library built with DQ_MUJOCO_BUILD_FILAMENT (and Vulkan, on Linux)");
         ImGui::Separator();
         if (frame.replay.recording)
         {

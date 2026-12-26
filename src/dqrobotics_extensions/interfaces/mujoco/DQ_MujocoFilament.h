@@ -12,6 +12,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #pragma once
 #include "mujoco/mujoco.h"
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -31,7 +32,7 @@ namespace DQ_robotics_extensions
 /**
  * @brief FilamentRenderer renders images of a model with Filament, the physically based renderer of MuJoCo.
  *
- * Filament must always be used from the same thread, and has its own graphics context (Vulkan), independent of
+ * Filament must always be used from the same thread, and has its own graphics context (Vulkan, or OpenGL on macOS), independent of
  * the OpenGL ones of the viewer and the cameras: this class has a thread for it, which renders the shots that
  * the other threads take. A shot is a copy of the state (a few microseconds with the physics lock), so neither
  * the physics nor the viewer wait for the images.
@@ -81,6 +82,15 @@ public:
     // The image (RGB), or an empty one if it was not rendered (the renderer stopped). It is called once, in the
     // thread of the renderer
     using Callback = std::function<void(std::vector<unsigned char>&& rgb)>;
+
+    // On macOS, Filament needs the main thread (its run loop) when it starts, and to render images larger than the
+    // screens: the main thread calls serve_main_thread() while it waits for them, or they would wait for each other
+#ifdef __APPLE__
+    static constexpr bool needs_main_thread = true;
+#else
+    static constexpr bool needs_main_thread = false;
+#endif
+    static void serve_main_thread();
 
     /**
      * @brief unavailable_reason returns why Filament cannot be used in this computer, or an empty string.
@@ -142,6 +152,7 @@ private:
     std::uint64_t model_count_ = 0;   // of the times it was started: a shot is only valid until it stops
     bool running_ = false;
     std::thread thread_;
+    std::atomic<bool> finished_{false};  // the thread
 
     void _run(const std::function<void(const std::string& error)>& started);
 };
@@ -154,8 +165,10 @@ class FilamentRenderer
 public:
     static std::string unavailable_reason()
     {
-        return "the library was built without it (use the option DQ_MUJOCO_BUILD_FILAMENT of CMake, on Linux)";
+        return "the library was built without it (use the option DQ_MUJOCO_BUILD_FILAMENT of CMake, on Linux or macOS)";
     }
+    static constexpr bool needs_main_thread = false;
+    static void serve_main_thread() {}
     void start() {}
     void stop() {}
 };

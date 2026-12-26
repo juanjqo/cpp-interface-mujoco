@@ -17,7 +17,7 @@ mi.set_view_mode(VIEW_MODE::COLLISION);
 | `NORMAL` | The scene, as the model defines it (default) |
 | `DYNAMIC` | Each body with the color of how it moves: by the physics (green), by the program (`KINEMATIC`, purple) or not at all (gray and translucent; the ground, darker) |
 | `COLLISION` | Only the geometries that can collide (in CoppeliaSim, the respondable shapes), also if the model hides them in a group or makes them transparent. The meshes are drawn as MuJoCo uses them: their convex hulls |
-| `REALISTIC` | As `NORMAL`, but with [Filament](gui.md#realistic-images), a physically based renderer. It needs Linux, Vulkan and a library built with `-DDQ_MUJOCO_BUILD_FILAMENT=ON` |
+| `REALISTIC` | As `NORMAL`, but with [Filament](gui.md#realistic-images), a physically based renderer. It needs Linux with Vulkan, or macOS (experimental), and a library built with `-DDQ_MUJOCO_BUILD_FILAMENT=ON` |
 
 `DYNAMIC` also shows the [centers of mass](#center-of-mass) of the robots, and the [support polygons](#support-polygon) of
 those with a floating base. They can be hidden with the checkboxes of the Visualization panel or with `set_view_option()`. When

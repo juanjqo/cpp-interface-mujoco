@@ -4597,6 +4597,13 @@ static std::filesystem::path empty_folder(const std::string& name)
 
 using RENDERER = DQ_MujocoInterface::RENDERER;
 
+// The cameras in HEADLESS mode need EGL, which macOS does not have
+#ifdef __APPLE__
+constexpr auto CAMERAS_RENDERING = DQ_MujocoInterface::RENDERING::WINDOW;
+#else
+constexpr auto CAMERAS_RENDERING = DQ_MujocoInterface::RENDERING::HEADLESS;
+#endif
+
 static void scene_builder_materials()
 {
     DQ_MujocoSceneBuilder scene("scene");
@@ -4695,7 +4702,7 @@ static void realistic_light()
               <geom type="box" size="0.5 0.5 0.5" material="white"/>
               <camera name="camera" pos="-1.5 0 0" xyaxes="0 -1 0 0 0 1" resolution="64 64"/>
             </worldbody></mujoco>)";
-        DQ_MujocoInterface mi(HEADLESS);
+        DQ_MujocoInterface mi(CAMERAS_RENDERING);
         mi.set_image_renderer(RENDERER::FILAMENT);
         mi.load_model(DQ_MujocoModel{"light.xml", xml, {}});
         mi.start_camera("camera", 100);
@@ -4714,7 +4721,7 @@ static void realistic_light()
 static void image_renderer()
 {
     CHECK(DQ_MujocoInterface::is_renderer_available(RENDERER::CLASSIC));
-    DQ_MujocoInterface mi(HEADLESS);
+    DQ_MujocoInterface mi(CAMERAS_RENDERING);
     CHECK(mi.get_image_renderer() == RENDERER::CLASSIC);
     mi.set_image_renderer(RENDERER::CLASSIC);
     if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
@@ -4771,7 +4778,7 @@ static void image_renderer()
     CHECK(reloaded.rgb[3*center] > 2*reloaded.rgb[3*center + 1]);
 
     // Two interfaces at once
-    DQ_MujocoInterface other(HEADLESS);
+    DQ_MujocoInterface other(CAMERAS_RENDERING);
     other.load_model(renderer_scene().build());
     other.set_image_renderer(RENDERER::FILAMENT);
     other.start_camera("camera", 100);

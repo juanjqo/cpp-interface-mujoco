@@ -16,12 +16,21 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include "render/filament/support/model_renderables.h"
 #include "render/filament/support/model_resources.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
-#include <dlfcn.h>
 #include <future>
 #include <map>
 #include <utility>
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#define GL_SILENCE_DEPRECATION
+#include <OpenGL/OpenGL.h>
+#include <pthread.h>
+#else
+#include <dlfcn.h>
+#endif
 
 namespace DQ_robotics_extensions
 {
@@ -38,6 +47,53 @@ constexpr float studio_light = 30000;  // of make_studio_light()
 constexpr float studio_diffuse = 0.35f; // of its light, the part that lights the diffuse colors
 
 float brightness(const float* rgb) { return std::max({rgb[0], rgb[1], rgb[2]}); }
+
+#ifdef DQ_MUJOCO_FILAMENT_OPENGL
+constexpr bool uses_opengl = true;  // on macOS
+#else
+constexpr bool uses_opengl = false;
+#endif
+
+#ifdef __APPLE__
+
+/**
+ * @brief has_opengl returns whether there is a GPU with the OpenGL that Filament needs. It ends the program if there is none.
+ */
+bool has_opengl()
+{
+    const CGLPixelFormatAttribute attributes[] = {
+        kCGLPFAOpenGLProfile, static_cast<CGLPixelFormatAttribute>(kCGLOGLPVersion_3_2_Core),
+        kCGLPFADepthSize, static_cast<CGLPixelFormatAttribute>(24),
+        kCGLPFADoubleBuffer, kCGLPFAAccelerated, static_cast<CGLPixelFormatAttribute>(0)};
+    CGLPixelFormatObj format = nullptr;
+    GLint formats = 0;
+    const bool found = CGLChoosePixelFormat(attributes, &format, &formats) == kCGLNoError && format;
+    if (format)
+        CGLDestroyPixelFormat(format);
+    return found;
+}
+
+/** @brief largest_screen returns the width and the height, in pixels, that no screen exceeds. */
+std::pair<int, int> largest_screen()
+{
+    std::pair<int, int> size = {1920, 1080};
+    CGDirectDisplayID displays[16];
+    std::uint32_t count = 0;
+    if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess)
+        return size;
+    for (std::uint32_t i = 0; i < count; i++)
+        if (CGDisplayModeRef mode = CGDisplayCopyDisplayMode(displays[i]))
+        {
+            size.first = std::max(size.first, static_cast<int>(CGDisplayModeGetPixelWidth(mode)));
+            size.second = std::max(size.second, static_cast<int>(CGDisplayModeGetPixelHeight(mode)));
+            CGDisplayModeRelease(mode);
+        }
+    return size;
+}
+
+#else
+
+std::pair<int, int> largest_screen() { return {1920, 1080}; }
 
 /**
  * @brief count_vulkan_devices returns how many devices can render with Vulkan (a GPU, or Mesa's software renderer).
@@ -81,6 +137,8 @@ int count_vulkan_devices()
     dlclose(vulkan);
     return static_cast<int>(devices);
 }
+
+#endif
 
 using Vector = std::array<float, 3>;
 
@@ -166,7 +224,7 @@ public:
     {
         mjrfContextConfig config;
         mjrf_defaultContextConfig(&config);
-        config.graphics_api = mjGRAPHICS_API_VULKAN;
+        config.graphics_api = uses_opengl ? mjGRAPHICS_API_OPENGL : mjGRAPHICS_API_VULKAN;
         context_ = mujoco::CreateContext(config);
         if (!context_)
             throw std::runtime_error("Failed to create the graphics context of Filament.");
@@ -179,6 +237,23 @@ public:
         _add_studio_light();
         renderables_ = std::make_unique<mujoco::ModelRenderables>(scene_.get(), resources_.get());
         decorations_ = std::make_unique<mujoco::ModelDecorations>(context_.get(), scene_.get(), m, max_decorations);
+        if (uses_opengl)
+        {
+            frame_scene_ = mujoco::CreateScene(context_.get(), params);
+            mjrfRenderRequest request;
+            mjrf_defaultRenderRequest(&request);
+            request.scene = frame_scene_.get();
+            request.viewport = {0, 0, 16, 16};
+            request.camera.forward[0] = request.camera.up[2] = 1;  // it must be valid, although it sees nothing
+            request.camera.frustum_center = 0;
+            request.camera.frustum_width = 0.1f;
+            request.camera.frustum_bottom = -0.1f;
+            request.camera.frustum_top = 0.1f;
+            request.camera.frustum_near = 0.1f;
+            request.camera.frustum_far = 10;
+            request.target = _target(16, 16);
+            _render(request);  // now, while the main thread waits for start()
+        }
     }
 
     ~Scene()
@@ -216,13 +291,7 @@ public:
         request.haze = shot.haze && shot.skybox;
 
         const std::size_t stride = 3*static_cast<std::size_t>(shot.width);
-        std::vector<unsigned char> rgb(stride*shot.height);
-        mjrfReadRequest read;
-        mjrf_defaultReadRequest(&read);
-        read.target = request.target;
-        read.output = rgb.data();
-        read.num_bytes = static_cast<mjtSize>(rgb.size());
-        mjrf_waitForFrame(context_.get(), mjrf_render(context_.get(), &request, 1, &read, 1));
+        std::vector<unsigned char> rgb = _render(request);
         if (shot.bottom_up)
             for (int y = 0; y < shot.height/2; y++)
                 std::swap_ranges(rgb.begin() + y*stride, rgb.begin() + (y + 1)*stride,
@@ -238,6 +307,8 @@ private:
     mujoco::UniquePtr<mjrfContext> context_{nullptr, nullptr};
     std::map<std::pair<int, int>, mujoco::UniquePtr<mjrfRenderTarget>> targets_;  // by size
     mujoco::UniquePtr<mjrfScene> scene_{nullptr, nullptr};
+    mujoco::UniquePtr<mjrfScene> frame_scene_{nullptr, nullptr};  // empty, see _render()
+    std::pair<int, int> frame_size_ = {0, 0};
     std::unique_ptr<mujoco::ModelResources> resources_;
     std::unique_ptr<mujoco::ModelLights> lights_;
     mujoco::UniquePtr<mjrfTexture> studio_texture_{nullptr, nullptr};
@@ -352,6 +423,40 @@ private:
         return values;
     }
 
+    /**
+     * @brief _render renders a request and returns its image.
+     *
+     * With OpenGL, MuJoCo creates a hidden window as large as the image, and another one when the size changes. On macOS
+     * that needs the main thread, and it would happen in each image if the window and the cameras have different sizes. So
+     * the size never changes: it is that of the largest screen, given by one pixel of an empty scene, outside the image.
+     */
+    std::vector<unsigned char> _render(const mjrfRenderRequest& request)
+    {
+        std::vector<unsigned char> rgb(3*static_cast<std::size_t>(request.viewport.width)*request.viewport.height);
+        mjrfReadRequest read;
+        mjrf_defaultReadRequest(&read);
+        read.target = request.target;
+        read.output = rgb.data();
+        read.num_bytes = static_cast<mjtSize>(rgb.size());
+        if (!uses_opengl)
+        {
+            mjrf_waitForFrame(context_.get(), mjrf_render(context_.get(), &request, 1, &read, 1));
+            return rgb;
+        }
+        if (frame_size_.first == 0)
+            frame_size_ = largest_screen();
+        frame_size_.first = std::max(frame_size_.first, request.viewport.width + 1);
+        frame_size_.second = std::max(frame_size_.second, request.viewport.height + 1);
+        mjrfRenderRequest requests[2] = {request, request};
+        requests[0].scene = frame_scene_.get();
+        requests[0].viewport = {frame_size_.first - 1, frame_size_.second - 1, 1, 1};
+        requests[0].draw_mode = mjDRAW_MODE_DEFAULT;
+        requests[0].shadows = requests[0].reflections = requests[0].skybox = requests[0].haze = false;
+        requests[0].post_processing = false;
+        mjrf_waitForFrame(context_.get(), mjrf_render(context_.get(), requests, 2, &read, 1));
+        return rgb;
+    }
+
     mjrfRenderTarget* _target(const int& width, const int& height)
     {
         const auto it = targets_.find({width, height});
@@ -436,9 +541,22 @@ private:
 
 std::string FilamentRenderer::unavailable_reason()
 {
+#ifdef __APPLE__
+    static const bool available = has_opengl();
+    return available ? "" : "there is no GPU with OpenGL (e.g., in a virtual machine)";
+#else
     static const bool has_vulkan = count_vulkan_devices() > 0;
     return has_vulkan ? "" : "there is no device with Vulkan (install the drivers of the GPU, or "
                              "\"sudo apt install mesa-vulkan-drivers\" to render without one)";
+#endif
+}
+
+void FilamentRenderer::serve_main_thread()
+{
+#ifdef __APPLE__
+    if (pthread_main_np())
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, false);
+#endif
 }
 
 void FilamentRenderer::start()
@@ -450,9 +568,14 @@ void FilamentRenderer::start()
         throw std::runtime_error("Filament cannot be used: " + reason + ".");
     auto started = std::make_shared<std::promise<std::string>>();
     std::future<std::string> result = started->get_future();
+    finished_ = false;
     thread_ = std::thread([this, started]() {
         _run([&](const std::string& error) { started->set_value(error); });
+        finished_ = true;
     });
+    if constexpr (needs_main_thread)
+        while (result.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready)
+            serve_main_thread();
     const std::string error = result.get();
     if (!error.empty())
     {
@@ -468,8 +591,15 @@ void FilamentRenderer::stop()
         running_ = false;
     }
     condition_.notify_all();
-    if (thread_.joinable())
-        thread_.join();
+    if (!thread_.joinable())
+        return;
+    if constexpr (needs_main_thread)
+        while (!finished_)
+        {
+            serve_main_thread();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    thread_.join();
 }
 
 std::unique_ptr<FilamentRenderer::Shot> FilamentRenderer::take_shot(const mjData* d, const mjvOption& options,
