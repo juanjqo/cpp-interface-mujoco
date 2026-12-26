@@ -101,7 +101,9 @@ The documentation of each class and method, with all its details, is at
 | `set_material(name, metallic, roughness)` | What a body, a geometry (e.g., the floor) or a site looks made of in the [images of Filament](gui.md#realistic-images) |
 | `set_material(name, material)` | The same, with one of a list: `POLISHED_METAL`, `BRUSHED_METAL`, `METALLIC_PAINT`, `GLOSSY_PLASTIC`, `MATTE_PLASTIC`, `RUBBER` or `CRYSTAL` (transparent) |
 | `set_texture(name, file, repeat)` | A PNG image on a body, a geometry (e.g., the floor) or a site, repeated along each side. An empty file removes it |
-| `set_texture_repeat(name, repeat)` | How many times its image is repeated |
+| `set_texture_repeat(name, repeat)` | How many times its image, and the maps below, are repeated |
+| `set_normal_map(name, file)` | Its relief in the [images of Filament](gui.md#realistic-images): a normal map (PNG, of the OpenGL kind) |
+| `set_roughness_map(name, file)` | How rough it is in each point of those images: a PNG image, from black (polished) to white (matte) |
 | `add_site(name, x, size, rgba, parent)` | A site (a frame without physics), on a body (or in the world), shown as a sphere |
 | `add_site(name, x, shape, size, rgba, parent)` | A site shown as a capsule, a cylinder, an ellipsoid or a box |
 | `attach_site(name, x, parent)` / `attach_camera(name, x, parent)` | Move a site, with its sensors, or a camera to another body |

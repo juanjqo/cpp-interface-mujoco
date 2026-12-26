@@ -127,10 +127,22 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
   floor, here twice along one side. It is seen in all the views. The object becomes white, to see the image as it is, and
   `set_color()` can tint it afterwards. `set_texture_repeat("table", {4, 2})` only changes how many times it is repeated, and
   `set_texture("table", "")` removes it. On the infinite floor, each image measures `2/repeat` meters.
+- **Relief and roughness:** the materials of sites such as [Poly Haven](https://polyhaven.com/textures) or
+  [ambientCG](https://ambientcg.com) come with more images, for the [realistic images](gui.md#realistic-images) and the view mode
+  `REALISTIC`. Choose them in PNG:
+
+  ```cpp
+  scene.set_texture("wall", "bricks_diff.png", {4, 2});
+  scene.set_normal_map("wall", "bricks_nor_gl.png");      // its relief: "gl" (OpenGL), not "dx"
+  scene.set_roughness_map("wall", "bricks_rough.png");
+  ```
+
+  They are repeated with the image, but they do not need it. The relief only changes the light: the shape and the collisions are the
+  same. The roughness of `set_material()` multiplies the map (`set_roughness_map()` sets it to 1). An empty file removes each one.
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
 - **Robots with meshes and textures** (e.g., those of cpp-interface-mujoco-robots) must have their files in the
-  assets of their model (`add_robot_from_file()` reads them). The scene keeps them, and those of `add_mesh()`, `set_texture()` and
+  assets of their model (`add_robot_from_file()` reads them). The scene keeps them, and those of `add_mesh()`, `set_texture()`, its maps and
   `add_terrain()`, under `robot_assets/`, with the hash of their content in the name, so a file used several times is
   stored once. `build()` returns them in its `assets`: to save the scene, write the `xml` and each asset at its path,
   relative to the XML file.

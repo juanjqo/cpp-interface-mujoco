@@ -152,6 +152,9 @@ public:
     void change_material(const Look& look, const std::string& new_name, const std::function<void(mjsMaterial*)>& change);
     // Adds an image, and returns the name of its texture
     std::string add_texture_asset(const std::string& file, const std::string& function_name);
+    // set_normal_map() (role: mjTEXROLE_NORMAL) and set_roughness_map() (mjTEXROLE_ROUGHNESS)
+    void set_map(const std::string& name, const std::string& file, const mjtTextureRole& role, const ELEMENT& type,
+                 const std::string& function_name);
     struct ObjectEdit
     {
         bool new_shape = false, new_color = false, new_mass = false, new_friction = false, new_collisions = false,

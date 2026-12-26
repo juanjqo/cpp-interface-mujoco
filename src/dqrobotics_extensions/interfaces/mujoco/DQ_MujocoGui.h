@@ -328,6 +328,7 @@ public:
         std::optional<DQ_MujocoSceneBuilder::MATERIAL> material;  // instead of the values
         // SET_TEXTURE: of the same ones. new_texture: the image is file (empty: without one). Otherwise, only repeat changes
         bool new_texture = false;
+        mjtTextureRole map = mjTEXROLE_RGB;  // what file is: the image, its relief (NORMAL) or its roughness (ROUGHNESS)
         double repeat[2] = {1, 1};
         std::vector<std::string> materials;  // to undo them: the names of those that its geometries had, and colors
         // SET_COLOR: rgba, of these geometries of the body name (empty: all of them), or of the geometry name if its body has

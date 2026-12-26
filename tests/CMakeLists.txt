@@ -96,6 +96,7 @@ set(TESTS
     scene_builder_meshes
     edit_scene_meshes
     scene_builder_textures
+    scene_builder_maps
     edit_scene_textures
     edit_scene_floor
     weld_grasp_and_release
@@ -153,6 +154,7 @@ set(TESTS
     camera_windows
     window_screenshots
     realistic_light
+    realistic_relief
     image_renderer
     image_renderer_in_window
     realistic_view

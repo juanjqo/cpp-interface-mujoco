@@ -206,16 +206,18 @@ void remove_unused(mjSpec* robot)
         mjs_delete(robot, e);
 }
 
-// The materials that set_material(), set_texture() and set_texture_repeat() add are copies of others, and their names say
-// what changed: "<name> metallic=1 roughness=0.2 texture=<image> repeat=2 1"
+// The materials that set_material(), set_texture(), etc. add are copies of others, and their names say what changed:
+// "<name> metallic=1 roughness=0.2 texture=<image> normal=<image> roughness_map=<image> repeat=2 1"
 const std::string values_suffix = " metallic=";
 const std::string texture_suffix = " texture=";
+const std::string normal_suffix = " normal=";
+const std::string roughness_suffix = " roughness_map=";
 const std::string repeat_suffix = " repeat=";
-const std::string image_prefix = "image=";  // of the names of the textures that set_texture() adds
+const std::string image_prefix = "image=";  // of the names of the textures that set_texture(), set_normal_map(), etc. add
 
 struct MaterialName
 {
-    std::string original, values, texture, repeat;  // the last ones: empty if they did not change
+    std::string original, values, texture, normal, roughness, repeat;  // the last ones: empty if they did not change
     explicit MaterialName(const std::string& name) : original(name)
     {
         auto cut = [this](const std::string& suffix) {
@@ -225,12 +227,37 @@ struct MaterialName
             return end;
         };
         repeat = cut(repeat_suffix);
+        roughness = cut(roughness_suffix);
+        normal = cut(normal_suffix);
         texture = cut(texture_suffix);
         values = cut(values_suffix);
     }
-    std::string str() const { return original + values + texture + repeat; }
-    bool is_added() const { return !(values + texture + repeat).empty(); }
+    std::string str() const { return original + changes(); }
+    std::string changes() const { return values + texture + normal + roughness + repeat; }
+    bool is_added() const { return !changes().empty(); }
 };
+
+bool is_map(const std::size_t& role) { return role == mjTEXROLE_NORMAL || role == mjTEXROLE_ROUGHNESS; }
+
+/**
+ * @brief has_image returns whether a material (or nullptr) has an image, besides the maps of set_normal_map() and
+ *        set_roughness_map().
+ */
+bool has_image(const mjsMaterial* material)
+{
+    for (std::size_t role = 0; material && role < material->textures->size(); role++)
+        if (!is_map(role) && !(*material->textures)[role].empty())
+            return true;
+    return false;
+}
+
+bool has_maps(const mjsMaterial* material)
+{
+    for (std::size_t role = 0; material && role < material->textures->size(); role++)
+        if (is_map(role) && !(*material->textures)[role].empty())
+            return true;
+    return false;
+}
 
 std::string repeat_text(const Vector2d& repeat)
 {
@@ -241,7 +268,7 @@ std::string repeat_text(const Vector2d& repeat)
 }
 
 /**
- * @brief remove_unused_materials removes the materials that set_material() and set_texture() added and that nothing uses,
+ * @brief remove_unused_materials removes the materials that set_material(), set_texture(), etc. added and that nothing uses,
  *        since each change adds another one (e.g., while the user tries some of them in the GUI), and then their images. It is
  *        for a copy that is going to be written.
  */
@@ -3343,7 +3370,7 @@ void DQ_MujocoSceneBuilder::set_material(const std::string& name, const MATERIAL
  * Both renderers show it. The image is multiplied by the color: a body without an image becomes white, to see it as it is
  * in the file, and set_color() can tint it afterwards. Each face of a box has the whole image, and the round shapes have it
  * around them. A mesh with texture coordinates (an OBJ file can have them) uses them, and on other meshes it is seen from
- * above, so it is stretched on their sides.
+ * above, so it is stretched on their sides. The maps of set_normal_map() and set_roughness_map() stay, repeated as the image.
  *
  * Example usage:
  * @code
@@ -3367,22 +3394,26 @@ void DQ_MujocoSceneBuilder::set_texture(const std::string& name, const std::stri
     for (const Impl::Look& look : looks)
     {
         const mjsMaterial* old = impl_->find_material(*look.material);
-        const bool had_image = old && std::any_of(old->textures->begin(), old->textures->end(),
-                                                  [](const std::string& image) { return !image.empty(); });
+        const bool had_image = has_image(old);
         if (!had_image && file.empty())
             continue;
         const float opacity = impl_->drawn_color(look)[3];
         MaterialName material_name(*look.material);
+        const bool keep_repeat = file.empty() && !(material_name.normal + material_name.roughness).empty() && has_maps(old);
         material_name.texture = texture_suffix + (file.empty() ? "none" : texture.substr(image_prefix.size()));
-        material_name.repeat = file.empty() ? "" : repeat_text(repeat);
+        if (!keep_repeat)
+            material_name.repeat = file.empty() ? "" : repeat_text(repeat);
         impl_->change_material(look, material_name.str(), [&](mjsMaterial* material) {
-            // Also without the other maps of the material (e.g., the normals), which are those of the previous image
-            for (std::string& image : *material->textures)
-                image.clear();
+            // Also without the other maps of the material, which are those of the previous image, except those of set_map()
+            for (std::size_t role = 0; role < material->textures->size(); role++)
+                if (!(role == mjTEXROLE_NORMAL && !material_name.normal.empty())
+                    && !(role == mjTEXROLE_ROUGHNESS && !material_name.roughness.empty()))
+                    (*material->textures)[role].clear();
             mjs_setInStringVec(material->textures, mjTEXROLE_RGB, texture.c_str());
             material->texuniform = 0;
             const Eigen::Vector2f values = repeat.cast<float>();
-            std::copy(values.data(), values.data() + 2, material->texrepeat);
+            if (!keep_repeat)
+                std::copy(values.data(), values.data() + 2, material->texrepeat);
         });
         const float white[4] = {1, 1, 1, opacity};
         if (!had_image)
@@ -3391,7 +3422,8 @@ void DQ_MujocoSceneBuilder::set_texture(const std::string& name, const std::stri
 }
 
 /**
- * @brief Set how many times the image of a body or a site is repeated, e.g., that of set_texture() or the squares of the floor
+ * @brief Set how many times the image of a body or a site is repeated, e.g., that of set_texture() or the squares of the floor,
+ *        and its maps (set_normal_map() and set_roughness_map())
  * @param name The body, a geometry, e.g., the floor, or a site
  * @param repeat The times along each side
  * @param type Its type, only needed for a site with the name of a body or of a geometry (ELEMENT::SITE)
@@ -3412,8 +3444,7 @@ void DQ_MujocoSceneBuilder::set_texture_repeat(const std::string& name, const Ve
     for (const Impl::Look& look : impl_->looks_of(name, type, function_name))
     {
         const mjsMaterial* old = impl_->find_material(*look.material);
-        if (!old || std::all_of(old->textures->begin(), old->textures->end(),
-                                [](const std::string& image) { return image.empty(); }))
+        if (!has_image(old) && !has_maps(old))
             continue;
         any_image = true;
         MaterialName material_name(*look.material);
@@ -3425,6 +3456,96 @@ void DQ_MujocoSceneBuilder::set_texture_repeat(const std::string& name, const Ve
     }
     if (!any_image)
         throw std::invalid_argument(function_name + ". \"" + name + "\" has no image.");
+}
+
+void DQ_MujocoSceneBuilder::Impl::set_map(const std::string& name, const std::string& file, const mjtTextureRole& role,
+                                          const ELEMENT& type, const std::string& function_name)
+{
+    const std::vector<Look> looks = looks_of(name, type, function_name);
+    const std::string texture = file.empty() ? "" : add_texture_asset(file, function_name);
+    const bool is_normal = role == mjTEXROLE_NORMAL;
+    for (const Look& look : looks)
+    {
+        const mjsMaterial* old = find_material(*look.material);
+        const bool had_map = old && static_cast<std::size_t>(role) < old->textures->size()
+                             && !(*old->textures)[role].empty();
+        if (!had_map && file.empty())
+            continue;
+        // Filament only uses the maps with both values. Without a map, the material is as before, if it had none
+        float metallic = old && old->metallic >= 0 ? old->metallic : 0.0f;
+        float roughness = old && old->roughness >= 0 ? old->roughness : 0.5f;
+        MaterialName material_name(*look.material);
+        (is_normal ? material_name.normal : material_name.roughness) =
+            (is_normal ? normal_suffix : roughness_suffix) + (file.empty() ? "none" : texture.substr(image_prefix.size()));
+        if (!is_normal && !had_map)
+        {
+            roughness = 1;  // it multiplies the map
+            std::ostringstream values;
+            values.imbue(std::locale::classic());
+            values << values_suffix << metallic << " roughness=" << roughness;
+            material_name.values = values.str();
+        }
+        const mjsMaterial* original = find_material(material_name.original);
+        const float original_metallic = original ? original->metallic : -1.0f;
+        const float original_roughness = original ? original->roughness : -1.0f;
+        change_material(look, material_name.str(), [&](mjsMaterial* material) {
+            mjs_setInStringVec(material->textures, role, texture.c_str());
+            if (!is_normal)
+                mjs_setInStringVec(material->textures, mjTEXROLE_ORM, "");  // it would be used instead
+            const bool restore = file.empty() && material_name.values.empty() && !has_maps(material);
+            material->metallic = restore ? original_metallic : metallic;
+            material->roughness = restore ? original_roughness : roughness;
+        });
+    }
+}
+
+/**
+ * @brief Give relief to a body or a site, in the images rendered with Filament, e.g., the joints between the bricks of a wall
+ * @param name The body (an object, or a body of the scene or of a robot), a geometry, e.g., the floor, or a site. The
+ *        children of the body are not changed.
+ * @param file A normal map, a PNG file: a bluish image with the direction of the surface in each point. It is read now and
+ *        stored in the scene. If it is empty, the one that it has is removed. Of the two kinds of maps, it must be that of OpenGL
+ *        (its name usually has "gl", and not "dx"): with the other one, what goes in seems to go out.
+ * @param type Its type, only needed for a site with the name of a body or of a geometry (ELEMENT::SITE). BODY is also for
+ *        the geometries.
+ *
+ * It only changes the light: the shape and the collisions are the same. It is placed and repeated as the image of set_texture(),
+ * which is not needed: see also set_texture_repeat(). The classic renderer does not show it. A box or a plane with relief does
+ * not work as a mirror.
+ *
+ * Example usage:
+ * @code
+ * scene.set_texture("wall", "bricks_diff.png", {4, 2});
+ * scene.set_normal_map("wall", "bricks_nor_gl.png");
+ * scene.set_roughness_map("wall", "bricks_rough.png");
+ * @endcode
+ *
+ * @throws std::invalid_argument If there is nothing with that name, the body has no geometries, or the file is not a PNG
+ * @throws std::runtime_error If the file cannot be read or is not valid
+ */
+void DQ_MujocoSceneBuilder::set_normal_map(const std::string& name, const std::string& file, const ELEMENT& type)
+{
+    impl_->set_map(name, file, mjTEXROLE_NORMAL, type, error_msg_layout_ + "set_normal_map");
+}
+
+/**
+ * @brief Set how rough a body or a site is in each point, in the images rendered with Filament, e.g., a floor with wet areas
+ * @param name The body (an object, or a body of the scene or of a robot), a geometry, e.g., the floor, or a site. The
+ *        children of the body are not changed.
+ * @param file A roughness map, a PNG file in gray: from black (polished) to white (matte). It is read now and stored in the
+ *        scene. If it is empty, the one that it has is removed.
+ * @param type Its type, only needed for a site with the name of a body or of a geometry (ELEMENT::SITE). BODY is also for
+ *        the geometries.
+ *
+ * The roughness of set_material() multiplies the map: it becomes 1, to use the map as it is in the file, and it can be changed
+ * afterwards. The map is placed and repeated as that of set_normal_map(). The classic renderer does not show it.
+ *
+ * @throws std::invalid_argument If there is nothing with that name, the body has no geometries, or the file is not a PNG
+ * @throws std::runtime_error If the file cannot be read or is not valid
+ */
+void DQ_MujocoSceneBuilder::set_roughness_map(const std::string& name, const std::string& file, const ELEMENT& type)
+{
+    impl_->set_map(name, file, mjTEXROLE_ROUGHNESS, type, error_msg_layout_ + "set_roughness_map");
 }
 
 /**

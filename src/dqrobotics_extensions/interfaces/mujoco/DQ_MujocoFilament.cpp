@@ -8,6 +8,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 #include "DQ_MujocoFilament.h"
+#include "DQ_MujocoRelief.h"
 #include "DQ_MujocoStudioLight.h"
 
 #include "render/filament/support/mjrf_ptr.h"
@@ -16,6 +17,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include "render/filament/support/model_renderables.h"
 #include "render/filament/support/model_resources.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -236,6 +238,7 @@ public:
         lights_ = std::make_unique<mujoco::ModelLights>(scene_.get(), resources_.get());
         _add_studio_light();
         renderables_ = std::make_unique<mujoco::ModelRenderables>(scene_.get(), resources_.get());
+        _find_mapped();
         decorations_ = std::make_unique<mujoco::ModelDecorations>(context_.get(), scene_.get(), m, max_decorations);
         if (uses_opengl)
         {
@@ -274,6 +277,7 @@ public:
         renderables_->SetOptions(shot.options);
         renderables_->MarkAsSelected(shot.selected_type, shot.selected_id);
         renderables_->Update(shot.data_);
+        _update_mapped(shot);
         const mjrRect viewport = {0, 0, shot.width, shot.height};
         decorations_->Update(shot.data_, &shot.options, &shot.perturb, &shot.model_camera_, viewport, nullptr, shot.geoms);
         _add_lines(shot);
@@ -313,8 +317,27 @@ private:
     std::unique_ptr<mujoco::ModelLights> lights_;
     mujoco::UniquePtr<mjrfTexture> studio_texture_{nullptr, nullptr};
     mujoco::UniquePtr<mjrfLight> studio_light_{nullptr, nullptr};
+    std::vector<mujoco::UniquePtr<mjrfMesh>> relief_meshes_;
+    std::map<int, mujoco::UniquePtr<mjrfTexture>> turned_maps_;  // by the texture of the model
+    mujoco::UniquePtr<mjrfTexture> white_texture_{nullptr, nullptr};
     std::unique_ptr<mujoco::ModelRenderables> renderables_;
     std::unique_ptr<mujoco::ModelDecorations> decorations_;
+
+    // A geometry or a site whose material has maps (relief, roughness...)
+    struct Mapped
+    {
+        mjtObj object;
+        int id, material;
+        mjtGeom type;
+        const mjtNum* size;
+        int mesh_id;                     // -1 if it is not a mesh
+        const mjrfMesh* relief = nullptr;  // see DQ_MujocoRelief.h
+        const mjrfTexture* turned_map = nullptr;
+        std::shared_ptr<mjrfRenderable> floor = nullptr;  // of an infinite plane, see _update_floor()
+        bool floor_in_scene = false;
+    };
+    std::vector<Mapped> mapped_;
+    std::array<int, 4> relief_state_ = {-1, -1, -1, -1};  // what makes MuJoCo set its shapes again
 
     // The mesh of a line, and its data, which Filament can read until the image is complete
     struct LineMesh
@@ -421,6 +444,262 @@ private:
         for (int i = 0; i < m_->nlight; i++)
             values.push_back(m_->light_active[i] && m_->light_castshadow[i] ? 1.0f : 0.0f);
         return values;
+    }
+
+    mujoco::UniquePtr<mjrfTexture> _make_texture(const int& width, const int& height, const int& channels,
+                                                 std::vector<unsigned char>&& pixels)
+    {
+        mjrfTextureConfig config;
+        mjrf_defaultTextureConfig(&config);
+        config.width = width;
+        config.height = height;
+        config.sampler_type = mjTEXTURE_2D;
+        config.format = channels == 4 ? mjPIXEL_FORMAT_RGBA8 : mjPIXEL_FORMAT_RGB8;
+        config.color_space = mjCOLORSPACE_LINEAR;
+        auto texture = mujoco::CreateTexture(context_.get(), config);
+        if (!texture)
+            return texture;
+        auto* kept = new std::vector<unsigned char>(std::move(pixels));  // Filament reads it later
+        mjrfTextureData data;
+        mjrf_defaultTextureData(&data);
+        data.bytes = kept->data();
+        data.num_bytes = static_cast<mjtSize>(kept->size());
+        data.user_data = kept;
+        data.release = [](void* user_data) { delete static_cast<std::vector<unsigned char>*>(user_data); };
+        mjrf_uploadTexture(texture.get(), &data);
+        return texture;
+    }
+
+    const mjrfMesh* _make_relief(const Mapped& item)
+    {
+        auto* kept = new ReliefMesh(make_relief_mesh(m_, item.type, item.size, item.mesh_id));  // Filament reads it later
+        mjrfMeshConfig config;
+        mjrf_defaultMeshConfig(&config);
+        config.num_attributes = 3;
+        config.max_vertices = config.max_indices = static_cast<mjtSize>(kept->positions.size());
+        config.attributes[0].usage = mjVERTEX_ATTRIBUTE_USAGE_POSITION;
+        config.attributes[0].type = mjVERTEX_ATTRIBUTE_TYPE_FLOAT3;
+        config.attributes[1].usage = mjVERTEX_ATTRIBUTE_USAGE_TANGENTS;
+        config.attributes[1].type = mjVERTEX_ATTRIBUTE_TYPE_FLOAT4;
+        config.attributes[2].usage = mjVERTEX_ATTRIBUTE_USAGE_UV;
+        config.attributes[2].type = mjVERTEX_ATTRIBUTE_TYPE_FLOAT2;
+        config.index_type = kept->positions.size() >= 65535 ? mjINDEX_TYPE_U32 : mjINDEX_TYPE_U16;
+        config.primitive_type = mjMESH_PRIMITIVE_TYPE_TRIANGLES;
+        mujoco::UniquePtr<mjrfMesh> mesh{nullptr, nullptr};
+        if (!kept->positions.empty())
+            mesh = mujoco::CreateMesh(context_.get(), config);
+        if (!mesh)
+        {
+            delete kept;
+            return nullptr;
+        }
+        mjrfMeshData data;
+        mjrf_defaultMeshData(&data);
+        data.vertices[0] = kept->positions.data();
+        data.vertices[1] = kept->tangents.data();
+        data.vertices[2] = kept->uvs.data();
+        data.num_vertices = data.num_indices = config.max_vertices;  // without indices: the vertices in their order
+        data.compute_bounds = true;
+        data.user_data = kept;
+        data.release = [](void* user_data) { delete static_cast<ReliefMesh*>(user_data); };
+        mjrf_uploadMesh(mesh.get(), &data);
+        relief_meshes_.push_back(std::move(mesh));
+        return relief_meshes_.back().get();
+    }
+
+    const mjrfTexture* _turn_map(const int& texture)
+    {
+        const auto it = turned_maps_.find(texture);
+        if (it != turned_maps_.end())
+            return it->second.get();
+        const int channels = m_->tex_nchannel[texture];
+        mujoco::UniquePtr<mjrfTexture> turned{nullptr, nullptr};
+        mjtByte* bytes = nullptr;
+        int width = 0, height = 0;
+        if (channels >= 3 && mj_loadTexture(m_, texture, &bytes, &width, &height, nullptr, nullptr, 0) == 0)
+        {
+            const std::size_t count = static_cast<std::size_t>(width)*height;
+            std::vector<unsigned char> pixels(bytes, bytes + count*channels);
+            turn_normal_map(pixels.data(), count, channels);
+            turned = _make_texture(width, height, channels, std::move(pixels));
+        }
+        mju_free(bytes);
+        return turned_maps_.emplace(texture, std::move(turned)).first->second.get();
+    }
+
+    /**
+     * @brief _find_mapped finds the geometries and sites whose material has maps, and makes what MuJoCo's renderer needs
+     *        to draw them well: see _update_mapped().
+     */
+    void _find_mapped()
+    {
+        std::map<int, const mjrfMesh*> meshes;  // many geometries can have the same one
+        auto add = [&](const mjtObj& object, const int& id, const int& material, const int& type, const mjtNum* size,
+                       const int& mesh) {
+            if (material < 0)
+                return;
+            const int* textures = m_->mat_texid + mjNTEXROLE*material;
+            if (std::none_of(textures, textures + mjNTEXROLE, [](const int& texture) { return texture >= 0; }))
+                return;
+            Mapped item{object, id, material, static_cast<mjtGeom>(type), size, type == mjGEOM_MESH ? mesh : -1};
+            const int normal_map = textures[mjTEXROLE_NORMAL];
+            if (normal_map < 0 && textures[mjTEXROLE_RGB] >= 0)
+                return;  // MuJoCo's renderer draws it well
+            if (normal_map >= 0 && has_relief_mesh(item.type))
+            {
+                if (item.mesh_id < 0)
+                    item.relief = _make_relief(item);
+                else if (const auto it = meshes.find(item.mesh_id); it != meshes.end())
+                    item.relief = it->second;
+                else
+                    item.relief = meshes[item.mesh_id] = _make_relief(item);
+            }
+            if (item.relief && item.type == mjGEOM_PLANE && (size[0] <= 0 || size[1] <= 0))
+            {
+                mjrfRenderableParams params;
+                mjrf_defaultRenderableParams(&params);
+                params.cast_shadow = false;
+                item.floor = mujoco::CreateRenderable(context_.get(), params);
+                if (item.floor)
+                    mjrf_setRenderableMesh(item.floor.get(), item.relief, 0, 0);
+                else
+                    item.relief = nullptr;
+            }
+            if (normal_map >= 0 && !has_relief_mesh(item.type))
+                item.turned_map = _turn_map(normal_map);
+            mapped_.push_back(item);
+        };
+        for (int i = 0; i < m_->ngeom; i++)
+            add(mjOBJ_GEOM, i, m_->geom_matid[i], m_->geom_type[i], m_->geom_size + 3*i, m_->geom_dataid[i]);
+        for (int i = 0; i < m_->nsite; i++)
+            add(mjOBJ_SITE, i, m_->site_matid[i], m_->site_type[i], m_->site_size + 3*i, m_->site_dataid[i]);
+        if (!mapped_.empty())
+            white_texture_ = _make_texture(1, 1, 3, {255, 255, 255});
+    }
+
+    /**
+     * @brief _update_mapped corrects, after ModelRenderables::Update(), what MuJoCo's renderer does with the maps: it turns
+     *        the relief (see DQ_MujocoRelief.h), and it only repeats the maps if there is also an image with colors.
+     */
+    void _update_mapped(const Shot& shot)
+    {
+        if (mapped_.empty())
+            return;
+        const auto& quality = m_->vis.quality;
+        const bool hulls = shot.options.flags[mjVIS_CONVEXHULL];
+        const std::array<int, 4> state = {quality.numstacks, quality.numslices, quality.numquads, hulls};
+        const bool set_shapes = state != relief_state_;
+        relief_state_ = state;
+        for (Mapped& item : mapped_)
+        {
+            mjrfRenderable* renderable = renderables_->GetRenderable(item.object, item.id);
+            if (!renderable)
+                continue;
+            if (set_shapes && item.relief && !item.floor && !(hulls && item.mesh_id >= 0))
+            {
+                if (item.mesh_id < 0)
+                    mjrf_setRenderableGeomMesh(renderable, mjGEOM_BOX, 1, 1, 1);  // the cylinders have three parts
+                mjrf_setRenderableMesh(renderable, item.relief, 0, 0);
+                const float size[3] = {1, 1, 1};
+                mjrf_setRenderableSize(renderable, size);
+            }
+            mjrfMaterial material;
+            mjrf_getRenderableMaterial(renderable, &material);
+            if (item.turned_map)
+                material.normal_texture = item.turned_map;
+            if (!material.color_texture && white_texture_)
+            {
+                material.color_texture = white_texture_.get();
+                _set_repeat(item, material);
+            }
+            if (item.relief)
+                material.reflectance = 0;  // only MuJoCo's planes and boxes can be mirrors
+            mjrf_setRenderableMaterial(renderable, &material);
+            if (item.floor)
+                _update_floor(item, renderable, material, shot);
+        }
+    }
+
+    /**
+     * @brief _update_floor draws the relief of an infinite plane. MuJoCo's renderer draws these planes as a flat disk below
+     *        the camera, as large as the horizon, but only 1 m thick for the relief, which is lost. This one, with the same
+     *        size in the three axes, is drawn on it. The other one is still there, a bit lower, since the haze of the
+     *        horizon is placed with it, and it is the one that is seen from below.
+     */
+    void _update_floor(Mapped& item, mjrfRenderable* plane, mjrfMaterial material, const Shot& shot)
+    {
+        const bool is_geom = item.object == mjOBJ_GEOM;
+        const mjtNum* position = (is_geom ? shot.data_->geom_xpos : shot.data_->site_xpos) + 3*item.id;
+        const mjtNum* axes = (is_geom ? shot.data_->geom_xmat : shot.data_->site_xmat) + 9*item.id;
+        double camera[3];  // in the frame of the plane
+        for (int i = 0; i < 3; i++)
+        {
+            camera[i] = 0;
+            for (int j = 0; j < 3; j++)
+                camera[i] += axes[3*j + i]*(shot.camera.pos[j] - position[j]);
+        }
+        const bool visible = camera[2] > 0
+                             && (is_geom ? shot.options.geomgroup[m_->geom_group[item.id]] && shot.options.flags[mjVIS_STATIC]
+                                         : shot.options.sitegroup[m_->site_group[item.id]]);
+        if (visible != item.floor_in_scene)
+        {
+            if (visible)
+                mjrf_addSceneRenderable(scene_.get(), item.floor.get());
+            else
+                mjrf_removeSceneRenderable(scene_.get(), item.floor.get());
+            item.floor_in_scene = visible;
+        }
+        if (!visible)
+            return;
+
+        const float radius = 0.7f*shot.camera.frustum_far;  // that of MuJoCo's disk
+        const float lower = static_cast<float>(std::min(0.005, 0.1*camera[2]));
+        float center[3], lower_position[3], rotation[9];
+        double along[2] = {0, 0};  // the place of the center along the axes of the plane, from the origin of the world
+        for (int j = 0; j < 3; j++)
+        {
+            const double p = position[j] + axes[3*j]*camera[0] + axes[3*j + 1]*camera[1];
+            center[j] = static_cast<float>(p);
+            lower_position[j] = static_cast<float>(position[j] - lower*axes[3*j + 2]);
+            for (int i = 0; i < 2; i++)
+                along[i] += axes[3*j + i]*p;
+        }
+        std::copy(axes, axes + 9, rotation);
+        const float size[3] = {radius, radius, radius};
+        mjrf_setRenderablePose(plane, lower_position, rotation);
+        mjrf_setRenderablePose(item.floor.get(), center, rotation);
+        mjrf_setRenderableSize(item.floor.get(), size);
+        // The image is still while the disk moves, and it is in the same place as in MuJoCo's
+        for (int i = 0; i < 2; i++)
+        {
+            const double repeat = material.uv_scale[i], place = i == 0 ? along[i] : -along[i];
+            material.uv_scale[i] = static_cast<float>(radius*repeat);
+            material.uv_offset[i] = static_cast<float>(std::fmod((0.5*place - 0.5*radius)*repeat - 0.5, 1.0));
+        }
+        mjrf_setRenderableMaterial(item.floor.get(), &material);
+    }
+
+    // As ModelRenderables::GetMaterial() does it for the images with colors
+    void _set_repeat(const Mapped& item, mjrfMaterial& material) const
+    {
+        const bool round = item.type == mjGEOM_SPHERE || item.type == mjGEOM_CAPSULE || item.type == mjGEOM_CYLINDER;
+        const double size[2] = {item.size[0], round ? item.size[0] : item.size[1]};
+        const bool infinite = item.type == mjGEOM_PLANE && (size[0] <= 0 || size[1] <= 0);
+        const bool projected = item.type == mjGEOM_HFIELD || (item.mesh_id >= 0 && m_->mesh_texcoordadr[item.mesh_id] < 0);
+        for (int i = 0; i < 2; i++)
+        {
+            double scale = m_->mat_texrepeat[2*item.material + i];
+            if (!infinite && size[i] > 0)
+            {
+                if (projected)
+                    scale /= size[i];
+                if (m_->mat_texuniform[item.material])
+                    scale *= size[i];
+            }
+            material.uv_scale[i] = static_cast<float>(scale);
+            if (projected)
+                material.uv_offset[i] = -0.5f;
+        }
     }
 
     /**

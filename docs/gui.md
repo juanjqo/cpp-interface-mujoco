@@ -70,6 +70,10 @@ pushes the others, but nothing moves it). The mass stays the same when the size 
 **Image** puts a PNG image on the object, e.g., of wood, and **Repeat** sets how many times it is repeated along each side. It is seen
 in all the views. The object becomes white, to see the image as it is, and its color tints it. The floor can have one too.
 
+**Relief** and **Rough. map** are for the other images that the materials of, e.g., [Poly Haven](https://polyhaven.com/textures) have:
+the normal map (PNG, of the OpenGL kind: `nor_gl`) and the roughness map. They are repeated with the image, and are only seen in the
+view mode `REALISTIC` and in the realistic images.
+
 In the [editor](#editor), the bodies of a robot have a material too, and also a **Color**, or one for each color of their shapes. To
 change only one shape, choose it in the Scene panel, with **Show > Geometries**.
 
@@ -337,7 +341,9 @@ In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulka
 - **Transparent materials** (`MATERIAL::CRYSTAL`) reflect the light, but what is behind them is seen without distortion.
 - **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot, a site or the floor. The
   [generic robots](robots.md) have theirs: glossy white covers and metallic joints. An XML file can also have the attributes
-  `metallic` and `roughness` in its `<material>`, normal maps, and lights with `intensity`.
+  `metallic` and `roughness` in its `<material>`, normal maps (of the OpenGL kind), and lights with `intensity`.
+- **Relief and roughness maps:** `set_normal_map()` and `set_roughness_map()` give the detail of bricks, wood or fabric (see
+  [Scene builder](scene_builder.md)). A box or a plane with relief is not a mirror.
 - **Lights:** those without `intensity` get one, and the headlight is dimmed so that they cast shadows. The light around the
   scene is that of a photo studio, with some soft boxes that the materials reflect (they are not in the background). The elements
   `filament.*` of the `<custom>` of a model replace those values (see MuJoCo's documentation).

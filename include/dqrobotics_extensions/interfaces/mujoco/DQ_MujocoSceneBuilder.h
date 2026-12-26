@@ -288,6 +288,10 @@ public:
     void set_texture(const std::string& name, const std::string& file, const Eigen::Vector2d& repeat = {1, 1},
                      const ELEMENT& type = ELEMENT::ANY);
     void set_texture_repeat(const std::string& name, const Eigen::Vector2d& repeat, const ELEMENT& type = ELEMENT::ANY);
+    // Images (.png) with its relief (a normal map) and its roughness in each point, for the images of Filament. They come with
+    // the materials of, e.g., polyhaven.com or ambientcg.com. An empty file removes them
+    void set_normal_map(const std::string& name, const std::string& file, const ELEMENT& type = ELEMENT::ANY);
+    void set_roughness_map(const std::string& name, const std::string& file, const ELEMENT& type = ELEMENT::ANY);
 
     DQ_MujocoModel build() const;
 

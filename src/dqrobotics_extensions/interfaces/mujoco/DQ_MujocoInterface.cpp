@@ -4441,7 +4441,11 @@ public:
         case Action::SET_TEXTURE:
         {
             const bool is_texture = edit.action == Action::SET_TEXTURE;
-            entry.label = std::string(is_texture ? "change the image of " : "change the material of ") + name;
+            const bool is_relief = edit.map == mjTEXROLE_NORMAL, is_roughness = edit.map == mjTEXROLE_ROUGHNESS;
+            entry.label = std::string(!is_texture    ? "change the material of "
+                                      : is_relief    ? "change the relief of "
+                                      : is_roughness ? "change the roughness map of "
+                                                     : "change the image of ") + name;
             const ELEMENT element = edit.type == mjOBJ_SITE ? ELEMENT::SITE : ELEMENT::BODY;  // or a geometry
             _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
                 entry.undo.materials = scene.impl_->materials_of(name, element);
@@ -4451,6 +4455,10 @@ public:
                     scene.impl_->restore_materials(name, element, edit.materials);
                     scene.impl_->restore_colors(name, element, edit.colors);
                 }
+                else if (is_texture && edit.new_texture && is_relief)
+                    scene.set_normal_map(name, edit.file, element);
+                else if (is_texture && edit.new_texture && is_roughness)
+                    scene.set_roughness_map(name, edit.file, element);
                 else if (is_texture && edit.new_texture)
                     scene.set_texture(name, edit.file, {edit.repeat[0], edit.repeat[1]}, element);
                 else if (is_texture)

@@ -5035,8 +5035,8 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
         return;
     const bool available = DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped(available ? "Metallic and Roughness are only seen in the realistic view."
-                                 : "Metallic and Roughness are only seen in the realistic view, which this library was built "
+    ImGui::TextWrapped(available ? "The relief, Metallic and Roughness are only seen in the realistic view."
+                                 : "The relief, Metallic and Roughness are only seen in the realistic view, which this library was built "
                                    "without.");
     ImGui::PopStyleColor();
     if (available && ImGui::Button("Realistic view", ImVec2(-FLT_MIN, 0)))
@@ -5044,7 +5044,8 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
 }
 
 /**
- * @brief _texture_rows edits the image of a body, a geometry or a site (DQ_MujocoSceneBuilder::set_texture()).
+ * @brief _texture_rows edits the image of a body, a geometry or a site (DQ_MujocoSceneBuilder::set_texture()), its relief
+ *        (set_normal_map()) and its roughness map (set_roughness_map()).
  */
 void MujocoGui::_texture_rows(const mjModel* m, const int& type, const int& id)
 {
@@ -5053,32 +5054,51 @@ void MujocoGui::_texture_rows(const mjModel* m, const int& type, const int& id)
     edit.type = static_cast<mjtObj>(type);
     edit.name = mj_id2name(m, type, id);
 
-    // The first image of the geometries that are seen
+    struct Row
+    {
+        const char* label;
+        const char* tooltip;
+        mjtTextureRole role;
+        int texture = -1;
+        bool is_mixed = false;
+    };
+    Row rows[] = {{"Image", "Choose an image (.png), e.g., of wood. The color tints it: with white, it is seen as it is",
+                   mjTEXROLE_RGB},
+                  {"Relief", "Choose a normal map (.png) of the OpenGL kind, e.g., bricks_nor_gl.png. Only seen in the realistic view",
+                   mjTEXROLE_NORMAL},
+                  {"Rough. map", "Choose a roughness map (.png), from black (polished) to white (matte). Roughness multiplies it. "
+                                 "Only seen in the realistic view", mjTEXROLE_ROUGHNESS}};
+
+    // The first images of the geometries that are seen
     const bool is_body = type == mjOBJ_BODY;
     const int first = is_body ? m->body_geomadr[id] : id;
     const int count = is_body ? m->body_geomnum[id] : 1;
     bool any_seen = false;
     for (int g = first; is_body && g < first + count; g++)
         any_seen |= m->geom_group[g] < 3;
-    int texture = -1;
-    bool is_mixed = false, is_first = true, endless = false;
+    bool is_first = true, endless = false;
+    int texture = -1;  // any of them
     for (int g = first; g < first + count; g++)
     {
         if (any_seen && m->geom_group[g] >= 3)
             continue;
         const int material = type == mjOBJ_SITE ? m->site_matid[g] : m->geom_matid[g];
-        int image = -1;
-        for (const mjtTextureRole& role : {mjTEXROLE_RGB, mjTEXROLE_RGBA})
-            if (material >= 0 && image < 0)
-                image = m->mat_texid[mjNTEXROLE * material + role];
-        is_mixed |= !is_first && image != texture;
+        for (Row& row : rows)
+        {
+            int image = material < 0 ? -1 : m->mat_texid[mjNTEXROLE * material + row.role];
+            if (material >= 0 && image < 0 && row.role == mjTEXROLE_RGB)
+                image = m->mat_texid[mjNTEXROLE * material + mjTEXROLE_RGBA];
+            row.is_mixed |= !is_first && image != row.texture;
+            if (row.texture < 0)
+                row.texture = image;
+            if (texture >= 0 || image < 0)
+                continue;
+            texture = image;
+            edit.repeat[0] = m->mat_texrepeat[2 * material];
+            edit.repeat[1] = m->mat_texrepeat[2 * material + 1];
+            endless = type != mjOBJ_SITE && m->geom_type[g] == mjGEOM_PLANE && m->geom_size[3 * g] <= 0;
+        }
         is_first = false;
-        if (texture >= 0 || image < 0)
-            continue;
-        texture = image;
-        edit.repeat[0] = m->mat_texrepeat[2 * material];
-        edit.repeat[1] = m->mat_texrepeat[2 * material + 1];
-        endless = type != mjOBJ_SITE && m->geom_type[g] == mjGEOM_PLANE && m->geom_size[3 * g] <= 0;
     }
     if ((draft_.changed || draft_.sent) && draft_.edit.action == edit.action && draft_.edit.type == type
         && draft_.edit.name == edit.name)
@@ -5089,38 +5109,52 @@ void MujocoGui::_texture_rows(const mjModel* m, const int& type, const int& id)
         ImGui::TextUnformatted(text);
         ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
     };
-    // The images of set_texture() are "image=<file>_<16 digits>"
-    std::string image = texture < 0 ? "None" : is_mixed ? "Several" : "Of the model";
-    if (const char* name = texture < 0 || is_mixed ? nullptr : mj_id2name(m, mjOBJ_TEXTURE, texture))
-    {
-        image = name;
-        if (const std::size_t n = image.find("image="); n != std::string::npos && image.size() > n + 6 + 17)
-            image = image.substr(n + 6, image.size() - n - 6 - 17);
-    }
-    label("Image");
+    auto texture_name = [m](const int& texture) {
+        const char* name = texture < 0 ? nullptr : mj_id2name(m, mjOBJ_TEXTURE, texture);
+        return std::string(name ? name : "");
+    };
     const ImGuiStyle& style = ImGui::GetStyle();
-    const float remove_width = texture < 0 ? 0 : ImGui::CalcTextSize("Remove").x + 2 * style.FramePadding.x + style.ItemSpacing.x;
-    if (ImGui::Button((image + "##image").c_str(), ImVec2(ImGui::GetContentRegionAvail().x - remove_width, 0)))
+    for (const Row& row : rows)
     {
-        texture_edit_ = edit;
-        texture_edit_.new_texture = true;
-        // Those of the model (e.g., the squares of the floor) have other sizes
-        if (texture < 0 || std::string(mj_id2name(m, mjOBJ_TEXTURE, texture) ? mj_id2name(m, mjOBJ_TEXTURE, texture) : "")
-                                   .find("image=") == std::string::npos)
-            texture_edit_.repeat[0] = texture_edit_.repeat[1] = 1;
-        _open_file_dialog(FileRequest::Action::TEXTURE, "", "");
+        ImGui::PushID(row.label);
+        std::string image = row.texture < 0 ? "None" : row.is_mixed ? "Several" : "Of the model";
+        if (const std::string name = row.is_mixed ? "" : texture_name(row.texture); !name.empty())
+        {
+            image = name;
+            // Those of set_texture(), etc. are "image=<file>_<16 digits>"
+            if (const std::size_t n = image.find("image="); n != std::string::npos && image.size() > n + 6 + 17)
+                image = image.substr(n + 6, image.size() - n - 6 - 17);
+        }
+        label(row.label);
+        const float remove_width = row.texture < 0 ? 0 : ImGui::CalcTextSize("Remove").x + 2 * style.FramePadding.x
+                                                             + style.ItemSpacing.x;
+        if (ImGui::Button((image + "##image").c_str(), ImVec2(ImGui::GetContentRegionAvail().x - remove_width, 0)))
+        {
+            texture_edit_ = edit;
+            texture_edit_.new_texture = true;
+            texture_edit_.map = row.role;
+            // Those of the model (e.g., the squares of the floor) have other sizes
+            if (texture_name(texture).find("image=") == std::string::npos)
+                texture_edit_.repeat[0] = texture_edit_.repeat[1] = 1;
+            _open_file_dialog(FileRequest::Action::TEXTURE, "", "");
+        }
+        ImGui::SetItemTooltip("%s%s%s", row.texture < 0 ? "" : image.c_str(), row.texture < 0 ? "" : "\n", row.tooltip);
+        if (row.texture >= 0)
+        {
+            ImGui::SameLine();
+            if (ImGui::Button("Remove"))
+            {
+                SceneEdit removal = edit;
+                removal.new_texture = true;
+                removal.map = row.role;
+                removal.file.clear();
+                _request_edit(removal);
+            }
+        }
+        ImGui::PopID();
     }
-    ImGui::SetItemTooltip("Choose an image (.png), e.g., of wood. The color tints it: with white, it is seen as it is");
     if (texture < 0)
         return;
-    ImGui::SameLine();
-    if (ImGui::Button("Remove"))
-    {
-        SceneEdit removal = edit;
-        removal.new_texture = true;
-        removal.file.clear();
-        _request_edit(removal);
-    }
     if (m->tex_type[texture] != mjTEXTURE_2D)  // around the object
         return;
     label("Repeat");
