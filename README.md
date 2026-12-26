@@ -9,7 +9,7 @@
 
 ![¡Feliz Navidad!](docs/images/christmas.gif)
 
-![The demo example in the viewer, with the GUI: a humanoid, two manipulators, two quadrupeds and a mobile manipulator, with their trails, a floating window with the camera of the hand of the mobile manipulator, and plots of the errors of the controllers](docs/images/demo.gif)
+![The demo example in the viewer, with the GUI: a humanoid, two manipulators, two quadrupeds and a mobile manipulator in a warehouse, drawn with Filament, with their trails, a floating window with the camera of the hand of the mobile manipulator, and plots of the errors of the controllers](docs/images/demo.gif)
 
 An unofficial C++20 interface between [DQ Robotics](https://dqrobotics.github.io) and [MuJoCo](https://mujoco.org), with [Dear ImGui](https://github.com/ocornut/imgui).
 

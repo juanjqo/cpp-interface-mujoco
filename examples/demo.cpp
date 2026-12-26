@@ -10,7 +10,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 /**
 demo example
 
-Several robots of the robots library in the same scene, each one with its own controller:
+Several robots of the robots library in a warehouse (the asset environment_warehouse_a), each one with its own controller:
   - a humanoid (GenericHumanoidRobot, modeled as the Unitree G1) bends its knees and turns its waist while
     its hands draw circles. Its joints are driven by torques, with a joint PD in the motors
     (set_joint_motor_commands). Its support polygon and its center of mass are drawn
@@ -25,6 +25,9 @@ It also shows reference frames (the desired and the current poses), the desired 
 trails of the hands, the end effectors, the quadrupeds and the mobile base (add_trail_trajectory). The Plots panel
 of the GUI shows the errors of the controllers of the manipulators, the velocities of the wheels of the mobile
 manipulator, and the stability margin of the humanoid (plot).
+
+The window is drawn with the realistic images (Filament), if they are available. Without a GPU they are slow:
+./demo classic uses the renderer of MuJoCo.
 
 No model file is needed.
 */
@@ -44,6 +47,7 @@ No model file is needed.
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <string>
 
 using namespace DQ_robotics;
 using namespace DQ_robotics_extensions;
@@ -443,20 +447,27 @@ private:
 };
 
 
-int main()
+int main(int argc, char** argv)
 {
     std::signal(SIGINT, sig_int_handler);
+    const bool classic = argc > 1 && std::string(argv[1]) == "classic";
+    if (argc > 1 && !classic)
+    {
+        std::cerr << "Usage: ./demo [classic]" << std::endl;
+        return 1;
+    }
 
     //--------------------------------------------------------------------------------------------
     // Build the scene
     //--------------------------------------------------------------------------------------------
     DQ_MujocoSceneBuilder scene("demo");
-    scene.add_floor();
-    scene.add_light("sun", 4*k_, DQ(0, 0.36, 0, -1), true);
+    scene.add_asset("warehouse", "environment_warehouse_a", pose(DQ(1), 1.0*i_ + 0.8*j_));  // with its floor and its lights
 
     const DQ x_arm1 = pose(DQ(1), -1.0*j_ + 0.2*k_), x_arm2 = pose(DQ(1), 1.0*j_ + 0.2*k_);
     scene.add_box("pedestal1", pose(DQ(1), -1.0*j_ + 0.1*k_), {0.15, 0.15, 0.1}, BODY::FIXED, {0.35, 0.35, 0.4, 1});
     scene.add_box("pedestal2", pose(DQ(1),  1.0*j_ + 0.1*k_), {0.15, 0.15, 0.1}, BODY::FIXED, {0.35, 0.35, 0.4, 1});
+    for (const std::string pedestal : {"pedestal1", "pedestal2"})
+        scene.set_material(pedestal, DQ_MujocoSceneBuilder::MATERIAL::BRUSHED_METAL);
 
     const double radius1 = 1.8, radius2 = 2.4;  // of the circles of the quadrupeds
     const auto humanoid = scene.add_robot(GenericHumanoidRobot::description(), "humanoid_");
@@ -480,6 +491,12 @@ int main()
     mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
     mi.reset_simulation("home");  // every robot at its home configuration, where it was placed
     mi.set_site_frame_view(false);
+    mi.set_camera_view({1.9*j_ + 0.5*k_, 7.8, 165, -17});
+    if (!classic && DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT))
+    {
+        mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::REALISTIC);
+        mi.set_image_renderer(DQ_MujocoInterface::RENDERER::FILAMENT);  // the images of the camera
+    }
     mi.set_camera_window("hand_camera", true);  // a floating window with its images
 
     //--------------------------------------------------------------------------------------------
@@ -499,6 +516,17 @@ int main()
     //--------------------------------------------------------------------------------------------
     // Run it in real time
     //--------------------------------------------------------------------------------------------
+    // The first commands, before the start: the robots hold their posture even if the first image takes a while (Filament)
+    const auto update_controllers = [&](const double& t)
+    {
+        humanoid_control.update(t);
+        circle.update(t);
+        eight.update(t);
+        dog1_control.update(t);
+        dog2_control.update(t);
+        mobile_control.update(t);
+    };
+    update_controllers(0.0);
     mi.start_simulation();
     double next_print_time = 0.0, previous_time = 0.0;
     Clock clock(SAMPLING_TIME);
@@ -518,13 +546,7 @@ int main()
             continue;
         }
         previous_time = t;
-
-        humanoid_control.update(t);
-        circle.update(t);
-        eight.update(t);
-        dog1_control.update(t);
-        dog2_control.update(t);
-        mobile_control.update(t);
+        update_controllers(t);
 
         const double stability_margin = mi.get_stability_margin(humanoid.floating_base);
         mi.plot("stability margin of the humanoid (m)", stability_margin);
