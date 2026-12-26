@@ -8,7 +8,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 /**
-Tennis racket example: the tennis racket theorem, or intermediate axis theorem.
+Tennis racket example: the Dzhanibekov effect, also called tennis racket theorem or intermediate axis theorem.
 
 Three equal rackets float without gravity, and nothing touches them. Each one starts turning about a different axis of inertia, always
 the vertical one, and the stick with a ball shows that axis:
@@ -267,7 +267,8 @@ int main()
                 if (flips[k]++ == 0)
                 {
                     first[k] = when;
-                    log("The racket that turns about the axis with the " + RACKETS[k].name + " inertia turned over!");
+                    log("The racket that turns about the axis with the " + RACKETS[k].name
+                        + " inertia turned over! It is the Dzhanibekov effect, or tennis racket theorem");
                 }
                 else
                     log("It turned over " + std::to_string(flips[k]) + " times, once every " + seconds((when - first[k])/(flips[k] - 1))
