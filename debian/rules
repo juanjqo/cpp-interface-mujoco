@@ -14,6 +14,15 @@ export CXXFLAGS := $(shell dpkg-buildflags --get CXXFLAGS)
 export CPPFLAGS := $(shell dpkg-buildflags --get CPPFLAGS)
 export LDFLAGS  := $(shell dpkg-buildflags --get LDFLAGS)
 
+# Major and minor version of the library, from CMakeLists.txt (e.g. 1.10).
+# It is part of the names of the libraries. Packages built with 1.10 depend on
+# libdqrobotics-interface-mujoco-1.10, which only the packages of 1.10 provide.
+VERSION   := $(shell dpkg-parsechangelog --show-field Version)
+SOVERSION := $(shell sed -nE 's/^ +VERSION ([0-9]+\.[0-9]+)\..*/\1/p' CMakeLists.txt | head -n1)
+ifeq ($(SOVERSION),)
+$(error No version (X.Y.Z) found in CMakeLists.txt)
+endif
+
 %:
 	dh $@ --buildsystem=cmake
 
@@ -24,5 +33,13 @@ override_dh_auto_configure:
 		-DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_INSTALL_PREFIX=/usr \
 		-DFETCHCONTENT_FULLY_DISCONNECTED=OFF \
+		-DCMAKE_PROJECT_dqrobotics-interface-mujoco_INCLUDE=$(CURDIR)/debian/soname.cmake \
+		-DDEBIAN_SOVERSION=$(SOVERSION) \
 		-DDQ_MUJOCO_BUILD_TESTS=OFF \
 		-DDQ_MUJOCO_BUILD_EXAMPLES=OFF
+
+override_dh_makeshlibs:
+	dh_makeshlibs -V "libdqrobotics-interface-mujoco (>= $(VERSION)), libdqrobotics-interface-mujoco-$(SOVERSION)"
+
+override_dh_gencontrol:
+	dh_gencontrol -- -V"mujoco:Provides=libdqrobotics-interface-mujoco-$(SOVERSION)"
