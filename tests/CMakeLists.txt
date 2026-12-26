@@ -140,6 +140,7 @@ set(TESTS
     failed_edits_keep_the_simulation
     scene_builder_robot_from_file
     scene_builder_robot_from_file_with_several
+    scene_builder_model_from_file
     edit_scene_robot_with_meshes
     remove_and_add_again
     version

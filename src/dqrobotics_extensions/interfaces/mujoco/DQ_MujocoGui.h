@@ -235,7 +235,7 @@ public:
      */
     struct FileRequest
     {
-        enum class Action { NONE, NEW, OPEN, SAVE, QUIT };
+        enum class Action { NONE, NEW, OPEN, SAVE, QUIT, ADD };  // ADD: only of the dialog, for a robot or a model
         Action action = Action::NONE;
         std::string file;  // OPEN, SAVE
     };
@@ -297,7 +297,7 @@ public:
      */
     struct SceneEdit
     {
-        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL };
+        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, ADD_MODEL };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
         mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, or mjOBJ_BODY: an object with physics
@@ -324,6 +324,9 @@ public:
         double metallic = 0;
         double roughness = 0.5;
         std::vector<std::string> materials;  // to undo it: the names of those that its geometries had, instead of the values
+        // ADD_MODEL: its names start with name and "_". Its place is the first free one near pos, unless it has_pose.
+        std::string file;
+        std::vector<std::string> bodies;  // those that were added to the world
     };
 
     /**
@@ -551,6 +554,15 @@ private:
         bool focus_name = false, focus_folder = false, focus_search = false;
     };
     FileDialog file_dialog_;
+    // The window to add a model to the scene (Add > Robot or model, or an XML file dropped on the editor)
+    struct ModelToAdd
+    {
+        std::string file;
+        char name[64] = "";
+        bool dropped = false;  // it can also be opened
+        bool open_popup = false;
+    };
+    ModelToAdd model_to_add_;
     std::vector<std::string> recent_files_;  // of the menu, while it is open
     bool clicked_ = false;  // in the last frame
     int interaction_ = 0;
@@ -728,7 +740,9 @@ private:
     void _file_shortcuts(const Frame& frame);
     // NEW, OPEN or QUIT, after asking what to do with the changes that are not saved
     void _leave_model(const FileRequest::Action& action, const std::string& file = "");
-    void _open_dropped(const std::vector<std::string>& files);
+    void _open_dropped(const std::vector<std::string>& files, const bool& replaying);
+    void _ask_to_add(const std::string& file, const bool& dropped);
+    void _add_model_window(const Frame& frame);
     void _continue_pending();
     void _save(const Frame& frame, const bool& as);
     void _open_file_dialog(const FileRequest::Action& action, const std::string& folder, const std::string& name);

@@ -110,6 +110,7 @@ The documentation of each class and method, with all its details, is at
 | `add_touch_sensor(name, x, half_sizes, parent)` | A touch sensor: the normal force of the contacts inside a box, on a body (or in the world) |
 | `add_robot(robot, prefix, x, parent)` | A robot (e.g., of the robots library), placed at `x` in the world, or mounted at `x` on the body `parent`; returns its description in the scene |
 | `add_robot_from_file(file, prefix, x, parent, root_body)` | A robot from an MJCF file, with its meshes and textures. `root_body` chooses it if the file has more bodies attached to its world |
+| `add_model_from_file(file, prefix, x)` | All the bodies of an MJCF file, e.g., a robot or a table with objects, with its world frame at `x`; returns the names of those attached to the world |
 | `remove(name, type)` | Remove an object, site, sensor (by its site), camera, light, weld, the floor, or a robot (by its prefixed root body) |
 | `rename(name, new_name, type)` | Rename a body, a site, a camera or a light, wherever the scene uses it |
 | `duplicate(name, x, type)` | Add a copy of an object, a robot, a site, a camera or a light at `x`; returns its name |

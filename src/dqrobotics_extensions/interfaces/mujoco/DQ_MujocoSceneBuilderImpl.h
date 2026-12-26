@@ -177,8 +177,11 @@ public:
     DQ_MujocoRobotDescription add_robot_from_file(const std::string& file, const std::string& prefix,
                                                   const DQ_robotics::DQ& pose, const std::string& parent_body,
                                                   const std::string& root_body);
-    // The common part of the two above: attaches the body root_id of the robot, parsed into child and
-    // compiled into model, with the files in robot.model.assets
+    std::vector<std::string> add_model_from_file(const std::string& file, const std::string& prefix,
+                                                 const DQ_robotics::DQ& pose);
+    // The common part of those above: attaches the body root_id of the robot (or, if it is all_bodies_, every body of its
+    // world), parsed into child and compiled into model, with the files in robot.model.assets
+    static constexpr int all_bodies_ = -1;
     DQ_MujocoRobotDescription place_robot(mjSpec* child, const mjModel* model, const int& root_id,
                                           const DQ_MujocoRobotDescription& robot,
                                           const std::string& prefix, const DQ_robotics::DQ& pose,

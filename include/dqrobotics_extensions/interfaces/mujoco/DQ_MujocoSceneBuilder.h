@@ -246,6 +246,10 @@ public:
                                                   const DQ_robotics::DQ& pose = DQ_robotics::DQ(1),
                                                   const std::string& parent_body = "",
                                                   const std::string& root_body = "");
+    // All the bodies of an MJCF file, e.g., a robot, or a table with objects, but not its floor, its lights, etc. Returns the
+    // names of those attached to the world, with the prefix
+    std::vector<std::string> add_model_from_file(const std::string& file, const std::string& prefix,
+                                                 const DQ_robotics::DQ& pose = DQ_robotics::DQ(1));
 
     // A weld between two bodies (or a body and the "world"), e.g., of a gripper and an object. It starts
     // disabled: DQ_MujocoInterface::set_weld_enabled() holds the bodies as they are, and releases them

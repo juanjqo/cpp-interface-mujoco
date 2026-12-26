@@ -42,6 +42,9 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
     file of the robot (`ur5e.xml`) to that of its scene (`scene.xml`).
   - The physics options of the file are not used: MuJoCo prints a warning when they differ from those of the scene.
   - URDF files are not accepted. Convert them to MJCF first.
+- **Models from files:** `add_model_from_file("kitchen/table.xml", "table_", x)` adds all the bodies of a file, with what they
+  have between them (e.g., a weld), and returns the names of those attached to the world. The rest is as above: the floor, the
+  lights, etc. of the file are not added.
 - **Mounting a robot on another one:** pass a body of the scene as the parent, e.g., an arm on the back of a
   quadruped. The pose is then relative to that body, which carries the robot:
   ```cpp

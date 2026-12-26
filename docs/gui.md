@@ -66,6 +66,13 @@ pushes the others, but nothing moves it). The mass stays the same when the size 
 **Roughness**. It keeps its color: gold is a yellow metal. It is only seen in the
 [view mode](visualization.md#view-modes) `REALISTIC` and in the [realistic images](#realistic-images).
 
+**Add > Robot or model** adds to the scene all the bodies of a MuJoCo file (MJCF, `.xml`), e.g., a robot of
+[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), with its joints, actuators, sensors, meshes and textures, at
+its "home" keyframe if it has one. In the [editor](#editor), you can also drop the file on the window. It asks for a name, with which
+the names of its joints, bodies, etc. start (`ur5e_elbow_joint`), so the same robot can be added several times. The model is placed on
+the ground, in the nearest free place to where the 3D view looks: move it with the gizmo. Its floor, its lights and its cameras are not
+added, nor its physics options. If they differ from those of the scene, MuJoCo says it in the Messages panel.
+
 **Duplicate** (Ctrl+D, or a right click in the Scene panel) copies the selected site, camera or light, or a body of the world with
 everything on it: an object, or a whole robot with its joints, actuators and sensors, in the posture that it has now. The
 copy is placed beside the original one, and the names of what it has end in a number: `box_2`, `joint1_2`, ...
@@ -207,8 +214,8 @@ In the editor, the sites, cameras and lights of the model can also be changed, m
 the world (e.g., an object or a whole robot) renamed and deleted. The shape, the mass, etc. can be changed only in objects with
 one geometry, without joints other than a free one. The material can be changed in any body with a name, also in those of a robot,
 and in the floor: select the world in the Scene panel, and then the floor in the Properties panel. The **File** menu can also open another model or make a
-new scene, and the window asks before it loses changes that are not saved. To open a model, you can also drop its XML file on
-the window, or use **File > Open recent**.
+new scene, and the window asks before it loses changes that are not saved. You can also drop an XML file on the
+window, which asks whether to add it to the scene or to open it, or use **File > Open recent**.
 
 The dialog to open and save files has at its left the recent files, some folders and your favorites: the star adds the folder
 that it shows, and a right click removes a favorite. Click a part of the path to go there, or next to it to write one. When a

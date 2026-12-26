@@ -315,6 +315,13 @@ std::string short_folder(const std::string& folder)
     return folder;
 }
 
+std::string lower_case(std::string text)
+{
+    for (char& c : text)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
 /**
  * @brief can_open checks whether a file has the extension of the models, or that of the recordings of a simulation.
  */
@@ -324,6 +331,11 @@ bool can_open(const std::filesystem::path& file)
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return extension == ".xml" || extension == ".mjrec";
+}
+
+bool is_model(const std::filesystem::path& file)
+{
+    return can_open(file) && lower_case(file.extension().string()) == ".xml";
 }
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING,
@@ -1522,6 +1534,11 @@ void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, con
         draft_ = ObjectDraft();
     if (edit.action == SceneEdit::Action::REMOVE || edit.action == SceneEdit::Action::RENAME)
         added_.erase({edit.type, edit.name});
+    for (const std::string& body : edit.bodies)  // of a model that was added, or that was undone
+        if (edit.action == SceneEdit::Action::REMOVE)
+            added_.erase({mjOBJ_BODY, body});
+        else
+            added_.insert({mjOBJ_BODY, body});
     if (edit.action == SceneEdit::Action::REMOVE)
         return;
     if (const auto window = camera_windows_.find(edit.name);
@@ -2106,19 +2123,107 @@ void MujocoGui::_continue_pending()
 }
 
 /**
- * @brief _open_dropped opens the model whose file was dropped on the window. It first asks about the changes that are not saved.
+ * @brief _open_dropped asks whether to add the model whose file was dropped on the window, or to open it. A recording is
+ *        opened, and also a model during a replay. It then asks about the changes that are not saved.
  */
-void MujocoGui::_open_dropped(const std::vector<std::string>& files)
+void MujocoGui::_open_dropped(const std::vector<std::string>& files, const bool& replaying)
 {
     if (ImGui::GetTopMostPopupModal())
         show_message("Not opened: close the dialog first", "Then drop the file again", true);
     else if (files.size() > 1)
-        show_message("Not opened: drop only one file", "The editor has one model at a time", true);
+        show_message("Not opened: drop only one file", "To add several models, drop them one by one", true);
     else if (!can_open(files[0]))
         show_message("Not opened: it is not an XML file",
                      "Drop here a model in MuJoCo's format (MJCF), or a recording of a simulation (.mjrec)", true);
+    else if (is_model(files[0]) && !replaying)
+        _ask_to_add(files[0], true);
     else
         _leave_model(FileRequest::Action::OPEN, files[0]);
+}
+
+/**
+ * @brief _ask_to_add opens the window to add a model to the scene, with a name taken from its file.
+ */
+void MujocoGui::_ask_to_add(const std::string& file, const bool& dropped)
+{
+    model_to_add_ = ModelToAdd();
+    model_to_add_.file = file;
+    model_to_add_.dropped = dropped;
+    model_to_add_.open_popup = true;
+    // That of its folder for the files scene.xml, etc. of many robots
+    const std::filesystem::path path(file);
+    std::string name = path.stem().string();
+    if ((name.rfind("scene", 0) == 0 || name == "robot" || name == "model") && !path.parent_path().filename().empty())
+        name = path.parent_path().filename().string();
+    std::snprintf(model_to_add_.name, sizeof(model_to_add_.name), "%s", name.c_str());
+}
+
+/**
+ * @brief _add_model_window asks for the name of the model that is added to the scene. If its file was dropped on the window,
+ *        it can be opened instead.
+ */
+void MujocoGui::_add_model_window(const Frame& frame)
+{
+    ModelToAdd& model = model_to_add_;
+    const char* title = "Add to the scene";
+    if (std::exchange(model.open_popup, false))
+        ImGui::OpenPopup(title);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove))
+        return;
+    const float em = ImGui::GetFontSize();
+    ImGui::TextUnformatted(std::filesystem::path(model.file).filename().string().c_str());
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", short_folder(std::filesystem::path(model.file).parent_path().string()).c_str());
+    ImGui::Spacing();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Name");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(22 * em);
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    bool add = ImGui::InputText("##name", model.name, sizeof(model.name),
+                                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 30 * em);
+    ImGui::TextWrapped("The names of its bodies, joints, etc. start with \"%s_\". Its floor, its lights and its cameras are not added.",
+                       model.name);
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+
+    const ImVec2 button_size(7 * em, 0);
+    ImGui::BeginDisabled(model.name[0] == 0);
+    ImGui::PushStyleColor(ImGuiCol_Button, color(ACCENT, 0.55f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color(ACCENT, 0.75f));
+    add |= ImGui::Button("Add", button_size);
+    ImGui::PopStyleColor(2);
+    ImGui::EndDisabled();
+    if (model.dropped)
+    {
+        ImGui::SameLine();
+        if (ImGui::Button("Open instead", ImVec2(9 * em, 0)))
+        {
+            _leave_model(FileRequest::Action::OPEN, model.file);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SetItemTooltip("Close this scene, and edit the file");
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", button_size) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        ImGui::CloseCurrentPopup();
+    else if (add && model.name[0])
+    {
+        SceneEdit edit;
+        edit.action = SceneEdit::Action::ADD_MODEL;
+        edit.type = mjOBJ_BODY;
+        edit.name = model.name;
+        edit.file = model.file;
+        mju_copy3(edit.pos, frame.cam.lookat);
+        _request_edit(edit);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 /**
@@ -2165,7 +2270,7 @@ void MujocoGui::_file_windows(const Frame& frame)
         dropped_files = std::exchange(dropped_files_, {});
     }
     if (!dropped_files.empty())
-        _open_dropped(dropped_files);
+        _open_dropped(dropped_files, frame.replay.active);
     if (quit_asked)
         _leave_model(Action::QUIT);
     if (pending_after_save_ && result == SaveResult::SAVED)
@@ -2215,6 +2320,7 @@ void MujocoGui::_file_windows(const Frame& frame)
         _save(frame, false);
 
     _file_dialog();
+    _add_model_window(frame);
 }
 
 
@@ -2283,13 +2389,6 @@ void draw_file_icon(const FileIcon& icon, const ImVec2& corner, const float& siz
 FileIcon icon_of(const std::string& file)
 {
     return std::filesystem::path(file).extension() == ".xml" ? FileIcon::MODEL : FileIcon::RECORDING;
-}
-
-std::string lower_case(std::string text)
-{
-    for (char& c : text)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return text;
 }
 
 std::string size_text(const std::uintmax_t& size)
@@ -2393,8 +2492,8 @@ bool MujocoGui::_read_folder(const std::string& folder)
         const std::string name = it->path().filename().string();
         const bool is_folder = it->is_directory(ignored);
         if (name.empty() || name[0] == '.' || (!is_folder && (!can_open(it->path())
-                                                        || (dialog.action == FileRequest::Action::SAVE
-                                                            && it->path().extension() == ".mjrec"))))
+                                                        || (dialog.action != FileRequest::Action::OPEN
+                                                            && !is_model(it->path())))))
             continue;
         const std::uintmax_t size = is_folder ? 0 : it->file_size(ignored);
         entries.push_back({name, it->path().string(), is_folder, modification_time(it->path()), ignored ? 0 : size});
@@ -2425,7 +2524,7 @@ bool MujocoGui::_read_recent()
         std::error_code error;
         const fs::path path(file);
         const std::uintmax_t size = fs::file_size(path, error);
-        if (!error)
+        if (!error && (dialog.action == FileRequest::Action::OPEN || is_model(path)))
             entries.push_back({path.filename().string(), file, false, modification_time(path), size});
     }
     if (entries.empty())
@@ -2465,7 +2564,7 @@ void MujocoGui::_go_to(const std::string& folder)
         dialog.back.push_back(previous);
         dialog.forward.clear();
     }
-    dialog.focus_search = dialog.action == FileRequest::Action::OPEN;
+    dialog.focus_search = dialog.action != FileRequest::Action::SAVE;
 }
 
 /**
@@ -2483,7 +2582,7 @@ void MujocoGui::_go_back(const bool& forward)
     from.pop_back();
     if (folder.empty() ? _read_recent() : _read_folder(folder))
         to.push_back(previous);
-    dialog.focus_search = dialog.action == FileRequest::Action::OPEN;
+    dialog.focus_search = dialog.action != FileRequest::Action::SAVE;
 }
 
 /**
@@ -2769,7 +2868,8 @@ void MujocoGui::_file_dialog()
     if (dialog.action == Action::NONE)
         return;
     const bool saving = dialog.action == Action::SAVE;
-    const char* title = saving ? "Save the model" : "Open a model or a recording";
+    const bool adding = dialog.action == Action::ADD;
+    const char* title = saving ? "Save the model" : adding ? "Add a robot or a model" : "Open a model or a recording";
     if (std::exchange(dialog.open_popup, false))
         ImGui::OpenPopup(title);
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -2858,7 +2958,8 @@ void MujocoGui::_file_dialog()
         ImGui::TextDisabled("Its meshes and textures are copied next to it");
     else
         ImGui::TextDisabled("%s", selected != dialog.entries.end() ? short_folder(selected->path).c_str()
-                                                                   : "MuJoCo models (.xml) and recordings (.mjrec)");
+                                                                   : adding ? "MuJoCo models (.xml)"
+                                                                            : "MuJoCo models (.xml) and recordings (.mjrec)");
 
     const ImVec2 button_size(7 * em, 0);
     bool accept = name_entered;
@@ -2869,7 +2970,7 @@ void MujocoGui::_file_dialog()
     ImGui::BeginDisabled(saving ? dialog.name[0] == 0 : selected == dialog.entries.end());
     ImGui::PushStyleColor(ImGuiCol_Button, color(ACCENT, 0.55f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color(ACCENT, 0.75f));
-    if (ImGui::Button(!saving ? "Open" : (dialog.replace.empty() ? "Save" : "Replace"), button_size))
+    if (ImGui::Button(adding ? "Add..." : !saving ? "Open" : (dialog.replace.empty() ? "Save" : "Replace"), button_size))
     {
         if (saving)
             accept = true;
@@ -2981,7 +3082,10 @@ void MujocoGui::_file_dialog()
             }
             else
             {
-                _request_file(dialog.action, path.string());
+                if (adding)
+                    _ask_to_add(path.string(), false);
+                else
+                    _request_file(dialog.action, path.string());
                 dialog.action = Action::NONE;
                 ImGui::CloseCurrentPopup();
             }
@@ -3104,6 +3208,8 @@ void MujocoGui::_menu_bar(const Frame& frame)
             _add_object_menu(frame.cam);
             ImGui::EndMenu();
         }
+        if (ImGui::MenuItem("Robot or model..."))
+            _open_file_dialog(FileRequest::Action::ADD, "", "");
         ImGui::EndMenu();
     }
 

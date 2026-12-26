@@ -3017,6 +3017,79 @@ static void scene_builder_robot_from_file_with_several()
     CHECK(std::abs(mi.get_joint_positions({"b_roll"})(0) - 0.2) < 0.05);  // it moved a bit
 }
 
+static void scene_builder_model_from_file()
+{
+    // All the bodies of a file, as in the file but placed at x
+    const std::string file = "two_robots/two_robots.xml";
+    const DQ r = cos(M_PI/4) + k_*sin(M_PI/4);
+    const DQ x = r + 0.5*E_*(3.0*j_)*r;
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor("floor");
+    CHECK(builder.add_model_from_file(file, "a_", x) == (std::vector<std::string>{"a_arm", "a_floating", "a_crate"}));
+    builder.add_model_from_file(file, "b_", 1 + 0.5*E_*(-3.0*j_));
+    DQ_MujocoInterface mi(HEADLESS), alone(HEADLESS);
+    mi.load_model(builder.build());
+    alone.load_model(file);
+    auto check_home = [&]() {
+        mi.reset_simulation("home");
+        alone.reset_simulation("home");
+        for (const std::string body : {"arm", "wrist", "floating", "wheel", "crate"})
+            CHECK(vec8(mi.get_body_pose("a_" + body) - x*alone.get_body_pose(body)).norm() < 1e-9);
+        CHECK(vec8(mi.get_site_pose("a_hand_grip") - x*alone.get_site_pose("hand_grip")).norm() < 1e-9);
+    };
+    check_home();
+    mi.trigger_next_simulation_step();
+    alone.trigger_next_simulation_step();
+    CHECK((mi.get_joint_forces({"a_lift", "a_roll"}) - alone.get_joint_forces({"lift", "roll"})).norm() < 1e-9);
+
+    // In a loaded scene it starts at home, and it is saved with its files
+    mi.load_model(DQ_MujocoSceneBuilder("scene").build());
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.add_model_from_file(file, "a_", x); });
+    alone.reset_simulation("home");
+    CHECK(vec8(mi.get_body_pose("a_crate") - x*alone.get_body_pose("crate")).norm() < 1e-9);
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "dq_mujoco_model_from_file";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    mi.save_model((folder / "saved.xml").string());
+    mi.load_model((folder / "saved.xml").string());
+    check_home();
+
+    // What the bodies have between them is kept, and what is in the world is not. The bodies without a name get one
+    std::ofstream(folder / "objects.xml") << R"(<mujoco><worldbody>
+        <geom name="ground" type="plane" size="1 1 1"/><light name="lamp"/><camera name="camera"/><site name="mark"/>
+        <body name="one" pos="0 0 1"><freejoint/><geom name="ball" size="0.1"/><site name="tip"/></body>
+        <body pos="1 0 1"><freejoint/><geom size="0.1"/></body>
+        <frame pos="0 2 0"><body name="body_2" pos="0 0 1"><geom size="0.1"/></body></frame>
+        <body pos="3 0 1"><geom size="0.1"/></body>
+        </worldbody>
+        <equality><weld name="weld" body1="one" body2="body_2"/></equality>
+        <contact><pair name="pair" geom1="ground" geom2="ball"/></contact>
+        <sensor><framepos name="tip" objtype="site" objname="tip"/><framepos name="mark" objtype="site" objname="mark"/></sensor>
+        </mujoco>)";
+    DQ_MujocoSceneBuilder objects;
+    const std::vector<std::string> names = objects.add_model_from_file((folder / "objects.xml").string(), "o_", x);
+    CHECK(names == (std::vector<std::string>{"o_one", "o_body", "o_body_2", "o_body_3"}));
+    const std::string xml = objects.build().xml;
+    for (const char* kept : {"\"o_weld\"", "\"o_tip\""})
+        CHECK(xml.find(kept) != std::string::npos);
+    for (const char* lost : {"o_ground", "o_lamp", "o_camera", "o_mark", "o_pair"})
+        CHECK(xml.find(lost) == std::string::npos);
+    mi.load_model(objects.build());
+    CHECK(vec8(mi.get_body_pose("o_body_2") - x*(1 + 0.5*E_*(2.0*j_ + 1.0*k_))).norm() < 1e-9);
+
+    // The errors, which leave the scene as it was
+    std::ofstream(folder / "empty.xml") << "<mujoco><worldbody><geom size=\"1\"/></worldbody></mujoco>";
+    CHECK_THROWS(std::invalid_argument, objects.add_model_from_file((folder / "empty.xml").string(), "e_"));
+    CHECK_THROWS(std::invalid_argument, objects.add_model_from_file((folder / "objects.xml").string(), "o_"));  // again
+    CHECK_THROWS(std::invalid_argument, objects.add_model_from_file(file, ""));
+    CHECK_THROWS(std::invalid_argument, objects.add_model_from_file(file, "c_", 2*DQ(1)));
+    CHECK_THROWS(std::invalid_argument, objects.add_model_from_file("robot.urdf", "c_"));
+    CHECK_THROWS(std::runtime_error, objects.add_model_from_file("missing.xml", "c_"));
+    CHECK_THROWS(std::runtime_error, objects.add_model_from_file("malformed.xml", "c_"));
+    CHECK(objects.build().xml == xml);
+    std::filesystem::remove_all(folder);
+}
+
 static void edit_scene_robot_with_meshes()
 {
     // Robots with files added to a running scene
@@ -7472,6 +7545,7 @@ int main(int argc, char** argv)
         {"failed_edits_keep_the_simulation", failed_edits_keep_the_simulation},
         {"scene_builder_robot_from_file", scene_builder_robot_from_file},
         {"scene_builder_robot_from_file_with_several", scene_builder_robot_from_file_with_several},
+        {"scene_builder_model_from_file", scene_builder_model_from_file},
         {"edit_scene_robot_with_meshes", edit_scene_robot_with_meshes},
         {"remove_and_add_again", remove_and_add_again},
         {"version", version},

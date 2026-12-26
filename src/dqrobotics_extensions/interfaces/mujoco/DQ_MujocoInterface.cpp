@@ -3162,6 +3162,7 @@ public:
                 saved_revision_ = revision_;
                 interface_->close_window();
                 break;
+            case Action::ADD:  // it is a SceneEdit
             case Action::NONE:
                 break;
             }
@@ -4296,6 +4297,44 @@ public:
             });
             break;
         }
+        case Action::ADD_MODEL:
+        {
+            // The first free name, also for what is in the model: ur5e, ur5e_2, ...
+            auto is_used = [&]() {
+                const std::string prefix = name + "_";
+                for (const char* text = m_->names; text < m_->names + m_->nnames; text += std::strlen(text) + 1)
+                    if (std::strncmp(text, prefix.c_str(), prefix.size()) == 0)
+                        return true;
+                return false;
+            };
+            for (int k = 2; is_used(); k++)
+                name = edit.name + "_" + std::to_string(k);
+            entry.label = "add " + name;
+            double view_distance = 0;
+            if (!edit.has_pose)
+                view_distance = 2.2 * _find_free_place(edit.file, entry.redo.pos);  // it then fits in the view
+            entry.redo.has_pose = true;
+            const DQ pose = pose_from_mujoco(entry.redo.pos, entry.redo.quat);
+            const std::string prefix = name + "_";
+            // It is undone with the scene before it: what it brings is much more than its bodies
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                entry.redo.bodies = scene.add_model_from_file(edit.file, prefix, pose);
+            }, &previous);
+            name = entry.redo.bodies.front();
+            const std::size_t count = entry.redo.bodies.size();
+            gui_->show_message("Added " + name.substr(0, prefix.size() - 1)
+                                   + (count > 1 ? ": " + std::to_string(count) + " bodies" : ""), edit.file, false);
+            {
+                std::lock_guard<std::mutex> lock(viewer_mutex_);
+                CameraView view = _camera_view();
+                if (view.distance < view_distance && cam_.type != mjCAMERA_FIXED)
+                {
+                    view.distance = view_distance;
+                    _set_camera_view(view);
+                }
+            }
+            break;
+        }
         case Action::REMOVE:
         {
             entry.label = "delete " + name;
@@ -4467,7 +4506,7 @@ public:
         }
         {
             std::lock_guard<std::mutex> lock(viewer_mutex_);
-            gui_->scene_edited(edit, name, m_);
+            gui_->scene_edited(edit.action == Action::ADD_MODEL ? entry.redo : edit, name, m_);
         }
         if (previous)
         {
@@ -4637,8 +4676,100 @@ public:
         MujocoGui::SceneEdit edit = entry.redo;
         if (edit.action == MujocoGui::SceneEdit::Action::REMOVE)
             edit.action = MujocoGui::SceneEdit::Action::ADD;
+        else if (edit.action == MujocoGui::SceneEdit::Action::ADD_MODEL)
+            edit.action = MujocoGui::SceneEdit::Action::REMOVE;
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         gui_->scene_edited(edit, edit.name, m_);
+    }
+
+    /**
+     * @brief _find_free_place finds where to add a model on the ground, so that it does not touch what is in the scene.
+     * @param file The file of the model.
+     * @param pos The wanted place. It is replaced by the nearest free one along the x axis, at the height of the ground.
+     * @return How far the model reaches from the wanted place (m).
+     */
+    double _find_free_place(const std::string& file, mjtNum pos[3])
+    {
+        struct Box
+        {
+            double low[3], high[3];
+        };
+        // The boxes around the geometries, which are compared as seen from above. The planes and the terrains, which can be under the others, do not count
+        auto boxes_of = [](const mjModel* m, const mjData* d, const bool& with_world) {
+            std::vector<Box> boxes;
+            for (int g = 0; g < m->ngeom; g++)
+            {
+                if (m->geom_type[g] == mjGEOM_PLANE || m->geom_type[g] == mjGEOM_HFIELD
+                    || (!with_world && m->geom_bodyid[g] == 0))
+                    continue;
+                // The box of the geometry (geom_aabb: its center and its half sizes in its frame), in the world
+                const mjtNum *box = m->geom_aabb + 6 * g, *x = d->geom_xpos + 3 * g, *r = d->geom_xmat + 9 * g;
+                Box around;
+                for (int k = 0; k < 3; k++)
+                {
+                    const double center = x[k] + mju_dot3(r + 3 * k, box);
+                    const double half = std::abs(r[3 * k]) * box[3] + std::abs(r[3 * k + 1]) * box[4]
+                                        + std::abs(r[3 * k + 2]) * box[5];
+                    around.low[k] = center - half;
+                    around.high[k] = center + half;
+                }
+                boxes.push_back(around);
+            }
+            return boxes;
+        };
+
+        char error[1000] = "";
+        const std::unique_ptr<mjModel, void (*)(mjModel*)> model(mj_loadXML(file.c_str(), nullptr, error, sizeof(error)),
+                                                                 mj_deleteModel);
+        if (!model)
+            throw std::runtime_error("Failed to load the file \"" + file + "\": " + error);
+        const std::unique_ptr<mjData, void (*)(mjData*)> data(mj_makeData(model.get()), mj_deleteData);
+        if (const int home = mj_name2id(model.get(), mjOBJ_KEY, "home"); home >= 0)
+            mj_resetDataKeyframe(model.get(), data.get(), home);
+        mj_kinematics(model.get(), data.get());
+        const std::vector<Box> added = boxes_of(model.get(), data.get(), false);
+        std::vector<Box> scene;
+        {
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            scene = boxes_of(m_, d_, true);
+        }
+        Box all = {{0, 0, 0}, {0, 0, 0}};
+        for (std::size_t i = 0; i < added.size(); i++)
+            for (int k = 0; k < 3; k++)
+            {
+                all.low[k] = i == 0 ? added[i].low[k] : std::min(all.low[k], added[i].low[k]);
+                all.high[k] = i == 0 ? added[i].high[k] : std::max(all.high[k], added[i].high[k]);
+            }
+        // Round values, which are easier to write in a program
+        const double x = std::round(10 * pos[0]) / 10, y = std::round(10 * pos[1]) / 10;
+        auto is_free = [&](const double& px) {
+            const double margin = 0.05;
+            for (const Box& r : scene)
+                if (px + all.low[0] < r.high[0] + margin && px + all.high[0] > r.low[0] - margin
+                    && y + all.low[1] < r.high[1] + margin && y + all.high[1] > r.low[1] - margin)
+                    return false;
+            return true;
+        };
+        pos[0] = x;
+        pos[1] = y;
+        pos[2] = 0;
+        auto reach = [&]() {
+            double square = 0;
+            for (int k = 0; k < 3; k++)
+            {
+                const double offset = k == 0 ? pos[0] - x : 0;
+                square += std::pow(std::max(std::abs(offset + all.low[k]), std::abs(offset + all.high[k])), 2);
+            }
+            return std::sqrt(square);
+        };
+        for (int k = 0; k < 1000; k++)  // up to 100 m
+            for (const double& place : {std::round(10 * x + k) / 10, std::round(10 * x - k) / 10})
+                if (is_free(place))
+                {
+                    pos[0] = place;
+                    return reach();
+                }
+        return reach();
     }
 
     /**
@@ -10123,9 +10254,10 @@ bool DQ_MujocoInterface::is_gui_enabled() const
  * @brief Make the GUI an editor of models, as in the program mujoco_editor (off by default)
  * @param flag true to enable it. It also shows the GUI.
  *
- * The window can then also open other models (with the File menu, or by dropping their XML file on it) and make new
- * ones, and everything that can be added in the window can be renamed, deleted or moved to another body, also what the
- * model had. The title of the window shows the file, and the window asks before it loses changes that are not saved.
+ * The window can then also open other models (with the File menu, or by dropping their XML file on it, which can also add
+ * them to the scene) and make new ones, and everything that can be added in the window can be renamed, deleted or moved
+ * to another body, also what the model had. The title of the window shows the file, and the window asks before it loses
+ * changes that are not saved.
  * A model without a light or a floor is shown with some that are only drawn (see VIEW_OPTION::PREVIEW_ENVIRONMENT).
  *
  * Enable it only in programs that do not depend on what the model has: the user can change it, or open another one, in
