@@ -43,11 +43,15 @@ example):
 
 On Ubuntu (for macOS, Docker, a Debian package or an installation without sudo, see [Installation](docs/installation.md)):
 
+Dependencies
+
 ```shell
 sudo apt install build-essential cmake git libeigen3-dev libglfw3-dev libgl1-mesa-dev libegl-dev
 sudo add-apt-repository ppa:dqrobotics-dev/development
 sudo apt update && sudo apt install libdqrobotics
 ```
+
+Clone and install 
 
 ```shell
 git clone https://github.com/juanjqo/cpp-interface-mujoco.git
