@@ -882,6 +882,7 @@ void MujocoGui::StepTimes::add(const double& step_us, const mjTimerStat* before,
 {
     steps++;
     total += step_us;
+    total_squares += step_us*step_us;
     slowest = std::max(slowest, step_us);
     // Fractions of the step, since the clock given by the program can have other units
     auto duration = [&](const int& timer) { return std::max(0.0, after[timer].duration - before[timer].duration); };
@@ -898,10 +899,21 @@ void MujocoGui::StepTimes::add(const StepTimes& other)
 {
     steps += other.steps;
     total += other.total;
+    total_squares += other.total_squares;
     collisions += other.collisions;
     constraints += other.constraints;
     solver += other.solver;
     slowest = std::max(slowest, other.slowest);
+}
+
+double MujocoGui::StepTimes::mean() const
+{
+    return steps > 0 ? total/steps : 0;
+}
+
+double MujocoGui::StepTimes::standard_deviation() const
+{
+    return steps > 1 ? std::sqrt(std::max(0.0, total_squares - total*total/steps)/(steps - 1)) : 0;
 }
 
 
@@ -6378,9 +6390,10 @@ double round_up(const double& value)
 }
 
 /**
- * @brief _profiler_chart draws the mean time of the steps along time, as stacked areas (one per phase).
+ * @brief _profiler_chart draws the time of the steps along time, as stacked areas (one per phase), and a line at
+ *        their mean, in microseconds.
  */
-void MujocoGui::_profiler_chart(const float& height)
+void MujocoGui::_profiler_chart(const float& height, const double& mean)
 {
     const ImVec2 size(std::max(1.0f, ImGui::GetContentRegionAvail().x), height);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -6418,7 +6431,19 @@ void MujocoGui::_profiler_chart(const float& height)
             b_us = b_top;
         }
     }
-    // The axis: the top and the half
+    // The mean, with its name on the right
+    {
+        const float em = ImGui::GetFontSize(), y = y_of(mean);
+        const ImVec2 left(x_of(profiler_points_.front().time), y), right(origin.x + size.x, y);
+        draw->AddLine(left, right, IM_COL32(0, 0, 0, 150), 0.2f*em);
+        draw->AddLine(left, right, IM_COL32(255, 214, 64, 255), 0.09f*em);
+        const ImVec2 label = ImGui::CalcTextSize("avg");
+        const float above = y - label.y - 0.2f*em;
+        const ImVec2 p(right.x - label.x - 0.3f*em, above > origin.y ? above : y + 0.2f*em);
+        draw->AddRectFilled(p, p + label, IM_COL32(31, 33, 37, 170));
+        draw->AddText(p, IM_COL32(255, 214, 64, 255), "avg");
+    }
+    // The axis: the top and the half, over the line of the mean
     const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
     for (const double& us : {top, top/2})
     {
@@ -6428,7 +6453,7 @@ void MujocoGui::_profiler_chart(const float& height)
         char label[32];
         std::snprintf(label, sizeof(label), "%g us", us);
         const ImVec2 p(origin.x + 0.3f*ImGui::GetFontSize(), y + 0.1f*ImGui::GetFontSize());
-        draw->AddRectFilled(p, p + ImGui::CalcTextSize(label), IM_COL32(31, 33, 37, 170));
+        draw->AddRectFilled(p, p + ImGui::CalcTextSize(label), IM_COL32(31, 33, 37, 230));
         draw->AddText(p, text, label);
     }
 
@@ -6484,26 +6509,30 @@ void MujocoGui::_profiler_panel(const Frame& frame)
         else
         {
             // The numbers are the mean of the last second, to be readable
-            StepTimes mean;
-            double slowest = 0;
+            StepTimes mean, all;  // of the last second, and of the chart
             for (const ProfilerPoint& p : profiler_points_)
             {
                 if (p.time > profiler_points_.back().time - 1)
                     mean.add(p.times);
-                slowest = std::max(slowest, p.times.slowest);
+                all.add(p.times);
             }
-            const double step = mean.total/mean.steps;
+            const double step = mean.mean(), slowest = all.slowest;
             const double timestep = 1e6*frame.m->opt.timestep;
             ImGui::Text("Step %.0f us, %.1f %% of %g ms", step, 100*step/timestep, timestep/1000);
             explain("Mean time to compute a step in the last second. To run in real time, it must be\n"
                     "less than the timestep (the simulated time of a step).");
+            ImGui::Text("Avg %.1f us, std. dev. %.1f us", all.mean(), all.standard_deviation());
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Average and standard deviation of the time to compute a step, of the %d steps\n"
+                                  "of the chart (the last %g s). The line of the chart is this average.",
+                                  all.steps, PROFILER_TIME);
             if (slowest > timestep)
                 ImGui::TextColored(color(SELECTION), "Slowest %.0f us: over the timestep", slowest);
             else
                 ImGui::Text("Slowest %.0f us", slowest);
             explain("The slowest step of the chart (the last 10 s). A step slower than the timestep\n"
                     "delays the simulation, which then catches up with real time.");
-            _profiler_chart(7.0f*ImGui::GetFontSize());
+            _profiler_chart(7.0f*ImGui::GetFontSize(), all.mean());
 
             const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
             if (ImGui::BeginTable("##phases", 3, flags))

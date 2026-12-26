@@ -64,6 +64,7 @@ public:
     {
         int steps = 0;
         double total = 0;
+        double total_squares = 0;  // of the times of the steps, for the standard deviation
         double collisions = 0;   // finding the contacts
         double constraints = 0;  // building the constraints: contacts, joint limits, friction, ...
         double solver = 0;       // computing the constraint forces
@@ -74,6 +75,8 @@ public:
         // Adds a step: its time, measured by the caller, and the timers of MuJoCo before and after it
         void add(const double& step_us, const mjTimerStat* before, const mjTimerStat* after);
         void add(const StepTimes& other);
+        double mean() const;
+        double standard_deviation() const;
     };
 
     /**
@@ -839,7 +842,7 @@ private:
     void _add_plot_menu(const mjModel* m);
     // Draws a plot, and returns whether it was closed. Sets hovered if the mouse is over it.
     bool _draw_plot(const mjModel* m, const Plot& plot, const float& width, const float& height, bool& hovered);
-    void _profiler_chart(const float& height);
+    void _profiler_chart(const float& height, const double& mean);
     void _about_window();
     void _draw_logo(const float& size);
     void _camera_windows(const Frame& frame, const float view_rect[4]);

@@ -18,7 +18,8 @@ position and rotation; its mass; follow it with the camera; or the data of the s
 sensor, e.g., the pose of a site in the world and in its body), **Joints** (positions
 within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections, joint axes,
 contact forces, frames, labels, groups, ...). The **Profiler** shows what takes the time of a simulation step
-(collisions, constraints, solver and the rest), the slowest step of the last 10 s, and the number of contacts,
+(collisions, constraints, solver and the rest), the average, the standard deviation and the slowest step of the last 10 s
+(the average is also a line in the chart), and the number of contacts,
 constraints and solver iterations. It measures the physics, not the program. **Plots** draws joints, sensors and signals
 of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). The panels can be moved, docked elsewhere
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
