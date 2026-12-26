@@ -203,6 +203,34 @@ foreach(test_name IN LISTS TESTS)
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/models)
 endforeach()
 
+# The tests that open a window, to leave them out where there is no display or OpenGL: ctest -LE window
+set_tests_properties(
+    load_model_twice
+    two_interfaces_at_once
+    reference_frames_more_than_scene_capacity
+    trajectories_in_window
+    center_of_mass_in_window
+    support_polygon_in_window
+    camera_tracking
+    edit_scene_with_window
+    viewer_draws_in_both_modes
+    camera_in_window_mode
+    gui_in_window_mode
+    camera_windows
+    window_screenshots
+    image_renderer  # on macOS, where the cameras need a window
+    image_renderer_in_window
+    realistic_view
+    window_recording
+    plots_in_window
+    shadows_and_reflections_in_window_mode
+    view_modes_in_window
+    replay_in_window
+    large_scene_in_window
+    gui_functions_in_window
+    PROPERTIES LABELS window
+)
+
 # Prove that HEADLESS mode never touches the display
 set_tests_properties(headless_mode_needs_no_display PROPERTIES
     ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:"

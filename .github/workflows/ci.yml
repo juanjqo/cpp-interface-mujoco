@@ -2,7 +2,8 @@ name: CI
 
 # Builds the library, the examples and the tests, runs the tests, and checks the installation.
 # MuJoCo is built from source (FetchContent), and ccache keeps it between runs. sas_cpp is the
-# installed libmarinholab-sas-core, from the SmartArmStack apt repository, as users install it.
+# installed libmarinholab-sas-core, from the SmartArmStack apt repository, as users install it. On macOS,
+# where there is no package of it, CMake builds it from source.
 
 on:
   push:
@@ -76,3 +77,72 @@ jobs:
           if nm -D --defined-only "${{ runner.temp }}"/install/lib/libdqrobotics-interface-mujoco.so | c++filt | grep -q "ImGui::\|ImGuizmo::\|ImPlot::"; then
             echo "libdqrobotics-interface-mujoco.so exports ImGui, ImGuizmo or ImPlot symbols"; exit 1
           fi
+
+  # Apple silicon. With Filament, whose code for macOS is not built in the other job.
+  build-and-test-macos:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: brew install eigen glfw ffmpeg ninja
+
+      - name: Install DQ Robotics from source
+        run: |
+          git clone --depth 1 https://github.com/dqrobotics/cpp.git "${{ runner.temp }}/dqrobotics"
+          cmake -S "${{ runner.temp }}/dqrobotics" -B "${{ runner.temp }}/dqrobotics/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build "${{ runner.temp }}/dqrobotics/build"
+          sudo cmake --install "${{ runner.temp }}/dqrobotics/build"
+
+      - name: Cache the compilation (ccache)
+        uses: hendrikmuhs/ccache-action@v1.2.24
+        with:
+          key: ${{ runner.os }}-${{ hashFiles('dependencies.cmake') }}
+          max-size: 2G
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDQ_MUJOCO_BUILD_FILAMENT=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        run: cmake --build build
+
+      # GLFW only opens windows with accelerated OpenGL, which a virtual machine may not have. Without it,
+      # the tests of the window are left out, and those of Filament skip themselves.
+      - name: Look for accelerated OpenGL
+        id: opengl
+        run: |
+          cat > "${{ runner.temp }}/opengl.c" <<'EOF'
+          #include <OpenGL/OpenGL.h>
+          int main(void)
+          {
+              const CGLPixelFormatAttribute attributes[] = {kCGLPFAAccelerated, kCGLPFADoubleBuffer, 0};
+              CGLPixelFormatObj format = 0;
+              GLint formats = 0;
+              return CGLChoosePixelFormat(attributes, &format, &formats) == kCGLNoError && format ? 0 : 1;
+          }
+          EOF
+          clang -Wno-deprecated-declarations "${{ runner.temp }}/opengl.c" -framework OpenGL -o "${{ runner.temp }}/opengl"
+          if "${{ runner.temp }}/opengl"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No accelerated OpenGL: the tests of the window and of Filament do not run"
+          fi
+
+      - name: Test
+        if: steps.opengl.outputs.found == 'true'
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Test (without the window)
+        if: steps.opengl.outputs.found == 'false'
+        run: ctest --test-dir build --output-on-failure -LE window
+
+      - name: Install
+        run: |
+          cmake --install build --prefix "${{ runner.temp }}/install"
+          test -f "${{ runner.temp }}/install/lib/cmake/dqrobotics-interface-mujoco/dqrobotics-interface-mujocoConfig.cmake"
+          test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco.dylib"
+          test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco-generic-robots.dylib"
