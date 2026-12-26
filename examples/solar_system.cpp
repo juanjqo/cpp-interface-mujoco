@@ -246,11 +246,12 @@ public:
         }
     }
 
-    /// The Moon that is seen, which always shows the same side to the Earth
+    /// The Moon that is seen. It always shows the same side to the Earth, as the real one: here it is turned to do it, it is not a
+    /// result of the simulation. MuJoCo puts the center of the image of a sphere, where the dark seas are, towards -x
     void draw_moon()
     {
         const DQ p_earth = position("earth"), p = position("moon") - p_earth;
-        const double angle = std::atan2(-p.q(2), -p.q(1));
+        const double angle = std::atan2(p.q(2), p.q(1));
         const DQ r = std::cos(angle/2) + std::sin(angle/2)*k_;
         mi_.set_body_pose("moon_drawn", r + 0.5*E_*(p_earth + MOON_DISTANCE_SCALE*p)*r);
     }

@@ -83,7 +83,8 @@ WATER = {
 
 
 def directions(h, w):
-    """The unit vectors of the pixels of a map of the whole sphere: the center is towards +x, and the east is at the right."""
+    """The unit vectors of the pixels of a map of the whole sphere: the center is towards +x, and the east is at the right.
+    (MuJoCo puts the center of the image towards -x of the sphere.)"""
     lat = np.pi*(0.5 - (np.arange(h) + 0.5)/h)
     lon = 2*np.pi*((np.arange(w) + 0.5)/w - 0.5)
     lon, lat = np.meshgrid(lon, lat)
