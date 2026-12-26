@@ -106,7 +106,8 @@ public:
     };
 
     /**
-     * @brief Some materials for set_material(), with their values of metallic and roughness. They do not change the color.
+     * @brief Some materials for set_material(), with their values of metallic and roughness. They do not change the color,
+     *        except its transparency, with CRYSTAL.
      *
      * - POLISHED_METAL: 1 and 0.1 (it reflects almost as a mirror).
      * - BRUSHED_METAL: 1 and 0.4 (e.g., machined aluminium).
@@ -114,6 +115,7 @@ public:
      * - GLOSSY_PLASTIC: 0 and 0.2.
      * - MATTE_PLASTIC: 0 and 0.5.
      * - RUBBER: 0 and 0.9 (also for fabric or cardboard).
+     * - CRYSTAL: 0 and 0.05, and transparent (e.g., glass or clear acrylic).
      */
     enum class MATERIAL
     {
@@ -122,7 +124,8 @@ public:
         METALLIC_PAINT,
         GLOSSY_PLASTIC,
         MATTE_PLASTIC,
-        RUBBER
+        RUBBER,
+        CRYSTAL
     };
 
     explicit DQ_MujocoSceneBuilder(const std::string& name = "scene");
@@ -281,6 +284,14 @@ public:
     void set_material(const std::string& name, const double& metallic, const double& roughness,
                       const ELEMENT& type = ELEMENT::ANY);
     void set_material(const std::string& name, const MATERIAL& material, const ELEMENT& type = ELEMENT::ANY);
+    // An image (.png) on a body (or the floor) or a site, e.g., of wood, repeated along each side. An empty file removes it
+    void set_texture(const std::string& name, const std::string& file, const Eigen::Vector2d& repeat = {1, 1},
+                     const ELEMENT& type = ELEMENT::ANY);
+    void set_texture_repeat(const std::string& name, const Eigen::Vector2d& repeat, const ELEMENT& type = ELEMENT::ANY);
+    // Images (.png) with its relief (a normal map) and its roughness in each point, for the images of Filament. They come with
+    // the materials of, e.g., polyhaven.com or ambientcg.com. An empty file removes them
+    void set_normal_map(const std::string& name, const std::string& file, const ELEMENT& type = ELEMENT::ANY);
+    void set_roughness_map(const std::string& name, const std::string& file, const ELEMENT& type = ELEMENT::ANY);
 
     DQ_MujocoModel build() const;
 

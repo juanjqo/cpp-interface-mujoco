@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bring debian/changelog in line with the rolling version (YY.MM.NN).
+# Bring debian/changelog in line with the rolling version (YY.MM.NNNN).
 # Idempotent: a no-op when the changelog already carries that version.
 # Run this before `dpkg-buildpackage` so the produced .deb is stamped with
 # the version computed at build time.

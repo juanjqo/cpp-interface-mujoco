@@ -15,6 +15,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include "mujoco/mujoco.h"
 #include <filesystem>
 #include <map>
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -26,6 +27,7 @@ namespace DQ_robotics_extensions
 struct MaterialValues
 {
     double metallic, roughness;
+    double opacity = 1;  // that of an opaque body when it gets the material
 };
 MaterialValues material_values(const DQ_MujocoSceneBuilder::MATERIAL& material);
 
@@ -128,14 +130,31 @@ public:
     mjsGeom* object_geom(const std::string& name) const;
     // The geometries of a body, or the floor (a geometry of the world). It throws if there are none
     std::vector<mjsGeom*> geoms_of(const std::string& bodyname, const std::string& function_name) const;
-    // The names of the materials (empty: without one) of the geometries of a body, of a geometry or of a site. They can be
-    // changed: restore_materials() gives them those that they had, to undo set_material().
-    std::vector<mjString*> materials_of(const std::string& name, const ELEMENT& type, const std::string& function_name) const;
+    // How the geometries of a body, a geometry or a site look: the name of the material (empty: without one) and the color.
+    // They can be changed
+    struct Look
+    {
+        mjString* material;
+        float* rgba;
+    };
+    std::vector<Look> looks_of(const std::string& name, const ELEMENT& type, const std::string& function_name) const;
+    // Their materials and their colors, as they are written: the restore functions undo set_material(), set_texture() and
+    // set_color()
+    std::vector<std::string> materials_of(const std::string& name, const ELEMENT& type) const;
     void restore_materials(const std::string& name, const ELEMENT& type, const std::vector<std::string>& materials);
-    // The colors of the geometries of a body, or of a geometry, as they are written: restore_colors() undoes set_color()
-    std::vector<std::array<float, 4>> colors_of(const std::string& name) const;
-    void restore_colors(const std::string& name, const std::vector<std::array<float, 4>>& colors);
-    static void set_rgba(mjsGeom* geom, const float rgba[4]);
+    std::vector<std::array<float, 4>> colors_of(const std::string& name, const ELEMENT& type) const;
+    void restore_colors(const std::string& name, const ELEMENT& type, const std::vector<std::array<float, 4>>& colors);
+    static void set_rgba(const Look& look, const float rgba[4]);
+    // The color that is drawn: that of the material, if it does not have its own one
+    std::array<float, 4> drawn_color(const Look& look) const;
+    const mjsMaterial* find_material(const std::string& name) const;  // or nullptr
+    // Gives to a geometry or a site a copy of its material (or a new one) with that name, and changes the copy
+    void change_material(const Look& look, const std::string& new_name, const std::function<void(mjsMaterial*)>& change);
+    // Adds an image, and returns the name of its texture
+    std::string add_texture_asset(const std::string& file, const std::string& function_name);
+    // set_normal_map() (role: mjTEXROLE_NORMAL) and set_roughness_map() (mjTEXROLE_ROUGHNESS)
+    void set_map(const std::string& name, const std::string& file, const mjtTextureRole& role, const ELEMENT& type,
+                 const std::string& function_name);
     struct ObjectEdit
     {
         bool new_shape = false, new_color = false, new_mass = false, new_friction = false, new_collisions = false,

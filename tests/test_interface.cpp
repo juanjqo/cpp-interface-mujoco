@@ -126,6 +126,18 @@ static void sleep_for(const double& seconds)
     std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
 }
 
+/**
+ * @brief simulate_for waits until a running simulation advances some time, for what does not depend on real time: a computer
+ *        that wakes up the threads late (e.g., a virtual machine) simulates less than what it sleeps. It waits 10 s at most.
+ */
+static void simulate_for(const DQ_MujocoInterface& mi, const double& seconds)
+{
+    const double end = mi.get_simulation_time() + seconds;
+    const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (mi.get_simulation_time() < end && std::chrono::steady_clock::now() < timeout)
+        sleep_for(0.001);
+}
+
 // Lets the viewer thread draw for a while, processing the window events as a main loop would
 static void show_for(const DQ_MujocoInterface& mi, const double& seconds)
 {
@@ -464,9 +476,9 @@ static void trails_follow_their_sources()
     CHECK(points.size() == 1);
     CHECK_NEAR(points.front().q(3), 2.0);
 
-    // While it runs in real time
+    // While it runs
     mi.start_simulation();
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    simulate_for(mi, 0.2);
     CHECK(mi.get_trajectory("body").size() > 10);
     mi.stop_simulation();
 }
@@ -579,7 +591,7 @@ static void center_of_mass()
     mi.set_joint_positions({"hinge"}, vec({M_PI/2}));  // the link points down
     check("base", -0.25*i_ + 2*j_ + (3 - 0.75)*k_);
     mi.start_simulation();
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    simulate_for(mi, 0.1);
     CHECK(mi.get_center_of_mass("base").q(3) < 2.25);  // it falls
     mi.stop_simulation();
 
@@ -713,7 +725,7 @@ static void support_polygon()
 
     // The same while it runs
     mi.start_simulation();
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    simulate_for(mi, 0.05);
     check("pelvis", both_feet);
     check_margin("pelvis", 0.06);
     mi.stop_simulation();
@@ -1937,7 +1949,7 @@ static void edit_scene_sensors_while_running()
             scene.add_touch_sensor(leg + "_touch", 1 + 0.5*E_*(-0.15*k_), {0.04, 0.04, 0.04},  // at the foot
                                    "dog_" + leg + "_calf");
     });
-    sleep_for(0.5);
+    simulate_for(mi, 0.5);
     // The IMU of the model and the new one measure the same; the feet hold the weight of the robot
     CHECK(error_of(mi.get_imu_linear_acceleration("trunk_imu") - mi.get_imu_linear_acceleration(dog.imu_site)) < 1e-6);
     double total = 0;
@@ -2053,7 +2065,7 @@ static void weld_while_running()
     DQ_MujocoInterface mi(HEADLESS);
     mi.load_model(builder.build());
     mi.start_simulation();
-    sleep_for(0.05);
+    simulate_for(mi, 0.05);
     mi.set_weld_enabled("grasp", true);
     CHECK(mi.is_weld_enabled("grasp"));
     for (int i = 1; i <= 100; i++)
@@ -2061,11 +2073,11 @@ static void weld_while_running()
         mi.set_body_pose("hand", 1 + 0.5*E_*((0.2 + 0.005*i)*k_));
         sleep_for(0.002);
     }
-    sleep_for(0.3);
+    simulate_for(mi, 0.3);
     CHECK(std::abs(mi.get_base_pose("crate").translation().q(3) - 0.55) < 0.005);
     mi.set_weld_enabled("grasp", false);
     CHECK(!mi.is_weld_enabled("grasp"));
-    sleep_for(0.5);
+    simulate_for(mi, 0.5);
     CHECK(mi.get_base_pose("crate").translation().q(3) < 0.1);
 }
 
@@ -2239,7 +2251,7 @@ static void contacts()
     };
     check();
     mi.start_simulation();
-    sleep_for(0.05);
+    simulate_for(mi, 0.05);
     check();
     mi.stop_simulation();
 
@@ -2295,7 +2307,7 @@ static void contacts_of_robots()
         scene.remove(dog.floating_base);
         scene.add_box("crate", x_crate, {0.05, 0.05, 0.05}, BODY::KINEMATIC);
     });
-    sleep_for(0.05);
+    simulate_for(mi, 1.0);  // the crate pushes the arm away, which bounces on it: until it rests
     bool touches = false;
     for (const auto& c : mi.get_contacts("arm_base"))  // the whole arm
         touches = touches || c.other_body == "crate";
@@ -2341,7 +2353,7 @@ static void distances()
     };
     check_all();
     mi.start_simulation();  // the same while it runs, with other data
-    sleep_for(0.02);
+    simulate_for(mi, 0.02);
     check_all();
     mi.stop_simulation();
 
@@ -3116,7 +3128,7 @@ static void edit_scene_robot_with_meshes()
         mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {  // shares the files of the first one
             b = scene.add_robot(meshed_robot_variant(), "b_", x_b);
         });
-        sleep_for(0.5);
+        simulate_for(mi, 0.5);
         mi.stop_simulation();
         // They started at home, and the actuators hold it
         CHECK((mi.get_joint_positions(a.joint_names) - meshed_robot_q_home()).norm() < 0.05);
@@ -3153,7 +3165,7 @@ static void sites_on_bodies()
     builder.add_site("sphere", x_site, 0.05, blue, "arm_link3");
     builder.add_site("capsule", x_site, SHAPE::CAPSULE, {0.05, 0.1, 0}, blue, "arm_link3");
     builder.add_site("cylinder", x_site, SHAPE::CYLINDER, {0.05, 0.1, 0}, blue, "arm_link3");
-    builder.add_site("ellipsoid", x_site, SHAPE::ELLIPSOID, {0.05, 0.1, 0.2}, blue, "arm_link3");
+    builder.add_site("wide box", x_site, SHAPE::ELLIPSOID, {0.05, 0.1, 0.2}, blue, "arm_link3");
     builder.add_site("box", x_site, SHAPE::BOX, {0.05, 0.1, 0.2}, blue);
     CHECK_THROWS(std::invalid_argument, builder.add_site("box", x_site, SHAPE::BOX, {0.1, 0.1, 0.1}));
     CHECK_THROWS(std::invalid_argument, builder.add_site("bad", x_site, SHAPE::BOX, {0.1, 0.1, 0}));
@@ -3170,7 +3182,7 @@ static void sites_on_bodies()
     mi.set_joint_positions(arm.joint_names, q);
     other.set_joint_positions(arm.joint_names, q);
     CHECK((mi.get_mass_matrix(arm.joint_names) - other.get_mass_matrix(arm.joint_names)).norm() < 1e-12);
-    for (const char* name : {"sphere", "capsule", "cylinder", "ellipsoid"})
+    for (const char* name : {"sphere", "capsule", "cylinder", "wide box"})
         CHECK(pose_error(mi.get_site_pose(name), mi.get_body_pose("arm_link3")*x_site) < 1e-9);
     CHECK(pose_error(mi.get_site_pose("box"), x_site) < 1e-9);
 
@@ -3181,11 +3193,11 @@ static void sites_on_bodies()
     mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
         scene.attach_site("sphere", x_site, "arm_link6");
         scene.attach_site("imu", x_site, "arm_link6");
-        scene.attach_site("ellipsoid", x_site);
+        scene.attach_site("wide box", x_site);
     });
     CHECK(pose_error(mi.get_site_pose("sphere"), mi.get_body_pose("arm_link6")*x_site) < 1e-9);
     CHECK(pose_error(mi.get_site_pose("capsule"), DQ(1)) < 1e-9);
-    CHECK(pose_error(mi.get_site_pose("ellipsoid"), x_site) < 1e-9);
+    CHECK(pose_error(mi.get_site_pose("wide box"), x_site) < 1e-9);
     const DQ r_body = mi.get_body_pose("arm_link6").P();
     const DQ r_imu = mi.get_imu_orientation("imu");
     CHECK(std::min(error_of(r_imu - r_body), error_of(r_imu + r_body)) < 1e-9);
@@ -3459,6 +3471,264 @@ static void scene_builder_meshes()
     CHECK(builder.build().assets.size() == 2);
 }
 
+// An image of 4x2 pixels: a row of (200, 120, 60) and another of (20, 40, 160)
+static std::string png_file()
+{
+    static const unsigned char bytes[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0xf0, 0xca, 0xea, 0x34, 0x00, 0x00, 0x00, 0x14, 0x49,
+        0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x3c, 0x51, 0x61, 0xc3, 0x00, 0x03, 0x8c, 0x22, 0x1a, 0x0b, 0xe0, 0x1c, 0x00,
+        0x2d, 0x55, 0x02, 0x5b, 0xbe, 0x1f, 0xf8, 0x26, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60,
+        0x82};
+    return std::string(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+}
+
+static void scene_builder_textures()
+{
+    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
+    using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
+    const TestDirectory directory("dq_mujoco_test_textures");
+    const std::string wood = directory.write("wood.png", png_file());
+    const std::string upper = directory.write("UPPER.PNG", png_file() + " ");  // other content: it is another image
+    const Vector4d red(1, 0, 0, 1), glass(0.2, 0.4, 0.6, 1);
+    DQ_MujocoSceneBuilder scene;
+    scene.add_floor("floor");
+    scene.add_robot(GenericManipulatorRobot::description(), "arm_");
+    const std::vector<std::string> boxes = {"box", "tinted", "plain", "glass", "tried", "clear"};
+    for (std::size_t i = 0; i < boxes.size(); i++)
+        scene.add_box(boxes[i], 1 + 0.5*E_*(static_cast<double>(i + 1)*i_ + 0.1*k_), {0.1, 0.1, 0.1}, BODY::FREE, i < 3 ? red : glass);
+    scene.add_site("mark", 1 + 0.5*E_*(1*k_), 0.1, {0, 1, 0, 0.5});
+
+    scene.set_texture("box", upper);
+    scene.set_texture("box", wood, {2, 1});  // the last one is used
+    scene.set_material("box", 0, 0.5);       // with the image
+    scene.set_material("tinted", MATERIAL::RUBBER);
+    scene.set_texture("tinted", wood);  // with the material
+    scene.set_color("tinted", {0, 1, 0, 1});
+    scene.set_texture_repeat("tinted", {3, 4});
+    scene.set_texture("plain", upper);
+    scene.set_texture("plain", "");
+    scene.set_texture("floor", wood, {0.5, 0.5});
+    scene.set_texture("arm_link1", wood);
+    scene.set_texture("mark", wood, {1, 1}, ELEMENT::SITE);
+
+    CHECK_THROWS(std::invalid_argument, scene.set_texture("unknown", wood));
+    CHECK_THROWS(std::invalid_argument, scene.set_texture("box", wood, {0, 1}));
+    CHECK_THROWS(std::invalid_argument, scene.set_texture("box", wood, {1, std::nan("")}));
+    CHECK_THROWS(std::invalid_argument, scene.set_texture("box", directory.write("wood.jpg", png_file())));
+    CHECK_THROWS(std::runtime_error, scene.set_texture("box", (directory.path / "missing.png").string()));
+    CHECK_THROWS(std::runtime_error, scene.set_texture("box", directory.write("bad.png", "this is not an image")));
+    CHECK_THROWS(std::invalid_argument, scene.set_texture_repeat("plain", {2, 2}));  // without an image
+    CHECK_THROWS(std::invalid_argument, scene.set_texture_repeat("box", {2, -2}));
+
+    // Crystal is transparent. The others are opaque again, except if it had another transparency
+    scene.set_material("glass", MATERIAL::CRYSTAL);
+    scene.set_material("tried", MATERIAL::CRYSTAL);
+    scene.set_material("tried", MATERIAL::GLOSSY_PLASTIC);
+    scene.set_color("clear", {0.2, 0.4, 0.6, 0.1});
+    scene.set_material("clear", MATERIAL::CRYSTAL);
+    scene.set_material("arm_link2", MATERIAL::CRYSTAL);  // with the color of its material
+
+    const std::filesystem::path folder = directory.path / "scene";
+    std::filesystem::create_directories(folder);
+    const DQ_MujocoModel model = scene.build();
+    std::ofstream(folder / "scene.xml") << model.xml;
+    for (const auto& [name, content] : model.assets)
+    {
+        std::filesystem::create_directories((folder / name).parent_path());
+        std::ofstream(folder / name, std::ios::binary).write(reinterpret_cast<const char*>(content.data()), content.size());
+    }
+    char error[500] = "";
+    mjModel* m = mj_loadXML((folder / "scene.xml").string().c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    auto geom_of = [&](const std::string& body) { return m->body_geomadr[mj_name2id(m, mjOBJ_BODY, body.c_str())]; };
+    auto image_of = [&](const int& material) { return material < 0 ? -1 : m->mat_texid[mjNTEXROLE*material + mjTEXROLE_RGB]; };
+    const int box = m->geom_matid[geom_of("box")], tinted = m->geom_matid[geom_of("tinted")];
+    const int image = image_of(box);
+    CHECK(image >= 0 && m->tex_width[image] == 4 && m->tex_height[image] == 2);
+    CHECK(m->tex_colorspace[image] == mjCOLORSPACE_LINEAR);
+    CHECK_NEAR(m->mat_texrepeat[2*box], 2);
+    CHECK_NEAR(m->mat_texrepeat[2*box + 1], 1);
+    CHECK_NEAR(m->mat_roughness[box], 0.5);
+    for (int k = 0; k < 4; k++)
+        CHECK_NEAR(m->geom_rgba[4*geom_of("box") + k], 1);  // to see the image as it is
+    CHECK(image_of(tinted) == image);
+    CHECK_NEAR(m->mat_roughness[tinted], 0.9);
+    CHECK_NEAR(m->mat_texrepeat[2*tinted + 1], 4);
+    CHECK_NEAR(m->geom_rgba[4*geom_of("tinted")], 0);
+    CHECK(image_of(m->geom_matid[geom_of("plain")]) < 0);
+    const int floor = m->geom_matid[mj_name2id(m, mjOBJ_GEOM, "floor")];
+    CHECK(image_of(floor) == image);
+    CHECK_NEAR(m->mat_texrepeat[2*floor], 0.5);
+    CHECK(image_of(m->geom_matid[geom_of("arm_link1")]) == image);
+    CHECK(image_of(m->geom_matid[geom_of("arm_link3")]) < 0);  // it had the same material
+    const int mark = mj_name2id(m, mjOBJ_SITE, "mark");
+    CHECK(image_of(m->site_matid[mark]) == image);
+    CHECK_NEAR(m->site_rgba[4*mark], 1);
+    CHECK_NEAR(m->site_rgba[4*mark + 3], 0.5);  // it keeps its transparency
+    for (int i = 0; i < m->ntex; i++)  // what is not used any more is not written
+        CHECK(std::string(mj_id2name(m, mjOBJ_TEXTURE, i)).find("UPPER") == std::string::npos);
+
+    auto alpha = [&](const std::string& body) { return m->geom_rgba[4*geom_of(body) + 3]; };
+    CHECK_NEAR(alpha("glass"), 0.25);
+    CHECK(std::abs(m->geom_rgba[4*geom_of("glass")] - 0.2) < 1e-6);  // it keeps its color
+    CHECK(std::abs(m->mat_roughness[m->geom_matid[geom_of("glass")]] - 0.05) < 1e-6);
+    CHECK_NEAR(alpha("tried"), 1);
+    CHECK(std::abs(alpha("clear") - 0.1) < 1e-6);
+    CHECK_NEAR(alpha("arm_link2"), 0.25);
+    CHECK(std::abs(m->geom_rgba[4*geom_of("arm_link2") + 2] - 0.8) < 1e-6);
+    mj_deleteModel(m);
+}
+
+// An image of one pixel, without compression
+static std::string png_pixel(const int& r, const int& g, const int& b)
+{
+    auto number = [](const std::uint32_t& x) {
+        return std::string{static_cast<char>(x >> 24), static_cast<char>(x >> 16), static_cast<char>(x >> 8), static_cast<char>(x)};
+    };
+    auto chunk = [&](const std::string& type, const std::string& data) {
+        std::uint32_t crc = 0xffffffffu;
+        for (const char c : type + data)
+        {
+            crc ^= static_cast<unsigned char>(c);
+            for (int k = 0; k < 8; k++)
+                crc = (crc >> 1) ^ (crc & 1 ? 0xedb88320u : 0);
+        }
+        return number(static_cast<std::uint32_t>(data.size())) + type + data + number(~crc);
+    };
+    const std::string row = {0, static_cast<char>(r), static_cast<char>(g), static_cast<char>(b)};
+    std::uint32_t sum1 = 1, sum2 = 0;
+    for (const char c : row)
+    {
+        sum1 = (sum1 + static_cast<unsigned char>(c)) % 65521;
+        sum2 = (sum2 + sum1) % 65521;
+    }
+    const std::string stored = std::string("\x78\x01\x01\x04\x00\xfb\xff", 7) + row + number((sum2 << 16) | sum1);
+    return "\x89PNG\r\n\x1a\n" + chunk("IHDR", number(1) + number(1) + std::string("\x08\x02\x00\x00\x00", 5))
+           + chunk("IDAT", stored) + chunk("IEND", "");
+}
+
+// The relief and the roughness maps
+static void scene_builder_maps()
+{
+    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
+    const TestDirectory directory("dq_mujoco_test_maps");
+    const std::string wood = directory.write("wood.png", png_file());
+    const std::string relief = directory.write("relief.png", png_pixel(204, 128, 230));
+    const std::string rough = directory.write("rough.png", png_pixel(90, 90, 90));
+    const Vector4d red(1, 0, 0, 1);
+    DQ_MujocoSceneBuilder scene;
+    scene.add_floor("floor");
+    const std::vector<std::string> boxes = {"all", "alone", "image", "removed", "kept"};
+    for (std::size_t i = 0; i < boxes.size(); i++)
+        scene.add_box(boxes[i], 1 + 0.5*E_*(static_cast<double>(i + 1)*i_ + 0.1*k_), {0.1, 0.1, 0.1}, BODY::FREE, red);
+    scene.add_site("mark", 1 + 0.5*E_*(1*k_), 0.1, {0, 1, 0, 0.5});
+
+    scene.set_material("all", 1, 0.3);
+    scene.set_normal_map("all", relief);
+    scene.set_texture("all", wood, {2, 1});  // it keeps the relief
+    scene.set_roughness_map("all", rough);
+    scene.set_material("alone", 0.5, 0.3);
+    scene.set_normal_map("alone", relief);
+    scene.set_texture_repeat("alone", {3, 4});
+    scene.set_texture("image", wood, {2, 5});  // the maps stay without the image, with its size
+    scene.set_roughness_map("image", rough);
+    scene.set_material("image", 0, 0.6);  // it multiplies the map
+    scene.set_texture("image", "");
+    scene.set_normal_map("removed", relief);
+    scene.set_normal_map("removed", "");
+    scene.set_normal_map("kept", "");  // nothing to remove
+    scene.set_normal_map("floor", relief);
+    scene.set_normal_map("mark", relief, ELEMENT::SITE);
+
+    CHECK_THROWS(std::invalid_argument, scene.set_normal_map("unknown", relief));
+    CHECK_THROWS(std::invalid_argument, scene.set_roughness_map("all", directory.write("rough.exr", png_file())));
+    CHECK_THROWS(std::runtime_error, scene.set_roughness_map("all", (directory.path / "missing.png").string()));
+    CHECK_THROWS(std::runtime_error, scene.set_normal_map("all", directory.write("bad.png", "this is not an image")));
+    CHECK_THROWS(std::invalid_argument, scene.set_texture_repeat("removed", {2, 2}));
+
+    // Also after editing the scene in the interface
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene.build());
+    mi.edit_scene([](DQ_MujocoSceneBuilder& edited) { edited.set_texture_repeat("all", {6, 1}); });
+    const std::string file = (directory.path / "saved.xml").string();
+    mi.save_model(file);
+    char error[500] = "";
+    mjModel* m = mj_loadXML(file.c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    auto material_of = [&](const std::string& body) { return m->geom_matid[m->body_geomadr[mj_name2id(m, mjOBJ_BODY, body.c_str())]]; };
+    auto red_of = [&](const int& material, const mjtTextureRole& role) {  // of the first pixel, or -1
+        const int texture = material < 0 ? -1 : m->mat_texid[mjNTEXROLE*material + role];
+        return texture < 0 ? -1 : static_cast<int>(m->tex_data[m->tex_adr[texture]]);
+    };
+    auto check = [&](const int& material, const int& image, const int& normal, const int& roughness) {
+        CHECK(red_of(material, mjTEXROLE_RGB) == image);
+        CHECK(red_of(material, mjTEXROLE_NORMAL) == normal);
+        CHECK(red_of(material, mjTEXROLE_ROUGHNESS) == roughness);
+    };
+    const int all = material_of("all"), alone = material_of("alone"), image = material_of("image");
+    check(all, 200, 204, 90);
+    CHECK_NEAR(m->mat_metallic[all], 1);
+    CHECK_NEAR(m->mat_roughness[all], 1);  // that of the map
+    CHECK_NEAR(m->mat_texrepeat[2*all], 6);
+    check(alone, -1, 204, -1);
+    CHECK_NEAR(m->mat_metallic[alone], 0.5);
+    CHECK(std::abs(m->mat_roughness[alone] - 0.3) < 1e-6);
+    CHECK_NEAR(m->mat_texrepeat[2*alone + 1], 4);
+    CHECK_NEAR(m->geom_rgba[4*m->body_geomadr[mj_name2id(m, mjOBJ_BODY, "alone")] + 1], 0);  // it keeps its color
+    check(image, -1, -1, 90);
+    CHECK(std::abs(m->mat_roughness[image] - 0.6) < 1e-6);
+    CHECK_NEAR(m->mat_texrepeat[2*image + 1], 5);
+    check(material_of("removed"), -1, -1, -1);
+    CHECK(m->mat_metallic[material_of("removed")] < 0);  // as before
+    CHECK(material_of("kept") < 0);
+    const int floor = m->geom_matid[mj_name2id(m, mjOBJ_GEOM, "floor")];
+    CHECK(red_of(floor, mjTEXROLE_NORMAL) == 204 && red_of(floor, mjTEXROLE_RGB) >= 0);  // with its squares
+    CHECK(m->mat_metallic[floor] >= 0 && m->mat_roughness[floor] >= 0);
+    check(m->site_matid[mj_name2id(m, mjOBJ_SITE, "mark")], -1, 204, -1);
+    mj_deleteModel(m);
+}
+
+static void edit_scene_textures()
+{
+    // In a scene built in memory, one loaded from a file, and one with folders for its files. Then, saved and loaded
+    const TestDirectory directory("dq_mujoco_test_edit_texture");
+    const std::string wood = directory.write("wood.png", png_file());
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    for (int i = 0; i < 3; i++)
+    {
+        DQ_MujocoInterface mi(HEADLESS);
+        if (i == 0)
+            mi.load_model(builder.build());
+        else
+            mi.load_model(i == 1 ? "test_scene.xml" : "meshed_robot/meshed_robot.xml");
+        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+            scene.add_box("table", 1 + 0.5*E_*(5.0*i_ + 1.0*k_), {0.1, 0.1, 0.1});
+            scene.set_texture("table", wood);
+        });
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_texture_repeat("table", {5, 5}); });
+        CHECK_THROWS(std::runtime_error, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_texture("table", "no.png"); }));
+        const std::filesystem::path folder = directory.path / std::to_string(i);
+        std::filesystem::create_directories(folder);
+        mi.save_model((folder / "saved.xml").string());
+        char error[500] = "";
+        mjModel* m = mj_loadXML((folder / "saved.xml").string().c_str(), nullptr, error, sizeof(error));
+        CHECK(m != nullptr);
+        const int material = m->geom_matid[m->body_geomadr[mj_name2id(m, mjOBJ_BODY, "table")]];
+        CHECK_NEAR(m->mat_texrepeat[2*material], 5);
+        const int image = m->mat_texid[mjNTEXROLE*material + mjTEXROLE_RGB];
+        CHECK(image >= 0 && m->tex_width[image] == 4);
+        mj_deleteModel(m);
+        // The saved scene can be edited again, without the first file
+        mi.load_model((folder / "saved.xml").string());
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+            scene.set_texture_repeat("table", {1, 1});
+            scene.set_texture("table", "");
+        });
+    }
+}
+
 static void edit_scene_floor()
 {
     // The floor is added to a loaded scene and removed, also by its type, with its texture and its material
@@ -3520,7 +3790,7 @@ static void edit_scene_meshes()
         mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("a"); });
         mi.edit_scene(add("a"));
         mi.edit_scene(add("b"));  // shares the mesh
-        sleep_for(0.1);
+        simulate_for(mi, 0.1);
         for (const std::string name : {"a", "b"})
             CHECK(mi.get_base_pose(name).translation().q(3) < 1.0);  // they fall
         CHECK(mi.get_floating_base_names().size() >= 2);
@@ -3880,10 +4150,10 @@ static void scene_builder_terrain()
         scene.add_terrain("valley", 1 + 0.5*E_*(-0.5*k_), MatrixXd::Constant(9, 9, 0.2), 0.5);
         CHECK(scene.build().assets.size() == 1);
     });
-    sleep_for(1.0);
+    simulate_for(mi, 1.0);
     CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - (-0.3 + 0.05)) < 0.005);
     mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("valley"); });
-    sleep_for(0.5);
+    simulate_for(mi, 0.5);
     CHECK(mi.get_base_pose("ball").translation().q(3) < -0.5);
 }
 
@@ -3968,6 +4238,12 @@ static void real_time_simulation()
     sleep_for(0.3);
     const double advanced = mi.get_simulation_time() - t_restart;
     CHECK(advanced > 0.25 && advanced < 0.35);
+
+    // Also after a reset, which takes the time back
+    CHECK(exact_before_a_step([&]() { mi.reset_simulation(); }, [&]() { return mi.get_simulation_time(); }));
+    sleep_for(0.3);
+    const double t = mi.get_simulation_time();
+    CHECK(t > 0.25 && t < 0.35);
 }
 
 static void commands_and_teleports_while_running()
@@ -3979,7 +4255,7 @@ static void commands_and_teleports_while_running()
     // Commands are applied by the physics thread
     mi.set_joint_target_forces({"hinge"}, vec({3.0}));
     mi.set_joint_target_positions({"hinge2"}, vec({0.5}));
-    sleep_for(0.5);
+    simulate_for(mi, 0.5);
     CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 3.0);
     CHECK(mi.get_joint_positions({"hinge2"})(0) > 0.1);  // the servo moves the joint
 
@@ -3993,17 +4269,14 @@ static void commands_and_teleports_while_running()
     mi.set_site_pose("world_site", x);
     CHECK_NEAR(pose_error(mi.get_site_pose("world_site"), x), 0.0);
 
-    // The box falls in real time from the teleported pose
-    sleep_for(0.2);
+    // The box falls from the teleported pose
+    simulate_for(mi, 0.2);
     CHECK(mi.get_base_pose("box").translation().q(3) < x.translation().q(3) - 0.05);
 
-    // A reset takes the time back, and the simulation keeps real time from there
+    // A reset takes the time back
     CHECK(exact_before_a_step([&]() { mi.reset_simulation(); }, [&]() { return mi.get_simulation_time(); }));
     CHECK(exact_before_a_step([&]() { mi.reset_simulation(); },
                               [&]() { return std::abs(mi.get_joint_positions({"hinge"})(0)); }));
-    sleep_for(0.3);
-    const double t = mi.get_simulation_time();
-    CHECK(t > 0.25 && t < 0.35);
 
     // Loading a model stops the simulation
     mi.load_model("pendulum.xml");
@@ -4576,18 +4849,18 @@ static void motor_commands_while_running()
 
     // One command is enough: the physics thread computes the force before each step
     mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({10.0}), vec({2.0}));
-    sleep_for(2.0);
+    simulate_for(mi, 2.0);
     CHECK(std::abs(mi.get_joint_positions({"hinge"})(0) - 0.5) < 1e-3);
 
     // A force command replaces the motor command
     mi.set_joint_target_forces({"hinge"}, vec({3.0}));
-    sleep_for(0.1);
+    simulate_for(mi, 0.1);
     CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 3.0);
 
     // A reset drops the motor command, so the joint stays at zero
     mi.set_joint_motor_commands({"hinge"}, vec({0.5}), vec({0.0}), vec({0.0}), vec({10.0}), vec({2.0}));
     mi.reset_simulation();
-    sleep_for(0.3);
+    simulate_for(mi, 0.3);
     CHECK_NEAR(mi.get_joint_positions({"hinge"})(0), 0.0);
     CHECK_NEAR(mi.get_joint_forces({"hinge"})(0), 0.0);
 }
@@ -4896,6 +5169,59 @@ static void realistic_light()
     CHECK(std::abs(studio[0] - studio[2]) < 8);
     const auto configured = color_of("<numeric name=\"filament.fallback.environment_light_intensity\" data=\"0\"/>");
     CHECK(configured[0] < studio[0]/2);
+}
+
+// The relief is lit as a surface that is really tilted, in every shape
+static void realistic_relief()
+{
+    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    {
+        std::cout << "SKIPPED: Filament is not available" << std::endl;
+        return;
+    }
+    const TestDirectory directory("dq_mujoco_test_relief");
+    // The direction of the surface, tilted to the right of the image and to its top
+    for (const auto& [x, y] : {std::pair(0.6, 0.0), std::pair(0.0, 0.6)})
+    {
+        auto byte = [](const double& value) { return static_cast<int>(std::lround(127.5 + 127.5*value)); };
+        const std::string relief = directory.write("relief.png", png_pixel(byte(x), byte(y), byte(0.8)));
+        const DQ tilt = std::cos(std::asin(0.6)/2) + std::sin(std::asin(0.6)/2)*(-y*i_ + x*j_)*(1/0.6);
+        const Vector4d gray(0.4, 0.4, 0.4, 1);
+        DQ_MujocoSceneBuilder scene;
+        scene.add_floor("floor");
+        scene.set_texture("floor", "");
+        scene.set_color("floor", gray);
+        const std::vector<std::string> names = {"tilted", "plane", "box", "wide box", "floor"};
+        auto place = [](const int& i, const double& z) { return 1 + 0.5*E_*((i - 2)*0.5*i_ + z*k_); };
+        scene.add_plane("tilted", place(0, 0.2)*tilt, {0.15, 0.15}, BODY::FIXED, gray);
+        scene.add_plane("plane", place(1, 0.2), {0.1, 0.2}, BODY::FIXED, gray);
+        scene.add_box("box", place(2, 0.1), {0.1, 0.2, 0.1}, BODY::FIXED, gray);
+        scene.add_box("wide box", place(3, 0.1), {0.2, 0.1, 0.1}, BODY::FIXED, gray);
+        for (const std::string& name : names)
+        {
+            scene.set_material(name, 0, 1);
+            if (name != "tilted")
+                scene.set_normal_map(name, relief);
+        }
+        scene.add_light("light", -2*i_ - 1*j_ + 3*k_, DQ(0, 0.5, 0.3, -0.8), true);
+        scene.add_camera("camera", 1 + 0.5*E_*(8*k_), "", 20, 640, 160);
+        DQ_MujocoInterface mi(CAMERAS_RENDERING);
+        mi.set_image_renderer(RENDERER::FILAMENT);
+        mi.load_model(scene.build());
+        mi.start_camera("camera", 100);
+        CHECK(soon([&]() { return mi.get_camera_image("camera").count >= 2; }));
+        const auto image = mi.get_camera_image("camera");
+        const double pixels = 80/std::tan(10*M_PI/180);  // of 1 m at 1 m
+        std::vector<int> values;
+        for (int i = 0; i < 5; i++)
+        {
+            const int column = 320 + static_cast<int>((i - 2)*0.5*pixels/(i == 4 ? 8 : 7.8));
+            values.push_back(image.rgb[3*(640*80 + column)]);
+        }
+        CHECK(values[0] > 20 && values[0] < 250);
+        for (const int& value : values)
+            CHECK(std::abs(value - values[0]) < 12);
+    }
 }
 
 static void image_renderer()
@@ -6035,16 +6361,16 @@ static void state_while_running()
     mi.load_model(scene_with_states().build());
     mi.reset_simulation("home");
     mi.start_simulation();
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    simulate_for(mi, 0.05);
     const auto state = mi.get_state();
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    simulate_for(mi, 0.3);
     CHECK(mi.get_simulation_time() > state.time() + 0.2);
     mi.set_state(state);
     const double t = mi.get_simulation_time();
     CHECK(mi.is_simulation_running());
     CHECK(t >= state.time() && t < state.time() + 0.15);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    CHECK(mi.get_simulation_time() > t + 0.1);  // it goes on, in real time
+    simulate_for(mi, 0.2);
+    CHECK(mi.get_simulation_time() > t + 0.1);  // it goes on from there
     CHECK(mi.get_simulation_time() < t + 1);
     mi.stop_simulation();
 }
@@ -6712,7 +7038,8 @@ static void write_recording(const std::string& file)
 // That recording, of this version or of another one
 static void check_recording(const std::string& file)
 {
-    const TestDirectory folder("dq_mujoco_test_check_recording");
+    // Two tests call it, maybe at the same time: each one with its folder
+    const TestDirectory folder("dq_mujoco_test_check_" + std::filesystem::path(file).stem().string());
     DQ_MujocoInterface mi(HEADLESS);
     mi.add_reference_frame("mine");  // of the program that replays it
     mi.load_state_recording(file);
@@ -7583,6 +7910,9 @@ int main(int argc, char** argv)
         {"scene_builder_terrain", scene_builder_terrain},
         {"scene_builder_meshes", scene_builder_meshes},
         {"edit_scene_meshes", edit_scene_meshes},
+        {"scene_builder_textures", scene_builder_textures},
+        {"scene_builder_maps", scene_builder_maps},
+        {"edit_scene_textures", edit_scene_textures},
         {"edit_scene_floor", edit_scene_floor},
         {"weld_grasp_and_release", weld_grasp_and_release},
         {"weld_while_running", weld_while_running},
@@ -7641,6 +7971,7 @@ int main(int argc, char** argv)
         {"scene_builder_materials", scene_builder_materials},
         {"scene_builder_colors", scene_builder_colors},
         {"realistic_light", realistic_light},
+        {"realistic_relief", realistic_relief},
         {"image_renderer", image_renderer},
         {"image_renderer_in_window", image_renderer_in_window},
         {"realistic_view", realistic_view},

@@ -88,6 +88,7 @@ file(COPY ${FILAMENT_ASSETS} DESTINATION ${FILAMENT_BUILD_DIR}/assets)
 set(FILAMENT_SUPPORT_DIR ${mujoco_SOURCE_DIR}/src/render/filament/support)
 add_library(dq_mujoco_filament OBJECT
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoFilament.cpp
+    src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoRelief.cpp
     src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoStudioLight.cpp
     ${FILAMENT_SUPPORT_DIR}/filament_util.cc
     ${FILAMENT_SUPPORT_DIR}/mesh_util.cc

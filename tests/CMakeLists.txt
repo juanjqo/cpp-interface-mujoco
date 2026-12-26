@@ -95,6 +95,9 @@ set(TESTS
     scene_builder_terrain
     scene_builder_meshes
     edit_scene_meshes
+    scene_builder_textures
+    scene_builder_maps
+    edit_scene_textures
     edit_scene_floor
     weld_grasp_and_release
     weld_while_running
@@ -151,6 +154,7 @@ set(TESTS
     camera_windows
     window_screenshots
     realistic_light
+    realistic_relief
     image_renderer
     image_renderer_in_window
     realistic_view
@@ -193,11 +197,59 @@ set(TESTS
     window_functions_without_window
     gui_functions_in_window
 )
+if(NOT DQ_MUJOCO_HAS_EGL)
+    # Cameras in HEADLESS mode need EGL, which macOS does not have
+    list(REMOVE_ITEM TESTS
+        cameras_headless
+        cameras_while_running
+        cameras_after_replacing_assets
+        camera_after_a_failed_edit
+    )
+endif()
 foreach(test_name IN LISTS TESTS)
     add_test(NAME ${test_name}
              COMMAND test_interface ${test_name}
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/models)
 endforeach()
+
+# The tests that open a window, to leave them out where there is no display or OpenGL: ctest -LE window
+set_tests_properties(
+    load_model_twice
+    two_interfaces_at_once
+    reference_frames_more_than_scene_capacity
+    trajectories_in_window
+    center_of_mass_in_window
+    support_polygon_in_window
+    camera_tracking
+    edit_scene_with_window
+    viewer_draws_in_both_modes
+    camera_in_window_mode
+    gui_in_window_mode
+    camera_windows
+    window_screenshots
+    image_renderer  # on macOS, where the cameras need a window
+    image_renderer_in_window
+    realistic_view
+    window_recording
+    plots_in_window
+    shadows_and_reflections_in_window_mode
+    view_modes_in_window
+    replay_in_window
+    large_scene_in_window
+    gui_functions_in_window
+    PROPERTIES LABELS window
+)
+
+# The tests that compare the simulation with the clock. They fail if the computer wakes up the threads more than 50 ms late, as
+# some virtual machines do: the simulation does not recover that time.
+set_tests_properties(
+    edit_scene_while_running
+    kinematic_body_while_running
+    real_time_simulation
+    harness_while_running
+    replay_in_real_time
+    PROPERTIES LABELS real_time
+)
 
 # Prove that HEADLESS mode never touches the display
 set_tests_properties(headless_mode_needs_no_display PROPERTIES
