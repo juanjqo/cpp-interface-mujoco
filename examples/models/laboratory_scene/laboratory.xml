@@ -1,0 +1,180 @@
+<mujoco model="laboratory">
+  <compiler angle="radian" autolimits="true"/>
+  <option integrator="implicitfast"/>
+  <statistic center="-0.72 0.86 1.03" extent="1.2"/>
+
+  <visual>
+    <headlight active="0"/>
+    <global azimuth="133" elevation="-10" offwidth="3840" offheight="2160"/>
+    <quality shadowsize="4096" offsamples="8"/>
+    <map znear="0.02" zfar="20"/>
+  </visual>
+
+  <custom>
+    <text name="filament.ao.type" data="ground_truth"/>
+    <text name="filament.ao.quality" data="high"/>
+    <text name="filament.ao.upsampling" data="high"/>
+    <numeric name="filament.ao.radius" data="0.25"/>
+    <numeric name="filament.bloom.enabled" data="1"/>
+    <numeric name="filament.bloom.strength" data="0.06"/>
+    <text name="filament.bloom.quality" data="high"/>
+    <numeric name="filament.cg.exposure" data="0.45"/>
+  </custom>
+
+  <default>
+    <geom type="mesh" contype="0" conaffinity="0" group="2"/>
+    <default class="collision">
+      <geom type="box" contype="1" conaffinity="1" group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="around" type="2d" file="laboratory.ktx"/>
+    <texture name="room_light" type="2d" file="room_light.png" colorspace="sRGB"/>
+    <texture name="amber_light" type="2d" file="amber_light.png" colorspace="sRGB"/>
+    <texture name="floor_shade" type="2d" file="floor_shade.png" colorspace="linear"/>
+    <texture name="concrete_color" type="2d" file="concrete_color.png" colorspace="sRGB"/>
+    <texture name="concrete_roughness" type="2d" file="concrete_roughness.png" colorspace="linear"/>
+    <texture name="oak_color" type="2d" file="oak_color.png" colorspace="sRGB"/>
+    <texture name="oak_normal" type="2d" file="oak_normal.png" colorspace="linear"/>
+    <texture name="oak_roughness" type="2d" file="oak_roughness.png" colorspace="linear"/>
+    <texture name="door_color" type="2d" file="door_color.png" colorspace="sRGB"/>
+    <texture name="door_normal" type="2d" file="door_normal.png" colorspace="linear"/>
+    <texture name="door_roughness" type="2d" file="door_roughness.png" colorspace="linear"/>
+    <texture name="brick_color" type="2d" file="brick_color.png" colorspace="sRGB"/>
+    <texture name="brick_normal" type="2d" file="brick_normal.png" colorspace="linear"/>
+    <texture name="brick_roughness" type="2d" file="brick_roughness.png" colorspace="linear"/>
+    <texture name="leather_color" type="2d" file="leather_color.png" colorspace="sRGB"/>
+    <texture name="leather_normal" type="2d" file="leather_normal.png" colorspace="linear"/>
+    <texture name="leather_roughness" type="2d" file="leather_roughness.png" colorspace="linear"/>
+    <texture name="brushed_normal" type="2d" file="brushed_normal.png" colorspace="linear"/>
+    <texture name="brushed_roughness" type="2d" file="brushed_roughness.png" colorspace="linear"/>
+    <texture name="galvanized_color" type="2d" file="galvanized_color.png" colorspace="sRGB"/>
+    <texture name="galvanized_roughness" type="2d" file="galvanized_roughness.png" colorspace="linear"/>
+    <texture name="marble_color" type="2d" file="marble_color.png" colorspace="sRGB"/>
+    <texture name="walnut_color" type="2d" file="walnut_color.png" colorspace="sRGB"/>
+    <texture name="hammered_normal" type="2d" file="hammered_normal.png" colorspace="linear"/>
+    <texture name="hide_normal" type="2d" file="hide_normal.png" colorspace="linear"/>
+
+    <!-- The light on the walls comes from Blender (Cycles): they only add reflections -->
+    <material name="room" rgba="0 0 0 1" metallic="0" roughness="0.7" emission="5.027">
+      <layer role="emissive" texture="room_light"/>
+    </material>
+    <material name="amber" rgba="0.02 0.006 0 1" metallic="0" roughness="0.06" emission="3.927">
+      <layer role="emissive" texture="amber_light"/>
+    </material>
+    <material name="floor" metallic="0" roughness="1" reflectance="0.06" texrepeat="0.33333 0.33333" texuniform="true">
+      <layer role="rgb" texture="concrete_color"/>
+      <layer role="roughness" texture="concrete_roughness"/>
+    </material>
+    <material name="shade" rgba="0 0 0 0.999" metallic="0" roughness="1">
+      <layer role="opacity" texture="floor_shade"/>
+    </material>
+    <material name="oak" metallic="0" roughness="1">
+      <layer role="rgb" texture="oak_color"/>
+      <layer role="normal" texture="oak_normal"/>
+      <layer role="roughness" texture="oak_roughness"/>
+    </material>
+    <material name="door" metallic="0" roughness="1">
+      <layer role="rgb" texture="door_color"/>
+      <layer role="normal" texture="door_normal"/>
+      <layer role="roughness" texture="door_roughness"/>
+    </material>
+    <material name="brick" metallic="0" roughness="1">
+      <layer role="rgb" texture="brick_color"/>
+      <layer role="normal" texture="brick_normal"/>
+      <layer role="roughness" texture="brick_roughness"/>
+    </material>
+    <material name="leather" metallic="0" roughness="1">
+      <layer role="rgb" texture="leather_color"/>
+      <layer role="normal" texture="leather_normal"/>
+      <layer role="roughness" texture="leather_roughness"/>
+    </material>
+    <material name="brushed" rgba="0.62 0.62 0.63 1" metallic="1" roughness="1">
+      <layer role="normal" texture="brushed_normal"/>
+      <layer role="roughness" texture="brushed_roughness"/>
+    </material>
+    <material name="galvanized" metallic="1" roughness="1">
+      <layer role="rgb" texture="galvanized_color"/>
+      <layer role="roughness" texture="galvanized_roughness"/>
+    </material>
+    <material name="stone" rgba="0.62 0.61 0.59 1" metallic="0" roughness="0.3"/>
+    <material name="black" rgba="0.02 0.02 0.022 1" metallic="0" roughness="0.45"/>
+    <material name="white" rgba="0.8 0.8 0.8 1" metallic="0" roughness="0.9"/>
+    <material name="lamp" rgba="1 0.97 0.92 1" metallic="0" roughness="1" emission="12.57"/>
+    <material name="sky" rgba="0 0 0 1" metallic="0" roughness="1" emission="9.425"/>
+    <material name="glass" rgba="0.9 0.97 1 0.12" metallic="0" roughness="0.03"/>
+    <material name="liquid" rgba="0.02 0.25 0.65 0.75" metallic="0" roughness="0.05"/>
+    <material name="marble" metallic="0" roughness="0.14">
+      <layer role="rgb" texture="marble_color"/>
+    </material>
+    <material name="walnut" metallic="0" roughness="0.38">
+      <layer role="rgb" texture="walnut_color"/>
+    </material>
+    <material name="copper" rgba="0.93 0.50 0.34 1" metallic="1" roughness="0.24">
+      <layer role="normal" texture="hammered_normal"/>
+    </material>
+    <material name="hide" rgba="0.13 0.022 0.018 1" metallic="0" roughness="0.45">
+      <layer role="normal" texture="hide_normal"/>
+    </material>
+    <material name="gold" rgba="1.0 0.71 0.29 1" metallic="1" roughness="0.16"/>
+    <material name="chrome" rgba="0.75 0.76 0.77 1" metallic="1" roughness="0.04"/>
+
+    <mesh file="room.obj" inertia="shell"/>
+    <mesh file="outside.obj" inertia="shell"/>
+    <mesh file="door.obj" inertia="shell"/>
+    <mesh file="sky.obj" inertia="shell"/>
+    <mesh file="bench_top.obj" inertia="shell"/>
+    <mesh file="bench_frame.obj" inertia="shell"/>
+    <mesh file="shelf.obj" inertia="shell"/>
+    <mesh file="brackets.obj" inertia="shell"/>
+    <mesh file="pedestal.obj" inertia="shell"/>
+    <mesh file="slab.obj" inertia="shell"/>
+    <mesh file="stool.obj" inertia="shell"/>
+    <mesh file="stool_seat.obj" inertia="shell"/>
+    <mesh file="duct.obj" inertia="shell"/>
+    <mesh file="housings.obj" inertia="shell"/>
+    <mesh file="lamps.obj" inertia="shell"/>
+    <mesh file="glassware.obj" inertia="shell"/>
+    <mesh file="liquid.obj" inertia="shell"/>
+    <mesh file="suzanne.obj" inertia="shell"/>
+    <mesh name="small_suzanne" file="suzanne.obj" scale="0.55 0.55 0.55" inertia="shell"/>
+  </asset>
+
+  <worldbody>
+    <light name="around" type="image" texture="around" intensity="38400"/>
+    <light name="sun" type="directional" pos="-2 0 3" dir="0.86 0.20 -0.46" diffuse="1 0.93 0.82" intensity="268800" castshadow="true"/>
+
+    <geom name="floor" type="plane" size="3.5 3 0.05" material="floor" contype="1" conaffinity="1" group="0"/>
+    <geom name="shade" type="plane" size="3.5 3 0.05" pos="0 0 0.0015" material="shade"/>
+    <geom name="sky" mesh="sky" material="sky"/>
+    <geom name="room" mesh="room" material="room"/>
+    <geom name="outside" mesh="outside" material="white"/>
+    <geom name="door" mesh="door" material="door"/>
+    <geom name="duct" mesh="duct" material="galvanized"/>
+    <geom name="housings" mesh="housings" material="black"/>
+    <geom name="lamps" mesh="lamps" material="lamp"/>
+    <geom name="bench_top" mesh="bench_top" material="oak"/>
+    <geom name="bench_frame" mesh="bench_frame" material="brushed"/>
+    <geom name="shelf" mesh="shelf" material="oak"/>
+    <geom name="brackets" mesh="brackets" material="black"/>
+    <geom name="pedestal" mesh="pedestal" material="brick"/>
+    <geom name="slab" mesh="slab" material="stone"/>
+    <geom name="stool" mesh="stool" material="brushed"/>
+    <geom name="stool_seat" mesh="stool_seat" material="leather"/>
+    <geom name="glassware" mesh="glassware" material="glass"/>
+    <geom name="liquid" mesh="liquid" material="liquid"/>
+
+    <geom name="suzanne" mesh="suzanne" material="amber" pos="-1.12 0.74 0.902" euler="0 0 1.1578"/>
+    <geom name="suzanne_gold" mesh="suzanne" material="gold" pos="-2.75 2.15 0.91" euler="0 0 0.86"/>
+    <geom name="suzanne_marble" mesh="small_suzanne" material="marble" pos="-2.2 2.85 1.317" euler="0 0 0.7"/>
+    <geom name="suzanne_copper" mesh="small_suzanne" material="copper" pos="-1.6 2.85 1.317" euler="0 0 0.6"/>
+    <geom name="suzanne_walnut" mesh="small_suzanne" material="walnut" pos="-1.0 2.85 1.317" euler="0 0 0.5"/>
+    <geom name="suzanne_chrome" mesh="small_suzanne" material="chrome" pos="-0.4 2.85 1.317" euler="0 0 0.35"/>
+    <geom name="suzanne_hide" mesh="small_suzanne" material="hide" pos="0.2 2.85 1.317" euler="0 0 0.2"/>
+
+    <geom class="collision" name="bench_collision" size="1 0.4 0.451" pos="-0.75 0.75 0.451"/>
+
+    <camera name="showcase" pos="0.95 -1.05 1.42" fovy="45" resolution="1600 900" xyaxes="0.7304 0.6830 -0.0000 -0.0939 0.1004 0.9905"/>
+  </worldbody>
+</mujoco>

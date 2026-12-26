@@ -1,0 +1,43 @@
+<!-- A workbench of oak and steel, with a shelf below: 2 x 0.8 x 0.9 m -->
+<mujoco model="workbench">
+  <default>
+    <default class="visual">
+      <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+    </default>
+    <default class="collision">
+      <geom group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="oak_color" type="2d" file="files/oak_color.png" colorspace="sRGB"/>
+    <texture name="oak_normal" type="2d" file="files/oak_normal.png" colorspace="linear"/>
+    <texture name="oak_roughness" type="2d" file="files/oak_roughness.png" colorspace="linear"/>
+    <texture name="brushed_normal" type="2d" file="files/brushed_normal.png" colorspace="linear"/>
+    <texture name="brushed_roughness" type="2d" file="files/brushed_roughness.png" colorspace="linear"/>
+    <material name="oak" metallic="0" roughness="1">
+      <layer role="rgb" texture="oak_color"/>
+      <layer role="normal" texture="oak_normal"/>
+      <layer role="roughness" texture="oak_roughness"/>
+    </material>
+    <material name="steel" rgba="0.62 0.62 0.63 1" metallic="1" roughness="1">
+      <layer role="normal" texture="brushed_normal"/>
+      <layer role="roughness" texture="brushed_roughness"/>
+    </material>
+    <mesh name="workbench_top" file="files/workbench_top.obj" inertia="shell"/>
+    <mesh name="workbench_frame" file="files/workbench_frame.obj" inertia="shell"/>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <geom class="visual" mesh="workbench_top" material="oak"/>
+      <geom class="visual" mesh="workbench_frame" material="steel"/>
+      <geom class="collision" type="box" size="1 0.4 0.022" pos="0 0 0.878" mass="45"/>
+      <geom class="collision" type="box" size="0.025 0.025 0.428" pos="-0.93 -0.33 0.428" mass="2"/>
+      <geom class="collision" type="box" size="0.025 0.025 0.428" pos="-0.93 0.33 0.428" mass="2"/>
+      <geom class="collision" type="box" size="0.025 0.025 0.428" pos="0.93 -0.33 0.428" mass="2"/>
+      <geom class="collision" type="box" size="0.025 0.025 0.428" pos="0.93 0.33 0.428" mass="2"/>
+      <geom class="collision" type="box" size="0.95 0.3 0.01" pos="0 0 0.21" mass="8"/>
+    </body>
+  </worldbody>
+</mujoco>

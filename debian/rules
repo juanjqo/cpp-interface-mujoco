@@ -28,6 +28,9 @@ endif
 
 # FETCHCONTENT_FULLY_DISCONNECTED=OFF: debhelper passes ON (no network
 # during Debian builds), but MuJoCo is fetched by dependencies.cmake.
+# DQ_MUJOCO_BUILD_FILAMENT=ON: the default, but here a platform without it
+# fails instead of making a package without the realistic images. Its library
+# is that of the release of MuJoCo, which is not built here.
 override_dh_auto_configure:
 	dh_auto_configure -- \
 		-DCMAKE_BUILD_TYPE=Release \
@@ -35,6 +38,7 @@ override_dh_auto_configure:
 		-DFETCHCONTENT_FULLY_DISCONNECTED=OFF \
 		-DCMAKE_PROJECT_dqrobotics-interface-mujoco_INCLUDE=$(CURDIR)/debian/soname.cmake \
 		-DDEBIAN_SOVERSION=$(SOVERSION) \
+		-DDQ_MUJOCO_BUILD_FILAMENT=ON \
 		-DDQ_MUJOCO_BUILD_TESTS=OFF \
 		-DDQ_MUJOCO_BUILD_EXAMPLES=OFF
 

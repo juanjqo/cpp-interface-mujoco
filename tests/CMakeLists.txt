@@ -16,6 +16,10 @@ set_target_properties(test_interface PROPERTIES CXX_STANDARD 17)
 # GLFW is linked directly because one test checks the GLFW error state
 target_link_libraries(test_interface PRIVATE dqrobotics_extensions::interface-mujoco-generic-robots glfw mujoco::mujoco)
 add_dependencies(test_interface copy_test_models)
+if(TARGET dqrobotics_extensions::interface-mujoco-umirobot)
+    target_link_libraries(test_interface PRIVATE dqrobotics_extensions::interface-mujoco-umirobot)
+    target_compile_definitions(test_interface PRIVATE HAS_UMIROBOT)
+endif()
 # Some internal classes are tested too (those of the plots and of the preview environment, which uses MuJoCo)
 target_include_directories(test_interface PRIVATE ${PROJECT_SOURCE_DIR}/src/dqrobotics_extensions/interfaces/mujoco)
 target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}"
@@ -128,6 +132,7 @@ set(TESTS
     generic_differential_description
     generic_differential_kinematics
     scene_builder_mounted_robot
+    scene_builder_assets
     sensors_of_a_model
     scene_builder_sensors
     edit_scene_sensors_while_running
@@ -197,6 +202,9 @@ set(TESTS
     window_functions_without_window
     gui_functions_in_window
 )
+if(TARGET dqrobotics_extensions::interface-mujoco-umirobot)
+    list(APPEND TESTS umirobot)
+endif()
 if(NOT DQ_MUJOCO_HAS_EGL)
     # Cameras in HEADLESS mode need EGL, which macOS does not have
     list(REMOVE_ITEM TESTS

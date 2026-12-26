@@ -16,7 +16,7 @@ writes the same instant with both renderers, realistic_images_classic.png and re
 then a video of 8 seconds with Filament, realistic_images.mp4 (it needs ffmpeg). The window shows it too: the buttons
 in the top-right corner of the 3D view change how it is drawn (VIEW_MODE::REALISTIC is the last one).
 
-Filament needs a library built with -DDQ_MUJOCO_BUILD_FILAMENT=ON, and Vulkan on Linux. Without it, only the first image
+Filament needs a library built with DQ_MUJOCO_BUILD_FILAMENT (the default), and Vulkan on Linux. Without it, only the first image
 is written.
 */
 
@@ -106,8 +106,8 @@ int main()
         }
     }
     else
-        std::cout << "Filament is not available: build the library with -DDQ_MUJOCO_BUILD_FILAMENT=ON, in a "
-                     "computer with Vulkan." << std::endl;
+        std::cout << "Filament is not available: it needs a library built with DQ_MUJOCO_BUILD_FILAMENT=ON (the default), "
+                     "and Vulkan on Linux (e.g., sudo apt install mesa-vulkan-drivers)." << std::endl;
 
     //--------------------------------------------------------------------------------------------
     // The robot moves around its home configuration

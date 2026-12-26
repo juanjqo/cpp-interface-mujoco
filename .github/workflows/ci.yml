@@ -11,8 +11,17 @@ on:
   workflow_dispatch:
 
 jobs:
+  # With the default options (Filament is ON), and without Filament
   build-and-test:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, filament: true}
+          - {os: ubuntu-24.04-arm, filament: true}
+          - {os: ubuntu-24.04, filament: false}
+    name: build-and-test (${{ matrix.os }}${{ !matrix.filament && ', without Filament' || '' }})
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
 
@@ -33,13 +42,13 @@ jobs:
           sudo add-apt-repository -y ppa:dqrobotics-dev/development
           sudo apt-get update
           sudo apt-get install -y build-essential cmake libeigen3-dev libglfw3-dev libgl1-mesa-dev \
-            libgl1-mesa-dri libegl-dev libegl-mesa0 libdqrobotics libmarinholab-sas-core \
+            libgl1-mesa-dri libegl-dev libegl-mesa0 mesa-vulkan-drivers libdqrobotics libmarinholab-sas-core \
             xvfb valgrind ffmpeg ninja-build ccache
 
       - name: Cache the compilation (ccache)
         uses: hendrikmuhs/ccache-action@v1.2.24
         with:
-          key: ${{ runner.os }}-${{ hashFiles('dependencies.cmake') }}
+          key: ${{ matrix.os }}-${{ matrix.filament }}-${{ hashFiles('dependencies.cmake') }}
           max-size: 2G
 
       # The installed sas_cpp is required: the run fails instead of building it from source
@@ -47,15 +56,24 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_REQUIRE_FIND_PACKAGE_marinholab_sas_core=ON
+            -DCMAKE_REQUIRE_FIND_PACKAGE_marinholab_sas_core=ON \
+            ${{ !matrix.filament && '-DDQ_MUJOCO_BUILD_FILAMENT=OFF' || '' }}
 
       - name: Build
         run: cmake --build build
 
       # Most tests are headless (the headless camera tests render with EGL, Mesa's software device).
-      # The window tests run on a virtual display with software OpenGL.
+      # The window tests run on a virtual display with software OpenGL, and those of Filament, with Mesa's
+      # software Vulkan.
       - name: Test
         run: xvfb-run -a -s "-screen 0 1280x1024x24" ctest --test-dir build --output-on-failure
+
+      # The tests of Filament skip themselves without Vulkan
+      - name: Check that Filament was tested
+        if: matrix.filament
+        run: |
+          xvfb-run -a -s "-screen 0 1280x1024x24" ctest --test-dir build -V -R '^image_renderer$' > filament.log
+          if grep SKIPPED filament.log; then exit 1; fi
 
       - name: Install
         run: |
@@ -71,14 +89,26 @@ jobs:
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/roboto/NOTICE"
           test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/unitree_mujoco/LICENSE"
           test -f "${{ runner.temp }}/install/share/applications/cpp-interface-mujoco.desktop"
+          test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco-umirobot.so"
+          test -f "${{ runner.temp }}/install/share/dqrobotics-interface-mujoco/models/umirobot/LICENSE"
+          test -f "${{ runner.temp }}/install/share/dqrobotics-interface-mujoco/models/umirobot/scene.xml"
           test -f "${{ runner.temp }}/install/share/icons/hicolor/scalable/apps/cpp-interface-mujoco.svg"
+          # Filament and its shaders, if it was built with them
+          FILAMENT="${{ runner.temp }}/install/lib/dqrobotics-interface-mujoco"
+          if ${{ matrix.filament }}; then
+            test -f "$FILAMENT/libmujoco_filament.so"
+            test -f "$FILAMENT/assets/ibl.ktx"
+            test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/filament/LICENSE"
+          else
+            test ! -e "$FILAMENT"
+          fi
           # Dear ImGui, the gizmos and ImPlot are built into the library: no headers installed, no symbols exported
           test ! -e "${{ runner.temp }}/install/include/imgui.h"
           if nm -D --defined-only "${{ runner.temp }}"/install/lib/libdqrobotics-interface-mujoco.so | c++filt | grep -q "ImGui::\|ImGuizmo::\|ImPlot::"; then
             echo "libdqrobotics-interface-mujoco.so exports ImGui, ImGuizmo or ImPlot symbols"; exit 1
           fi
 
-  # Apple silicon. With Filament, whose code for macOS is not built in the other job.
+  # Apple silicon, with the default options (Filament is ON)
   build-and-test-macos:
     runs-on: macos-26
     steps:
@@ -103,7 +133,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDQ_MUJOCO_BUILD_FILAMENT=ON \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build
@@ -149,3 +179,5 @@ jobs:
           test -f "${{ runner.temp }}/install/lib/cmake/dqrobotics-interface-mujoco/dqrobotics-interface-mujocoConfig.cmake"
           test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco.dylib"
           test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco-generic-robots.dylib"
+          test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco-umirobot.dylib"
+          test -f "${{ runner.temp }}/install/lib/dqrobotics-interface-mujoco/libmujoco_filament.dylib"

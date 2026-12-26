@@ -1,5 +1,6 @@
 # Filament (https://github.com/google/filament), the physically based renderer of MuJoCo, for the images
-# of DQ_MujocoInterface::set_image_renderer(). Included by CMakeLists.txt with DQ_MUJOCO_BUILD_FILAMENT.
+# of DQ_MujocoInterface::set_image_renderer(). Included by CMakeLists.txt with DQ_MUJOCO_BUILD_FILAMENT, which is ON by
+# default on the platforms below.
 #
 # Its sources take long to download and to compile, so this uses the library of the official release of
 # MuJoCo, which only needs the C API of the same version of MuJoCo. MuJoCo's own code that turns a model
@@ -32,6 +33,8 @@ endif()
 if(NOT MUJOCO_VERSION STREQUAL "4.2.0")
     message(FATAL_ERROR "cmake/Filament.cmake must use the release of MuJoCo ${MUJOCO_VERSION}.")
 endif()
+# Before the downloads, whose errors do not tell it
+message(STATUS "Building with Filament (it is downloaded the first time). To build without it: -DDQ_MUJOCO_BUILD_FILAMENT=OFF")
 set(FILAMENT_URL https://github.com/google-deepmind/mujoco/releases/download/4.2.0/mujoco-4.2.0-${FILAMENT_PLATFORM})
 if(NOT APPLE)
     FetchContent_Declare(

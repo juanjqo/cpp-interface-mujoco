@@ -299,7 +299,7 @@ public:
      */
     struct SceneEdit
     {
-        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, ADD_MODEL };
+        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, ADD_MODEL, ADD_ASSET };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
         mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_BODY: an object with physics, or mjOBJ_GEOM: the floor
@@ -338,6 +338,9 @@ public:
         // ADD_MODEL: its names start with name and "_". Its place is the first free one near pos, unless it has_pose.
         std::string file;
         std::vector<std::string> bodies;  // those that were added to the world
+        // ADD_ASSET: which one (see DQ_MujocoSceneBuilder::add_asset()). It is placed as a model, except the floors, which
+        // replace that of the scene
+        std::string asset;
         // ADD of a mesh (shape mjGEOM_MESH), also of file: its scale, the point of the file that is its origin (in the units of
         // the file), and the box around it (m, from that point). It is placed as a model, on the ground.
         double scale = 1;
@@ -816,6 +819,7 @@ private:
     void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);
     void _add_sensor_menu(const Frame& frame, const int& body);
     void _add_light_menu(const Frame& frame, const int& body);
+    void _add_asset_menu(const mjvCamera& cam);
     void _add_object_menu(const mjvCamera& cam);
     bool _was_added(const mjModel* m, const int& type, const int& id) const;
     void _remove_selection(const mjModel* m);

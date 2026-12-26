@@ -202,6 +202,8 @@ public:
                                                   const std::string& root_body);
     std::vector<std::string> add_model_from_file(const std::string& file, const std::string& prefix,
                                                  const DQ_robotics::DQ& pose);
+    void add_asset(const std::string& name, const std::string& asset, const DQ_robotics::DQ& pose,
+                   const std::optional<BODY>& body);
     // The common part of those above: attaches the body root_id of the robot (or, if it is all_bodies_, every body of its
     // world), parsed into child and compiled into model, with the files in robot.model.assets
     static constexpr int all_bodies_ = -1;

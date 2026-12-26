@@ -13,6 +13,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoModel.h>
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoRobotDescription.h>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace DQ_robotics_extensions
@@ -188,6 +189,13 @@ public:
                   const double& scale = 1.0,
                   const std::string& parent_body = "",
                   const DQ_robotics::DQ& origin = DQ_robotics::DQ(0));
+    // An object of the library, ready to use, with its shapes for the contacts and materials for the realistic images:
+    // furniture, glassware, floors, and Suzanne, the monkey of Blender. get_asset_names() has their names. body is that of
+    // the asset, unless it is given: FREE for what is light (e.g., a chair), and FIXED for the rest (e.g., a table)
+    void add_asset(const std::string& name, const std::string& asset,
+                   const DQ_robotics::DQ& pose = DQ_robotics::DQ(1),
+                   const std::optional<BODY>& body = std::nullopt);
+    static std::vector<std::string> get_asset_names();
     // A plane (e.g., a wall), whose normal is the z axis of its pose: FIXED or KINEMATIC. Its half sizes
     // are only how it is drawn (0: infinite), since its contacts are always infinite
     void add_plane(const std::string& name, const DQ_robotics::DQ& pose,

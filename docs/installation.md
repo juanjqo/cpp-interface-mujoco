@@ -16,7 +16,7 @@
 | EGL (optional, Linux) | System package. It renders the cameras in HEADLESS mode (no display needed); without it, cameras need WINDOW mode |
 | [ffmpeg](https://ffmpeg.org) (optional) | System package (`sudo apt install ffmpeg` or `brew install ffmpeg`). It is only needed to [record videos](gui.md#screenshots-and-videos), not to build the library |
 | [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) and [ImPlot](https://github.com/epezent/implot) 1.1 | For the GUI (`DQ_MUJOCO_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
-| [Filament](https://github.com/google/filament) (optional, Linux and macOS) | For the [realistic images](gui.md#realistic-images) (`DQ_MUJOCO_BUILD_FILAMENT`, OFF by default). CMake downloads the library of the official release of MuJoCo (30 MB), which is installed with this one. See [Realistic images (Filament)](#realistic-images-filament) |
+| [Filament](https://github.com/google/filament) (optional, Linux and macOS) | For the [realistic images](gui.md#realistic-images) (`DQ_MUJOCO_BUILD_FILAMENT`, ON by default on Linux and on macOS with Apple silicon). CMake downloads the library of the official release of MuJoCo (30 MB), which is installed with this one. See [Realistic images (Filament)](#realistic-images-filament) |
 
 Ubuntu:
 
@@ -52,9 +52,10 @@ cd ~/git/cpp-interface-mujoco
 #    Omit -DCMAKE_INSTALL_PREFIX to use the system default (/usr/local on Linux).
 #    To build only the library, add -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
 #    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
+#    To skip only the UMIRobot, whose model is under the GPL, add -DDQ_MUJOCO_BUILD_UMIROBOT=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
 #    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
-#    For the realistic images (Linux, macOS), add -DDQ_MUJOCO_BUILD_FILAMENT=ON (see "Realistic images (Filament)" below)
+#    To build without the realistic images (Filament), add -DDQ_MUJOCO_BUILD_FILAMENT=OFF (see below)
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr/local
@@ -76,9 +77,10 @@ sudo ldconfig
 # 1. Configure: choose Release, and install to your own prefix instead of a system path.
 #    To build only the library, add -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
 #    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
+#    To skip only the UMIRobot, whose model is under the GPL, add -DDQ_MUJOCO_BUILD_UMIROBOT=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
 #    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
-#    For the realistic images (Linux, macOS), add -DDQ_MUJOCO_BUILD_FILAMENT=ON (see "Realistic images (Filament)" below)
+#    To build without the realistic images (Filament), add -DDQ_MUJOCO_BUILD_FILAMENT=OFF (see below)
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=$HOME/opt
@@ -117,40 +119,39 @@ The first configure downloads and compiles MuJoCo, so it takes a few minutes. Af
 ## Realistic images (Filament)
 
 The [realistic images](gui.md#realistic-images), and the [view mode](visualization.md#view-modes) `REALISTIC` of the window,
-are optional, and are not built by default. On Linux (x86_64; arm64 is not tested yet) they need Vulkan, which comes with the
-drivers of the GPU. Without a GPU, install the software renderer, which is slower:
+are built by default on Linux (x86_64 and arm64) and on macOS (Apple silicon). On Linux they need Vulkan to run, which comes with
+the drivers of the GPU. Without it, everything else works. Without a GPU, install the software renderer, which is slower:
 
 ```shell
 sudo apt install mesa-vulkan-drivers
 ```
 
-Configure with the option, also in an existing `build` folder, and build:
-
-```shell
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDQ_MUJOCO_BUILD_FILAMENT=ON
-cmake --build build -j$(nproc)
-```
-
-The first configure downloads 30 MB more. The option is kept in the `build` folder: the next times, only build. Then try the
-example, whose window opens in the mode `REALISTIC`:
+Try the example, whose window opens in the mode `REALISTIC`:
 
 ```shell
 cd build/examples && ./realistic_images
 ```
 
 If it says that Filament is not available, or the last button in the top-right corner of the 3D view is disabled, the library
-was built without the option, or there is no Vulkan. `vulkaninfo --summary` (of the package `vulkan-tools`) lists its devices.
+was built without them, or there is no Vulkan. `vulkaninfo --summary` (of the package `vulkan-tools`) lists its devices.
 
 To use it in other projects, install the library again (step 4 above). They need no option: `find_package()` is the same, and
 `DQ_MujocoInterface::is_renderer_available()` tells them whether Filament can be used.
 
-To build without it again, configure with `-DDQ_MUJOCO_BUILD_FILAMENT=OFF`.
+To install the library without Filament, e.g., to avoid its download (30 MB), configure with the option OFF:
+
+```shell
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDQ_MUJOCO_BUILD_FILAMENT=OFF
+```
+
+The option is kept in the `build` folder. If yours is from version 1.12.0 or before, it is OFF: configure once with
+`-DDQ_MUJOCO_BUILD_FILAMENT=ON`.
 
 ### macOS
 
-It needs a Mac with Apple silicon, where the tests pass. The option and the commands are the same (use
-`-j$(sysctl -n hw.ncpu)`), and nothing else has to be installed: Filament uses OpenGL there. The images larger than the screens,
-and the start of Filament, need the main thread: call `should_close_window()` regularly. To check it:
+It needs a Mac with Apple silicon, where the tests pass. Nothing else has to be installed: Filament uses OpenGL there. The
+images larger than the screens, and the start of Filament, need the main thread: call `should_close_window()` regularly. To
+check it:
 
 ```shell
 ctest --test-dir build --output-on-failure -R "realistic|image_renderer"
@@ -216,4 +217,5 @@ dpkg-buildpackage -us -uc -b   # the .deb is written to the parent directory
 sudo apt install ../libdqrobotics-interface-mujoco_*.deb
 ```
 
-The build downloads MuJoCo, like the CMake build, so it needs network access.
+The build downloads MuJoCo, like the CMake build, so it needs network access. The package has the
+[realistic images](#realistic-images-filament), and recommends the drivers of Vulkan that they need.

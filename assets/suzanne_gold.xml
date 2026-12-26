@@ -1,0 +1,24 @@
+<!-- Suzanne, the monkey of Blender, made of gold. It looks along -y -->
+<mujoco model="suzanne_gold">
+  <default>
+    <default class="visual">
+      <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+    </default>
+    <default class="collision">
+      <geom group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <material name="gold" rgba="1.0 0.71 0.29 1" metallic="1" roughness="0.16"/>
+    <mesh name="suzanne" file="files/suzanne.obj" maxhullvert="64"/>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <freejoint/>
+      <geom class="visual" mesh="suzanne" material="gold"/>
+      <geom class="collision" type="mesh" mesh="suzanne" mass="2"/>
+    </body>
+  </worldbody>
+</mujoco>

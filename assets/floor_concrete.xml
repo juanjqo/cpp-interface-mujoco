@@ -1,0 +1,17 @@
+<!-- An infinite floor of polished concrete -->
+<mujoco model="floor_concrete">
+  <asset>
+    <texture name="concrete_color" type="2d" file="files/concrete_color.png" colorspace="sRGB"/>
+    <texture name="concrete_roughness" type="2d" file="files/concrete_roughness.png" colorspace="linear"/>
+    <material name="concrete" metallic="0" roughness="1" reflectance="0.06" texrepeat="0.33333 0.33333" texuniform="true">
+      <layer role="rgb" texture="concrete_color"/>
+      <layer role="roughness" texture="concrete_roughness"/>
+    </material>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <geom type="plane" size="0 0 0.05" material="concrete"/>
+    </body>
+  </worldbody>
+</mujoco>

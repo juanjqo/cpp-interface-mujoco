@@ -1,0 +1,27 @@
+<!-- Suzanne, the monkey of Blender, made of hammered copper. It looks along -y -->
+<mujoco model="suzanne_copper">
+  <default>
+    <default class="visual">
+      <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+    </default>
+    <default class="collision">
+      <geom group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="hammered_normal" type="2d" file="files/hammered_normal.png" colorspace="linear"/>
+    <material name="copper" rgba="0.93 0.50 0.34 1" metallic="1" roughness="0.24">
+      <layer role="normal" texture="hammered_normal"/>
+    </material>
+    <mesh name="suzanne" file="files/suzanne.obj" maxhullvert="64"/>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <freejoint/>
+      <geom class="visual" mesh="suzanne" material="copper"/>
+      <geom class="collision" type="mesh" mesh="suzanne" mass="2"/>
+    </body>
+  </worldbody>
+</mujoco>
