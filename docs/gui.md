@@ -25,8 +25,8 @@ of the program (see [Plots](#plots)). **Messages** lists what happened (see [Mes
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
 [Cameras](sensors_and_cameras.md#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About cpp-interface-mujoco), and
-the status bar shows the simulation time, the real-time factor, the time to compute a step and the timestep, and the
-frame rate (place the mouse over each one to see what it is). On its right are the name of the
+the status bar shows the simulation time, the real-time factor, the time to compute a step and the timestep, the
+[integrator](simulation.md#integrator), and the frame rate (place the mouse over each one to see what it is). On its right are the name of the
 model, and the version and the author of the library (a click opens About), as far as they fit.
 
 ## Moving bodies with the mouse

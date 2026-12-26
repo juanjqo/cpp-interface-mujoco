@@ -3672,6 +3672,19 @@ void MujocoGui::_replay_bar(const Frame& frame, const float view_rect[4])
     ImGui::PopStyleVar();
 }
 
+// The name of an integrator (mjtIntegrator), as in a MJCF file
+static const char* integrator_name(const int& integrator)
+{
+    switch (integrator)
+    {
+    case mjINT_EULER:        return "Euler";
+    case mjINT_RK4:          return "RK4";
+    case mjINT_IMPLICIT:     return "implicit";
+    case mjINT_IMPLICITFAST: return "implicitfast";
+    default:                 return "unknown integrator";
+    }
+}
+
 void MujocoGui::_status_bar(const Frame& frame)
 {
     const Statistics& s = frame.statistics;
@@ -3727,6 +3740,10 @@ void MujocoGui::_status_bar(const Frame& frame)
             explain("Time to compute a step / simulated time of a step (the timestep of the model).\n"
                     "View > Profiler shows what takes the time.");
             ImGui::TextDisabled("|");
+            ImGui::TextUnformatted(integrator_name(frame.m->opt.integrator));
+            explain("Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
+                    "The program changes it with set_integrator().");
+            ImGui::TextDisabled("|");
             ImGui::Text("%.0f FPS", s.fps);
             explain("Frames per second: how often the window is drawn (the simulation steps do not depend on it)");
             if (frame.replay.recording)
@@ -3776,12 +3793,12 @@ void MujocoGui::_status_bar(const Frame& frame)
             std::vector<const char*> texts;
             const std::vector<std::vector<const char*>> options = {
                 {model, library, author}, {model, author_version}, {author_version}, {author}, {model}};
-            const char* longest = s.running ? "Running|t = 0000.000 s|RTF 0.00|Step 000 us / 2 ms|000 FPS"
-                                            : "Stepped by the program|t = 0000.000 s|Step 000 us / 2 ms|000 FPS";
+            const char* longest = s.running ? "Running|t = 0000.000 s|RTF 0.00|Step 000 us / 2 ms|implicitfast|000 FPS"
+                                            : "Stepped by the program|t = 0000.000 s|Step 000 us / 2 ms|implicitfast|000 FPS";
             const float spacing = ImGui::GetStyle().ItemSpacing.x;
             const float dot = ImGui::GetFontSize();
             const float left = std::max(ImGui::GetCursorPosX(), dot + ImGui::CalcTextSize(longest).x
-                                                                    + (s.running ? 10 : 8) * spacing);
+                                                                    + (s.running ? 12 : 10) * spacing);
             const float right = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
             float width = 0;
             for (const auto& option : options)
