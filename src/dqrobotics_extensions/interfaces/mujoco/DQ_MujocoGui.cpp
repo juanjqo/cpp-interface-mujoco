@@ -746,6 +746,16 @@ bool is_object(const mjModel* m, const int& b)
 }
 
 /**
+ * @brief drawn_color returns the color of a geometry as MuJoCo draws it: that of its material, unless it has its own one.
+ */
+const float* drawn_color(const mjModel* m, const int& g)
+{
+    const float* rgba = m->geom_rgba + 4 * g;
+    const bool default_color = rgba[0] == 0.5f && rgba[1] == 0.5f && rgba[2] == 0.5f && rgba[3] == 1.0f;
+    return default_color && m->geom_matid[g] >= 0 ? m->mat_rgba + 4 * m->geom_matid[g] : rgba;
+}
+
+/**
  * @brief status_dot draws a filled circle aligned with the current line of text.
  */
 void status_dot(const ImU32& col)
@@ -1547,9 +1557,13 @@ void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, con
         show_camera_window(edit.name, false);
         show_camera_window(name, true);
     }
-    if (edit.action != SceneEdit::Action::SET_MATERIAL)  // also those of the model have one
+    const bool is_color = edit.action == SceneEdit::Action::SET_COLOR;
+    if (edit.action != SceneEdit::Action::SET_MATERIAL && !is_color)  // also those of the model have one
         added_.insert({edit.type, name});
-    const int id = mj_name2id(m, edit.type, name.c_str());
+    int id = mj_name2id(m, edit.type, name.c_str());
+    if (is_color && edit.type == mjOBJ_GEOM && edit.geometries.size() == 1)  // found by its body
+        if (const int body = mj_name2id(m, mjOBJ_BODY, name.c_str()); body >= 0 && edit.geometries[0] < m->body_geomnum[body])
+            id = m->body_geomadr[body] + edit.geometries[0];
     if (id < 0)
         return;
     select_object(m, edit.type, id);
@@ -1625,6 +1639,17 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
     const char* name = is_body ? mj_id2name(m, mjOBJ_BODY, root) : nullptr;
     const int edited = name && (draft_.changed || draft_.sent) && draft_.edit.name == name && is_object(m, root)
                        ? m->body_geomadr[root] : -1;
+    // The geometries whose color is being changed
+    std::set<int> colored;
+    if (const SceneEdit& edit = draft_.edit;
+        (draft_.changed || draft_.sent) && edit.action == SceneEdit::Action::SET_COLOR)
+    {
+        if (edit.geometries.empty())
+            colored.insert(mj_name2id(m, mjOBJ_GEOM, edit.name.c_str()));
+        else if (const int body = mj_name2id(m, mjOBJ_BODY, edit.name.c_str()); body >= 0)
+            for (const int& k : edit.geometries)
+                colored.insert(m->body_geomadr[body] + k);
+    }
     for (int i = 0; i < scn.ngeom; i++)
     {
         mjvGeom& geom = scn.geoms[i];
@@ -1641,6 +1666,11 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
         }
         else if (geom.objtype != object_.type || geom.objid != object_.id || geom.category == mjCAT_DECOR)
             continue;
+        if (colored.count(geom.objid))
+        {
+            std::copy(draft_.edit.rgba, draft_.edit.rgba + 4, geom.rgba);
+            continue;  // with its color, not that of the selection
+        }
         if (is_body && geom.objid == edited)
         {
             const SceneEdit& edit = draft_.edit;
@@ -4312,7 +4342,11 @@ void MujocoGui::_properties_panel(const Frame& frame)
             _object_section(m, b);
 
         if (_can_set_material(m, mjOBJ_BODY, b) && ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            if (!(is_object(m, b) && _was_added(m, mjOBJ_BODY, b)))  // it is with its shape
+                _color_rows(m, mjOBJ_BODY, b);
             _material_section(frame, mjOBJ_BODY, b);
+        }
 
         // The floor, etc., which are not selected with a click
         if (b == 0 && is_editor_ && m->body_geomnum[0] > 0
@@ -4507,11 +4541,15 @@ void MujocoGui::_object_properties(const Frame& frame)
             row("Friction", "%.4g", m->geom_friction[3 * i]);
             ImGui::EndTable();
         }
-        if (_can_set_material(m, mjOBJ_GEOM, i))
-        {
+        const bool has_color = _can_set_color(m, mjOBJ_GEOM, i), has_material = _can_set_material(m, mjOBJ_GEOM, i);
+        if (has_material)
             ImGui::SeparatorText("Material");
+        else if (has_color)
+            ImGui::Separator();
+        if (has_color)
+            _color_rows(m, mjOBJ_GEOM, i);
+        if (has_material)
             _material_section(frame, mjOBJ_GEOM, i);
-        }
     }
 }
 
@@ -4564,11 +4602,7 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
         now.name = name;
         now.shape = static_cast<mjtGeom>(m->geom_type[g]);
         mju_copy3(now.size, m->geom_size + 3 * g);
-        // The color of its material, unless it has its own one, as MuJoCo draws it
-        const float* rgba = m->geom_rgba + 4 * g;
-        const bool default_color = rgba[0] == 0.5f && rgba[1] == 0.5f && rgba[2] == 0.5f && rgba[3] == 1.0f;
-        if (default_color && m->geom_matid[g] >= 0)
-            rgba = m->mat_rgba + 4 * m->geom_matid[g];
+        const float* rgba = drawn_color(m, g);
         std::copy(rgba, rgba + 4, now.rgba);
         now.mass = m->body_mass[b];
         now.friction = m->geom_friction[3 * g];
@@ -4661,6 +4695,78 @@ bool MujocoGui::_can_set_material(const mjModel* m, const int& type, const int& 
     if (type == mjOBJ_GEOM)  // set_material() looks for a body with that name first
         return is_editor_ && mj_name2id(m, mjOBJ_BODY, name) < 0;
     return id > 0 && m->body_geomnum[id] > 0 && (is_editor_ || _was_added(m, type, id));
+}
+
+/**
+ * @brief _can_set_color whether the Properties panel can change the color of a body or a geometry. As the material, but
+ *        also that of a geometry without a name, which is found by its body.
+ */
+bool MujocoGui::_can_set_color(const mjModel* m, const int& type, const int& id) const
+{
+    if (type != mjOBJ_GEOM)
+        return _can_set_material(m, type, id);
+    return is_editor_ && (mj_id2name(m, mjOBJ_BODY, m->geom_bodyid[id]) || _can_set_material(m, type, id));
+}
+
+/**
+ * @brief _color_rows edits the colors of a body or of a geometry (DQ_MujocoSceneBuilder::set_color()): one row for each
+ *        color of the body, which changes all its geometries that have it.
+ */
+void MujocoGui::_color_rows(const mjModel* m, const int& type, const int& id)
+{
+    const bool is_body = type == mjOBJ_BODY;
+    const int body = is_body ? id : m->geom_bodyid[id];
+    const char* body_name = mj_id2name(m, mjOBJ_BODY, body);
+    const int first = is_body ? m->body_geomadr[id] : id;
+    const int count = is_body ? m->body_geomnum[id] : 1;
+    bool any_seen = false;  // the others are for the collisions
+    for (int g = first; is_body && g < first + count; g++)
+        any_seen |= m->geom_group[g] < 3;
+    std::vector<std::pair<std::array<float, 4>, std::vector<int>>> colors;  // with the numbers of its geometries
+    for (int g = first; g < first + count; g++)
+    {
+        if (any_seen && m->geom_group[g] >= 3)
+            continue;
+        const float* rgba = drawn_color(m, g);
+        const std::array<float, 4> color = {rgba[0], rgba[1], rgba[2], rgba[3]};
+        auto it = std::find_if(colors.begin(), colors.end(), [&](const auto& c) { return c.first == color; });
+        if (it == colors.end())
+            it = colors.insert(colors.end(), {color, {}});
+        it->second.push_back(g - m->body_geomadr[body]);
+    }
+    for (std::size_t c = 0; c < colors.size(); c++)
+    {
+        const std::vector<int>& geometries = colors[c].second;
+        SceneEdit edit;
+        edit.action = SceneEdit::Action::SET_COLOR;
+        edit.type = static_cast<mjtObj>(type);
+        edit.name = body_name ? body_name : mj_id2name(m, type, id);
+        if (body_name)
+            edit.geometries = geometries;
+        std::copy(colors[c].first.begin(), colors[c].first.end(), edit.rgba);
+        if ((draft_.changed || draft_.sent) && draft_.edit.action == edit.action && draft_.edit.name == edit.name
+            && draft_.edit.geometries == edit.geometries)
+            edit = draft_.edit;
+        ImGui::PushID(geometries[0]);
+        ImGui::AlignTextToFramePadding();
+        if (colors.size() == 1)
+            ImGui::TextUnformatted("Color");
+        else
+            ImGui::Text("Color %d", static_cast<int>(c) + 1);
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const bool changed = ImGui::ColorEdit4("##color", edit.rgba,
+                                               ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
+        if (colors.size() > 1)
+            ImGui::SetItemTooltip("%d of the shapes of this body", static_cast<int>(geometries.size()));
+        ImGui::PopID();
+        if (changed)
+        {
+            draft_.edit = edit;
+            draft_.changed = true;
+            draft_.sent = false;
+        }
+    }
 }
 
 /**

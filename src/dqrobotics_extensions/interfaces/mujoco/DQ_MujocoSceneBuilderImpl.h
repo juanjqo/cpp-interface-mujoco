@@ -132,6 +132,10 @@ public:
     // changed: restore_materials() gives them those that they had, to undo set_material().
     std::vector<mjString*> materials_of(const std::string& name, const ELEMENT& type, const std::string& function_name) const;
     void restore_materials(const std::string& name, const ELEMENT& type, const std::vector<std::string>& materials);
+    // The colors of the geometries of a body, or of a geometry, as they are written: restore_colors() undoes set_color()
+    std::vector<std::array<float, 4>> colors_of(const std::string& name) const;
+    void restore_colors(const std::string& name, const std::vector<std::array<float, 4>>& colors);
+    static void set_rgba(mjsGeom* geom, const float rgba[4]);
     struct ObjectEdit
     {
         bool new_shape = false, new_color = false, new_mass = false, new_friction = false, new_collisions = false,

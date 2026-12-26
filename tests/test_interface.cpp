@@ -4743,6 +4743,53 @@ static void scene_builder_materials()
     std::filesystem::remove_all(folder);
 }
 
+static void scene_builder_colors()
+{
+    // The bodies of a robot, whose geometries have no name, all their geometries or only one
+    const std::string file = "two_robots/two_robots.xml";
+    DQ_MujocoSceneBuilder scene("scene");
+    scene.add_floor("floor");
+    scene.add_model_from_file(file, "a_");
+    scene.add_robot(GenericManipulatorRobot::description(), "arm_");  // with materials
+    const Vector4d red(1, 0, 0, 1), green(0, 1, 0, 0.5), gray(0.5, 0.5, 0.5, 1);
+    scene.set_color("a_wrist", red);
+    scene.set_color("a_link", red);
+    scene.set_color("a_link", green, 1);  // the last one is used
+    scene.set_color("arm_link1", gray);   // the default color of MuJoCo, which takes that of the material
+    scene.set_color("floor", green);
+    CHECK_THROWS(std::invalid_argument, scene.set_color("a_link", red, 2));
+    CHECK_THROWS(std::invalid_argument, scene.set_color("a_link", red, -2));
+    CHECK_THROWS(std::invalid_argument, scene.set_color("unknown", red));
+    CHECK_THROWS(std::invalid_argument, scene.set_color("", red));
+    CHECK_THROWS(std::invalid_argument, scene.set_color("a_link", {0, 0, 1.1, 1}));
+
+    const std::filesystem::path folder = empty_folder("scene_builder_colors");
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene.build());
+    mi.save_model((folder / "scene.xml").string());
+    char error[500] = "";
+    mjModel* m = mj_loadXML((folder / "scene.xml").string().c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    auto has_color = [&](const int& geom, const Vector4d& rgba) {
+        for (int k = 0; k < 4; k++)
+            if (std::abs(m->geom_rgba[4*geom + k] - rgba(k)) > 2e-3)
+                return false;
+        return true;
+    };
+    auto first_geom = [&](const std::string& body) { return m->body_geomadr[mj_name2id(m, mjOBJ_BODY, body.c_str())]; };
+    CHECK(m->body_geomnum[mj_name2id(m, mjOBJ_BODY, "a_link")] == 2);
+    CHECK(m->geom_type[first_geom("a_link")] == mjGEOM_CAPSULE);  // in the order of the file
+    CHECK(has_color(first_geom("a_link"), red) && has_color(first_geom("a_link") + 1, green));
+    CHECK(has_color(first_geom("a_wrist"), red));
+    CHECK(!has_color(first_geom("a_arm"), red) && !has_color(first_geom("a_hand_palm"), red));  // not the others
+    CHECK(has_color(mj_name2id(m, mjOBJ_GEOM, "floor"), green));
+    const int link = first_geom("arm_link1");
+    CHECK(m->geom_matid[link] >= 0);
+    CHECK(has_color(link, gray) && m->geom_rgba[4*link] != 0.5f);  // so it is not that of the material
+    mj_deleteModel(m);
+    std::filesystem::remove_all(folder);
+}
+
 // Whether a condition is met in 10 seconds
 static bool soon(const std::function<bool()>& condition)
 {
@@ -7554,6 +7601,7 @@ int main(int argc, char** argv)
         {"camera_windows", camera_windows},
         {"window_screenshots", window_screenshots},
         {"scene_builder_materials", scene_builder_materials},
+        {"scene_builder_colors", scene_builder_colors},
         {"realistic_light", realistic_light},
         {"image_renderer", image_renderer},
         {"image_renderer_in_window", image_renderer_in_window},

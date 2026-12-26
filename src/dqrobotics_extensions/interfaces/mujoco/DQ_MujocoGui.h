@@ -297,7 +297,7 @@ public:
      */
     struct SceneEdit
     {
-        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, ADD_MODEL };
+        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_COLOR, ADD_MODEL };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
         mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, or mjOBJ_BODY: an object with physics
@@ -324,6 +324,10 @@ public:
         double metallic = 0;
         double roughness = 0.5;
         std::vector<std::string> materials;  // to undo it: the names of those that its geometries had, instead of the values
+        // SET_COLOR: rgba, of these geometries of the body name (empty: all of them), or of the geometry name if its body has
+        // no name. type is what is selected: the body, or one geometry (mjOBJ_GEOM).
+        std::vector<int> geometries;
+        std::vector<std::array<float, 4>> colors;  // to undo it: those that all its geometries had
         // ADD_MODEL: its names start with name and "_". Its place is the first free one near pos, unless it has_pose.
         std::string file;
         std::vector<std::string> bodies;  // those that were added to the world
@@ -788,6 +792,8 @@ private:
     void _object_section(const mjModel* m, const int& body);
     bool _can_set_material(const mjModel* m, const int& type, const int& id) const;
     void _material_section(const Frame& frame, const int& type, const int& id);
+    bool _can_set_color(const mjModel* m, const int& type, const int& id) const;
+    void _color_rows(const mjModel* m, const int& type, const int& id);
     void _finish_object_edit();
     void _request_edit(const SceneEdit& edit);
     void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);

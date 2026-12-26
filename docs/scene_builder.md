@@ -139,7 +139,7 @@ using SHAPE = DQ_MujocoSceneBuilder::SITE_SHAPE;
 scene.rename("box", "crate");
 const std::string copy = scene.duplicate("crate", x_copy);  // "crate_2". Also a whole robot, by its root body
 scene.set_shape("crate", SHAPE::CYLINDER, {0.05, 0.1, 0});  // the mass stays the same
-scene.set_color("crate", {0, 0.5, 1, 1});
+scene.set_color("crate", {0, 0.5, 1, 1});                   // also a body of a robot, or only one of its geometries
 scene.set_mass("crate", 0.5);
 scene.set_body("crate", BODY::KINEMATIC);                   // in edit_scene(), it stays where it is now
 ```

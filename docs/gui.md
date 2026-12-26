@@ -66,6 +66,9 @@ pushes the others, but nothing moves it). The mass stays the same when the size 
 **Roughness**. It keeps its color: gold is a yellow metal. It is only seen in the
 [view mode](visualization.md#view-modes) `REALISTIC` and in the [realistic images](#realistic-images).
 
+In the [editor](#editor), the bodies of a robot have a material too, and also a **Color**, or one for each color of their shapes. To
+change only one shape, choose it in the Scene panel, with **Show > Geometries**.
+
 **Add > Robot or model** adds to the scene all the bodies of a MuJoCo file (MJCF, `.xml`), e.g., a robot of
 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), with its joints, actuators, sensors, meshes and textures, at
 its "home" keyframe if it has one. In the [editor](#editor), you can also drop the file on the window. It asks for a name, with which

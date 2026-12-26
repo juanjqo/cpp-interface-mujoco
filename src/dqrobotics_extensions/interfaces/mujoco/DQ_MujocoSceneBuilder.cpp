@@ -1091,6 +1091,31 @@ void DQ_MujocoSceneBuilder::Impl::restore_materials(const std::string& name, con
         mjs_setString(now[i], materials[i].c_str());
 }
 
+std::vector<std::array<float, 4>> DQ_MujocoSceneBuilder::Impl::colors_of(const std::string& name) const
+{
+    std::vector<std::array<float, 4>> colors;
+    for (const mjsGeom* geom : geoms_of(name, "colors_of"))
+        colors.push_back({geom->rgba[0], geom->rgba[1], geom->rgba[2], geom->rgba[3]});
+    return colors;
+}
+
+void DQ_MujocoSceneBuilder::Impl::restore_colors(const std::string& name, const std::vector<std::array<float, 4>>& colors)
+{
+    const std::vector<mjsGeom*> geoms = geoms_of(name, "restore_colors");
+    if (geoms.size() != colors.size())
+        throw std::invalid_argument("\"" + name + "\" has other geometries now.");
+    for (std::size_t i = 0; i < geoms.size(); i++)
+        std::copy(colors[i].begin(), colors[i].end(), geoms[i]->rgba);
+}
+
+void DQ_MujocoSceneBuilder::Impl::set_rgba(mjsGeom* geom, const float rgba[4])
+{
+    std::copy(rgba, rgba + 4, geom->rgba);
+    // MuJoCo replaces exactly this gray, its default color, with the color of the material
+    if (!geom->material->empty() && rgba[0] == 0.5f && rgba[1] == 0.5f && rgba[2] == 0.5f && rgba[3] == 1.0f)
+        geom->rgba[0] = 0.501f;
+}
+
 mjsGeom* DQ_MujocoSceneBuilder::Impl::object_geom(const std::string& name) const
 {
     mjsBody* body = name.empty() || name == "world" ? nullptr : mjs_findBody(spec_, name.c_str());
@@ -1126,7 +1151,7 @@ void DQ_MujocoSceneBuilder::Impl::edit_object(const std::string& name, const Obj
         geom->alt.type = mjORIENTATION_QUAT;
     }
     if (edit.new_color)
-        std::copy(edit.rgba, edit.rgba + 4, geom->rgba);
+        set_rgba(geom, edit.rgba);
     if (edit.new_friction)
         geom->friction[0] = edit.friction;
     if (edit.new_collisions)
@@ -2885,23 +2910,6 @@ void DQ_MujocoSceneBuilder::set_shape(const std::string& name, const SITE_SHAPE&
 }
 
 /**
- * @brief Change the color of an object
- * @param name Name of the object (see set_shape(), but it can also be a mesh or a plane).
- * @param rgba Red, green, blue and opacity, between 0 and 1.
- * @throws std::invalid_argument If there is no such object, or the color is not valid
- */
-void DQ_MujocoSceneBuilder::set_color(const std::string& name, const Vector4d& rgba)
-{
-    if (!(rgba.array() >= 0 && rgba.array() <= 1).all())
-        throw std::invalid_argument(error_msg_layout_ + "set_color. The color must be between 0 and 1.");
-    Impl::ObjectEdit edit;
-    edit.new_color = true;
-    for (int k = 0; k < 4; k++)
-        edit.rgba[k] = static_cast<float>(rgba(k));
-    impl_->edit_object(name, edit);
-}
-
-/**
  * @brief Change the mass of an object. MuJoCo computes its inertia with its shape.
  * @param name Name of the object (see set_shape(), but it can also be a mesh).
  * @param mass In kg.
@@ -3048,6 +3056,40 @@ void DQ_MujocoSceneBuilder::set_friction(const std::string& bodyname, const doub
         // GenericDifferentialRobot (100), which never have friction
         geom->priority = 10;
     }
+}
+
+/**
+ * @brief Change the color of a body: an object, or a body of the scene or of a robot
+ * @param name The body, or a geometry, e.g., the floor. The children of the body are not changed.
+ * @param rgba Red, green, blue and opacity, between 0 and 1. It replaces the color of the material, but not its texture,
+ *        whose colors are multiplied by this one.
+ * @param geometry Only this geometry of the body, by its number, in the order of the file: 0 is the first one. All of
+ *        them by default (-1). The geometries of most robots have no name, and a body can have some of each color.
+ *
+ * Example usage:
+ * @code
+ * scene.set_color("crate", {0, 0.5, 1, 1});
+ * scene.set_color("ur5e_forearm_link", {1, 0.5, 0, 1}, 0);  // only its first geometry
+ * @endcode
+ *
+ * For the color of a site, see DQ_MujocoInterface::set_site_properties().
+ *
+ * @throws std::invalid_argument If there is nothing with that name, the body does not have that geometry, or the color is
+ *         not valid
+ */
+void DQ_MujocoSceneBuilder::set_color(const std::string& name, const Vector4d& rgba, const int& geometry)
+{
+    const std::string function_name = error_msg_layout_ + "set_color";
+    if (!(rgba.array() >= 0 && rgba.array() <= 1).all())
+        throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+    const std::vector<mjsGeom*> geoms = impl_->geoms_of(name, function_name);
+    if (geometry < -1 || geometry >= static_cast<int>(geoms.size()))
+        throw std::invalid_argument(function_name + ". \"" + name + "\" has no geometry " + std::to_string(geometry)
+                                    + ": it has " + std::to_string(geoms.size()) + ".");
+    const Eigen::Vector4f color = rgba.cast<float>();
+    for (std::size_t i = 0; i < geoms.size(); i++)
+        if (geometry < 0 || static_cast<int>(i) == geometry)
+            Impl::set_rgba(geoms[i], color.data());
 }
 
 /**

@@ -90,6 +90,7 @@ set(TESTS
     scene_builder_object_on_a_body_with_a_class
     scene_builder_friction
     scene_builder_materials
+    scene_builder_colors
     scene_builder_planes
     scene_builder_terrain
     scene_builder_meshes

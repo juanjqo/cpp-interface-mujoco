@@ -266,7 +266,6 @@ public:
 
     // Change an object: a body with a single geometry, as those of add_box(), etc.
     void set_shape(const std::string& name, const SITE_SHAPE& shape, const Eigen::Vector3d& size);
-    void set_color(const std::string& name, const Eigen::Vector4d& rgba);
     void set_mass(const std::string& name, const double& mass);
     void set_body(const std::string& name, const BODY& body);  // how it moves
     // Whether the geometries of a body collide (e.g., false for a KINEMATIC handle that is only seen
@@ -274,6 +273,8 @@ public:
     void set_collisions(const std::string& bodyname, const bool& flag);
     // Sliding friction of the contacts of a body (or the floor), whatever that of the other body
     void set_friction(const std::string& bodyname, const double& friction);
+    // The color of a body, e.g., one of a robot, (or of the floor), or only of one of its geometries, by its number: 0, 1, ...
+    void set_color(const std::string& name, const Eigen::Vector4d& rgba, const int& geometry = -1);
     // What a body (or the floor) or a site looks made of in the images of Filament: metallic is 1 for a metal and 0 for
     // anything else, and roughness goes from 0 (polished) to 1 (matte). See DQ_MujocoInterface::set_image_renderer()
     void set_material(const std::string& name, const double& metallic, const double& roughness,

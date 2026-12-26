@@ -4427,6 +4427,21 @@ public:
             });
             break;
         }
+        case Action::SET_COLOR:
+        {
+            entry.label = "change the color of " + name;
+            const Vector4d rgba(edit.rgba[0], edit.rgba[1], edit.rgba[2], edit.rgba[3]);
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                entry.undo.colors = scene.impl_->colors_of(name);
+                if (!edit.colors.empty())
+                    scene.impl_->restore_colors(name, edit.colors);
+                else if (edit.geometries.empty())
+                    scene.set_color(name, rgba);
+                for (const int& geometry : edit.colors.empty() ? edit.geometries : std::vector<int>())
+                    scene.set_color(name, rgba, geometry);
+            });
+            break;
+        }
         case Action::SET_PARENT:
         {
             // It stays where it is now in the world, unless the edit has its pose
