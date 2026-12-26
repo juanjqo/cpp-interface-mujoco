@@ -39,7 +39,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(dqrobotics-interface-mujoco
-        VERSION 1.10.3
+        VERSION 1.10.4
         DESCRIPTION "An unofficial DQ Robotics interface for C++20 to interact with Mujoco."
         HOMEPAGE_URL "https://github.com/juanjqo/cpp-interface-mujoco"
         LANGUAGES CXX)
