@@ -4812,7 +4812,8 @@ static void image_renderer_in_window()
     };
     CHECK(!changes([]() {}));
     CHECK(changes([&]() { mi.add_reference_frame("frame", 1.5, 0.05); }));
-    CHECK(changes([&]() { mi.add_trajectory("line", {-1*i_ - 1*j_ + 1.5*k_, 1*i_ + 1*j_ + 1.5*k_}); }));
+    // Just over the box: higher, it is out of the image with some sizes of the window (e.g., in the Retina screens of macOS)
+    CHECK(changes([&]() { mi.add_trajectory("line", {-1*i_ - 1*j_ + 1.1*k_, 1*i_ + 1*j_ + 1.1*k_}); }));
     CHECK(changes([&]() { mi.set_body_pose("box", 1 + E_*0.5*(0.8*k_)); }));
     CHECK(changes([&]() { mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::WIREFRAME); }));
     mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::NORMAL);
