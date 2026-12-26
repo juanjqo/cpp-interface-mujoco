@@ -3458,6 +3458,7 @@ void DQ_MujocoSceneBuilder::set_texture_repeat(const std::string& name, const Ve
         throw std::invalid_argument(function_name + ". \"" + name + "\" has no image.");
 }
 
+/// @cond IMPLEMENTATION
 void DQ_MujocoSceneBuilder::Impl::set_map(const std::string& name, const std::string& file, const mjtTextureRole& role,
                                           const ELEMENT& type, const std::string& function_name)
 {
@@ -3498,6 +3499,7 @@ void DQ_MujocoSceneBuilder::Impl::set_map(const std::string& name, const std::st
         });
     }
 }
+/// @endcond
 
 /**
  * @brief Give relief to a body or a site, in the images rendered with Filament, e.g., the joints between the bricks of a wall
