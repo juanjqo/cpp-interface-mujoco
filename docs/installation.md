@@ -211,7 +211,7 @@ apt repository builds its C++ libraries. With the prerequisites above, `libmarin
 installed:
 
 ```shell
-bash tools/bump-changelog.sh   # stamps the rolling version YY.MM.NN (tools/version.sh)
+bash tools/bump-changelog.sh   # stamps the rolling version YY.MM.NNNN (tools/version.sh)
 dpkg-buildpackage -us -uc -b   # the .deb is written to the parent directory
 sudo apt install ../libdqrobotics-interface-mujoco_*.deb
 ```
