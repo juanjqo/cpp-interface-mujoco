@@ -1383,11 +1383,11 @@ void DQ_MujocoSceneBuilder::Impl::add_primitive(const std::string& name, const D
 }
 
 std::string DQ_MujocoSceneBuilder::Impl::add_mesh_asset(const std::string& file, const double& scale,
-                                                        const std::string& function_name)
+                                                        const mjtNum origin[3], const std::string& function_name)
 {
     const std::vector<unsigned char> content = read_file(file, function_name);
 
-    // The name of the mesh has the hash of the file and the scale, so the objects with the same ones share it
+    // The name of the mesh has the hash of the file, the scale and the origin, so the objects with the same ones share it
     const std::string path = scene_path(file, content);
     std::string name = strip_path(path);
     if (scale != 1)
@@ -1396,11 +1396,18 @@ std::string DQ_MujocoSceneBuilder::Impl::add_mesh_asset(const std::string& file,
         std::snprintf(scale_text, sizeof(scale_text), "_x%.17g", scale);
         name += scale_text;
     }
+    if (origin[0] != 0 || origin[1] != 0 || origin[2] != 0)
+    {
+        char origin_text[96];
+        std::snprintf(origin_text, sizeof(origin_text), "_o%.17g_%.17g_%.17g", origin[0], origin[1], origin[2]);
+        name += origin_text;
+    }
     auto add_to = [&](mjSpec* spec) {
         mjsMesh* mesh = mjs_addMesh(spec, nullptr);
         mjs_setName(mesh->element, name.c_str());
         mjs_setString(mesh->file, path.c_str());
         std::fill(mesh->scale, mesh->scale + 3, scale);
+        std::copy(origin, origin + 3, mesh->refpos);
         // The convex hull is what collides, and it has a volume also if the mesh is not closed
         mesh->inertia = mjMESH_INERTIA_CONVEX;
     };
@@ -2324,6 +2331,8 @@ void DQ_MujocoSceneBuilder::add_capsule(const std::string& name, const DQ& pose,
  * @param file Path of an STL (binary), OBJ or MSH file. It is read now, and stored in the scene: it is not
  *        needed later. The colors and textures of the file are not used.
  * @param scale Factor that turns the units of the file into meters, e.g., 0.001 for a file in millimeters.
+ * @param origin The point of the file, as a pure quaternion in its units, that is placed at the pose, instead of the origin of
+ *        the file. It is useful for a part of an assembly, which can be far from it.
  * @param name,body,rgba,mass,parent_body See add_box().
  *
  * @code
@@ -2336,19 +2345,22 @@ void DQ_MujocoSceneBuilder::add_capsule(const std::string& name, const DQ& pose,
  *       on it (or several convex meshes) with parent_body.
  * @note The objects with the same file and scale share the mesh. Large meshes make build() and
  *       DQ_MujocoInterface::edit_scene() slower.
- * @throws std::invalid_argument If the scale is not positive, or as add_box()
+ * @throws std::invalid_argument If the scale is not positive, the origin is not a pure quaternion, or as add_box()
  * @throws std::runtime_error If the file cannot be read, or is not a valid mesh (with MuJoCo's message)
  */
 void DQ_MujocoSceneBuilder::add_mesh(const std::string& name, const DQ& pose, const std::string& file,
                                      const BODY& body, const Vector4d& rgba, const double& mass,
-                                     const double& scale, const std::string& parent_body)
+                                     const double& scale, const std::string& parent_body, const DQ& origin)
 {
     const std::string function_name = error_msg_layout_ + "add_mesh";
+    if (!is_pure_quaternion(origin) || !vec4(origin).allFinite())
+        throw std::invalid_argument(function_name + ". The origin must be a pure quaternion.");
+    const Vector3d point = vec3(origin);
     if (!std::isfinite(scale) || scale <= 0)
         throw std::invalid_argument(function_name + ". The scale must be positive.");
     const std::set<mjsElement*> meshes_before = elements_of(impl_->spec_, mjOBJ_MESH);
     const auto assets_before = impl_->assets_;
-    const std::string mesh = impl_->add_mesh_asset(file, scale, function_name);
+    const std::string mesh = impl_->add_mesh_asset(file, scale, point.data(), function_name);
     try
     {
         const double size[3] = {0, 0, 0};
@@ -2823,7 +2835,7 @@ std::vector<std::string> DQ_MujocoSceneBuilder::add_model_from_file(const std::s
  *
  * The meshes, textures and materials that only it used are removed too, so the same names can be used
  * again (e.g., to add the robot again with the same prefix).
- * @param type Its type, only needed if something else has the same name.
+ * @param type Its type, only needed if something else has the same name. BODY is also for the floor.
  * @throws std::invalid_argument If there is nothing with that name
  */
 void DQ_MujocoSceneBuilder::remove(const std::string& name, const ELEMENT& type)
@@ -2832,7 +2844,9 @@ void DQ_MujocoSceneBuilder::remove(const std::string& name, const ELEMENT& type)
         impl_->remove(name);
     else if (type == ELEMENT::SITE)
         impl_->remove_site(name);
-    else if (name.empty() || name == "world" || !impl_->remove(Impl::to_mujoco(type), name))
+    else if (name.empty() || name == "world"
+             || (!impl_->remove(Impl::to_mujoco(type), name)
+                 && !(type == ELEMENT::BODY && impl_->remove(mjOBJ_GEOM, name))))  // the floor
         throw std::invalid_argument(error_msg_layout_ + "remove. There is no \"" + name + "\" in the scene.");
 }
 

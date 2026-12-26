@@ -95,6 +95,7 @@ set(TESTS
     scene_builder_terrain
     scene_builder_meshes
     edit_scene_meshes
+    edit_scene_floor
     weld_grasp_and_release
     weld_while_running
     weld_after_edits

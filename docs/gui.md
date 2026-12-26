@@ -76,6 +76,13 @@ the names of its joints, bodies, etc. start (`ur5e_elbow_joint`), so the same ro
 the ground, in the nearest free place to where the 3D view looks: move it with the gizmo. Its floor, its lights and its cameras are not
 added, nor its physics options. If they differ from those of the scene, MuJoCo says it in the Messages panel.
 
+**Add > Mesh** adds an object from an STL, OBJ or MSH file, which can also be dropped on the window of the editor. These files do not
+say their units: choose them, and check the size that the window shows. It is a free object of 1 kg, on the ground: change its type, its
+mass, etc. as those of the others. It collides as its convex hull, so a mug is full.
+
+**Add > Floor** adds an infinite floor at z = 0, with collisions, if the scene has none. To change
+its color and its material, or to delete it, select the world in the Scene panel, and then the floor in the Properties panel.
+
 **Duplicate** (Ctrl+D, or a right click in the Scene panel) copies the selected site, camera or light, or a body of the world with
 everything on it: an object, or a whole robot with its joints, actuators and sensors, in the posture that it has now. The
 copy is placed beside the original one, and the names of what it has end in a number: `box_2`, `joint1_2`, ...
@@ -214,11 +221,11 @@ gizmo or in the Properties panel, and save it with **File > Save** (Ctrl+S). The
 file, so that the original is not replaced by accident. Play the simulation to try the model, and reset it to go on.
 
 In the editor, the sites, cameras and lights of the model can also be changed, moved to another body and deleted, and the bodies of
-the world (e.g., an object or a whole robot) renamed and deleted. The shape, the mass, etc. can be changed only in objects with
+the world (e.g., an object or a whole robot) renamed and deleted, and the floor deleted. The shape, the mass, etc. can be changed only in objects with
 one geometry, without joints other than a free one. The material can be changed in any body with a name, also in those of a robot,
 and in the floor: select the world in the Scene panel, and then the floor in the Properties panel. The **File** menu can also open another model or make a
 new scene, and the window asks before it loses changes that are not saved. You can also drop an XML file on the
-window, which asks whether to add it to the scene or to open it, or use **File > Open recent**.
+window, which asks whether to add it to the scene or to open it, or a mesh to add it, or use **File > Open recent**.
 
 The dialog to open and save files has at its left the recent files, some folders and your favorites: the star adds the folder
 that it shows, and a right click removes a favorite. Click a part of the path to go there, or next to it to write one. When a

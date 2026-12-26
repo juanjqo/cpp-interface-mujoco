@@ -174,7 +174,7 @@ public:
                        const double size[3], const BODY& body, const Eigen::Vector4d& rgba,
                        const double& mass, const std::string& parent_body, const std::string& mesh = "");
     // Adds a mesh (the asset) to the scene, with its file, unless it already has it, and returns its name
-    std::string add_mesh_asset(const std::string& file, const double& scale, const std::string& function_name);
+    std::string add_mesh_asset(const std::string& file, const double& scale, const mjtNum origin[3], const std::string& function_name);
     DQ_MujocoRobotDescription add_robot(const DQ_MujocoRobotDescription& robot,
                                         const std::string& prefix, const DQ_robotics::DQ& pose,
                                         const std::string& parent_body);

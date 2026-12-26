@@ -183,7 +183,8 @@ public:
                   const Eigen::Vector4d& rgba = Eigen::Vector4d(0.7, 0.7, 0.7, 1.0),
                   const double& mass = 1.0,
                   const double& scale = 1.0,
-                  const std::string& parent_body = "");
+                  const std::string& parent_body = "",
+                  const DQ_robotics::DQ& origin = DQ_robotics::DQ(0));
     // A plane (e.g., a wall), whose normal is the z axis of its pose: FIXED or KINEMATIC. Its half sizes
     // are only how it is drawn (0: infinite), since its contacts are always infinite
     void add_plane(const std::string& name, const DQ_robotics::DQ& pose,

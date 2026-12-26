@@ -92,7 +92,7 @@ The documentation of each class and method, with all its details, is at
 | `add_floor(name)` | An infinite checkered floor at z = 0 |
 | `add_light(name, position, direction, directional, parent)` | A spot or directional light, on a body (or in the world) |
 | `add_box/sphere/cylinder/capsule(name, x, sizes..., body, rgba, mass, parent)` | A primitive object, `FIXED`, `KINEMATIC` or `FREE`, or `FIXED` to the body `parent` |
-| `add_mesh(name, x, file, body, rgba, mass, scale, parent)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull) |
+| `add_mesh(name, x, file, body, rgba, mass, scale, parent, origin)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull). `origin` is the point of the file placed at `x` |
 | `add_plane(name, x, half_sizes, body, rgba)` | A plane, `FIXED` or `KINEMATIC`, with its normal along the z axis of `x` (its contacts are infinite) |
 | `add_terrain(name, x, heights, resolution, rgba)` | An uneven terrain, from a matrix with its heights on a grid centered at `x` |
 | `add_weld(name, body, other_body)` | A weld between two bodies, disabled at first (see `set_weld_enabled()`) |

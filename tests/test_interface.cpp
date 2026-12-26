@@ -3409,9 +3409,14 @@ static void scene_builder_meshes()
     builder.add_mesh("tool", x_tool, stl, BODY::FIXED, gray, 0.1, 0.5, "arm_link6");
     CHECK(builder.build().assets.size() == 3);  // each file once
 
+    // With other origin: the center of the base of the box, in the units of the file
+    builder.add_mesh("centered", 1 + 0.5*E_*(6.0*i_), obj, BODY::FIXED, gray, 1, 0.001, "", 50*i_ + 100*j_);
+    CHECK(builder.build().assets.size() == 3);
+
     // Invalid calls, which change nothing
     const std::string xml = builder.build().xml;
     const std::string valid = directory.write("valid.obj", box_file({1, 1, 1}, false));
+    CHECK_THROWS(std::invalid_argument, builder.add_mesh("d", DQ(1), valid, BODY::FIXED, gray, 1, 1, "", DQ(1)));
     CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), (directory.path / "missing.stl").string()));
     CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.path.string()));
     CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.write("bad.stl", "this is not a mesh")));
@@ -3437,6 +3442,8 @@ static void scene_builder_meshes()
     CHECK(error_of(mi.get_center_of_mass("a") - (x_a*(1 + 0.5*E_*center)).translation()) < 1e-6);
     CHECK_NEAR(pose_error(mi.get_body_pose("tool"), mi.get_body_pose("arm_link6")*x_tool), 0.0);
 
+    CHECK(error_of(mi.get_center_of_mass("centered") - (6.0*i_ + 0.025*k_)) < 1e-6);
+
     // They fall 2 cm and rest on the floor, with the same size
     for (int i = 0; i < 500; i++)
         mi.trigger_next_simulation_step();
@@ -3447,7 +3454,37 @@ static void scene_builder_meshes()
     builder.remove("a");
     CHECK(builder.build().assets.size() == 3);
     builder.remove("a2");
+    CHECK(builder.build().assets.size() == 3);
+    builder.remove("centered");
     CHECK(builder.build().assets.size() == 2);
+}
+
+static void edit_scene_floor()
+{
+    // The floor is added to a loaded scene and removed, also by its type, with its texture and its material
+    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
+    DQ_MujocoSceneBuilder builder;
+    builder.add_sphere("ball", 1 + 0.5*E_*(0.12*k_), 0.1, BODY::FREE);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    auto fall = [&]() {
+        for (int i = 0; i < 500; i++)
+            mi.trigger_next_simulation_step();
+        return mi.get_base_pose("ball").translation().q(3);
+    };
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_floor(); });
+    CHECK(std::abs(fall() - 0.1) < 0.005);
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("floor", ELEMENT::SITE); }));
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("floor", ELEMENT::BODY); });
+    CHECK(fall() < 0);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.add_floor();  // the names are free
+        scene.remove("floor");
+        scene.add_floor();
+    });
+    mi.reset_simulation("home");
+    CHECK(std::abs(fall() - 0.1) < 0.005);
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("other", ELEMENT::BODY); }));
 }
 
 static void edit_scene_meshes()
@@ -7546,6 +7583,7 @@ int main(int argc, char** argv)
         {"scene_builder_terrain", scene_builder_terrain},
         {"scene_builder_meshes", scene_builder_meshes},
         {"edit_scene_meshes", edit_scene_meshes},
+        {"edit_scene_floor", edit_scene_floor},
         {"weld_grasp_and_release", weld_grasp_and_release},
         {"weld_while_running", weld_while_running},
         {"weld_after_edits", weld_after_edits},
