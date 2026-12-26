@@ -22,6 +22,13 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 namespace DQ_robotics_extensions
 {
 
+// The values that set_material() gives to each MATERIAL
+struct MaterialValues
+{
+    double metallic, roughness;
+};
+MaterialValues material_values(const DQ_MujocoSceneBuilder::MATERIAL& material);
+
 class DQ_MujocoSceneBuilder::Impl
 {
 public:
@@ -121,6 +128,9 @@ public:
     mjsGeom* object_geom(const std::string& name) const;
     // The geometries of a body, or the floor (a geometry of the world). It throws if there are none
     std::vector<mjsGeom*> geoms_of(const std::string& bodyname, const std::string& function_name) const;
+    // The names of the materials of those geometries (empty: without one), to undo set_material()
+    std::vector<std::string> materials_of(const std::string& bodyname) const;
+    void restore_materials(const std::string& bodyname, const std::vector<std::string>& materials);
     struct ObjectEdit
     {
         bool new_shape = false, new_color = false, new_mass = false, new_friction = false, new_collisions = false,

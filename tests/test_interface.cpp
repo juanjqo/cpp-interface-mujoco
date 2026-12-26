@@ -4622,6 +4622,9 @@ static void scene_builder_materials()
     CHECK_THROWS(std::invalid_argument, scene.set_material("box", -0.1, 0.5));
     CHECK_THROWS(std::invalid_argument, scene.set_material("box", 0, 1.1));
     CHECK_THROWS(std::invalid_argument, scene.set_material("box", std::nan(""), 0.5));
+    using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
+    scene.set_material("arm_link3", MATERIAL::POLISHED_METAL);
+    CHECK_THROWS(std::invalid_argument, scene.set_material("unknown", MATERIAL::RUBBER));
 
     char error[500] = "";
     const std::filesystem::path folder = empty_folder("scene_builder_materials");
@@ -4639,6 +4642,11 @@ static void scene_builder_materials()
     CHECK_NEAR(m->mat_metallic[link], 1);
     CHECK_NEAR(m->mat_rgba[4*link + 2], 0.8);  // it keeps the color of the model
     CHECK_NEAR(m->mat_metallic[material_of("arm_link2")], 0.5);  // it had the same material, and it is not changed
+    CHECK_NEAR(m->mat_metallic[material_of("arm_link3")], 1);
+    CHECK_NEAR(m->mat_roughness[material_of("arm_link3")], 0.1);
+    // What is not used any more is not written
+    CHECK(mj_name2id(m, mjOBJ_MATERIAL, " metallic=0.5 roughness=0.75") == box);
+    CHECK(mj_name2id(m, mjOBJ_MATERIAL, " metallic=1 roughness=0.25") < 0);
     // The floor keeps its texture
     const int floor = m->geom_matid[mj_name2id(m, mjOBJ_GEOM, "floor")];
     CHECK_NEAR(m->mat_roughness[floor], 0.5);

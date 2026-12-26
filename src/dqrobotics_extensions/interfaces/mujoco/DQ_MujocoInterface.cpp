@@ -4373,6 +4373,18 @@ public:
                 entry.object = values;
             break;
         }
+        case Action::SET_MATERIAL:
+        {
+            entry.label = "change the material of " + name;
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                entry.undo.materials = scene.impl_->materials_of(name);
+                if (!edit.materials.empty())
+                    scene.impl_->restore_materials(name, edit.materials);
+                else
+                    scene.set_material(name, edit.metallic, edit.roughness);
+            });
+            break;
+        }
         case Action::SET_PARENT:
         {
             // It stays where it is now in the world, unless the edit has its pose

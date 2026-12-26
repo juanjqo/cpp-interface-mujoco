@@ -203,6 +203,27 @@ void remove_unused(mjSpec* robot)
         mjs_delete(robot, e);
 }
 
+// The end of the name of the materials that set_material() adds: " metallic=1 roughness=0.2"
+const std::string material_suffix = " metallic=";
+
+/**
+ * @brief remove_unused_materials removes the materials that set_material() added and that nothing uses, since each change
+ *        adds another one (e.g., while the user tries some of them in the GUI). It is for a copy that is going to be written.
+ */
+void remove_unused_materials(mjSpec* spec)
+{
+    std::set<mjsElement*> unused;
+    for (mjsElement* e : elements_of(spec, mjOBJ_MATERIAL))
+        if (mjs_getName(e)->find(material_suffix) != std::string::npos)
+            unused.insert(e);
+    if (unused.empty())
+        return;
+    for (mjsElement* e : used_assets(spec))
+        unused.erase(e);
+    for (mjsElement* e : unused)
+        mjs_delete(spec, e);
+}
+
 /**
  * @brief delete_default_class deletes a default class, and the ones inside it.
  * @return False if there is no class with that name.
@@ -395,6 +416,21 @@ std::vector<int> root_bodies(const mjModel* model)
 //--------------------------------------------------------------------------------------------------
 // Impl
 //--------------------------------------------------------------------------------------------------
+
+MaterialValues material_values(const DQ_MujocoSceneBuilder::MATERIAL& material)
+{
+    using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
+    switch (material)
+    {
+    case MATERIAL::POLISHED_METAL: return {1.0, 0.1};
+    case MATERIAL::BRUSHED_METAL:  return {1.0, 0.4};
+    case MATERIAL::METALLIC_PAINT: return {0.5, 0.3};
+    case MATERIAL::GLOSSY_PLASTIC: return {0.0, 0.2};
+    case MATERIAL::MATTE_PLASTIC:  return {0.0, 0.5};
+    case MATERIAL::RUBBER:         return {0.0, 0.9};
+    }
+    throw std::invalid_argument("Unknown material.");
+}
 
 DQ_MujocoSceneBuilder::Impl::Impl(const std::string& name)
 {
@@ -977,6 +1013,23 @@ std::vector<mjsGeom*> DQ_MujocoSceneBuilder::Impl::geoms_of(const std::string& b
     else
         throw std::invalid_argument(function_name + ". There is no body \"" + bodyname + "\" in the scene.");
     return geoms;
+}
+
+std::vector<std::string> DQ_MujocoSceneBuilder::Impl::materials_of(const std::string& bodyname) const
+{
+    std::vector<std::string> materials;
+    for (const mjsGeom* geom : geoms_of(bodyname, "materials_of"))
+        materials.push_back(*geom->material);
+    return materials;
+}
+
+void DQ_MujocoSceneBuilder::Impl::restore_materials(const std::string& bodyname, const std::vector<std::string>& materials)
+{
+    const std::vector<mjsGeom*> geoms = geoms_of(bodyname, "restore_materials");
+    if (geoms.size() != materials.size())
+        throw std::invalid_argument("\"" + bodyname + "\" has other geometries now.");
+    for (std::size_t i = 0; i < geoms.size(); i++)
+        mjs_setString(geoms[i]->material, materials[i].c_str());
 }
 
 mjsGeom* DQ_MujocoSceneBuilder::Impl::object_geom(const std::string& name) const
@@ -1764,6 +1817,7 @@ std::string DQ_MujocoSceneBuilder::Impl::to_xml() const
     // Write the inertia of every body: MuJoCo does not write a zero mass of a default class of geometries (e.g.,
     // that of the collision geometries of many robots), so their bodies would be heavier in the XML
     copy.spec->compiler.saveinertial = 1;
+    remove_unused_materials(copy.spec);
 
     ScopedVFS vfs;
     for (const auto& [name, content] : assets_)
@@ -1820,6 +1874,7 @@ DQ_MujocoSceneBuilder::Impl::SavedScene DQ_MujocoSceneBuilder::Impl::save(const 
     if (!copy.spec)
         throw std::runtime_error(function_name + ". Failed to copy the scene.");
     copy.spec->compiler.saveinertial = 1;  // as in to_xml()
+    remove_unused_materials(copy.spec);
 
     // MuJoCo does not write the folders of the attached models (their meshdir, texturedir and own folder), so
     // their files would be lost, or worse, replaced by others with the same name: all the paths are written again,
@@ -2885,7 +2940,8 @@ void DQ_MujocoSceneBuilder::set_friction(const std::string& bodyname, const doub
 
 /**
  * @brief Set what a body looks made of, in the images rendered with Filament (see DQ_MujocoInterface::set_image_renderer())
- * @param bodyname The body (an object, or a body of the scene or of a robot), or the floor. Its children are not changed.
+ * @param bodyname The body (an object, or a body of the scene or of a robot), or a geometry, e.g., the floor. The children
+ *        of the body are not changed.
  * @param metallic 1 for a metal (its color is that of its reflections), and 0 for anything else, e.g., plastic or rubber.
  * @param roughness From 0 (polished: it reflects as a mirror) to 1 (matte). About 0.3 for machined aluminium or glossy
  *        plastic, and 0.8 for rubber or fabric.
@@ -2907,14 +2963,13 @@ void DQ_MujocoSceneBuilder::set_material(const std::string& bodyname, const doub
         throw std::invalid_argument(function_name + ". The values must be between 0 and 1.");
     // The materials are shared (also by other bodies), so each combination is another material: a copy of the one that
     // the geometry has
-    const std::string suffix_start = " metallic=";
     std::ostringstream suffix;
     suffix.imbue(std::locale::classic());
-    suffix << suffix_start << metallic << " roughness=" << roughness;
+    suffix << material_suffix << metallic << " roughness=" << roughness;
     for (mjsGeom* geom : impl_->geoms_of(bodyname, function_name))
     {
         const std::string old_name = *geom->material;
-        const std::string new_name = old_name.substr(0, old_name.find(suffix_start)) + suffix.str();
+        const std::string new_name = old_name.substr(0, old_name.find(material_suffix)) + suffix.str();
         if (!mjs_findElement(impl_->spec_, mjOBJ_MATERIAL, new_name.c_str()))
         {
             mjsMaterial* material = mjs_addMaterial(impl_->spec_, nullptr);
@@ -2943,6 +2998,24 @@ void DQ_MujocoSceneBuilder::set_material(const std::string& bodyname, const doub
         }
         mjs_setString(geom->material, new_name.c_str());
     }
+}
+
+/**
+ * @brief Set what a body looks made of, in the images rendered with Filament, with one of the materials of MATERIAL
+ * @param bodyname The body, or a geometry, e.g., the floor
+ * @param material The material. It keeps the color of the body: e.g., a yellow one makes gold with POLISHED_METAL.
+ *
+ * Example usage:
+ * @code
+ * scene.set_material("ball", DQ_MujocoSceneBuilder::MATERIAL::POLISHED_METAL);
+ * @endcode
+ *
+ * @throws std::invalid_argument If there is no body with that name, or it has no geometries
+ */
+void DQ_MujocoSceneBuilder::set_material(const std::string& bodyname, const MATERIAL& material)
+{
+    const MaterialValues values = material_values(material);
+    set_material(bodyname, values.metallic, values.roughness);
 }
 
 /**

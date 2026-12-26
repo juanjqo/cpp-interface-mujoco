@@ -11,6 +11,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include "DQ_MujocoCameras.h"
 #include "DQ_MujocoLogo.h"
 #include "DQ_MujocoOpenUrl.h"
+#include "DQ_MujocoSceneBuilderImpl.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -1529,7 +1530,8 @@ void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, con
         show_camera_window(edit.name, false);
         show_camera_window(name, true);
     }
-    added_.insert({edit.type, name});
+    if (edit.action != SceneEdit::Action::SET_MATERIAL)  // also those of the model have one
+        added_.insert({edit.type, name});
     const int id = mj_name2id(m, edit.type, name.c_str());
     if (id < 0)
         return;
@@ -4203,6 +4205,23 @@ void MujocoGui::_properties_panel(const Frame& frame)
             && ImGui::CollapsingHeader("Object", ImGuiTreeNodeFlags_DefaultOpen))
             _object_section(m, b);
 
+        if (_can_set_material(m, mjOBJ_BODY, b) && ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen))
+            _material_section(frame, mjOBJ_BODY, b);
+
+        // The floor, etc., which are not selected with a click
+        if (b == 0 && is_editor_ && m->body_geomnum[0] > 0
+            && ImGui::CollapsingHeader("Geometries", ImGuiTreeNodeFlags_DefaultOpen))
+            for (int g = m->body_geomadr[0]; g < m->body_geomadr[0] + m->body_geomnum[0]; g++)
+            {
+                ImGui::PushID(g);
+                if (ImGui::TextLink(object_label(m, mjOBJ_GEOM, g, "geometry").c_str()))
+                {
+                    _select(m, mjOBJ_GEOM, g);
+                    reveal_selection_ = true;
+                }
+                ImGui::PopID();
+            }
+
         for (const Harness& harness : frame.harnesses)
             if (harness.body == b && ImGui::CollapsingHeader("Harness", ImGuiTreeNodeFlags_DefaultOpen))
                 _harness_section(harness);
@@ -4382,6 +4401,11 @@ void MujocoGui::_object_properties(const Frame& frame)
             row("Friction", "%.4g", m->geom_friction[3 * i]);
             ImGui::EndTable();
         }
+        if (_can_set_material(m, mjOBJ_GEOM, i))
+        {
+            ImGui::SeparatorText("Material");
+            _material_section(frame, mjOBJ_GEOM, i);
+        }
     }
 }
 
@@ -4444,7 +4468,7 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
         now.friction = m->geom_friction[3 * g];
         now.collides = m->geom_contype[g] || m->geom_conaffinity[g];
         now.body = has_free_joint(m, b) ? Movable::FREE : m->body_mocapid[b] >= 0 ? Movable::KINEMATIC : Movable::FIXED;
-        const bool editing = (draft_.changed || draft_.sent) && draft_.edit.name == name;
+        const bool editing = (draft_.changed || draft_.sent) && draft_.edit.action == now.action && draft_.edit.name == name;
         SceneEdit edit = editing ? draft_.edit : now;
 
         auto label = [](const char* text) {
@@ -4515,6 +4539,130 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
         _duplicate_selection(m);
     if (added && ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
         _remove_selection(m);
+}
+
+/**
+ * @brief _can_set_material whether the Properties panel can change the material of a body or a geometry: in the editor, any
+ *        with a name, and otherwise the objects added in the GUI.
+ */
+bool MujocoGui::_can_set_material(const mjModel* m, const int& type, const int& id) const
+{
+    const char* name = mj_id2name(m, type, id);
+    if (!name)
+        return false;
+    if (type == mjOBJ_GEOM)  // set_material() looks for a body with that name first
+        return is_editor_ && mj_name2id(m, mjOBJ_BODY, name) < 0;
+    return id > 0 && m->body_geomnum[id] > 0 && (is_editor_ || _was_added(m, type, id));
+}
+
+/**
+ * @brief _material_section edits what a body or a geometry looks made of (DQ_MujocoSceneBuilder::set_material()).
+ */
+void MujocoGui::_material_section(const Frame& frame, const int& type, const int& id)
+{
+    using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
+    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
+    static constexpr std::pair<const char*, MATERIAL> materials[] = {
+        {"Polished metal", MATERIAL::POLISHED_METAL}, {"Brushed metal", MATERIAL::BRUSHED_METAL},
+        {"Metallic paint", MATERIAL::METALLIC_PAINT}, {"Glossy plastic", MATERIAL::GLOSSY_PLASTIC},
+        {"Matte plastic", MATERIAL::MATTE_PLASTIC},   {"Rubber", MATERIAL::RUBBER}};
+    const mjModel* m = frame.m;
+    SceneEdit edit;
+    edit.action = SceneEdit::Action::SET_MATERIAL;
+    edit.type = static_cast<mjtObj>(type);
+    edit.name = mj_id2name(m, type, id);
+
+    // The values that it has now: those of the geometries that are seen (the others are for the collisions)
+    const int first = type == mjOBJ_GEOM ? id : m->body_geomadr[id];
+    const int count = type == mjOBJ_GEOM ? 1 : m->body_geomnum[id];
+    bool any_seen = false;
+    for (int g = first; g < first + count; g++)
+        any_seen |= m->geom_group[g] < 3;
+    bool is_default = true, is_mixed = false, is_first = true;
+    for (int g = first; g < first + count; g++)
+    {
+        if (any_seen && m->geom_group[g] >= 3)
+            continue;
+        const int material = m->geom_matid[g];
+        const bool no_values = material < 0 || m->mat_metallic[material] < 0 || m->mat_roughness[material] < 0;
+        const double metallic = no_values ? edit.metallic : m->mat_metallic[material];
+        const double roughness = no_values ? edit.roughness : m->mat_roughness[material];
+        if (is_first)
+        {
+            is_default = no_values;
+            edit.metallic = metallic;
+            edit.roughness = roughness;
+        }
+        else
+            is_mixed |= no_values != is_default || metallic != edit.metallic || roughness != edit.roughness;
+        is_first = false;
+    }
+    if ((draft_.changed || draft_.sent) && draft_.edit.action == edit.action && draft_.edit.type == type
+        && draft_.edit.name == edit.name)
+    {
+        edit = draft_.edit;
+        is_default = is_mixed = false;
+    }
+
+    auto label = [](const char* text) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+    };
+    bool changed = false;
+    const char* look = is_mixed ? "Several" : is_default ? "Default" : "Custom";
+    auto is_like = [&](const MATERIAL& material) {
+        const MaterialValues values = material_values(material);
+        return !is_mixed && !is_default && std::abs(values.metallic - edit.metallic) < 1e-3
+               && std::abs(values.roughness - edit.roughness) < 1e-3;
+    };
+    for (const auto& [name, material] : materials)
+        if (is_like(material))
+            look = name;
+    label("Made of");
+    if (ImGui::BeginCombo("##material", look))
+    {
+        for (const auto& [name, material] : materials)
+            if (ImGui::Selectable(name, is_like(material)))
+            {
+                edit.metallic = material_values(material).metallic;
+                edit.roughness = material_values(material).roughness;
+                changed = true;
+            }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("It keeps its color: e.g., gold is a yellow metal");
+    // Two decimals: each combination is another material in the file
+    auto slider = [&](const char* text, const char* id, double& value, const char* tooltip) {
+        label(text);
+        float number = static_cast<float>(value);
+        if (ImGui::SliderFloat(id, &number, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+        {
+            value = std::round(100.0 * number) / 100.0;
+            changed = true;
+        }
+        ImGui::SetItemTooltip("%s", tooltip);
+    };
+    slider("Metallic", "##metallic", edit.metallic, "1 for a metal, and 0 for anything else");
+    slider("Roughness", "##roughness", edit.roughness, "From 0 (polished) to 1 (matte)");
+    if (changed)
+    {
+        draft_.edit = edit;
+        draft_.changed = true;
+        draft_.sent = false;
+    }
+
+    // The classic renderer does not show it
+    if (frame.view_mode == VIEW_MODE::REALISTIC)
+        return;
+    const bool available = DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped(available ? "It is only seen in the realistic view."
+                                 : "It is only seen in the realistic view, which this library was built without.");
+    ImGui::PopStyleColor();
+    if (available && ImGui::Button("Realistic view", ImVec2(-FLT_MIN, 0)))
+        _call([](DQ_MujocoInterface& mi) { mi.set_view_mode(VIEW_MODE::REALISTIC); }, "The view mode was not changed");
 }
 
 /**

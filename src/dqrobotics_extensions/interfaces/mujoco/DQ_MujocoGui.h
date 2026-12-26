@@ -297,7 +297,7 @@ public:
      */
     struct SceneEdit
     {
-        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT };
+        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
         mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, or mjOBJ_BODY: an object with physics
@@ -320,6 +320,10 @@ public:
         double friction = 0;
         bool collides = true;
         Movable body = Movable::FIXED;
+        // SET_MATERIAL: of a body, or of a geometry (type mjOBJ_GEOM)
+        double metallic = 0;
+        double roughness = 0.5;
+        std::vector<std::string> materials;  // to undo it: the names of those that its geometries had, instead of the values
     };
 
     /**
@@ -768,6 +772,8 @@ private:
     // The field to rename an object, on the body with name body_name
     void _name_field(const int& type, const char* name, const char* body_name);
     void _object_section(const mjModel* m, const int& body);
+    bool _can_set_material(const mjModel* m, const int& type, const int& id) const;
+    void _material_section(const Frame& frame, const int& type, const int& id);
     void _finish_object_edit();
     void _request_edit(const SceneEdit& edit);
     void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);

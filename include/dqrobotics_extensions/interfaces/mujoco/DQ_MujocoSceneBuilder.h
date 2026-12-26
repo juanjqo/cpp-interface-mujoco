@@ -105,6 +105,26 @@ public:
         LIGHT
     };
 
+    /**
+     * @brief Some materials for set_material(), with their values of metallic and roughness. They do not change the color.
+     *
+     * - POLISHED_METAL: 1 and 0.1 (it reflects almost as a mirror).
+     * - BRUSHED_METAL: 1 and 0.4 (e.g., machined aluminium).
+     * - METALLIC_PAINT: 0.5 and 0.3 (e.g., that of a car).
+     * - GLOSSY_PLASTIC: 0 and 0.2.
+     * - MATTE_PLASTIC: 0 and 0.5.
+     * - RUBBER: 0 and 0.9 (also for fabric or cardboard).
+     */
+    enum class MATERIAL
+    {
+        POLISHED_METAL,
+        BRUSHED_METAL,
+        METALLIC_PAINT,
+        GLOSSY_PLASTIC,
+        MATTE_PLASTIC,
+        RUBBER
+    };
+
     explicit DQ_MujocoSceneBuilder(const std::string& name = "scene");
     ~DQ_MujocoSceneBuilder();
     DQ_MujocoSceneBuilder(const DQ_MujocoSceneBuilder&) = delete;
@@ -253,6 +273,7 @@ public:
     // What a body (or the floor) looks made of in the images of Filament: metallic is 1 for a metal and 0 for anything
     // else, and roughness goes from 0 (polished) to 1 (matte). See DQ_MujocoInterface::set_image_renderer()
     void set_material(const std::string& bodyname, const double& metallic, const double& roughness);
+    void set_material(const std::string& bodyname, const MATERIAL& material);
 
     DQ_MujocoModel build() const;
 

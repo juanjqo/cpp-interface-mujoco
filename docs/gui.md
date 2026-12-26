@@ -62,6 +62,10 @@ The menu also adds **objects with physics**: a box, a sphere, a cylinder or a ca
 name, shape, size, color, mass and friction, whether they collide, and their type: free, fixed or kinematic (it moves and
 pushes the others, but nothing moves it). The mass stays the same when the size changes.
 
+**Material**, below them, is what the object looks made of: metal, paint, plastic or rubber, or your own values of **Metallic** and
+**Roughness**. It keeps its color: gold is a yellow metal. It is only seen in the
+[view mode](visualization.md#view-modes) `REALISTIC` and in the [realistic images](#realistic-images).
+
 **Duplicate** (Ctrl+D, or a right click in the Scene panel) copies the selected site, camera or light, or a body of the world with
 everything on it: an object, or a whole robot with its joints, actuators and sensors, in the posture that it has now. The
 copy is placed beside the original one, and the names of what it has end in a number: `box_2`, `joint1_2`, ...
@@ -201,7 +205,8 @@ file, so that the original is not replaced by accident. Play the simulation to t
 
 In the editor, the sites, cameras and lights of the model can also be changed, moved to another body and deleted, and the bodies of
 the world (e.g., an object or a whole robot) renamed and deleted. The shape, the mass, etc. can be changed only in objects with
-one geometry, without joints other than a free one. The **File** menu can also open another model or make a
+one geometry, without joints other than a free one. The material can be changed in any body with a name, also in those of a robot,
+and in the floor: select the world in the Scene panel, and then the floor in the Properties panel. The **File** menu can also open another model or make a
 new scene, and the window asks before it loses changes that are not saved. To open a model, you can also drop its XML file on
 the window, or use **File > Open recent**.
 
@@ -298,6 +303,7 @@ using RENDERER = DQ_MujocoInterface::RENDERER;
 
 scene.set_material("gold_ball", 1.0, 0.2);  // DQ_MujocoSceneBuilder: a metal, polished
 scene.set_material("arm_link1", 0.0, 0.3);  // plastic or paint, glossy
+scene.set_material("wheel", DQ_MujocoSceneBuilder::MATERIAL::RUBBER);  // or one of a list
 ...
 if (DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
     mi.set_image_renderer(RENDERER::FILAMENT);
