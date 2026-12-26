@@ -476,9 +476,9 @@ static void trails_follow_their_sources()
     CHECK(points.size() == 1);
     CHECK_NEAR(points.front().q(3), 2.0);
 
-    // While it runs in real time
+    // While it runs
     mi.start_simulation();
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    simulate_for(mi, 0.2);
     CHECK(mi.get_trajectory("body").size() > 10);
     mi.stop_simulation();
 }
@@ -725,7 +725,7 @@ static void support_polygon()
 
     // The same while it runs
     mi.start_simulation();
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    simulate_for(mi, 0.05);
     check("pelvis", both_feet);
     check_margin("pelvis", 0.06);
     mi.stop_simulation();
@@ -1949,7 +1949,7 @@ static void edit_scene_sensors_while_running()
             scene.add_touch_sensor(leg + "_touch", 1 + 0.5*E_*(-0.15*k_), {0.04, 0.04, 0.04},  // at the foot
                                    "dog_" + leg + "_calf");
     });
-    sleep_for(0.5);
+    simulate_for(mi, 0.5);
     // The IMU of the model and the new one measure the same; the feet hold the weight of the robot
     CHECK(error_of(mi.get_imu_linear_acceleration("trunk_imu") - mi.get_imu_linear_acceleration(dog.imu_site)) < 1e-6);
     double total = 0;
@@ -2065,7 +2065,7 @@ static void weld_while_running()
     DQ_MujocoInterface mi(HEADLESS);
     mi.load_model(builder.build());
     mi.start_simulation();
-    sleep_for(0.05);
+    simulate_for(mi, 0.05);
     mi.set_weld_enabled("grasp", true);
     CHECK(mi.is_weld_enabled("grasp"));
     for (int i = 1; i <= 100; i++)
@@ -2251,7 +2251,7 @@ static void contacts()
     };
     check();
     mi.start_simulation();
-    sleep_for(0.05);
+    simulate_for(mi, 0.05);
     check();
     mi.stop_simulation();
 
@@ -2307,7 +2307,7 @@ static void contacts_of_robots()
         scene.remove(dog.floating_base);
         scene.add_box("crate", x_crate, {0.05, 0.05, 0.05}, BODY::KINEMATIC);
     });
-    sleep_for(0.05);
+    simulate_for(mi, 1.0);  // the crate pushes the arm away, which bounces on it: until it rests
     bool touches = false;
     for (const auto& c : mi.get_contacts("arm_base"))  // the whole arm
         touches = touches || c.other_body == "crate";
@@ -2353,7 +2353,7 @@ static void distances()
     };
     check_all();
     mi.start_simulation();  // the same while it runs, with other data
-    sleep_for(0.02);
+    simulate_for(mi, 0.02);
     check_all();
     mi.stop_simulation();
 
@@ -3128,7 +3128,7 @@ static void edit_scene_robot_with_meshes()
         mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {  // shares the files of the first one
             b = scene.add_robot(meshed_robot_variant(), "b_", x_b);
         });
-        sleep_for(0.5);
+        simulate_for(mi, 0.5);
         mi.stop_simulation();
         // They started at home, and the actuators hold it
         CHECK((mi.get_joint_positions(a.joint_names) - meshed_robot_q_home()).norm() < 0.05);
@@ -3790,7 +3790,7 @@ static void edit_scene_meshes()
         mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("a"); });
         mi.edit_scene(add("a"));
         mi.edit_scene(add("b"));  // shares the mesh
-        sleep_for(0.1);
+        simulate_for(mi, 0.1);
         for (const std::string name : {"a", "b"})
             CHECK(mi.get_base_pose(name).translation().q(3) < 1.0);  // they fall
         CHECK(mi.get_floating_base_names().size() >= 2);
@@ -6361,7 +6361,7 @@ static void state_while_running()
     mi.load_model(scene_with_states().build());
     mi.reset_simulation("home");
     mi.start_simulation();
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    simulate_for(mi, 0.05);
     const auto state = mi.get_state();
     simulate_for(mi, 0.3);
     CHECK(mi.get_simulation_time() > state.time() + 0.2);
@@ -7038,7 +7038,8 @@ static void write_recording(const std::string& file)
 // That recording, of this version or of another one
 static void check_recording(const std::string& file)
 {
-    const TestDirectory folder("dq_mujoco_test_check_recording");
+    // Two tests call it, maybe at the same time: each one with its folder
+    const TestDirectory folder("dq_mujoco_test_check_" + std::filesystem::path(file).stem().string());
     DQ_MujocoInterface mi(HEADLESS);
     mi.add_reference_frame("mine");  // of the program that replays it
     mi.load_state_recording(file);
