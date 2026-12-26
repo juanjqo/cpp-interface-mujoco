@@ -33,6 +33,10 @@ Depends: libdqrobotics,
  ${shlibs:Depends},
  ${misc:Depends}
 Provides: ${mujoco:Provides}
+# For the realistic images (Filament), which load Vulkan when they are used:
+# without it, everything else works
+Recommends: libvulkan1,
+ mesa-vulkan-drivers | vulkan-icd
 Suggests: ffmpeg
 Description: Unofficial DQ Robotics interface for C++20 to interact with MuJoCo
  cpp-interface-mujoco connects DQ Robotics (C++20) to MuJoCo: it loads and
@@ -44,3 +48,5 @@ Description: Unofficial DQ Robotics interface for C++20 to interact with MuJoCo
  and dqrobotics_extensions::interface-mujoco-generic-robots, and
  dq_mujoco_embed_model()), and the MuJoCo 4.2 shared library it is built
  with (libmujoco.so), with the licenses of MuJoCo and its bundled libraries.
+ It also has Filament, for the realistic images (libmujoco_filament.so, of
+ the release of MuJoCo), which needs Vulkan.

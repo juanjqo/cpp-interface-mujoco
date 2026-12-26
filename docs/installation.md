@@ -215,5 +215,5 @@ dpkg-buildpackage -us -uc -b   # the .deb is written to the parent directory
 sudo apt install ../libdqrobotics-interface-mujoco_*.deb
 ```
 
-The build downloads MuJoCo, like the CMake build, so it needs network access. The package does not have the
-[realistic images](#realistic-images-filament).
+The build downloads MuJoCo, like the CMake build, so it needs network access. The package has the
+[realistic images](#realistic-images-filament), and recommends the drivers of Vulkan that they need.

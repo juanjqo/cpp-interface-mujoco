@@ -4,7 +4,10 @@ Upstream-Contact: Juan José Quiroz Omaña <juanjqogm@gmail.com>
 Source: https://github.com/juanjqo/cpp-interface-mujoco
 Comment: The binary package also contains MuJoCo
  (https://github.com/google-deepmind/mujoco, Apache-2.0) and the libraries
- MuJoCo builds in, downloaded at build time. The library also has built in
+ MuJoCo builds in, downloaded at build time, and libmujoco_filament.so, with
+ its shaders, of the binary release of MuJoCo (Filament,
+ https://github.com/google/filament, Apache-2.0, and the libraries it builds
+ in, listed in THIRD_PARTY_NOTICES). The library also has built in
  Dear ImGui (https://github.com/ocornut/imgui, MIT), ImGuizmo
  (https://github.com/CedricGuillemet/ImGuizmo, MIT), ImOGuizmo
  (https://github.com/fknfilewalker/imoguizmo, MIT) and ImPlot
