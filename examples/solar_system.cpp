@@ -8,30 +8,24 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 /**
-Solar system example: is Newton's law of universal gravitation right?
+Solar system example: the Sun and its eight planets, with Newton's law of universal gravitation.
 
-The Sun, the Earth and the Moon are free bodies in a scene without gravity. Each one starts with the twist that it has at one
-instant, and from then on, only a wrench acts on it: the attraction of the other two,
+They are free bodies in a scene without gravity. set_base_twist() gives each planet the speed that it has where it is closest to the
+Sun, and from then on, only the attraction of all the others acts on it: F = G*m1*m2/d^2, with set_external_wrench(). The masses, the
+distances and the speeds are the real ones. The program measures the year of each planet, and compares it with the real one.
 
-    F = G*m1*m2/d^2
+The lines are the ellipses of Kepler, drawn before the simulation starts. Nothing makes the planets follow them, but they do.
 
-with the real G, masses, distances and speeds. Nothing in this program says how long a year or a month are: they are measured in the
-simulation, and written in the Messages panel next to the real ones. The month is not exact because the Sun deforms the orbit of the Moon
-all the time: with these average values for its start, it is from 27.0 to 27.9 days, depending on where the Moon starts.
+See sun_earth_moon.cpp first: it is the same, explained in detail, with fewer bodies.
 
-- set_base_twist() sets the initial velocities, and makes the Earth turn once per day about its tilted axis.
-- set_external_wrench() applies the forces before each step. The wrenches are expressed in the body frame, and the Earth turns, so
-  the forces are expressed in the frame of each body first.
+What is not real:
 
-What is NOT real is how it is drawn, since otherwise nothing would be seen: the Earth would be smaller than a pixel, and the Moon
-less than 2 pixels away from it.
-
-- The Sun, the Earth and the Moon are drawn larger (SUN_RADIUS, EARTH_RADIUS and MOON_RADIUS). Their masses are the real ones, and
-  the attraction only depends on them and on the distances.
-- The Moon that is seen is another body, a KINEMATIC one, in the direction of the real one but MOON_DISTANCE_SCALE times farther from
-  the Earth. The real one is inside the drawing of the Earth.
-
-Its time is faster too: DAYS_PER_SECOND.
+- The drawing. Each planet has two bodies: the real one, which is too small to be seen, and another one that is drawn larger, in the
+  same direction from the Sun but closer. Neptune is 78 times farther than Mercury: the square roots of the distances are drawn, and it
+  is 9 times farther. The sizes are drawn in the same way.
+- All the orbits are in the same plane. The real ones are tilted 7 degrees or less.
+- Each planet starts where it is closest to the Sun. They are not all there on the same day.
+- They turn about their axes TURNS_SLOWER times slower. Otherwise, the Earth would turn 20 times per second.
 
     ./solar_system           with the realistic images (Filament), if they are available
     ./solar_system classic   with the renderer of MuJoCo
@@ -42,8 +36,8 @@ Run it from the directory that contains the folder solar_system_scene (the build
 #include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
 #include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
 #include <marinholab/sas/core/sas_clock.hpp>
-#include <array>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <csignal>
 #include <iomanip>
@@ -75,46 +69,81 @@ static void sig_int_handler(int)
  * UNITS
  * *******************************************/
 
-// The numbers of the solar system are too large for a simulator in meters, kilograms and seconds. These are the values, in SI units,
-// of the units of the scene
-constexpr double DAYS_PER_SECOND = 3;  // of the simulation: a year lasts two minutes
-constexpr double LENGTH = 1e10;        // 10 million km
+// The values, in SI units, of the units of the scene
+constexpr double DAYS_PER_SECOND = 20;  // of the simulation
+constexpr double LENGTH = 1e10;
 constexpr double MASS = 1e24;
-constexpr double DAY = 86400;
-constexpr double TIME = DAYS_PER_SECOND*DAY;
+constexpr double TIME = DAYS_PER_SECOND*86400;
+constexpr double TIMESTEP = 0.001;  // 29 minutes. Mercury needs small steps
 
-constexpr double METERS = 1/LENGTH, KG = 1/MASS, METERS_PER_SECOND = TIME/LENGTH;
+constexpr double G = 6.6743e-11*(MASS*TIME*TIME)/(LENGTH*LENGTH*LENGTH);
 
 /*********************************************
  * THE REAL VALUES
  * *******************************************/
 
-constexpr double G = 6.6743e-11*(MASS*TIME*TIME)/(LENGTH*LENGTH*LENGTH);
+struct Planet
+{
+    std::string name;
+    double mass;        // kg
+    double radius;      // km
+    double distance;    // km, where it is closest to the Sun (the perihelion)
+    double speed;       // km/s, there
+    double direction;   // degrees, from the Sun, there
+    double tilt;        // degrees, of its axis. With more than 90, it turns backwards
+    double turn;        // days, about its axis
+    double year;        // days. Only to compare it with the result
+    Vector4d color;     // of its ellipse
+};
 
-constexpr double SUN_MASS = 1.98841e30*KG;
-constexpr double EARTH_MASS = 5.9722e24*KG;
-constexpr double MOON_MASS = 7.346e22*KG;
+static const std::vector<Planet> PLANETS = {
+    {"Mercury", 3.301e23,   2440,   46.000e6, 58.97,  77.5,   0.0,  58.646,    87.969, {0.60, 0.56, 0.52, 1}},
+    {"Venus",   4.8673e24,  6052,  107.480e6, 35.26, 131.6, 177.4, 243.02,    224.701, {0.93, 0.80, 0.50, 1}},
+    {"Earth",   5.9722e24,  6371,  147.095e6, 30.29, 102.9,  23.4,   0.99727, 365.256, {0.25, 0.55, 1.00, 1}},
+    {"Mars",    6.4169e23,  3390,  206.650e6, 26.50, 336.1,  25.2,   1.02596, 686.980, {0.90, 0.42, 0.22, 1}},
+    {"Jupiter", 1.89813e27, 69911, 740.595e6, 13.72,  14.7,   3.1,   0.41354, 4332.589, {0.85, 0.68, 0.50, 1}},
+    {"Saturn",  5.6832e26,  58232, 1357.554e6, 10.14, 92.6,  26.7,   0.44401, 10759.22, {0.92, 0.82, 0.58, 1}},
+    {"Uranus",  8.6811e25,  25362, 2732.696e6, 7.13, 170.9,  97.8,   0.71833, 30685.4,  {0.60, 0.88, 0.92, 1}},
+    {"Neptune", 1.02409e26, 24622, 4471.050e6, 5.47,  44.9,  28.3,   0.67125, 60189.0,  {0.30, 0.48, 1.00, 1}},
+};
 
-// Where they are closest to each other, and their speeds there, which are the highest ones
-constexpr double EARTH_PERIHELION = 1.47098e11*METERS, EARTH_SPEED = 30290*METERS_PER_SECOND;
-constexpr double MOON_PERIGEE = 3.633e8*METERS, MOON_SPEED = 1082*METERS_PER_SECOND;
-constexpr double MOON_INCLINATION = 5.145*M_PI/180;  // of its orbit
-constexpr double EARTH_TILT = 23.44*M_PI/180;        // of its axis
-constexpr double EARTH_TURN = 0.99727, SUN_TURN = 25.4;  // about their axes, in days
-
-// Only to compare them with the results
-constexpr double REAL_YEAR = 365.256, REAL_MONTH = 27.322;  // in days, with respect to the stars
+constexpr double SUN_MASS = 1.98841e30/MASS, SUN_TURN = 25.4;
 
 /*********************************************
  * HOW IT IS DRAWN
  * *******************************************/
 
-constexpr double SUN_RADIUS = 2.3;      // the real one: 0.07
-constexpr double EARTH_RADIUS = 1.0;    // the real one: 0.0006
-constexpr double MOON_RADIUS = 0.2727;  // with the real size, compared with the Earth
-constexpr double MOON_DISTANCE_SCALE = 60;
+constexpr double SUN_RADIUS = 1.0;
+constexpr double TURNS_SLOWER = 50;
+
+/// How far from the Sun a planet is drawn: 3 for the Earth
+static double drawn_distance(const double& distance) { return 3*std::sqrt(distance*LENGTH/1.496e11); }
+static double drawn_radius(const Planet& planet) { return 0.2*std::sqrt(planet.radius/6371); }
 
 const std::string IMAGES = "solar_system_scene/";  // next to the executable
+
+/// The bodies that the physics moves. The others, with the name of the planet, are the ones that are seen
+static std::string real(const std::string& planet) { return "real_" + planet; }
+
+/// Each planet has its own light, since the light of the Sun is too weak for Neptune if it is right for Mercury. It is between both,
+/// at this distance from the planet, in radii
+constexpr double LIGHT_DISTANCE = 4;
+static std::string light(const std::string& planet) { return "light_of_" + planet; }
+
+/// The ellipse that Kepler found, with the Sun in one of its foci, for the distance and the speed where they are closest. The physics
+/// does not use it
+static std::vector<DQ> ellipse_of_kepler(const Planet& planet)
+{
+    const double closest = planet.distance*1000/LENGTH, h = closest*planet.speed*1000*TIME/LENGTH;
+    const double p = h*h/(G*(SUN_MASS + planet.mass/MASS)), eccentricity = p/closest - 1;
+    std::vector<DQ> points;
+    for (int k = 0; k <= 360; k++)
+    {
+        const double angle = k*M_PI/180, direction = angle + planet.direction*M_PI/180;
+        points.push_back(drawn_distance(p/(1 + eccentricity*std::cos(angle)))*(std::cos(direction)*i_ + std::sin(direction)*j_));
+    }
+    return points;
+}
 
 /*********************************************
  * THE SCENE
@@ -139,23 +168,29 @@ static std::string attribute(const std::string& xml, const std::string& element,
     return xml.substr(value, xml.find('"', value) - value);
 }
 
-/// What the scene builder does not have. The Sun shines: its surface, and a light in its center, which lights the sides of the Earth
-/// and the Moon that look at it. There is nearly no other light
+/// What the scene builder does not have: the lights, and the surface of the Sun, which shines
 static void light_the_scene(std::string& xml)
 {
-    const std::string material = "<material name=\"" + attribute(xml, "<geom name=\"sun\"", "material") + "\"";
+    const std::string material = "<material name=\"" + attribute(xml, "<geom name=\"Sun\"", "material") + "\"";
     const std::string texture = attribute(xml, material, "texture");
     const std::size_t start = xml.find(material);
     xml.replace(start, xml.find("/>", start) + 2 - start,
                 material + " emission=\"1\" metallic=\"0\" roughness=\"1\"><layer role=\"rgb\" texture=\"" + texture + "\"/>"
                 "<layer role=\"emissive\" texture=\"" + texture + "\"/></material>");
 
-    // The first light is for Filament, and the second one is for the renderer of MuJoCo, which has no point lights
-    replace(xml, "<body name=\"sun\">", R"(<light name="sky" type="image" intensity="30000"/>
-    <body name="sun">
-      <light name="sunlight" type="point" diffuse="1 0.97 0.92" intensity="2.5e7" range="100" castshadow="false"/>
+    // The renderer of MuJoCo has few lights, but they reach any distance: only one, in the Sun. The others are for Filament, and
+    // nearly black for that renderer. "sky" has no image, so it lights nothing, but its intensity is that of the stars
+    replace(xml, "<body name=\"Sun\">", R"(<body name="Sun">
       <light name="sunlight_classic" type="spot" cutoff="180" exponent="0" diffuse="1 0.97 0.92" castshadow="false"/>)");
-    // The light "sky" has no image, so it lights nothing, but its intensity is that of the stars with Filament
+    std::ostringstream lights;
+    for (const Planet& planet : PLANETS)
+    {
+        const double distance = LIGHT_DISTANCE*drawn_radius(planet);
+        lights << "<body name=\"" << light(planet.name) << "\" mocap=\"true\"><light name=\"" << light(planet.name) << "\" type=\"spot\" "
+               << "dir=\"1 0 0\" cutoff=\"40\" diffuse=\"0.01 0.0097 0.0092\" intensity=\"" << 8e6*distance*distance << "\" range=\""
+               << 2.2*distance << "\" castshadow=\"false\"/></body>\n";
+    }
+    replace(xml, "</worldbody>", lights.str() + "<light name=\"sky\" type=\"image\" intensity=\"30000\"/>\n</worldbody>");
     replace(xml, "ambient=\"0.3 0.3 0.3\" diffuse=\"0.6 0.6 0.6\"", "ambient=\"0.05 0.05 0.06\" diffuse=\"0.02 0.02 0.02\"");
 
     // The glow of the Sun with Filament
@@ -172,6 +207,7 @@ static DQ_MujocoModel build_scene()
 {
     DQ_MujocoSceneBuilder scene("solar_system");
     scene.set_gravity(DQ(0));  // that of the surface of the Earth: here, the attraction is computed
+    scene.set_timestep(TIMESTEP);
 
     DQ_MujocoSceneBuilder::SkyImages sky;
     sky.right = IMAGES + "sky_right.png";
@@ -182,20 +218,29 @@ static DQ_MujocoModel build_scene()
     sky.back = IMAGES + "sky_back.png";
     scene.set_sky(sky);
 
-    // Where they start is set in start()
+    // Where they start is set in SolarSystem::start()
     const Vector4d white(1, 1, 1, 1);
-    scene.add_sphere("sun", DQ(1), SUN_RADIUS, BODY::FREE, white, SUN_MASS);
-    scene.add_sphere("earth", DQ(1), EARTH_RADIUS, BODY::FREE, white, EARTH_MASS);
-    scene.add_sphere("moon", DQ(1), 1.7374e6*METERS, BODY::FREE, white, MOON_MASS);
-    scene.add_sphere("moon_drawn", DQ(1), MOON_RADIUS, BODY::KINEMATIC, white);
-    for (const std::string body : {"sun", "earth", "moon", "moon_drawn"})
-        scene.set_collisions(body, false);
-    scene.set_texture("sun", IMAGES + "sun.png");
-    scene.set_texture("earth", IMAGES + "earth.png");
-    scene.set_texture("moon_drawn", IMAGES + "moon.png");
-    scene.set_material("sun", 0, 1);
-    scene.set_material("earth", 0, 0.55);
-    scene.set_material("moon_drawn", 0, 0.95);
+    auto set_look = [&](const std::string& name, const std::string& image) {
+        scene.set_collisions(name, false);
+        scene.set_texture(name, IMAGES + image);
+        scene.set_material(name, 0, 0.9);
+    };
+    scene.add_sphere("Sun", DQ(1), SUN_RADIUS, BODY::FREE, white, SUN_MASS);
+    set_look("Sun", "sun.png");
+    for (const Planet& planet : PLANETS)
+    {
+        scene.add_sphere(real(planet.name), DQ(1), planet.radius*1000/LENGTH, BODY::FREE, white, planet.mass/MASS);
+        scene.set_collisions(real(planet.name), false);
+        scene.add_sphere(planet.name, DQ(1), drawn_radius(planet), BODY::KINEMATIC, white);
+        std::string image = planet.name + ".png";
+        image[0] = static_cast<char>(std::tolower(image[0]));
+        set_look(planet.name, image);
+        if (planet.name == "Saturn")
+        {
+            scene.add_mesh("rings", DQ(1), IMAGES + "rings.obj", BODY::FIXED, white, 1.0, drawn_radius(planet), "Saturn");
+            set_look("rings", "rings.png");
+        }
+    }
     return scene.build();
 }
 
@@ -203,120 +248,92 @@ static DQ_MujocoModel build_scene()
  * THE PHYSICS
  * *******************************************/
 
-class Gravitation
+class SolarSystem
 {
 public:
-    explicit Gravitation(DQ_MujocoInterface& mi): mi_(mi) {}
+    explicit SolarSystem(DQ_MujocoInterface& mi): mi_(mi)
+    {
+        names_ = {"Sun"};
+        masses_ = {SUN_MASS};
+        for (const Planet& planet : PLANETS)
+        {
+            names_.push_back(real(planet.name));
+            masses_.push_back(planet.mass/MASS);
+        }
+    }
 
     /// Puts the bodies in their places, with their velocities
     void start()
     {
-        // From the Sun to the center of mass of the Earth and the Moon, and from the Earth to the Moon
-        const DQ p = EARTH_PERIHELION*i_, v = EARTH_SPEED*j_;
-        const DQ p_moon = MOON_PERIGEE*i_, v_moon = MOON_SPEED*(std::cos(MOON_INCLINATION)*j_ + std::sin(MOON_INCLINATION)*k_);
-        const double moon = MOON_MASS/(EARTH_MASS + MOON_MASS), planets = (EARTH_MASS + MOON_MASS)/(SUN_MASS + EARTH_MASS + MOON_MASS);
-
-        // About the center of mass of the three, which does not move. In January, the north pole looks away from the Sun
-        const DQ r_earth = std::cos(EARTH_TILT/2) + std::sin(EARTH_TILT/2)*j_;
-        set_state("sun", DQ(1), -planets*p, -planets*v, 2*M_PI*DAYS_PER_SECOND/SUN_TURN);
-        set_state("earth", r_earth, (1 - planets)*p - moon*p_moon, (1 - planets)*v - moon*v_moon, 2*M_PI*DAYS_PER_SECOND/EARTH_TURN);
-        set_state("moon", DQ(1), (1 - planets)*p + (1 - moon)*p_moon, (1 - planets)*v + (1 - moon)*v_moon, 0);
-        draw_moon();
+        DQ momentum(0);
+        for (const Planet& planet : PLANETS)
+        {
+            const double angle = planet.direction*M_PI/180, tilt = planet.tilt*M_PI/180;
+            const DQ p = (planet.distance*1000/LENGTH)*(std::cos(angle)*i_ + std::sin(angle)*j_);
+            const DQ v = (planet.speed*1000*TIME/LENGTH)*(-std::sin(angle)*i_ + std::cos(angle)*j_);
+            set_state(real(planet.name), std::cos(tilt/2) + std::sin(tilt/2)*j_, p, v, planet.turn);
+            momentum = momentum + (planet.mass/MASS)*v;
+        }
+        // The Sun moves too, so that all together stay in the same place
+        set_state("Sun", DQ(1), DQ(0), -(1/SUN_MASS)*momentum, SUN_TURN);
+        draw();
     }
 
     /// The attraction between each pair of bodies, for the next step
     void apply()
     {
-        std::array<DQ, 3> x, forces = {DQ(0), DQ(0), DQ(0)};
-        for (std::size_t a = 0; a < x.size(); a++)
-            x[a] = mi_.get_base_pose(NAMES[a]);
+        std::vector<DQ> x, forces(names_.size(), DQ(0));
+        for (const std::string& name : names_)
+            x.push_back(mi_.get_base_pose(name));
         for (std::size_t a = 0; a < x.size(); a++)
             for (std::size_t b = 0; b < a; b++)
             {
                 const DQ from_a_to_b = x[b].translation() - x[a].translation();
                 const double d = from_a_to_b.vec3().norm();
-                const DQ force = (G*MASSES[a]*MASSES[b]/(d*d))*(from_a_to_b*(1/d));
+                const DQ force = (G*masses_[a]*masses_[b]/(d*d))*(from_a_to_b*(1/d));
                 forces[a] = forces[a] + force;  // action and reaction
                 forces[b] = forces[b] - force;
             }
         for (std::size_t a = 0; a < x.size(); a++)
         {
             const DQ r = x[a].P();
-            mi_.set_external_wrench(NAMES[a], conj(r)*forces[a]*r);  // at its center: without torque
+            mi_.set_external_wrench(names_[a], conj(r)*forces[a]*r);  // it is expressed in the body frame
         }
     }
 
-    /// The Moon that is seen. It always shows the same side to the Earth, as the real one: here it is turned to do it, it is not a
-    /// result of the simulation. MuJoCo puts the center of the image of a sphere, where the dark seas are, towards -x
-    void draw_moon()
+    /// Puts the planets that are seen, and their lights, in the directions of the real ones
+    void draw()
     {
-        const DQ p_earth = position("earth"), p = position("moon") - p_earth;
-        const double angle = std::atan2(p.q(2), p.q(1));
-        const DQ r = std::cos(angle/2) + std::sin(angle/2)*k_;
-        mi_.set_body_pose("moon_drawn", r + 0.5*E_*(p_earth + MOON_DISTANCE_SCALE*p)*r);
+        const DQ sun = mi_.get_base_pose("Sun").translation();
+        for (const Planet& planet : PLANETS)
+        {
+            const DQ p = from_sun(planet), r = mi_.get_base_pose(real(planet.name)).P();
+            const double d = p.vec3().norm(), angle = std::atan2(p.q(2), p.q(1));
+            const DQ direction = p*(1/d);
+            const DQ p_drawn = sun + drawn_distance(d)*direction;
+            const DQ p_light = p_drawn - LIGHT_DISTANCE*drawn_radius(planet)*direction;
+            const DQ r_light = std::cos(angle/2) + std::sin(angle/2)*k_;
+            mi_.set_body_pose(planet.name, r + 0.5*E_*p_drawn*r);
+            mi_.set_body_pose(light(planet.name), r_light + 0.5*E_*p_light*r_light);
+        }
     }
 
-    /// The position of the center of mass of the Earth and the Moon, from the Sun
-    DQ earth_and_moon() const
+    DQ from_sun(const Planet& planet) const
     {
-        return (EARTH_MASS*position("earth") + MOON_MASS*position("moon"))*(1/(EARTH_MASS + MOON_MASS)) - position("sun");
+        return mi_.get_base_pose(real(planet.name)).translation() - mi_.get_base_pose("Sun").translation();
     }
-
-    DQ moon_from_earth() const { return position("moon") - position("earth"); }
 
 private:
-    inline static const std::array<std::string, 3> NAMES = {"sun", "earth", "moon"};
-    static constexpr std::array<double, 3> MASSES = {SUN_MASS, EARTH_MASS, MOON_MASS};
-
-    DQ position(const std::string& body) const { return mi_.get_base_pose(body).translation(); }
-
-    /// The velocity v is given in the world. The body turns about its z axis
-    void set_state(const std::string& body, const DQ& r, const DQ& p, const DQ& v, const double& angular_speed)
+    /// The velocity v is given in the world. The body turns about its z axis once in those days
+    void set_state(const std::string& body, const DQ& r, const DQ& p, const DQ& v, const double& turn)
     {
         mi_.set_base_pose(body, r + 0.5*E_*p*r);
-        mi_.set_base_twist(body, angular_speed*k_ + E_*(conj(r)*v*r), RF::BODY_FRAME);
+        mi_.set_base_twist(body, (2*M_PI*DAYS_PER_SECOND/turn/TURNS_SLOWER)*k_ + E_*(conj(r)*v*r), RF::BODY_FRAME);
     }
 
     DQ_MujocoInterface& mi_;
-};
-
-/// Measures how long a body takes to go around another one, with respect to the stars
-class Period
-{
-public:
-    /// p is the position from the other body. Returns true if a turn was completed now
-    bool update(const double& days, const DQ& p)
-    {
-        const double angle = std::atan2(p.q(2), p.q(1));
-        if (!started_)
-        {
-            started_ = true;
-            start_ = days;
-            previous_ = angle;
-            return false;
-        }
-        const double turned = turned_ + std::remainder(angle - previous_, 2*M_PI);
-        const bool completed = turned >= 2*M_PI*(turns_ + 1);
-        if (completed)
-        {
-            // Between the last two steps
-            const double part = (2*M_PI*(turns_ + 1) - turned_)/(turned - turned_);
-            turns_++;
-            average_ = (previous_days_ + part*(days - previous_days_) - start_)/turns_;
-        }
-        turned_ = turned;
-        previous_ = angle;
-        previous_days_ = days;
-        return completed;
-    }
-
-    int turns() const { return turns_; }
-    double average() const { return average_; }  // in days
-
-private:
-    bool started_ = false;
-    double start_ = 0, previous_ = 0, previous_days_ = 0, turned_ = 0, average_ = 0;
-    int turns_ = 0;
+    std::vector<std::string> names_;
+    std::vector<double> masses_;
 };
 
 int main(int argc, char** argv)
@@ -346,22 +363,21 @@ int main(int argc, char** argv)
         }
         mi.set_view_option(DQ_MujocoInterface::VIEW_OPTION::HAZE, false);
         DQ_MujocoInterface::CameraView view;
-        view.target = -5*j_;  // the near side of the orbit looks larger
-        view.distance = 29;
+        view.target = -5*j_;  // the near side of the orbits looks larger
+        view.distance = 27;
         view.azimuth = 90;
-        view.elevation = -32;
+        view.elevation = -35;
         mi.set_camera_view(view);
 
-        Gravitation gravitation(mi);
-        gravitation.start();
-
-        // A bit less than a turn of the Earth, and some turns of the Moon
-        mi.add_trail_trajectory("orbit_of_the_earth", "earth", DQ_MujocoInterface::TRAIL_SOURCE::BODY, 900);
-        mi.set_trajectory_style("orbit_of_the_earth", {0.25, 0.55, 1.0, 1}, 2);
-        mi.set_trail_length("orbit_of_the_earth", 900, 0.1);
-        mi.add_trail_trajectory("orbit_of_the_moon", "moon_drawn", DQ_MujocoInterface::TRAIL_SOURCE::BODY, 700);
-        mi.set_trajectory_style("orbit_of_the_moon", {0.75, 0.75, 0.70, 1}, 1);
-        mi.set_trail_length("orbit_of_the_moon", 700, 0.05);
+        SolarSystem solar_system(mi);
+        solar_system.start();
+        for (const Planet& planet : PLANETS)
+        {
+            const std::string ellipse = "ellipse_of_" + planet.name;
+            mi.add_trajectory(ellipse, ellipse_of_kepler(planet));
+            mi.set_trajectory_style(ellipse, planet.color, 1.5);
+            mi.add_reference_frame(planet.name, 0.001, 0.001);  // too small to be seen: only its name
+        }
 
         auto log = [&](const std::string& text) {
             std::cout << text << std::endl;
@@ -373,37 +389,50 @@ int main(int argc, char** argv)
             return text.str();
         };
         log("Real: G, the masses, the distances and the speeds at the start. One second is " + days_text(DAYS_PER_SECOND));
-        log("Not real: the sizes, and the distance from the Earth to the Moon, drawn " +
-            std::to_string(static_cast<int>(MOON_DISTANCE_SCALE)) + " times longer");
+        log("Not real: the drawing. It shows the square roots of the distances and of the sizes");
+
+        // How much each planet has turned around the Sun, to measure its year: until it completes the first turn
+        std::vector<double> turned, previous;
+        auto restart = [&]() {
+            turned.assign(PLANETS.size(), 0);
+            previous.clear();
+            for (const Planet& planet : PLANETS)
+                previous.push_back(planet.direction*M_PI/180);
+        };
+        restart();
 
         // Stepped mode: the forces are those of the positions of each step
-        Period year, month;
         double previous_time = 0;
-        const double timestep = 0.002;
-        Clock clock(timestep);
+        Clock clock(TIMESTEP);
         clock.init();
         while (!mi.should_close_window() && !kill_this_process)
         {
-            const double t = mi.get_simulation_time();
-            if (t < previous_time)  // it was reset in the GUI
+            if (mi.get_simulation_time() < previous_time)  // it was reset in the GUI
             {
-                gravitation.start();
-                mi.clear_trails();
-                year = month = Period();
+                solar_system.start();
+                restart();
             }
-            previous_time = t;
 
-            gravitation.apply();
+            solar_system.apply();
             mi.trigger_next_simulation_step();
-            gravitation.draw_moon();
+            solar_system.draw();
+            for (const Planet& planet : PLANETS)  // the names, on top of the planets
+                mi.set_reference_frame_pose(planet.name, 1 + 0.5*E_*(mi.get_body_pose(planet.name).translation()
+                                                                     + 1.3*drawn_radius(planet)*k_));
+            previous_time = mi.get_simulation_time();
 
-            const double days = DAYS_PER_SECOND*mi.get_simulation_time();
-            if (month.update(days, gravitation.moon_from_earth()))
-                log("Turn " + std::to_string(month.turns()) + " of the Moon. A month: " + days_text(month.average()) + " (real: "
-                    + days_text(REAL_MONTH) + ")");
-            if (year.update(days, gravitation.earth_and_moon()))
-                log("Turn " + std::to_string(year.turns()) + " of the Earth. A YEAR: " + days_text(year.average()) + " (real: "
-                    + days_text(REAL_YEAR) + ")");
+            for (std::size_t k = 0; k < PLANETS.size(); k++)
+            {
+                if (turned[k] >= 2*M_PI)
+                    continue;
+                const DQ p = solar_system.from_sun(PLANETS[k]);
+                const double angle = std::atan2(p.q(2), p.q(1));
+                turned[k] += std::remainder(angle - previous[k], 2*M_PI);
+                previous[k] = angle;
+                if (turned[k] >= 2*M_PI)
+                    log("A year of " + PLANETS[k].name + ": " + days_text(DAYS_PER_SECOND*previous_time) + " (real: "
+                        + days_text(PLANETS[k].year) + ")");
+            }
             clock.update_and_sleep();
         }
     }

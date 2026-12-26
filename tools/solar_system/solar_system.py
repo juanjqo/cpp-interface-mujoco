@@ -3,8 +3,8 @@
 SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
-Makes the images of the example solar_system with NumPy and Pillow, without files of others: the Sun, the Earth, the Moon and the
-stars. The coasts of the Earth are drawn by hand, and roughly.
+Makes the images of the examples sun_earth_moon and solar_system with NumPy and Pillow, without files of others: the Sun, the planets,
+the Moon and the stars, and the mesh of the rings of Saturn. The coasts of the Earth are drawn by hand, and roughly.
 
     python3 solar_system.py ../../examples/models/solar_system_scene
 """
@@ -237,7 +237,106 @@ def stars(size=1024):
         save('sky_' + name, np.clip(color, 0, 1)**(1/2.2))
 
 
+def craters(p, color, count, largest):
+    """Many small ones and a few large ones: a dark floor and a bright edge."""
+    for _ in range(count):
+        c = rng.normal(size=3)
+        c /= np.linalg.norm(c)
+        d = np.arccos(np.clip(p @ c, -1, 1))/(0.010 + largest*rng.uniform()**6)
+        depth = 0.08 + 0.12*rng.uniform()
+        color = color*(1 - depth*(d < 0.9) + depth*1.3*np.exp(-((d - 1.0)/0.16)**2))
+    return color
+
+
+def mercury(h=384):
+    p, _, _ = directions(h, 2*h)
+    color = craters(p, 0.52 + 0.22*noise(p, 3, 7, 0.65), 700, 0.12)
+    save('mercury', color[..., None]*np.array([1.0, 0.92, 0.83]))
+
+
+def venus(h=384):
+    """Its clouds, which hide the ground."""
+    p, lat, _ = directions(h, 2*h)
+    twist = np.stack([noise(p + k, 2, 3) for k in (0, 5, 9)], -1)
+    # They are like a V: later in the equator
+    clouds = noise((p + 0.25*twist)*[1, 1, 3.5] + 0.6*np.abs(p[..., 2:]), 2.5, 6, 0.55)
+    save('venus', mix(np.full(p.shape, (0.80, 0.60, 0.34)), (0.98, 0.90, 0.70), step(-0.40, 0.40, clouds)))
+
+
+def mars(h=384):
+    p, lat, _ = directions(h, 2*h)
+    detail = noise(p, 5, 7, 0.62)
+    dark = step(0.02, 0.28, noise(p + 7, 2.0, 6, 0.55) - 0.10*np.abs(lat + 10)/40)
+    color = mix(np.full(p.shape, (0.76, 0.40, 0.21)), (0.36, 0.20, 0.14), 0.85*dark)*(1 + 0.30*detail[..., None])
+    color = craters(p, color.mean(-1), 250, 0.05)[..., None]*color/color.mean(-1, keepdims=True)
+    ice = np.maximum(step(79, 82, lat + 6*detail), step(83, 86, -lat + 6*detail))
+    save('mars', mix(color, (0.95, 0.94, 0.92), ice))
+
+
+def bands(name, levels, turbulence, spot=None, h=384):
+    """A planet of gas: colors at some latitudes, mixed by the wind."""
+    p, lat, lon = directions(h, 2*h)
+    twist = np.stack([noise(p*[1, 1, 3] + k, 6, 5, 0.6) for k in (0, 5)], -1)
+    where = lat + turbulence*(twist[..., 0] + 0.5*noise(p*[1, 1, 7], 9, 5, 0.6))
+    if spot:  # the clouds go around it
+        x, y, a, b, spot_color = spot
+        d = np.hypot((lon - x)/a, (lat - y)/b)
+        where = where + 9*np.sign(lat - y)*np.exp(-(d/1.6)**2)*(d > 0.2)
+    latitudes = [level[0] for level in levels]
+    color = np.stack([np.interp(where, latitudes, [level[1][k] for level in levels]) for k in range(3)], -1)
+    color = color*(1 + 0.012*turbulence*twist[..., 1:])
+    if spot:
+        color = mix(color, (0.93, 0.86, 0.76), 0.8*np.exp(-((d - 1.15)/0.18)**2))
+        color = mix(color, np.array(spot_color)*(1 + 0.10*np.sin(9*d)[..., None]), 1 - step(0.85, 1.08, d))
+    save(name, color)
+
+
+def gas_planets():
+    white, cream, tan, brown, rust = (0.92, 0.88, 0.80), (0.86, 0.76, 0.62), (0.76, 0.60, 0.44), (0.58, 0.40, 0.28), (0.66, 0.38, 0.24)
+    grey = (0.56, 0.53, 0.50)
+    bands('jupiter', [(-90, grey), (-60, tan), (-50, cream), (-44, tan), (-38, white), (-33, brown), (-29, cream), (-24, white),
+                      (-19, rust), (-9, brown), (-6, white), (0, cream), (6, white), (8, rust), (17, brown), (20, white), (27, cream),
+                      (31, tan), (36, white), (44, tan), (52, cream), (62, tan), (90, grey)],
+          3.0, (-60, -22, 15, 7.5, (0.72, 0.31, 0.19)))
+    bands('saturn', [(-90, (0.62, 0.55, 0.42)), (-60, (0.80, 0.70, 0.50)), (-42, (0.88, 0.79, 0.58)), (-30, (0.80, 0.68, 0.47)),
+                     (-18, (0.92, 0.84, 0.64)), (0, (0.96, 0.90, 0.73)), (14, (0.90, 0.81, 0.60)), (26, (0.82, 0.70, 0.49)),
+                     (40, (0.88, 0.78, 0.57)), (60, (0.74, 0.66, 0.50)), (78, (0.60, 0.58, 0.50)), (90, (0.50, 0.52, 0.50))], 0.8)
+    bands('uranus', [(-90, (0.58, 0.80, 0.84)), (0, (0.62, 0.85, 0.89)), (45, (0.70, 0.90, 0.92)), (90, (0.82, 0.95, 0.95))], 0.5)
+    bands('neptune', [(-90, (0.16, 0.28, 0.62)), (-55, (0.22, 0.40, 0.80)), (-30, (0.18, 0.34, 0.76)), (0, (0.26, 0.48, 0.88)),
+                      (30, (0.20, 0.38, 0.80)), (60, (0.24, 0.42, 0.80)), (90, (0.15, 0.27, 0.60))],
+          4.0, (40, -21, 11, 5, (0.10, 0.18, 0.46)))
+
+
+def rings(sides=180):
+    """The rings of Saturn, for a planet of radius 1: a flat mesh with two faces, and its image, from the inside to the outside."""
+    inside, outside = 1.24, 2.27
+    x = inside + (outside - inside)*(np.arange(1024) + 0.5)/1024
+    fine = noise(np.stack([x, 0*x, 0*x], -1), 30, 5, 0.75)
+    # The rings C, B, A, and the dark division of Cassini between the last two
+    light = np.interp(x, [1.24, 1.26, 1.51, 1.53, 1.65, 1.94, 1.95, 2.02, 2.03, 2.21, 2.214, 2.219, 2.224, 2.26, 2.27],
+                      [0.02, 0.16, 0.24, 0.66, 0.84, 0.88, 0.05, 0.08, 0.62, 0.58, 0.05, 0.05, 0.56, 0.54, 0.02])
+    light = np.clip(light*(1 + 0.45*fine), 0, 1)
+    save('rings', np.repeat((light[:, None]*np.array([1.0, 0.90, 0.74]))[None], 8, 0))
+    with open(os.path.join(OUT, 'rings.obj'), 'w') as f:
+        angles = 2*np.pi*np.arange(sides)/sides
+        for z in (0.002, -0.002):
+            for radius in (inside, outside):
+                f.writelines('v %.5f %.5f %.3f\n' % (radius*np.cos(a), radius*np.sin(a), z) for a in angles)
+        f.write('vt 0 0.5\nvt 1 0.5\n')
+        for k in range(sides):
+            n = (k + 1) % sides
+            for base, order in ((0, 1), (2*sides, -1)):
+                a, b, c, d = (base + i + 1 for i in (k, k + sides, n + sides, n))
+                for face in (((a, 1), (b, 2), (c, 2)), ((a, 1), (c, 2), (d, 1))):
+                    f.write('f ' + ' '.join('%d/%d' % corner for corner in face[::order]) + '\n')
+
+
 earth()
 moon()
 sun()
 stars()
+mercury()
+venus()
+mars()
+gas_planets()
+rings()

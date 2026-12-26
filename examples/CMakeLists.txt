@@ -7,6 +7,7 @@ add_custom_target(copy_example_models
 
 set(EXAMPLES
     twist_open_loop
+    sun_earth_moon
     solar_system
 )
 # Examples that use the robots library (DQ_MUJOCO_BUILD_ROBOTS=ON)
