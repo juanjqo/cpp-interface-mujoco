@@ -2538,8 +2538,14 @@ void DQ_MujocoSceneBuilder::add_floor(const std::string& name)
  *
  * Example usage:
  * @code
- * scene.set_sky({.right = "right.png", .left = "left.png", .up = "up.png",
- *                .down = "down.png", .front = "front.png", .back = "back.png"});
+ * DQ_MujocoSceneBuilder::SkyImages images;
+ * images.right = "right.png";
+ * images.left = "left.png";
+ * images.up = "up.png";
+ * images.down = "down.png";
+ * images.front = "front.png";
+ * images.back = "back.png";
+ * scene.set_sky(images);
  * @endcode
  *
  * @throws std::invalid_argument If one of the files is missing in images, or is not a PNG

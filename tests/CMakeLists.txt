@@ -102,6 +102,7 @@ set(TESTS
     scene_builder_textures
     scene_builder_maps
     scene_builder_sky
+    sky_images
     edit_scene_textures
     edit_scene_floor
     weld_grasp_and_release
@@ -241,6 +242,7 @@ set_tests_properties(
     window_screenshots
     # On macOS, where the cameras need a window
     image_renderer
+    sky_images
     ktx_textures_warning
     image_renderer_in_window
     realistic_view

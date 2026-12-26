@@ -142,9 +142,14 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 - **Sky:** six square PNG images of the same size, one for each side of a cube seen from its center (a sky box, or cube map):
 
   ```cpp
-  scene.set_sky({.right = "right.png", .left = "left.png",     // towards -x and +x
-                 .up = "up.png", .down = "down.png",           // towards +z and -z
-                 .front = "front.png", .back = "back.png"});   // towards -y and +y
+  DQ_MujocoSceneBuilder::SkyImages images;
+  images.right = "right.png";  // towards -x
+  images.left = "left.png";    // towards +x
+  images.up = "up.png";        // towards +z
+  images.down = "down.png";    // towards -z
+  images.front = "front.png";  // towards -y
+  images.back = "back.png";    // towards +y
+  scene.set_sky(images);
   ```
 
   They are seen as in their files (MuJoCo draws those of a `skybox` texture as in a mirror). It is only the background, in all the

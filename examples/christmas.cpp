@@ -515,9 +515,14 @@ int main(int argc, char** argv)
         scene.set_texture("floor", "");
         scene.set_color("floor", {0.86, 0.89, 0.95, 1});
         scene.set_material("floor", 0, 0.62);
-        scene.set_sky({.right = SCENE + "sky_right.png", .left = SCENE + "sky_left.png",
-                       .up = SCENE + "sky_up.png", .down = SCENE + "sky_down.png",
-                       .front = SCENE + "sky_front.png", .back = SCENE + "sky_back.png"});
+        DQ_MujocoSceneBuilder::SkyImages sky;
+        sky.right = SCENE + "sky_right.png";
+        sky.left = SCENE + "sky_left.png";
+        sky.up = SCENE + "sky_up.png";
+        sky.down = SCENE + "sky_down.png";
+        sky.front = SCENE + "sky_front.png";
+        sky.back = SCENE + "sky_back.png";
+        scene.set_sky(sky);
         scene.add_model_from_file(SCENE + "forest.xml", "forest_");  // with the Christmas tree, the moon and the other lights
         add_sled(scene);
         const auto humanoid = scene.add_robot(GenericHumanoidRobot::description(), "humanoid_", on_the_path(-2, 0, 0));

@@ -3905,62 +3905,52 @@ static void scene_builder_maps()
     mj_deleteModel(m);
 }
 
-// The images around the scene. Each one is seen where it must be, also in a scene that is edited or saved
-static void scene_builder_sky()
+// The images of a sky, of different colors. Each quarter of an image has another brightness, to know if it is flipped or turned
+struct TestSky
 {
-    const TestDirectory directory("dq_mujoco_test_sky");
     using Color = std::array<int, 3>;
-    const Color red{255, 0, 0}, green{0, 255, 0}, blue{0, 0, 255}, yellow{255, 255, 0}, pink{255, 0, 255}, cyan{0, 255, 255};
-    // Each quarter of an image has a different brightness, to know if it is flipped or turned
-    auto part_of = [](const Color& c, const bool& low, const bool& right) {
-        const int parts = 4 - 2*low - right;
-        return Color{c[0]*parts/4, c[1]*parts/4, c[2]*parts/4};
-    };
-    auto image_file = [&](const std::string& name, const Color& c) {
-        std::vector<Color> pixels;
-        for (int row = 0; row < 16; row++)
-            for (int col = 0; col < 16; col++)
-                pixels.push_back(part_of(c, row >= 8, col >= 8));
-        return directory.write(name, png_image(16, 16, pixels));
-    };
-    const DQ_MujocoSceneBuilder::SkyImages images{
-        .right = image_file("right.PNG", red), .left = image_file("left.png", green), .up = image_file("up.png", blue),
-        .down = image_file("down.png", yellow), .front = image_file("front.png", pink), .back = image_file("back.png", cyan)};
     struct Side
     {
         std::string name;
-        DQ direction, up;
+        DQ direction, up;  // of a camera that sees the image as in its file
         Color color;
     };
-    const std::vector<Side> sides = {{"right", -1*i_, k_, red}, {"left", i_, k_, green},  {"up", k_, j_, blue},
-                                     {"down", -1*k_, -1*j_, yellow}, {"front", -1*j_, k_, pink}, {"back", j_, k_, cyan}};
-    auto check_sky = [&](const DQ_MujocoModel& model) {
-        DQ_MujocoInterface mi(HEADLESS);
-        mi.load_model(model);
-        for (const Side& side : sides)
-        {
-            mi.start_camera(side.name, 100.0);
-            const auto image = wait_for_image(mi, side.name, 1);
-            for (const bool low : {false, true})
-                for (const bool right : {false, true})
-                {
-                    const Color seen = pixel(image, low ? 24 : 8, right ? 24 : 8), color = part_of(side.color, low, right);
-                    for (int k = 0; k < 3; k++)
-                        CHECK(std::abs(seen[k] - color[k]) < 12);
-                }
-            mi.stop_camera(side.name);
-        }
-    };
+    const std::vector<Side> sides = {{"right", -1*i_, k_, {255, 0, 0}}, {"left", i_, k_, {0, 255, 0}},
+                                     {"up", k_, j_, {0, 0, 255}},       {"down", -1*k_, -1*j_, {255, 255, 0}},
+                                     {"front", -1*j_, k_, {255, 0, 255}}, {"back", j_, k_, {0, 255, 255}}};
+    DQ_MujocoSceneBuilder::SkyImages images;
 
+    explicit TestSky(const TestDirectory& directory)
+    {
+        std::string* const files[] = {&images.right, &images.left, &images.up, &images.down, &images.front, &images.back};
+        for (std::size_t i = 0; i < sides.size(); i++)
+        {
+            std::vector<Color> pixels;
+            for (int row = 0; row < 16; row++)
+                for (int col = 0; col < 16; col++)
+                    pixels.push_back(quarter(sides[i].color, row >= 8, col >= 8));
+            *files[i] = directory.write(sides[i].name + (i == 0 ? ".PNG" : ".png"), png_image(16, 16, pixels));
+        }
+    }
+
+    static Color quarter(const Color& color, const bool& low, const bool& right)
+    {
+        const int parts = 4 - 2*low - right;
+        return {color[0]*parts/4, color[1]*parts/4, color[2]*parts/4};
+    }
+};
+
+static void scene_builder_sky()
+{
+    const TestDirectory directory("dq_mujoco_test_sky");
+    const TestSky sky(directory);
     DQ_MujocoSceneBuilder scene;
-    scene.add_box("box", 1 + 0.5*E_*(5.0*i_ + 5.0*j_), {0.1, 0.1, 0.1});
-    for (const Side& side : sides)
-        scene.add_camera(side.name, DQ_MujocoSceneBuilder::look_at(DQ(0), side.direction, side.up), "", 45, 32, 32);
+    scene.add_box("box", DQ(1), {0.1, 0.1, 0.1});
     const DQ_MujocoModel without = scene.build();
     CHECK(without.assets.empty());
 
     // What is wrong changes nothing
-    auto wrong = images;
+    auto wrong = sky.images;
     wrong.up = "";
     CHECK_THROWS(std::invalid_argument, scene.set_sky(wrong));
     wrong.up = directory.write("up.jpg", png_pixel(0, 0, 0));
@@ -3971,35 +3961,35 @@ static void scene_builder_sky()
     CHECK_THROWS(std::runtime_error, scene.set_sky(wrong));
     CHECK(scene.build().xml == without.xml);
 
-    scene.set_sky(images);
-    CHECK(scene.build().assets.size() == 6);
-    check_sky(scene.build());
-
     // Another one replaces it, with its files. The same file can be in several sides
-    const std::string gray = image_file("gray.png", {90, 90, 90});
-    scene.set_sky({.right = gray, .left = gray, .up = gray, .down = gray, .front = gray, .back = gray});
+    scene.set_sky(sky.images);
+    CHECK(scene.build().assets.size() == 6);
+    const std::string gray = directory.write("gray.png", png_pixel(90, 90, 90));
+    scene.set_sky({gray, gray, gray, gray, gray, gray});
     CHECK(scene.build().assets.size() == 1);
 
     // In a loaded scene, and saved
     DQ_MujocoInterface mi(HEADLESS);
     mi.load_model(scene.build());
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& s) { s.set_sky(images); });
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& s) { s.set_sky(sky.images); });
     const std::filesystem::path folder = directory.path / "saved";
     std::filesystem::create_directories(folder);
     mi.save_model((folder / "scene.xml").string());
-    std::ifstream file(folder / "scene.xml");
-    DQ_MujocoModel saved;
-    saved.name = "scene.xml";
-    saved.xml = std::string(std::istreambuf_iterator<char>(file), {});
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(folder))
-        if (entry.is_regular_file() && entry.path().filename() != "scene.xml")
-        {
-            std::ifstream asset(entry.path(), std::ios::binary);
-            saved.assets[entry.path().lexically_relative(folder).generic_string()] =
-                std::vector<unsigned char>(std::istreambuf_iterator<char>(asset), {});
-        }
-    CHECK(saved.assets.size() == 6);
-    check_sky(saved);
+    char error[500] = "";
+    mjModel* m = mj_loadXML((folder / "scene.xml").string().c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    CHECK(m->ntex == 1 && m->tex_type[0] == mjTEXTURE_SKYBOX && m->tex_width[0] == 16 && m->tex_height[0] == 6*16);
+    // MuJoCo draws them as in a mirror, so they are flipped, with right and left exchanged (see also sky_images)
+    const std::size_t order[] = {1, 0, 2, 3, 4, 5};
+    for (int side = 0; side < 6; side++)
+        for (const int row : {0, 15})
+            for (const int col : {0, 15})
+            {
+                const TestSky::Color color = TestSky::quarter(sky.sides[order[side]].color, row > 0, col == 0);
+                const mjtByte* const value = m->tex_data + m->tex_adr[0] + 3*(16*(16*side + row) + col);
+                CHECK(value[0] == color[0] && value[1] == color[1] && value[2] == color[2]);
+            }
+    mj_deleteModel(m);
 }
 
 static void edit_scene_textures()
@@ -5562,6 +5552,37 @@ static void realistic_relief()
         CHECK(values[0] > 20 && values[0] < 250);
         for (const int& value : values)
             CHECK(std::abs(value - values[0]) < 12);
+    }
+}
+
+// Each image of the sky is seen where it must be, and as in its file, with both renderers
+static void sky_images()
+{
+    const TestDirectory directory("dq_mujoco_test_sky_images");
+    const TestSky sky(directory);
+    DQ_MujocoSceneBuilder scene;
+    scene.set_sky(sky.images);
+    scene.add_box("box", 1 + 0.5*E_*(5.0*i_ + 5.0*j_), {0.1, 0.1, 0.1});
+    for (const TestSky::Side& side : sky.sides)
+        scene.add_camera(side.name, DQ_MujocoSceneBuilder::look_at(DQ(0), side.direction, side.up), "", 45, 32, 32);
+    DQ_MujocoInterface mi(CAMERAS_DISPLAY);
+    mi.load_model(scene.build());
+    for (const RENDERER renderer : {RENDERER::CLASSIC, RENDERER::FILAMENT})
+    {
+        if (!DQ_MujocoInterface::is_renderer_available(renderer))
+            continue;
+        mi.set_image_renderer(renderer);
+        for (const TestSky::Side& side : sky.sides)
+        {
+            mi.start_camera(side.name, 100.0);
+            const auto image = wait_for_image(mi, side.name, 2);
+            // From the brightest quarter to the darkest one. The renderers can change the colors, but not their order
+            const std::array<int, 3> quarters[] = {pixel(image, 8, 8), pixel(image, 8, 24), pixel(image, 24, 8), pixel(image, 24, 24)};
+            for (int k = 0; k < 3; k++)
+                for (int q = 0; q < 4; q++)
+                    CHECK(quarters[q][k] < (side.color[k] == 0 ? 40 : q == 0 ? 256 : quarters[q - 1][k] - 10));
+            mi.stop_camera(side.name);
+        }
     }
 }
 
@@ -8288,6 +8309,7 @@ int main(int argc, char** argv)
         {"scene_builder_textures", scene_builder_textures},
         {"scene_builder_maps", scene_builder_maps},
         {"scene_builder_sky", scene_builder_sky},
+        {"sky_images", sky_images},
         {"edit_scene_textures", edit_scene_textures},
         {"edit_scene_floor", edit_scene_floor},
         {"weld_grasp_and_release", weld_grasp_and_release},
