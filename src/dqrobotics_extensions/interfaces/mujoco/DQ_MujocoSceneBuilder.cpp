@@ -2475,9 +2475,39 @@ void DQ_MujocoSceneBuilder::set_integrator(const INTEGRATOR& integrator)
 
 /**
  * @brief Set the gravity
- * @param gravity Gravity in the world frame, in m/s^2 (default: (0, 0, -9.81)).
+ * @param gravity Gravity in the world frame, in m/s^2, as a pure quaternion. The scenes have -9.81*k_ if it is not set.
+ *
+ * @code
+ * scene.set_gravity(DQ(0));     // without gravity, e.g., in space
+ * scene.set_gravity(-1.62*k_);  // on the Moon
+ * @endcode
+ *
+ * @throws std::invalid_argument If it is not a pure quaternion
  */
-void DQ_MujocoSceneBuilder::set_gravity(const Vector3d& gravity)
+void DQ_MujocoSceneBuilder::set_gravity(const DQ_robotics::DQ& gravity)
+{
+    if (!is_pure_quaternion(gravity) || !gravity.q.allFinite())
+        throw std::invalid_argument(error_msg_layout_ + "set_gravity. The gravity must be a pure quaternion.");
+    set_gravity(Vector3d(gravity.q(1), gravity.q(2), gravity.q(3)));
+}
+
+/**
+ * @brief Set the gravity
+ * @param gravity Its three components in the world frame, in m/s^2.
+ * @throws std::invalid_argument If they are not three
+ */
+void DQ_MujocoSceneBuilder::set_gravity(std::initializer_list<double> gravity)
+{
+    if (gravity.size() != 3)
+        throw std::invalid_argument(error_msg_layout_ + "set_gravity. The gravity must have three components.");
+    set_gravity(Vector3d(*gravity.begin(), *(gravity.begin() + 1), *(gravity.begin() + 2)));
+}
+
+/**
+ * @brief Set the gravity
+ * @param gravity Gravity in the world frame, in m/s^2.
+ */
+void DQ_MujocoSceneBuilder::set_gravity(const Eigen::Vector3d& gravity)
 {
     for (int k = 0; k < 3; k++)
         impl_->spec_->option.gravity[k] = gravity(k);

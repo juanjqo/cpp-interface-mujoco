@@ -255,6 +255,8 @@ DQ w_ground = mi.get_contact_wrench("left_foot");    // what touches the body do
   mi.set_external_wrench("box", conj(r)*f*r + E_*(conj(r)*tau*r));   // f and tau in the world
   ```
 
+  [`solar_system`](../examples/solar_system.cpp) does it with the attraction between the Sun, the Earth and the Moon.
+
 - `get_contact_wrench` includes everything attached below the body, e.g., the whole robot from its base, but not the contacts
   between its own links. [`get_contacts`](visualization.md#contacts) gives each contact, in the world.
 - With `xi_body = mi.get_base_twist("box", RF::BODY_FRAME)`, the power of a wrench is `dot(f, xi_body.D()) + dot(tau, xi_body.P())`.

@@ -12,6 +12,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <dqrobotics/DQ.h>
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoModel.h>
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoRobotDescription.h>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -154,7 +155,11 @@ public:
     // Physics options of the scene (the options of the robots are not used)
     void set_timestep(const double& timestep);
     void set_integrator(const INTEGRATOR& integrator);
+    // As a pure quaternion, in m/s^2. DQ(0): without gravity
+    void set_gravity(const DQ_robotics::DQ& gravity = -9.81*DQ_robotics::k_);
     void set_gravity(const Eigen::Vector3d& gravity);
+    // {x, y, z}: without this one, the braces would also be the first coefficients of a DQ
+    void set_gravity(std::initializer_list<double> gravity);
 
     // Environment
     void add_floor(const std::string& name = "floor");

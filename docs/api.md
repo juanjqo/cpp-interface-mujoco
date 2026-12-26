@@ -89,7 +89,7 @@ The documentation of each class and method, with all its details, is at
 | Method | Description |
 |---|---|
 | `DQ_MujocoSceneBuilder(name)` | An empty scene with a sky and a headlight (timestep 0.002 s, `IMPLICITFAST` integrator) |
-| `set_timestep(dt)` / `set_integrator(integrator)` / `set_gravity(g)` | Physics options of the scene |
+| `set_timestep(dt)` / `set_integrator(integrator)` / `set_gravity(g)` | Physics options of the scene. The gravity is a pure quaternion (default: `-9.81*k_`), and `DQ(0)` removes it |
 | `add_floor(name)` | An infinite checkered floor at z = 0 |
 | `set_sky(images)` | The sky: six PNG images around the scene, instead of the blue gradient |
 | `add_light(name, position, direction, directional, parent)` | A spot or directional light, on a body (or in the world) |

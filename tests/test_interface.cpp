@@ -1780,6 +1780,31 @@ static void scene_builder_options_and_errors()
     CHECK_NEAR(mi.get_simulation_time(), 0.1);  // timestep 0.001
     CHECK_NEAR(mi.get_base_pose("ball").translation().q(3), 1.0);  // no gravity
 
+    // The gravity, as a pure quaternion, three numbers or a vector: the ball falls g*t^2/2 (and a bit more: the steps are finite)
+    const auto acceleration = [](DQ_MujocoSceneBuilder& scene) {
+        DQ_MujocoInterface falling(HEADLESS);
+        falling.load_model(scene.build());
+        for (int i = 0; i < 100; i++)
+            falling.trigger_next_simulation_step();
+        const DQ p = falling.get_base_pose("ball").translation() - 1.0*k_;
+        return Vector3d(p.vec3()*(2/(0.001*0.001*100*101)));
+    };
+    builder.set_gravity(-1.62*k_);
+    CHECK((acceleration(builder) - Vector3d(0, 0, -1.62)).norm() < 1e-9);
+    builder.set_gravity(1.0*i_ - 2.0*j_ + 3.0*k_);
+    CHECK((acceleration(builder) - Vector3d(1, -2, 3)).norm() < 1e-9);
+    builder.set_gravity(DQ(0));
+    CHECK(acceleration(builder).norm() < 1e-9);
+    builder.set_gravity();
+    CHECK((acceleration(builder) - Vector3d(0, 0, -9.81)).norm() < 1e-9);
+    builder.set_gravity({0.5, 0, -1});
+    CHECK((acceleration(builder) - Vector3d(0.5, 0, -1)).norm() < 1e-9);
+    builder.set_gravity(Vector3d(0, 4, 0));
+    CHECK((acceleration(builder) - Vector3d(0, 4, 0)).norm() < 1e-9);
+    CHECK_THROWS(std::invalid_argument, builder.set_gravity(DQ(-9.81)));  // a real number
+    CHECK_THROWS(std::invalid_argument, builder.set_gravity(E_*k_));
+    CHECK_THROWS(std::invalid_argument, builder.set_gravity({0, -9.81}));
+
     // Invalid calls
     CHECK_THROWS(std::invalid_argument, builder.add_box("ball", DQ(1), {0.1, 0.1, 0.1}));  // name in use
     CHECK_THROWS(std::invalid_argument, builder.add_box("", DQ(1), {0.1, 0.1, 0.1}));
