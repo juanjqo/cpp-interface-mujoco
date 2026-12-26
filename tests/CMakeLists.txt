@@ -18,7 +18,8 @@ target_link_libraries(test_interface PRIVATE dqrobotics_extensions::interface-mu
 add_dependencies(test_interface copy_test_models)
 # Some internal classes are tested too (those of the plots and of the preview environment, which uses MuJoCo)
 target_include_directories(test_interface PRIVATE ${PROJECT_SOURCE_DIR}/src/dqrobotics_extensions/interfaces/mujoco)
-target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}"
+                           RECORDINGS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/recordings")
 
 # Embeds tests/models/embedded, to test dq_mujoco_embed_model (DQ_MUJOCO_BUILD_ROBOTS includes it)
 dq_mujoco_embed_model(test_interface
@@ -173,6 +174,8 @@ set(TESTS
     record_and_replay
     recordings_of_files
     recordings_of_the_program
+    recordings_of_other_versions
+    recordings_say_their_version
     replay_in_real_time
     recent_files
     trails_of_a_replay

@@ -6497,35 +6497,42 @@ static void recordings_of_files()
     }
 }
 
-static void recordings_of_the_program()
+// The pose of the reference frame of write_recording() at each step
+static DQ recorded_frame(const int& k)
 {
-    // What the program draws, plots and tells
-    const TestDirectory folder("dq_mujoco_test_recordings_program");
-    const std::string file = (folder.path / "a.mjrec").string();
-    auto pose = [](const int& k) { return 1 + E_*0.5*(0.01*k*i_ + 1*k_); };
+    return 1 + E_*0.5*(0.01*k*i_ + 1*k_);
+}
+
+// A recording with what a program draws, plots and tells. tests/recordings has those of other versions: do not change it
+static void write_recording(const std::string& file)
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene_to_record().build());
+    mi.add_reference_frame("x_d", 0.3);
+    mi.add_trajectory("path", {DQ(0), 1*i_, 1*j_});
+    mi.add_trail_trajectory("trail", "ball", DQ_MujocoInterface::TRAIL_SOURCE::BODY);
+    mi.add_trail_trajectory("trail_d", "x_d", DQ_MujocoInterface::TRAIL_SOURCE::REFERENCE_FRAME);
+    mi.start_state_recording(file);
+    for (int k = 0; k < 500; k++)
     {
-        DQ_MujocoInterface mi(HEADLESS);
-        mi.load_model(scene_to_record().build());
-        mi.add_reference_frame("x_d", 0.3);
-        mi.add_trajectory("path", {DQ(0), 1*i_, 1*j_});
-        mi.add_trail_trajectory("trail", "ball", DQ_MujocoInterface::TRAIL_SOURCE::BODY);
-        mi.add_trail_trajectory("trail_d", "x_d", DQ_MujocoInterface::TRAIL_SOURCE::REFERENCE_FRAME);
-        mi.start_state_recording(file);
-        for (int k = 0; k < 500; k++)
-        {
-            mi.set_reference_frame_pose("x_d", pose(k));
-            if (k == 100)
-                mi.add_reference_frame("other");
-            if (k == 200)
-                mi.remove_trajectory("path");
-            if (k == 300)
-                mi.log_message("Halfway", DQ_MujocoInterface::MESSAGE::WARNING);
-            mi.trigger_next_simulation_step();
-            mi.plot("error", 2*k);
-            mi.plot("vector", vec({1.0*k, 0.1*k}));
-        }
-        mi.stop_state_recording();
+        mi.set_reference_frame_pose("x_d", recorded_frame(k));
+        if (k == 100)
+            mi.add_reference_frame("other");
+        if (k == 200)
+            mi.remove_trajectory("path");
+        if (k == 300)
+            mi.log_message("Halfway", DQ_MujocoInterface::MESSAGE::WARNING);
+        mi.trigger_next_simulation_step();
+        mi.plot("error", 2*k);
+        mi.plot("vector", vec({1.0*k, 0.1*k}));
     }
+    mi.stop_state_recording();
+}
+
+// That recording, of this version or of another one
+static void check_recording(const std::string& file)
+{
+    const TestDirectory folder("dq_mujoco_test_check_recording");
     DQ_MujocoInterface mi(HEADLESS);
     mi.add_reference_frame("mine");  // of the program that replays it
     mi.load_state_recording(file);
@@ -6540,7 +6547,7 @@ static void recordings_of_the_program()
     for (int k = 0; k < 499; k++)
     {
         mi.trigger_next_simulation_step();
-        CHECK(pose_error(mi.get_reference_frame_pose("x_d"), pose(k + 1)) < 1e-12);
+        CHECK(pose_error(mi.get_reference_frame_pose("x_d"), recorded_frame(k + 1)) < 1e-12);
         CHECK(has_frame("other") == (k + 1 >= 100));
         CHECK(mi.get_trajectory_names().size() == (k + 1 >= 200 ? 2U : 3U));
         CHECK(mi.get_messages().size() == (k + 1 >= 300 ? 1U : 0U));
@@ -6552,7 +6559,7 @@ static void recordings_of_the_program()
     for (const int k : {50, 400, 150, 250, 0, 499})
     {
         mi.set_replay_time(k * 0.002);
-        CHECK(pose_error(mi.get_reference_frame_pose("x_d"), pose(k)) < 1e-12);
+        CHECK(pose_error(mi.get_reference_frame_pose("x_d"), recorded_frame(k)) < 1e-12);
         CHECK(has_frame("other") == (k >= 100));
         CHECK(has_frame("mine"));
         CHECK(mi.get_trajectory_names().size() == (k >= 200 ? 2U : 3U));
@@ -6614,6 +6621,99 @@ static void recordings_of_the_program()
     signals.every = 0;
     CHECK_THROWS(std::invalid_argument, DQ_MujocoInterface::export_state_recording(file, csv, signals));
     CHECK_THROWS(std::runtime_error, DQ_MujocoInterface::export_state_recording(csv, csv));
+}
+
+static void recordings_of_the_program()
+{
+    const TestDirectory folder("dq_mujoco_test_recordings_program");
+    const std::string file = (folder.path / "a.mjrec").string();
+    write_recording(file);
+    check_recording(file);
+}
+
+// The files of tests/recordings, written by other versions of the library: they must still work (see its README.md)
+static void recordings_of_other_versions()
+{
+    const TestDirectory folder("dq_mujoco_test_recordings_versions");
+    int programs = 0, dodge_balls = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(RECORDINGS_DIRECTORY))
+    {
+        const std::string name = entry.path().filename().string(), file = entry.path().string();
+        if (entry.path().extension() != ".mjrec")
+            continue;
+        std::cout << name << std::endl;
+        if (name.rfind("program_", 0) == 0)
+        {
+            check_recording(file);
+            programs++;
+            continue;
+        }
+        CHECK(name.rfind("dodge_ball_", 0) == 0);
+        dodge_balls++;
+
+        // The example dodge_ball, with a robot with meshes: its joints and a ball, when it hits the leg
+        DQ_MujocoInterface mi(HEADLESS);
+        mi.load_state_recording(file);
+        CHECK_NEAR(mi.get_replay_duration(), 1.792);
+        CHECK(mi.get_floating_base_names().size() == 10);
+        const std::vector<std::string> knees = {"humanoid_left_knee_joint", "humanoid_right_knee_joint"};
+        auto is_near = [](const VectorXd& a, const VectorXd& b) { return (a - b).norm() < 1e-6; };
+        mi.set_replay_time(1.66);
+        CHECK(is_near(mi.get_joint_positions(knees), vec({1.882742523, 1.891707823})));
+        CHECK(is_near(mi.get_base_pose("humanoid_pelvis").translation().vec3(),
+                      vec({-0.1496019112, -0.06138022484, 0.4723779538})));
+        CHECK(is_near(mi.get_base_pose("ball_8").translation().vec3(), vec({0.4154031056, -0.2379272325, 0.2087724707})));
+        CHECK(mi.get_trajectory_names().size() == 9);
+        CHECK(mi.get_trajectory("trail 8").size() > 10);
+        mi.set_replay_time(1);
+        CHECK(is_near(mi.get_joint_positions(knees), vec({0.4371246692, 0.4371044707})));
+        CHECK(mi.get_trajectory_names().empty());
+        mi.start_simulation();  // and it plays
+        CHECK(soon([&]() { return mi.get_replay_time() > 1.2; }));
+        mi.stop_simulation();
+        const std::string csv = (folder.path / "a.csv").string();
+        DQ_MujocoInterface::export_state_recording(file, csv);
+        std::ifstream in(csv);
+        CHECK(std::count(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>(), '\n') == 1793);
+    }
+    CHECK(programs > 0 && dodge_balls > 0);
+}
+
+// A file that this version cannot replay: the error says which version recorded it
+static void recordings_say_their_version()
+{
+    const TestDirectory folder("dq_mujoco_test_recordings_say_their_version");
+    const std::string file = (folder.path / "a.mjrec").string();
+    write_recording(file);
+    const std::string content = read_binary(file);
+    const std::string version = EXPECTED_VERSION;
+    const std::size_t position = content.find(version);
+    CHECK(position < 100);  // in its first block
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_state_recording(file);
+    const std::string other_version(version.size(), '9');
+    auto error = [&](const std::size_t& at, const std::string& text) {  // with this change, as if another version wrote it
+        std::string changed = content;
+        changed.replace(position, version.size(), other_version);
+        changed.replace(at, text.size(), text);
+        const std::string other = folder.write("other.mjrec", changed);
+        try { mi.load_state_recording(other); } catch (const std::runtime_error& e) { return std::string(e.what()); }
+        return std::string();
+    };
+    CHECK(error(position, other_version).empty());  // only the version: it can be replayed
+    const std::size_t arrays = content.find("ARRY");
+    CHECK(arrays != std::string::npos);
+    for (const std::string& message : {error(7, "2"),                                            // the format
+                                       error(content.find("<mujoco"), "<nothing"),               // the text of the model
+                                       error(content.find("robot_pelvis", arrays), "ROBOT")})    // its elements
+    {
+        CHECK(message.find("cannot be replayed") != std::string::npos);
+        CHECK(message.find("cpp-interface-mujoco, " + version) != std::string::npos);
+        CHECK(message.find("recorded it: " + other_version + " (") != std::string::npos);
+        CHECK(message.find("MuJoCo 4.") != std::string::npos);
+    }
+    CHECK(mi.is_replaying());  // the one before stays
 }
 
 static void replay_in_real_time()
@@ -7384,6 +7484,8 @@ int main(int argc, char** argv)
         {"record_and_replay", record_and_replay},
         {"recordings_of_files", recordings_of_files},
         {"recordings_of_the_program", recordings_of_the_program},
+        {"recordings_of_other_versions", recordings_of_other_versions},
+        {"recordings_say_their_version", recordings_say_their_version},
         {"replay_in_real_time", replay_in_real_time},
         {"recent_files", recent_files},
         {"trails_of_a_replay", trails_of_a_replay},
@@ -7400,6 +7502,11 @@ int main(int argc, char** argv)
     };
 
     std::vector<std::string> selected;
+    if (argc == 3 && argv[1] == std::string("write_recording"))  // for tests/recordings
+    {
+        write_recording(argv[2]);
+        return 0;
+    }
     for (int i = 1; i < argc; i++)
         selected.push_back(argv[i]);
     if (selected.empty())

@@ -109,6 +109,16 @@ target_link_libraries(${PROJECT_NAME}
 
 # get_version(), the title of the window and the About window of the GUI
 target_compile_definitions(${PROJECT_NAME} PRIVATE DQ_MUJOCO_VERSION="${PROJECT_VERSION}")
+# The recordings (.mjrec) say which version wrote them, and its commit
+set(DQ_MUJOCO_COMMIT_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
+add_custom_target(dq_mujoco_commit
+    COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DFILE=${DQ_MUJOCO_COMMIT_DIR}/dq_mujoco_commit.h
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GitCommit.cmake
+    BYPRODUCTS ${DQ_MUJOCO_COMMIT_DIR}/dq_mujoco_commit.h
+    VERBATIM
+)
+add_dependencies(${PROJECT_NAME} dq_mujoco_commit)
+target_include_directories(${PROJECT_NAME} PRIVATE $<BUILD_INTERFACE:${DQ_MUJOCO_COMMIT_DIR}>)
 if(DQ_MUJOCO_HAS_EGL)
     target_compile_definitions(${PROJECT_NAME} PRIVATE DQ_MUJOCO_HAS_EGL)
 endif()
