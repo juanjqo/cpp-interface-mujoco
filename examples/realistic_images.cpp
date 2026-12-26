@@ -56,7 +56,8 @@ int main()
     std::signal(SIGINT, sig_int_handler);
 
     //--------------------------------------------------------------------------------------------
-    // The scene. set_material(body, metallic, roughness) is only seen in the images of Filament
+    // The scene. set_material(body, metallic, roughness) is only seen in the images of Filament.
+    // There is also a list of materials
     //--------------------------------------------------------------------------------------------
     DQ_MujocoSceneBuilder scene("realistic images example");
     scene.add_floor();
@@ -72,9 +73,9 @@ int main()
     scene.add_cylinder("steel", at(0.62*i_ - 0.12*j_ + 0.08*k_), 0.06, 0.08, BODY::FREE, {0.75, 0.76, 0.78, 1.0});
     scene.set_material("steel", 1.0, 0.35);
     scene.add_box("plastic", at(0.55*i_ + 0.15*j_ + 0.06*k_), {0.06, 0.06, 0.06}, BODY::FREE, {0.85, 0.12, 0.10, 1.0});
-    scene.set_material("plastic", 0.0, 0.2);
+    scene.set_material("plastic", DQ_MujocoSceneBuilder::MATERIAL::GLOSSY_PLASTIC);
     scene.add_sphere("rubber", at(0.38*i_ + 0.38*j_ + 0.07*k_), 0.07, BODY::FREE, {0.12, 0.45, 0.25, 1.0});
-    scene.set_material("rubber", 0.0, 0.9);
+    scene.set_material("rubber", DQ_MujocoSceneBuilder::MATERIAL::RUBBER);
 
     DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 900);
     mi.load_model(scene.build());

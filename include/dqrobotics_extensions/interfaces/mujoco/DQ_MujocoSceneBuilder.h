@@ -105,6 +105,26 @@ public:
         LIGHT
     };
 
+    /**
+     * @brief Some materials for set_material(), with their values of metallic and roughness. They do not change the color.
+     *
+     * - POLISHED_METAL: 1 and 0.1 (it reflects almost as a mirror).
+     * - BRUSHED_METAL: 1 and 0.4 (e.g., machined aluminium).
+     * - METALLIC_PAINT: 0.5 and 0.3 (e.g., that of a car).
+     * - GLOSSY_PLASTIC: 0 and 0.2.
+     * - MATTE_PLASTIC: 0 and 0.5.
+     * - RUBBER: 0 and 0.9 (also for fabric or cardboard).
+     */
+    enum class MATERIAL
+    {
+        POLISHED_METAL,
+        BRUSHED_METAL,
+        METALLIC_PAINT,
+        GLOSSY_PLASTIC,
+        MATTE_PLASTIC,
+        RUBBER
+    };
+
     explicit DQ_MujocoSceneBuilder(const std::string& name = "scene");
     ~DQ_MujocoSceneBuilder();
     DQ_MujocoSceneBuilder(const DQ_MujocoSceneBuilder&) = delete;
@@ -163,7 +183,8 @@ public:
                   const Eigen::Vector4d& rgba = Eigen::Vector4d(0.7, 0.7, 0.7, 1.0),
                   const double& mass = 1.0,
                   const double& scale = 1.0,
-                  const std::string& parent_body = "");
+                  const std::string& parent_body = "",
+                  const DQ_robotics::DQ& origin = DQ_robotics::DQ(0));
     // A plane (e.g., a wall), whose normal is the z axis of its pose: FIXED or KINEMATIC. Its half sizes
     // are only how it is drawn (0: infinite), since its contacts are always infinite
     void add_plane(const std::string& name, const DQ_robotics::DQ& pose,
@@ -226,6 +247,10 @@ public:
                                                   const DQ_robotics::DQ& pose = DQ_robotics::DQ(1),
                                                   const std::string& parent_body = "",
                                                   const std::string& root_body = "");
+    // All the bodies of an MJCF file, e.g., a robot, or a table with objects, but not its floor, its lights, etc. Returns the
+    // names of those attached to the world, with the prefix
+    std::vector<std::string> add_model_from_file(const std::string& file, const std::string& prefix,
+                                                 const DQ_robotics::DQ& pose = DQ_robotics::DQ(1));
 
     // A weld between two bodies (or a body and the "world"), e.g., of a gripper and an object. It starts
     // disabled: DQ_MujocoInterface::set_weld_enabled() holds the bodies as they are, and releases them
@@ -242,7 +267,6 @@ public:
 
     // Change an object: a body with a single geometry, as those of add_box(), etc.
     void set_shape(const std::string& name, const SITE_SHAPE& shape, const Eigen::Vector3d& size);
-    void set_color(const std::string& name, const Eigen::Vector4d& rgba);
     void set_mass(const std::string& name, const double& mass);
     void set_body(const std::string& name, const BODY& body);  // how it moves
     // Whether the geometries of a body collide (e.g., false for a KINEMATIC handle that is only seen
@@ -250,9 +274,13 @@ public:
     void set_collisions(const std::string& bodyname, const bool& flag);
     // Sliding friction of the contacts of a body (or the floor), whatever that of the other body
     void set_friction(const std::string& bodyname, const double& friction);
-    // What a body (or the floor) looks made of in the images of Filament: metallic is 1 for a metal and 0 for anything
-    // else, and roughness goes from 0 (polished) to 1 (matte). See DQ_MujocoInterface::set_image_renderer()
-    void set_material(const std::string& bodyname, const double& metallic, const double& roughness);
+    // The color of a body, e.g., one of a robot, (or of the floor), or only of one of its geometries, by its number: 0, 1, ...
+    void set_color(const std::string& name, const Eigen::Vector4d& rgba, const int& geometry = -1);
+    // What a body (or the floor) or a site looks made of in the images of Filament: metallic is 1 for a metal and 0 for
+    // anything else, and roughness goes from 0 (polished) to 1 (matte). See DQ_MujocoInterface::set_image_renderer()
+    void set_material(const std::string& name, const double& metallic, const double& roughness,
+                      const ELEMENT& type = ELEMENT::ANY);
+    void set_material(const std::string& name, const MATERIAL& material, const ELEMENT& type = ELEMENT::ANY);
 
     DQ_MujocoModel build() const;
 

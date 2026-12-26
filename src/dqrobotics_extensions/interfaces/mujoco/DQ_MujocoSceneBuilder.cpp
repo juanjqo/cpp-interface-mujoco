@@ -203,6 +203,27 @@ void remove_unused(mjSpec* robot)
         mjs_delete(robot, e);
 }
 
+// The end of the name of the materials that set_material() adds: " metallic=1 roughness=0.2"
+const std::string material_suffix = " metallic=";
+
+/**
+ * @brief remove_unused_materials removes the materials that set_material() added and that nothing uses, since each change
+ *        adds another one (e.g., while the user tries some of them in the GUI). It is for a copy that is going to be written.
+ */
+void remove_unused_materials(mjSpec* spec)
+{
+    std::set<mjsElement*> unused;
+    for (mjsElement* e : elements_of(spec, mjOBJ_MATERIAL))
+        if (mjs_getName(e)->find(material_suffix) != std::string::npos)
+            unused.insert(e);
+    if (unused.empty())
+        return;
+    for (mjsElement* e : used_assets(spec))
+        unused.erase(e);
+    for (mjsElement* e : unused)
+        mjs_delete(spec, e);
+}
+
 /**
  * @brief delete_default_class deletes a default class, and the ones inside it.
  * @return False if there is no class with that name.
@@ -390,11 +411,74 @@ std::vector<int> root_bodies(const mjModel* model)
             roots.push_back(b);
     return roots;
 }
+
+/**
+ * @brief parse_file parses an MJCF file into parsed.spec.
+ */
+void parse_file(const std::string& file, ScopedModel& parsed, const std::string& function_name)
+{
+    const std::string extension = std::filesystem::path(file).extension().string();
+    // MuJoCo welds the base of a URDF robot to the world, so the base would be left out
+    if (extension == ".urdf" || extension == ".URDF")
+        throw std::invalid_argument(function_name + ". The file \"" + file + "\" is a URDF. Convert it to MJCF first.");
+    char error[1000] = "";
+    parsed.spec = mj_parseXML(file.c_str(), nullptr, error, sizeof(error));
+    if (!parsed.spec)
+        throw std::runtime_error(function_name + ". Failed to parse the file \"" + file + "\": " + error);
+}
+
+/**
+ * @brief compile_file compiles into parsed.model what parse_file() read.
+ */
+void compile_file(const std::string& file, ScopedModel& parsed, const std::string& function_name)
+{
+    parsed.model = mj_compile(parsed.spec, nullptr);
+    if (!parsed.model)
+        throw std::runtime_error(function_name + ". Failed to compile the file \"" + file + "\": "
+                                 + mjs_getError(parsed.spec));
+    if (root_bodies(parsed.model).empty())
+        throw std::invalid_argument(function_name + ". The file \"" + file + "\" has no bodies.");
+}
+
+/**
+ * @brief read_assets reads the files that a parsed MJCF file uses, by their path relative to it.
+ */
+std::map<std::string, std::vector<unsigned char>> read_assets(const std::string& file, mjSpec* spec,
+                                                              const std::string& function_name)
+{
+    std::map<std::string, std::vector<unsigned char>> assets;
+    for (const mjtObj& type : file_types)
+        for (mjsElement* e = mjs_firstElement(spec, type); e; e = mjs_nextElement(spec, e))
+            for (const std::string* name : files_of(e))
+            {
+                if (name->empty())
+                    continue;
+                const std::string original = original_path(spec, e, *name);
+                if (!assets.count(original))
+                    assets[original] = read_file((std::filesystem::path(file).parent_path() / original).string(), function_name);
+            }
+    return assets;
+}
 }
 
 //--------------------------------------------------------------------------------------------------
 // Impl
 //--------------------------------------------------------------------------------------------------
+
+MaterialValues material_values(const DQ_MujocoSceneBuilder::MATERIAL& material)
+{
+    using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
+    switch (material)
+    {
+    case MATERIAL::POLISHED_METAL: return {1.0, 0.1};
+    case MATERIAL::BRUSHED_METAL:  return {1.0, 0.4};
+    case MATERIAL::METALLIC_PAINT: return {0.5, 0.3};
+    case MATERIAL::GLOSSY_PLASTIC: return {0.0, 0.2};
+    case MATERIAL::MATTE_PLASTIC:  return {0.0, 0.5};
+    case MATERIAL::RUBBER:         return {0.0, 0.9};
+    }
+    throw std::invalid_argument("Unknown material.");
+}
 
 DQ_MujocoSceneBuilder::Impl::Impl(const std::string& name)
 {
@@ -979,6 +1063,59 @@ std::vector<mjsGeom*> DQ_MujocoSceneBuilder::Impl::geoms_of(const std::string& b
     return geoms;
 }
 
+std::vector<mjString*> DQ_MujocoSceneBuilder::Impl::materials_of(const std::string& name, const ELEMENT& type,
+                                                                 const std::string& function_name) const
+{
+    if (type == ELEMENT::CAMERA || type == ELEMENT::LIGHT)
+        throw std::invalid_argument(function_name + ". The cameras and the lights have no material.");
+    mjsElement* site = name.empty() || type == ELEMENT::BODY ? nullptr : mjs_findElement(spec_, mjOBJ_SITE, name.c_str());
+    const bool other = type == ELEMENT::ANY
+                       && (mjs_findBody(spec_, name.c_str()) || mjs_findElement(spec_, mjOBJ_GEOM, name.c_str()));
+    if (site && !other)
+        return {mjs_asSite(site)->material};
+    if (type == ELEMENT::SITE)
+        throw std::invalid_argument(function_name + ". There is no site \"" + name + "\" in the scene.");
+    std::vector<mjString*> materials;
+    for (const mjsGeom* geom : geoms_of(name, function_name))
+        materials.push_back(geom->material);
+    return materials;
+}
+
+void DQ_MujocoSceneBuilder::Impl::restore_materials(const std::string& name, const ELEMENT& type,
+                                                    const std::vector<std::string>& materials)
+{
+    const std::vector<mjString*> now = materials_of(name, type, "restore_materials");
+    if (now.size() != materials.size())
+        throw std::invalid_argument("\"" + name + "\" has other geometries now.");
+    for (std::size_t i = 0; i < now.size(); i++)
+        mjs_setString(now[i], materials[i].c_str());
+}
+
+std::vector<std::array<float, 4>> DQ_MujocoSceneBuilder::Impl::colors_of(const std::string& name) const
+{
+    std::vector<std::array<float, 4>> colors;
+    for (const mjsGeom* geom : geoms_of(name, "colors_of"))
+        colors.push_back({geom->rgba[0], geom->rgba[1], geom->rgba[2], geom->rgba[3]});
+    return colors;
+}
+
+void DQ_MujocoSceneBuilder::Impl::restore_colors(const std::string& name, const std::vector<std::array<float, 4>>& colors)
+{
+    const std::vector<mjsGeom*> geoms = geoms_of(name, "restore_colors");
+    if (geoms.size() != colors.size())
+        throw std::invalid_argument("\"" + name + "\" has other geometries now.");
+    for (std::size_t i = 0; i < geoms.size(); i++)
+        std::copy(colors[i].begin(), colors[i].end(), geoms[i]->rgba);
+}
+
+void DQ_MujocoSceneBuilder::Impl::set_rgba(mjsGeom* geom, const float rgba[4])
+{
+    std::copy(rgba, rgba + 4, geom->rgba);
+    // MuJoCo replaces exactly this gray, its default color, with the color of the material
+    if (!geom->material->empty() && rgba[0] == 0.5f && rgba[1] == 0.5f && rgba[2] == 0.5f && rgba[3] == 1.0f)
+        geom->rgba[0] = 0.501f;
+}
+
 mjsGeom* DQ_MujocoSceneBuilder::Impl::object_geom(const std::string& name) const
 {
     mjsBody* body = name.empty() || name == "world" ? nullptr : mjs_findBody(spec_, name.c_str());
@@ -1014,7 +1151,7 @@ void DQ_MujocoSceneBuilder::Impl::edit_object(const std::string& name, const Obj
         geom->alt.type = mjORIENTATION_QUAT;
     }
     if (edit.new_color)
-        std::copy(edit.rgba, edit.rgba + 4, geom->rgba);
+        set_rgba(geom, edit.rgba);
     if (edit.new_friction)
         geom->friction[0] = edit.friction;
     if (edit.new_collisions)
@@ -1246,11 +1383,11 @@ void DQ_MujocoSceneBuilder::Impl::add_primitive(const std::string& name, const D
 }
 
 std::string DQ_MujocoSceneBuilder::Impl::add_mesh_asset(const std::string& file, const double& scale,
-                                                        const std::string& function_name)
+                                                        const mjtNum origin[3], const std::string& function_name)
 {
     const std::vector<unsigned char> content = read_file(file, function_name);
 
-    // The name of the mesh has the hash of the file and the scale, so the objects with the same ones share it
+    // The name of the mesh has the hash of the file, the scale and the origin, so the objects with the same ones share it
     const std::string path = scene_path(file, content);
     std::string name = strip_path(path);
     if (scale != 1)
@@ -1259,11 +1396,18 @@ std::string DQ_MujocoSceneBuilder::Impl::add_mesh_asset(const std::string& file,
         std::snprintf(scale_text, sizeof(scale_text), "_x%.17g", scale);
         name += scale_text;
     }
+    if (origin[0] != 0 || origin[1] != 0 || origin[2] != 0)
+    {
+        char origin_text[96];
+        std::snprintf(origin_text, sizeof(origin_text), "_o%.17g_%.17g_%.17g", origin[0], origin[1], origin[2]);
+        name += origin_text;
+    }
     auto add_to = [&](mjSpec* spec) {
         mjsMesh* mesh = mjs_addMesh(spec, nullptr);
         mjs_setName(mesh->element, name.c_str());
         mjs_setString(mesh->file, path.c_str());
         std::fill(mesh->scale, mesh->scale + 3, scale);
+        std::copy(origin, origin + 3, mesh->refpos);
         // The convex hull is what collides, and it has a volume also if the mesh is not closed
         mesh->inertia = mjMESH_INERTIA_CONVEX;
     };
@@ -1338,20 +1482,9 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot_from_file(const
                                                                            const std::string& root_body)
 {
     const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::add_robot_from_file";
-    const std::filesystem::path path(file);
-    // MuJoCo welds the base of a URDF robot to the world, so the base would be left out
-    if (path.extension() == ".urdf" || path.extension() == ".URDF")
-        throw std::invalid_argument(function_name + ". The file \"" + file + "\" is a URDF. Convert it to MJCF first.");
-
     ScopedModel parsed;
-    char error[1000] = "";
-    parsed.spec = mj_parseXML(file.c_str(), nullptr, error, sizeof(error));
-    if (!parsed.spec)
-        throw std::runtime_error(function_name + ". Failed to parse the file \"" + file + "\": " + error);
-    parsed.model = mj_compile(parsed.spec, nullptr);
-    if (!parsed.model)
-        throw std::runtime_error(function_name + ". Failed to compile the file \"" + file + "\": "
-                                 + mjs_getError(parsed.spec));
+    parse_file(file, parsed, function_name);
+    compile_file(file, parsed, function_name);
     const mjModel* model = parsed.model;
 
     // The root body: the given one, or the only one attached to the world
@@ -1365,8 +1498,6 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot_from_file(const
         if (!root_body.empty() && name == root_body)
             root_id = b;
     }
-    if (roots.empty())
-        throw std::invalid_argument(function_name + ". The file \"" + file + "\" has no bodies.");
     if (root_id < 0 && !root_body.empty())
         throw std::invalid_argument(function_name + ". The file \"" + file + "\" has no body \"" + root_body
                                     + "\" attached to its world. It has " + root_names + ".");
@@ -1396,18 +1527,37 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::add_robot_from_file(const
     if (mj_name2id(model, mjOBJ_KEY, home_keyframe_name_) >= 0)
         robot.home_keyframe = home_keyframe_name_;
 
-    // Its files, by their path relative to the XML file
-    for (const mjtObj& type : file_types)
-        for (mjsElement* e = mjs_firstElement(parsed.spec, type); e; e = mjs_nextElement(parsed.spec, e))
-            for (const std::string* name : files_of(e))
-            {
-                if (name->empty())
-                    continue;
-                const std::string original = original_path(parsed.spec, e, *name);
-                if (!robot.model.assets.count(original))
-                    robot.model.assets[original] = read_file((path.parent_path() / original).string(), function_name);
-            }
+    robot.model.assets = read_assets(file, parsed.spec, function_name);
     return place_robot(parsed.spec, model, root_id, robot, prefix, pose, parent_body, function_name);
+}
+
+std::vector<std::string> DQ_MujocoSceneBuilder::Impl::add_model_from_file(const std::string& file, const std::string& prefix,
+                                                                          const DQ& pose)
+{
+    const std::string function_name = "Bad call in DQ_MujocoSceneBuilder::add_model_from_file";
+    ScopedModel parsed;
+    parse_file(file, parsed, function_name);
+    // Its bodies are found by their names
+    mjsBody* child_world = mjs_findBody(parsed.spec, "world");
+    for (mjsElement* e = mjs_firstChild(child_world, mjOBJ_BODY, 0); e; e = mjs_nextChild(child_world, e, 0))
+        if (mjs_getName(e)->empty())
+        {
+            std::string name = "body";
+            for (int k = 2; mjs_findElement(parsed.spec, mjOBJ_BODY, name.c_str()); k++)
+                name = "body_" + std::to_string(k);
+            mjs_setName(e, name.c_str());
+        }
+    compile_file(file, parsed, function_name);
+
+    DQ_MujocoRobotDescription model;
+    if (mj_name2id(parsed.model, mjOBJ_KEY, home_keyframe_name_) >= 0)
+        model.home_keyframe = home_keyframe_name_;
+    model.model.assets = read_assets(file, parsed.spec, function_name);
+    place_robot(parsed.spec, parsed.model, all_bodies_, model, prefix, pose, "", function_name);
+    std::vector<std::string> names;
+    for (const int& b : root_bodies(parsed.model))
+        names.push_back(prefix + name_of(parsed.model, mjOBJ_BODY, b));
+    return names;
 }
 
 DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::place_robot(mjSpec* child, const mjModel* model,
@@ -1434,16 +1584,20 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::place_robot(mjSpec* child
     }
 
     // The robot is attached by its root body (the robot's floor, lights, etc. are left out)
-    const std::string root_name = name_of(model, mjOBJ_BODY, root_id);
-    if (root_name.empty())
-        throw std::invalid_argument(function_name + ". The root body of the robot must have a name.");
+    const bool all_bodies = root_id == all_bodies_;
+    for (const int& b : all_bodies ? root_bodies(model) : std::vector<int>{root_id})
+    {
+        const std::string name = name_of(model, mjOBJ_BODY, b);
+        if (name.empty())
+            throw std::invalid_argument(function_name + ". The root body of the robot must have a name.");
+        check_name_is_free(mjOBJ_BODY, prefix + name);
+    }
     // MuJoCo only allows free joints in bodies attached to the world
     if (!in_the_world)
         for (int j = 0; j < model->njnt; j++)
             if (model->jnt_type[j] == mjJNT_FREE && model->body_rootid[model->jnt_bodyid[j]] == root_id)
                 throw std::invalid_argument(function_name + ". A robot with a floating base can only be "
                                             "added to the world, not to the body \"" + parent_body + "\".");
-    check_name_is_free(mjOBJ_BODY, prefix + root_name);
 
     // The "home" keyframe of the scene finds the joints and the actuators by their names. The ones without a
     // name are named: an actuator, after its joint (e.g., "joint1"), and a joint, "joint" and its number
@@ -1491,7 +1645,20 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::place_robot(mjSpec* child
     mju_copy3(child->option.gravity, spec_->option.gravity);
     mjsFrame* frame = mjs_addFrame(parent, nullptr);
     set_pose(frame->pos, frame->quat, pose, function_name);
-    if (!mjs_attach(frame->element, mjs_findBody(child, root_name.c_str())->element, prefix.c_str(), ""))
+    mjsElement* attached = child->element;
+    if (!all_bodies)
+        attached = mjs_findBody(child, name_of(model, mjOBJ_BODY, root_id).c_str())->element;
+    else
+    {
+        // All the world of the file, only with its bodies
+        mjsBody* child_world = mjs_findBody(child, "world");
+        for (const mjtObj& type : {mjOBJ_GEOM, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT})
+            while (mjsElement* e = mjs_firstChild(child_world, type, 0))
+                if (mjs_delete(child, e) != 0)
+                    throw std::runtime_error(function_name + ". Failed to remove what is in the world of the file: "
+                                             + mjs_getError(child));
+    }
+    if (!mjs_attach(frame->element, attached, prefix.c_str(), ""))
     {
         const std::string message = mjs_getError(spec_);
         mjs_delete(spec_, frame->element);
@@ -1525,7 +1692,7 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::Impl::place_robot(mjSpec* child
         const mjtNum* key_ctrl = model->key_ctrl + keyframe_id * model->nu;
         for (int j = 0; j < model->njnt; j++)
         {
-            if (model->body_rootid[model->jnt_bodyid[j]] != root_id)
+            if (!all_bodies && model->body_rootid[model->jnt_bodyid[j]] != root_id)
                 continue;  // of another robot, or an object, of the same file
             const int adr = model->jnt_qposadr[j];
             if (model->jnt_type[j] == mjJNT_FREE)
@@ -1764,6 +1931,7 @@ std::string DQ_MujocoSceneBuilder::Impl::to_xml() const
     // Write the inertia of every body: MuJoCo does not write a zero mass of a default class of geometries (e.g.,
     // that of the collision geometries of many robots), so their bodies would be heavier in the XML
     copy.spec->compiler.saveinertial = 1;
+    remove_unused_materials(copy.spec);
 
     ScopedVFS vfs;
     for (const auto& [name, content] : assets_)
@@ -1820,6 +1988,7 @@ DQ_MujocoSceneBuilder::Impl::SavedScene DQ_MujocoSceneBuilder::Impl::save(const 
     if (!copy.spec)
         throw std::runtime_error(function_name + ". Failed to copy the scene.");
     copy.spec->compiler.saveinertial = 1;  // as in to_xml()
+    remove_unused_materials(copy.spec);
 
     // MuJoCo does not write the folders of the attached models (their meshdir, texturedir and own folder), so
     // their files would be lost, or worse, replaced by others with the same name: all the paths are written again,
@@ -2162,6 +2331,8 @@ void DQ_MujocoSceneBuilder::add_capsule(const std::string& name, const DQ& pose,
  * @param file Path of an STL (binary), OBJ or MSH file. It is read now, and stored in the scene: it is not
  *        needed later. The colors and textures of the file are not used.
  * @param scale Factor that turns the units of the file into meters, e.g., 0.001 for a file in millimeters.
+ * @param origin The point of the file, as a pure quaternion in its units, that is placed at the pose, instead of the origin of
+ *        the file. It is useful for a part of an assembly, which can be far from it.
  * @param name,body,rgba,mass,parent_body See add_box().
  *
  * @code
@@ -2174,19 +2345,22 @@ void DQ_MujocoSceneBuilder::add_capsule(const std::string& name, const DQ& pose,
  *       on it (or several convex meshes) with parent_body.
  * @note The objects with the same file and scale share the mesh. Large meshes make build() and
  *       DQ_MujocoInterface::edit_scene() slower.
- * @throws std::invalid_argument If the scale is not positive, or as add_box()
+ * @throws std::invalid_argument If the scale is not positive, the origin is not a pure quaternion, or as add_box()
  * @throws std::runtime_error If the file cannot be read, or is not a valid mesh (with MuJoCo's message)
  */
 void DQ_MujocoSceneBuilder::add_mesh(const std::string& name, const DQ& pose, const std::string& file,
                                      const BODY& body, const Vector4d& rgba, const double& mass,
-                                     const double& scale, const std::string& parent_body)
+                                     const double& scale, const std::string& parent_body, const DQ& origin)
 {
     const std::string function_name = error_msg_layout_ + "add_mesh";
+    if (!is_pure_quaternion(origin) || !vec4(origin).allFinite())
+        throw std::invalid_argument(function_name + ". The origin must be a pure quaternion.");
+    const Vector3d point = vec3(origin);
     if (!std::isfinite(scale) || scale <= 0)
         throw std::invalid_argument(function_name + ". The scale must be positive.");
     const std::set<mjsElement*> meshes_before = elements_of(impl_->spec_, mjOBJ_MESH);
     const auto assets_before = impl_->assets_;
-    const std::string mesh = impl_->add_mesh_asset(file, scale, function_name);
+    const std::string mesh = impl_->add_mesh_asset(file, scale, point.data(), function_name);
     try
     {
         const double size[3] = {0, 0, 0};
@@ -2623,6 +2797,36 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::add_robot_from_file(const std::
 }
 
 /**
+ * @brief Add all the bodies of an MJCF (XML) file, e.g., a robot, or a table with some objects
+ * @param file Path of the file, which can include others. It is read now, with its meshes and textures, which are stored
+ *        in the scene as in add_robot().
+ * @param prefix Prefix added to every name of the file, which cannot be empty.
+ * @param pose Where the world frame of the file is placed in the scene. The bodies keep their poses with respect to it.
+ * @return The names of the bodies attached to the world, with the prefix. Those that have no name in the file are named
+ *         "body", "body_2", etc.
+ *
+ * What the file has directly in its world (the floor, the lights, the cameras, etc.) is not added, nor the sensors and the
+ * contact pairs that use it, and the physics options are those of the scene. The "home" keyframe of the file, if it has
+ * one, goes to that of the scene.
+ *
+ * To control a robot, add_robot_from_file() also returns the names of its joints.
+ *
+ * Example:
+ * @code
+ * scene.add_model_from_file("kitchen/table.xml", "table_", 1 + 0.5*E_*(1.5*i_));
+ * @endcode
+ *
+ * @throws std::runtime_error If the file, or one that it uses, cannot be read or is not valid
+ * @throws std::invalid_argument If the file is a URDF or has no bodies, the prefix is empty, or its names clash with the
+ *         scene
+ */
+std::vector<std::string> DQ_MujocoSceneBuilder::add_model_from_file(const std::string& file, const std::string& prefix,
+                                                                    const DQ& pose)
+{
+    return impl_->add_model_from_file(file, prefix, pose);
+}
+
+/**
  * @brief Remove an object, a site, a sensor, a camera, a light, a weld, the floor, or a robot
  * @param name Its name. For a sensor, the name of its site (e.g., of an IMU added with add_imu()). For
  *        a robot, the name of its root body with the prefix (e.g., "arm_base" or, for a
@@ -2631,7 +2835,7 @@ DQ_MujocoRobotDescription DQ_MujocoSceneBuilder::add_robot_from_file(const std::
  *
  * The meshes, textures and materials that only it used are removed too, so the same names can be used
  * again (e.g., to add the robot again with the same prefix).
- * @param type Its type, only needed if something else has the same name.
+ * @param type Its type, only needed if something else has the same name. BODY is also for the floor.
  * @throws std::invalid_argument If there is nothing with that name
  */
 void DQ_MujocoSceneBuilder::remove(const std::string& name, const ELEMENT& type)
@@ -2640,7 +2844,9 @@ void DQ_MujocoSceneBuilder::remove(const std::string& name, const ELEMENT& type)
         impl_->remove(name);
     else if (type == ELEMENT::SITE)
         impl_->remove_site(name);
-    else if (name.empty() || name == "world" || !impl_->remove(Impl::to_mujoco(type), name))
+    else if (name.empty() || name == "world"
+             || (!impl_->remove(Impl::to_mujoco(type), name)
+                 && !(type == ELEMENT::BODY && impl_->remove(mjOBJ_GEOM, name))))  // the floor
         throw std::invalid_argument(error_msg_layout_ + "remove. There is no \"" + name + "\" in the scene.");
 }
 
@@ -2714,23 +2920,6 @@ void DQ_MujocoSceneBuilder::set_shape(const std::string& name, const SITE_SHAPE&
     }
     edit.mass = geom->mass;
     edit.default_mass = std::isnan(geom->mass);
-    impl_->edit_object(name, edit);
-}
-
-/**
- * @brief Change the color of an object
- * @param name Name of the object (see set_shape(), but it can also be a mesh or a plane).
- * @param rgba Red, green, blue and opacity, between 0 and 1.
- * @throws std::invalid_argument If there is no such object, or the color is not valid
- */
-void DQ_MujocoSceneBuilder::set_color(const std::string& name, const Vector4d& rgba)
-{
-    if (!(rgba.array() >= 0 && rgba.array() <= 1).all())
-        throw std::invalid_argument(error_msg_layout_ + "set_color. The color must be between 0 and 1.");
-    Impl::ObjectEdit edit;
-    edit.new_color = true;
-    for (int k = 0; k < 4; k++)
-        edit.rgba[k] = static_cast<float>(rgba(k));
     impl_->edit_object(name, edit);
 }
 
@@ -2884,11 +3073,49 @@ void DQ_MujocoSceneBuilder::set_friction(const std::string& bodyname, const doub
 }
 
 /**
- * @brief Set what a body looks made of, in the images rendered with Filament (see DQ_MujocoInterface::set_image_renderer())
- * @param bodyname The body (an object, or a body of the scene or of a robot), or the floor. Its children are not changed.
+ * @brief Change the color of a body: an object, or a body of the scene or of a robot
+ * @param name The body, or a geometry, e.g., the floor. The children of the body are not changed.
+ * @param rgba Red, green, blue and opacity, between 0 and 1. It replaces the color of the material, but not its texture,
+ *        whose colors are multiplied by this one.
+ * @param geometry Only this geometry of the body, by its number, in the order of the file: 0 is the first one. All of
+ *        them by default (-1). The geometries of most robots have no name, and a body can have some of each color.
+ *
+ * Example usage:
+ * @code
+ * scene.set_color("crate", {0, 0.5, 1, 1});
+ * scene.set_color("ur5e_forearm_link", {1, 0.5, 0, 1}, 0);  // only its first geometry
+ * @endcode
+ *
+ * For the color of a site, see DQ_MujocoInterface::set_site_properties().
+ *
+ * @throws std::invalid_argument If there is nothing with that name, the body does not have that geometry, or the color is
+ *         not valid
+ */
+void DQ_MujocoSceneBuilder::set_color(const std::string& name, const Vector4d& rgba, const int& geometry)
+{
+    const std::string function_name = error_msg_layout_ + "set_color";
+    if (!(rgba.array() >= 0 && rgba.array() <= 1).all())
+        throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+    const std::vector<mjsGeom*> geoms = impl_->geoms_of(name, function_name);
+    if (geometry < -1 || geometry >= static_cast<int>(geoms.size()))
+        throw std::invalid_argument(function_name + ". \"" + name + "\" has no geometry " + std::to_string(geometry)
+                                    + ": it has " + std::to_string(geoms.size()) + ".");
+    const Eigen::Vector4f color = rgba.cast<float>();
+    for (std::size_t i = 0; i < geoms.size(); i++)
+        if (geometry < 0 || static_cast<int>(i) == geometry)
+            Impl::set_rgba(geoms[i], color.data());
+}
+
+/**
+ * @brief Set what a body or a site looks made of, in the images rendered with Filament (see
+ *        DQ_MujocoInterface::set_image_renderer())
+ * @param name The body (an object, or a body of the scene or of a robot), a geometry, e.g., the floor, or a site. The
+ *        children of the body are not changed.
  * @param metallic 1 for a metal (its color is that of its reflections), and 0 for anything else, e.g., plastic or rubber.
  * @param roughness From 0 (polished: it reflects as a mirror) to 1 (matte). About 0.3 for machined aluminium or glossy
  *        plastic, and 0.8 for rubber or fabric.
+ * @param type Its type, only needed for a site with the name of a body or of a geometry (ELEMENT::SITE). BODY is also for
+ *        the geometries.
  *
  * It keeps its color and its textures. The classic renderer does not show it: see also VIEW_MODE::REALISTIC, for the window.
  *
@@ -2898,23 +3125,24 @@ void DQ_MujocoSceneBuilder::set_friction(const std::string& bodyname, const doub
  * scene.set_material("ball", 1.0, 0.2);  // gold
  * @endcode
  *
- * @throws std::invalid_argument If there is no body with that name, it has no geometries, or a value is not between 0 and 1
+ * @throws std::invalid_argument If there is nothing with that name, the body has no geometries, or a value is not between
+ *         0 and 1
  */
-void DQ_MujocoSceneBuilder::set_material(const std::string& bodyname, const double& metallic, const double& roughness)
+void DQ_MujocoSceneBuilder::set_material(const std::string& name, const double& metallic, const double& roughness,
+                                         const ELEMENT& type)
 {
     const std::string function_name = error_msg_layout_ + "set_material";
     if (!(metallic >= 0 && metallic <= 1 && roughness >= 0 && roughness <= 1))
         throw std::invalid_argument(function_name + ". The values must be between 0 and 1.");
     // The materials are shared (also by other bodies), so each combination is another material: a copy of the one that
-    // the geometry has
-    const std::string suffix_start = " metallic=";
+    // the geometry or the site has
     std::ostringstream suffix;
     suffix.imbue(std::locale::classic());
-    suffix << suffix_start << metallic << " roughness=" << roughness;
-    for (mjsGeom* geom : impl_->geoms_of(bodyname, function_name))
+    suffix << material_suffix << metallic << " roughness=" << roughness;
+    for (mjString* material_name : impl_->materials_of(name, type, function_name))
     {
-        const std::string old_name = *geom->material;
-        const std::string new_name = old_name.substr(0, old_name.find(suffix_start)) + suffix.str();
+        const std::string old_name = *material_name;
+        const std::string new_name = old_name.substr(0, old_name.find(material_suffix)) + suffix.str();
         if (!mjs_findElement(impl_->spec_, mjOBJ_MATERIAL, new_name.c_str()))
         {
             mjsMaterial* material = mjs_addMaterial(impl_->spec_, nullptr);
@@ -2933,7 +3161,7 @@ void DQ_MujocoSceneBuilder::set_material(const std::string& bodyname, const doub
                 material->reflectance = old->reflectance;
                 std::copy(old->rgba, old->rgba + 4, material->rgba);
             }
-            else  // the default color of the geometries, which MuJoCo replaces with that of the material
+            else  // the default color of the geometries and the sites, which MuJoCo replaces with that of the material
             {
                 const float rgba[4] = {0.5f, 0.5f, 0.5f, 1.0f};
                 std::copy(rgba, rgba + 4, material->rgba);
@@ -2941,8 +3169,27 @@ void DQ_MujocoSceneBuilder::set_material(const std::string& bodyname, const doub
             material->metallic = static_cast<float>(metallic);
             material->roughness = static_cast<float>(roughness);
         }
-        mjs_setString(geom->material, new_name.c_str());
+        mjs_setString(material_name, new_name.c_str());
     }
+}
+
+/**
+ * @brief Set what a body or a site looks made of, in the images rendered with Filament, with one of the materials of MATERIAL
+ * @param name The body, a geometry, e.g., the floor, or a site
+ * @param material The material. It keeps the color: e.g., a yellow body looks like gold with POLISHED_METAL.
+ * @param type Its type, only needed for a site with the name of a body or of a geometry (ELEMENT::SITE)
+ *
+ * Example usage:
+ * @code
+ * scene.set_material("ball", DQ_MujocoSceneBuilder::MATERIAL::POLISHED_METAL);
+ * @endcode
+ *
+ * @throws std::invalid_argument If there is nothing with that name, or the body has no geometries
+ */
+void DQ_MujocoSceneBuilder::set_material(const std::string& name, const MATERIAL& material, const ELEMENT& type)
+{
+    const MaterialValues values = material_values(material);
+    set_material(name, values.metallic, values.roughness, type);
 }
 
 /**

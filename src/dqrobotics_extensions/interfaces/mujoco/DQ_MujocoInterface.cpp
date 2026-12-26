@@ -3162,6 +3162,8 @@ public:
                 saved_revision_ = revision_;
                 interface_->close_window();
                 break;
+            case Action::ADD:  // they are a SceneEdit
+            case Action::ADD_MESH:
             case Action::NONE:
                 break;
             }
@@ -4238,8 +4240,17 @@ public:
         using Sensor = MujocoGui::SceneEdit::Sensor;
         using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
         auto element_of = [](const mjtObj& type) {
-            return type == mjOBJ_BODY ? ELEMENT::BODY : type == mjOBJ_SITE ? ELEMENT::SITE
+            return type == mjOBJ_BODY || type == mjOBJ_GEOM ? ELEMENT::BODY : type == mjOBJ_SITE ? ELEMENT::SITE
                    : type == mjOBJ_CAMERA ? ELEMENT::CAMERA : ELEMENT::LIGHT;
+        };
+        // Moves the camera away if what was added does not fit in the view
+        auto show_up_to = [this](const double& reach) {
+            std::lock_guard<std::mutex> lock(viewer_mutex_);
+            CameraView view = _camera_view();
+            if (view.distance >= 2.2 * reach || cam_.type == mjCAMERA_FIXED)
+                return;
+            view.distance = 2.2 * reach;
+            _set_camera_view(view);
         };
         std::string name = edit.name;
         HistoryEntry entry;
@@ -4258,6 +4269,10 @@ public:
                 for (const char* suffix : DQ_MujocoSceneBuilder::Impl::sensor_suffixes_)
                     if (edit.sensor != Sensor::NONE && mj_name2id(m_, mjOBJ_SENSOR, (name + suffix).c_str()) >= 0)
                         return true;
+                // Those that add_floor() adds
+                if (edit.type == mjOBJ_GEOM && (mj_name2id(m_, mjOBJ_TEXTURE, (name + "_texture").c_str()) >= 0
+                                                || mj_name2id(m_, mjOBJ_MATERIAL, (name + "_material").c_str()) >= 0))
+                    return true;
                 return false;
             };
             for (int k = 2; is_used(); k++)
@@ -4266,7 +4281,20 @@ public:
             entry.undo.action = Action::REMOVE;
             entry.label = "add " + name;
             const Vector4d rgba(edit.rgba[0], edit.rgba[1], edit.rgba[2], edit.rgba[3]);
-            const DQ pose = pose_from_mujoco(edit.pos, edit.quat);
+            const bool is_mesh = edit.type == mjOBJ_BODY && edit.shape == mjGEOM_MESH;
+            double reach = 0;
+            if (is_mesh && !edit.has_pose)
+            {
+                // The center of its base is placed
+                const mjtNum base[3] = {0.5 * (edit.low[0] + edit.high[0]), 0.5 * (edit.low[1] + edit.high[1]), edit.low[2]};
+                Box box;
+                mju_sub3(box.low, edit.low, base);
+                mju_sub3(box.high, edit.high, base);
+                reach = _find_free_place(box, entry.redo.pos);
+                mju_subFrom3(entry.redo.pos, base);
+                entry.redo.has_pose = true;
+            }
+            const DQ pose = pose_from_mujoco(entry.redo.pos, entry.redo.quat);
             const Vector3d size(edit.size[0], edit.size[1], edit.size[2]);
             _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
                 if (edit.type == mjOBJ_CAMERA)
@@ -4288,12 +4316,47 @@ public:
                     scene.add_rangefinder(name, pose, edit.parent == "world" ? "" : edit.parent);
                 else if (edit.type == mjOBJ_SITE)
                     scene.add_site(name, pose, _site_shape(edit.shape), size, rgba, edit.parent);
+                else if (edit.type == mjOBJ_GEOM)
+                    scene.add_floor(name);
+                else if (is_mesh)
+                    scene.add_mesh(name, pose, edit.file, DQ_MujocoSceneBuilder::BODY::FREE, rgba, 1.0, edit.scale, "",
+                                   DQ(0, edit.origin[0], edit.origin[1], edit.origin[2]));
                 else
                 {
                     scene.add_box(name, pose, size, DQ_MujocoSceneBuilder::BODY::FREE, rgba, 1.0);
                     scene.set_shape(name, _site_shape(edit.shape), size);
                 }
             });
+            if (is_mesh)
+                show_up_to(reach);
+            break;
+        }
+        case Action::ADD_MODEL:
+        {
+            // The first free name, also for what is in the model: ur5e, ur5e_2, ...
+            auto is_used = [&]() {
+                const std::string prefix = name + "_";
+                for (const char* text = m_->names; text < m_->names + m_->nnames; text += std::strlen(text) + 1)
+                    if (std::strncmp(text, prefix.c_str(), prefix.size()) == 0)
+                        return true;
+                return false;
+            };
+            for (int k = 2; is_used(); k++)
+                name = edit.name + "_" + std::to_string(k);
+            entry.label = "add " + name;
+            const double reach = edit.has_pose ? 0 : _find_free_place(_box_of(edit.file), entry.redo.pos);
+            entry.redo.has_pose = true;
+            const DQ pose = pose_from_mujoco(entry.redo.pos, entry.redo.quat);
+            const std::string prefix = name + "_";
+            // It is undone with the scene before it: what it brings is much more than its bodies
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                entry.redo.bodies = scene.add_model_from_file(edit.file, prefix, pose);
+            }, &previous);
+            name = entry.redo.bodies.front();
+            const std::size_t count = entry.redo.bodies.size();
+            gui_->show_message("Added " + name.substr(0, prefix.size() - 1)
+                                   + (count > 1 ? ": " + std::to_string(count) + " bodies" : ""), edit.file, false);
+            show_up_to(reach);
             break;
         }
         case Action::REMOVE:
@@ -4371,6 +4434,36 @@ public:
             }, edit.new_body ? &previous : nullptr);
             if (!edit.new_body)
                 entry.object = values;
+            break;
+        }
+        case Action::SET_MATERIAL:
+        {
+            entry.label = "change the material of " + name;
+            const ELEMENT element = edit.type == mjOBJ_SITE ? ELEMENT::SITE : ELEMENT::BODY;  // or a geometry
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                entry.undo.materials.clear();
+                for (const std::string* material : scene.impl_->materials_of(name, element, "set_material"))
+                    entry.undo.materials.push_back(*material);
+                if (!edit.materials.empty())
+                    scene.impl_->restore_materials(name, element, edit.materials);
+                else
+                    scene.set_material(name, edit.metallic, edit.roughness, element);
+            });
+            break;
+        }
+        case Action::SET_COLOR:
+        {
+            entry.label = "change the color of " + name;
+            const Vector4d rgba(edit.rgba[0], edit.rgba[1], edit.rgba[2], edit.rgba[3]);
+            _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+                entry.undo.colors = scene.impl_->colors_of(name);
+                if (!edit.colors.empty())
+                    scene.impl_->restore_colors(name, edit.colors);
+                else if (edit.geometries.empty())
+                    scene.set_color(name, rgba);
+                for (const int& geometry : edit.colors.empty() ? edit.geometries : std::vector<int>())
+                    scene.set_color(name, rgba, geometry);
+            });
             break;
         }
         case Action::SET_PARENT:
@@ -4452,7 +4545,7 @@ public:
         }
         {
             std::lock_guard<std::mutex> lock(viewer_mutex_);
-            gui_->scene_edited(edit, name, m_);
+            gui_->scene_edited(edit.action == Action::ADD_MODEL ? entry.redo : edit, name, m_);
         }
         if (previous)
         {
@@ -4622,8 +4715,115 @@ public:
         MujocoGui::SceneEdit edit = entry.redo;
         if (edit.action == MujocoGui::SceneEdit::Action::REMOVE)
             edit.action = MujocoGui::SceneEdit::Action::ADD;
+        else if (edit.action == MujocoGui::SceneEdit::Action::ADD_MODEL)
+            edit.action = MujocoGui::SceneEdit::Action::REMOVE;
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         gui_->scene_edited(edit, edit.name, m_);
+    }
+
+    // The box around something
+    struct Box
+    {
+        double low[3], high[3];
+    };
+
+    /**
+     * @brief _boxes_of returns the boxes around the geometries of a model. The planes and the terrains, which can be under the
+     *        others, do not count, nor, without with_world, those of the world.
+     */
+    static std::vector<Box> _boxes_of(const mjModel* m, const mjData* d, const bool& with_world)
+    {
+        std::vector<Box> boxes;
+        for (int g = 0; g < m->ngeom; g++)
+        {
+            if (m->geom_type[g] == mjGEOM_PLANE || m->geom_type[g] == mjGEOM_HFIELD
+                || (!with_world && m->geom_bodyid[g] == 0))
+                continue;
+            // The box of the geometry (geom_aabb: its center and its half sizes in its frame), in the world
+            const mjtNum *box = m->geom_aabb + 6 * g, *x = d->geom_xpos + 3 * g, *r = d->geom_xmat + 9 * g;
+            Box around;
+            for (int k = 0; k < 3; k++)
+            {
+                const double center = x[k] + mju_dot3(r + 3 * k, box);
+                const double half = std::abs(r[3 * k]) * box[3] + std::abs(r[3 * k + 1]) * box[4]
+                                    + std::abs(r[3 * k + 2]) * box[5];
+                around.low[k] = center - half;
+                around.high[k] = center + half;
+            }
+            boxes.push_back(around);
+        }
+        return boxes;
+    }
+
+    /**
+     * @brief _box_of returns the box around the bodies of a model that is in a file, at its "home" keyframe.
+     */
+    static Box _box_of(const std::string& file)
+    {
+        char error[1000] = "";
+        const std::unique_ptr<mjModel, void (*)(mjModel*)> model(mj_loadXML(file.c_str(), nullptr, error, sizeof(error)),
+                                                                 mj_deleteModel);
+        if (!model)
+            throw std::runtime_error("Failed to load the file \"" + file + "\": " + error);
+        const std::unique_ptr<mjData, void (*)(mjData*)> data(mj_makeData(model.get()), mj_deleteData);
+        if (const int home = mj_name2id(model.get(), mjOBJ_KEY, "home"); home >= 0)
+            mj_resetDataKeyframe(model.get(), data.get(), home);
+        mj_kinematics(model.get(), data.get());
+        const std::vector<Box> added = _boxes_of(model.get(), data.get(), false);
+        Box all = {{0, 0, 0}, {0, 0, 0}};
+        for (std::size_t i = 0; i < added.size(); i++)
+            for (int k = 0; k < 3; k++)
+            {
+                all.low[k] = i == 0 ? added[i].low[k] : std::min(all.low[k], added[i].low[k]);
+                all.high[k] = i == 0 ? added[i].high[k] : std::max(all.high[k], added[i].high[k]);
+            }
+        return all;
+    }
+
+    /**
+     * @brief _find_free_place finds where to add something on the ground, so that it does not touch what is in the scene.
+     * @param all The box around it, in its frame.
+     * @param pos The wanted place of its frame. It is replaced by the nearest free one along the x axis, at the height of the
+     *        ground.
+     * @return How far it reaches from the wanted place (m).
+     */
+    double _find_free_place(const Box& all, mjtNum pos[3])
+    {
+        std::vector<Box> scene;  // compared as seen from above
+        {
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            scene = _boxes_of(m_, d_, true);
+        }
+        // Round values, which are easier to write in a program
+        const double x = std::round(10 * pos[0]) / 10, y = std::round(10 * pos[1]) / 10;
+        auto is_free = [&](const double& px) {
+            const double margin = 0.05;
+            for (const Box& r : scene)
+                if (px + all.low[0] < r.high[0] + margin && px + all.high[0] > r.low[0] - margin
+                    && y + all.low[1] < r.high[1] + margin && y + all.high[1] > r.low[1] - margin)
+                    return false;
+            return true;
+        };
+        pos[0] = x;
+        pos[1] = y;
+        pos[2] = 0;
+        auto reach = [&]() {
+            double square = 0;
+            for (int k = 0; k < 3; k++)
+            {
+                const double offset = k == 0 ? pos[0] - x : 0;
+                square += std::pow(std::max(std::abs(offset + all.low[k]), std::abs(offset + all.high[k])), 2);
+            }
+            return std::sqrt(square);
+        };
+        for (int k = 0; k < 1000; k++)  // up to 100 m
+            for (const double& place : {std::round(10 * x + k) / 10, std::round(10 * x - k) / 10})
+                if (is_free(place))
+                {
+                    pos[0] = place;
+                    return reach();
+                }
+        return reach();
     }
 
     /**
@@ -10108,9 +10308,10 @@ bool DQ_MujocoInterface::is_gui_enabled() const
  * @brief Make the GUI an editor of models, as in the program mujoco_editor (off by default)
  * @param flag true to enable it. It also shows the GUI.
  *
- * The window can then also open other models (with the File menu, or by dropping their XML file on it) and make new
- * ones, and everything that can be added in the window can be renamed, deleted or moved to another body, also what the
- * model had. The title of the window shows the file, and the window asks before it loses changes that are not saved.
+ * The window can then also open other models (with the File menu, or by dropping their XML file on it, which can also add
+ * them to the scene) and make new ones, and everything that can be added in the window can be renamed, deleted or moved
+ * to another body, also what the model had. The title of the window shows the file, and the window asks before it loses
+ * changes that are not saved.
  * A model without a light or a floor is shown with some that are only drawn (see VIEW_OPTION::PREVIEW_ENVIRONMENT).
  *
  * Enable it only in programs that do not depend on what the model has: the user can change it, or open another one, in

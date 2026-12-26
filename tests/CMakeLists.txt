@@ -90,10 +90,12 @@ set(TESTS
     scene_builder_object_on_a_body_with_a_class
     scene_builder_friction
     scene_builder_materials
+    scene_builder_colors
     scene_builder_planes
     scene_builder_terrain
     scene_builder_meshes
     edit_scene_meshes
+    edit_scene_floor
     weld_grasp_and_release
     weld_while_running
     weld_after_edits
@@ -140,6 +142,7 @@ set(TESTS
     failed_edits_keep_the_simulation
     scene_builder_robot_from_file
     scene_builder_robot_from_file_with_several
+    scene_builder_model_from_file
     edit_scene_robot_with_meshes
     remove_and_add_again
     version

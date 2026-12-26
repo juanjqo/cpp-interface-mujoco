@@ -3017,6 +3017,79 @@ static void scene_builder_robot_from_file_with_several()
     CHECK(std::abs(mi.get_joint_positions({"b_roll"})(0) - 0.2) < 0.05);  // it moved a bit
 }
 
+static void scene_builder_model_from_file()
+{
+    // All the bodies of a file, as in the file but placed at x
+    const std::string file = "two_robots/two_robots.xml";
+    const DQ r = cos(M_PI/4) + k_*sin(M_PI/4);
+    const DQ x = r + 0.5*E_*(3.0*j_)*r;
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor("floor");
+    CHECK(builder.add_model_from_file(file, "a_", x) == (std::vector<std::string>{"a_arm", "a_floating", "a_crate"}));
+    builder.add_model_from_file(file, "b_", 1 + 0.5*E_*(-3.0*j_));
+    DQ_MujocoInterface mi(HEADLESS), alone(HEADLESS);
+    mi.load_model(builder.build());
+    alone.load_model(file);
+    auto check_home = [&]() {
+        mi.reset_simulation("home");
+        alone.reset_simulation("home");
+        for (const std::string body : {"arm", "wrist", "floating", "wheel", "crate"})
+            CHECK(vec8(mi.get_body_pose("a_" + body) - x*alone.get_body_pose(body)).norm() < 1e-9);
+        CHECK(vec8(mi.get_site_pose("a_hand_grip") - x*alone.get_site_pose("hand_grip")).norm() < 1e-9);
+    };
+    check_home();
+    mi.trigger_next_simulation_step();
+    alone.trigger_next_simulation_step();
+    CHECK((mi.get_joint_forces({"a_lift", "a_roll"}) - alone.get_joint_forces({"lift", "roll"})).norm() < 1e-9);
+
+    // In a loaded scene it starts at home, and it is saved with its files
+    mi.load_model(DQ_MujocoSceneBuilder("scene").build());
+    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.add_model_from_file(file, "a_", x); });
+    alone.reset_simulation("home");
+    CHECK(vec8(mi.get_body_pose("a_crate") - x*alone.get_body_pose("crate")).norm() < 1e-9);
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "dq_mujoco_model_from_file";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    mi.save_model((folder / "saved.xml").string());
+    mi.load_model((folder / "saved.xml").string());
+    check_home();
+
+    // What the bodies have between them is kept, and what is in the world is not. The bodies without a name get one
+    std::ofstream(folder / "objects.xml") << R"(<mujoco><worldbody>
+        <geom name="ground" type="plane" size="1 1 1"/><light name="lamp"/><camera name="camera"/><site name="mark"/>
+        <body name="one" pos="0 0 1"><freejoint/><geom name="ball" size="0.1"/><site name="tip"/></body>
+        <body pos="1 0 1"><freejoint/><geom size="0.1"/></body>
+        <frame pos="0 2 0"><body name="body_2" pos="0 0 1"><geom size="0.1"/></body></frame>
+        <body pos="3 0 1"><geom size="0.1"/></body>
+        </worldbody>
+        <equality><weld name="weld" body1="one" body2="body_2"/></equality>
+        <contact><pair name="pair" geom1="ground" geom2="ball"/></contact>
+        <sensor><framepos name="tip" objtype="site" objname="tip"/><framepos name="mark" objtype="site" objname="mark"/></sensor>
+        </mujoco>)";
+    DQ_MujocoSceneBuilder objects;
+    const std::vector<std::string> names = objects.add_model_from_file((folder / "objects.xml").string(), "o_", x);
+    CHECK(names == (std::vector<std::string>{"o_one", "o_body", "o_body_2", "o_body_3"}));
+    const std::string xml = objects.build().xml;
+    for (const char* kept : {"\"o_weld\"", "\"o_tip\""})
+        CHECK(xml.find(kept) != std::string::npos);
+    for (const char* lost : {"o_ground", "o_lamp", "o_camera", "o_mark", "o_pair"})
+        CHECK(xml.find(lost) == std::string::npos);
+    mi.load_model(objects.build());
+    CHECK(vec8(mi.get_body_pose("o_body_2") - x*(1 + 0.5*E_*(2.0*j_ + 1.0*k_))).norm() < 1e-9);
+
+    // The errors, which leave the scene as it was
+    std::ofstream(folder / "empty.xml") << "<mujoco><worldbody><geom size=\"1\"/></worldbody></mujoco>";
+    CHECK_THROWS(std::invalid_argument, objects.add_model_from_file((folder / "empty.xml").string(), "e_"));
+    CHECK_THROWS(std::invalid_argument, objects.add_model_from_file((folder / "objects.xml").string(), "o_"));  // again
+    CHECK_THROWS(std::invalid_argument, objects.add_model_from_file(file, ""));
+    CHECK_THROWS(std::invalid_argument, objects.add_model_from_file(file, "c_", 2*DQ(1)));
+    CHECK_THROWS(std::invalid_argument, objects.add_model_from_file("robot.urdf", "c_"));
+    CHECK_THROWS(std::runtime_error, objects.add_model_from_file("missing.xml", "c_"));
+    CHECK_THROWS(std::runtime_error, objects.add_model_from_file("malformed.xml", "c_"));
+    CHECK(objects.build().xml == xml);
+    std::filesystem::remove_all(folder);
+}
+
 static void edit_scene_robot_with_meshes()
 {
     // Robots with files added to a running scene
@@ -3336,9 +3409,14 @@ static void scene_builder_meshes()
     builder.add_mesh("tool", x_tool, stl, BODY::FIXED, gray, 0.1, 0.5, "arm_link6");
     CHECK(builder.build().assets.size() == 3);  // each file once
 
+    // With other origin: the center of the base of the box, in the units of the file
+    builder.add_mesh("centered", 1 + 0.5*E_*(6.0*i_), obj, BODY::FIXED, gray, 1, 0.001, "", 50*i_ + 100*j_);
+    CHECK(builder.build().assets.size() == 3);
+
     // Invalid calls, which change nothing
     const std::string xml = builder.build().xml;
     const std::string valid = directory.write("valid.obj", box_file({1, 1, 1}, false));
+    CHECK_THROWS(std::invalid_argument, builder.add_mesh("d", DQ(1), valid, BODY::FIXED, gray, 1, 1, "", DQ(1)));
     CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), (directory.path / "missing.stl").string()));
     CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.path.string()));
     CHECK_THROWS(std::runtime_error, builder.add_mesh("d", DQ(1), directory.write("bad.stl", "this is not a mesh")));
@@ -3364,6 +3442,8 @@ static void scene_builder_meshes()
     CHECK(error_of(mi.get_center_of_mass("a") - (x_a*(1 + 0.5*E_*center)).translation()) < 1e-6);
     CHECK_NEAR(pose_error(mi.get_body_pose("tool"), mi.get_body_pose("arm_link6")*x_tool), 0.0);
 
+    CHECK(error_of(mi.get_center_of_mass("centered") - (6.0*i_ + 0.025*k_)) < 1e-6);
+
     // They fall 2 cm and rest on the floor, with the same size
     for (int i = 0; i < 500; i++)
         mi.trigger_next_simulation_step();
@@ -3374,7 +3454,37 @@ static void scene_builder_meshes()
     builder.remove("a");
     CHECK(builder.build().assets.size() == 3);
     builder.remove("a2");
+    CHECK(builder.build().assets.size() == 3);
+    builder.remove("centered");
     CHECK(builder.build().assets.size() == 2);
+}
+
+static void edit_scene_floor()
+{
+    // The floor is added to a loaded scene and removed, also by its type, with its texture and its material
+    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
+    DQ_MujocoSceneBuilder builder;
+    builder.add_sphere("ball", 1 + 0.5*E_*(0.12*k_), 0.1, BODY::FREE);
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(builder.build());
+    auto fall = [&]() {
+        for (int i = 0; i < 500; i++)
+            mi.trigger_next_simulation_step();
+        return mi.get_base_pose("ball").translation().q(3);
+    };
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_floor(); });
+    CHECK(std::abs(fall() - 0.1) < 0.005);
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("floor", ELEMENT::SITE); }));
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("floor", ELEMENT::BODY); });
+    CHECK(fall() < 0);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.add_floor();  // the names are free
+        scene.remove("floor");
+        scene.add_floor();
+    });
+    mi.reset_simulation("home");
+    CHECK(std::abs(fall() - 0.1) < 0.005);
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("other", ELEMENT::BODY); }));
 }
 
 static void edit_scene_meshes()
@@ -4622,6 +4732,18 @@ static void scene_builder_materials()
     CHECK_THROWS(std::invalid_argument, scene.set_material("box", -0.1, 0.5));
     CHECK_THROWS(std::invalid_argument, scene.set_material("box", 0, 1.1));
     CHECK_THROWS(std::invalid_argument, scene.set_material("box", std::nan(""), 0.5));
+    using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
+    scene.set_material("arm_link3", MATERIAL::POLISHED_METAL);
+    CHECK_THROWS(std::invalid_argument, scene.set_material("unknown", MATERIAL::RUBBER));
+    // The sites, also one with the name of a body
+    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
+    scene.add_site("mark", 1 + E_*0.5*(1*k_), 0.1, {0, 1, 0, 1});
+    scene.add_site("box", 1 + E_*0.5*(2*k_), 0.1);
+    scene.set_material("mark", MATERIAL::BRUSHED_METAL);
+    scene.set_material("box", 1, 0.3, ELEMENT::SITE);
+    CHECK_THROWS(std::invalid_argument, scene.set_material("gray", 1, 0.3, ELEMENT::SITE));
+    CHECK_THROWS(std::invalid_argument, scene.set_material("mark", 1, 0.3, ELEMENT::BODY));
+    CHECK_THROWS(std::invalid_argument, scene.set_material("mark", 1, 0.3, ELEMENT::LIGHT));
 
     char error[500] = "";
     const std::filesystem::path folder = empty_folder("scene_builder_materials");
@@ -4639,10 +4761,68 @@ static void scene_builder_materials()
     CHECK_NEAR(m->mat_metallic[link], 1);
     CHECK_NEAR(m->mat_rgba[4*link + 2], 0.8);  // it keeps the color of the model
     CHECK_NEAR(m->mat_metallic[material_of("arm_link2")], 0.5);  // it had the same material, and it is not changed
+    CHECK_NEAR(m->mat_metallic[material_of("arm_link3")], 1);
+    CHECK_NEAR(m->mat_roughness[material_of("arm_link3")], 0.1);
+    const int mark = m->site_matid[mj_name2id(m, mjOBJ_SITE, "mark")];
+    const int site = m->site_matid[mj_name2id(m, mjOBJ_SITE, "box")];
+    CHECK(mark >= 0 && site >= 0);
+    CHECK_NEAR(m->mat_metallic[mark], 1);
+    CHECK_NEAR(m->mat_roughness[mark], 0.4);
+    CHECK_NEAR(m->mat_roughness[site], 0.3);  // and the body keeps its own one
+    // What is not used any more is not written
+    CHECK(mj_name2id(m, mjOBJ_MATERIAL, " metallic=0.5 roughness=0.75") == box);
+    CHECK(mj_name2id(m, mjOBJ_MATERIAL, " metallic=1 roughness=0.25") < 0);
     // The floor keeps its texture
     const int floor = m->geom_matid[mj_name2id(m, mjOBJ_GEOM, "floor")];
     CHECK_NEAR(m->mat_roughness[floor], 0.5);
     CHECK(m->mat_texid[mjNTEXROLE*floor + mjTEXROLE_RGB] >= 0);
+    mj_deleteModel(m);
+    std::filesystem::remove_all(folder);
+}
+
+static void scene_builder_colors()
+{
+    // The bodies of a robot, whose geometries have no name, all their geometries or only one
+    const std::string file = "two_robots/two_robots.xml";
+    DQ_MujocoSceneBuilder scene("scene");
+    scene.add_floor("floor");
+    scene.add_model_from_file(file, "a_");
+    scene.add_robot(GenericManipulatorRobot::description(), "arm_");  // with materials
+    const Vector4d red(1, 0, 0, 1), green(0, 1, 0, 0.5), gray(0.5, 0.5, 0.5, 1);
+    scene.set_color("a_wrist", red);
+    scene.set_color("a_link", red);
+    scene.set_color("a_link", green, 1);  // the last one is used
+    scene.set_color("arm_link1", gray);   // the default color of MuJoCo, which takes that of the material
+    scene.set_color("floor", green);
+    CHECK_THROWS(std::invalid_argument, scene.set_color("a_link", red, 2));
+    CHECK_THROWS(std::invalid_argument, scene.set_color("a_link", red, -2));
+    CHECK_THROWS(std::invalid_argument, scene.set_color("unknown", red));
+    CHECK_THROWS(std::invalid_argument, scene.set_color("", red));
+    CHECK_THROWS(std::invalid_argument, scene.set_color("a_link", {0, 0, 1.1, 1}));
+
+    const std::filesystem::path folder = empty_folder("scene_builder_colors");
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene.build());
+    mi.save_model((folder / "scene.xml").string());
+    char error[500] = "";
+    mjModel* m = mj_loadXML((folder / "scene.xml").string().c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    auto has_color = [&](const int& geom, const Vector4d& rgba) {
+        for (int k = 0; k < 4; k++)
+            if (std::abs(m->geom_rgba[4*geom + k] - rgba(k)) > 2e-3)
+                return false;
+        return true;
+    };
+    auto first_geom = [&](const std::string& body) { return m->body_geomadr[mj_name2id(m, mjOBJ_BODY, body.c_str())]; };
+    CHECK(m->body_geomnum[mj_name2id(m, mjOBJ_BODY, "a_link")] == 2);
+    CHECK(m->geom_type[first_geom("a_link")] == mjGEOM_CAPSULE);  // in the order of the file
+    CHECK(has_color(first_geom("a_link"), red) && has_color(first_geom("a_link") + 1, green));
+    CHECK(has_color(first_geom("a_wrist"), red));
+    CHECK(!has_color(first_geom("a_arm"), red) && !has_color(first_geom("a_hand_palm"), red));  // not the others
+    CHECK(has_color(mj_name2id(m, mjOBJ_GEOM, "floor"), green));
+    const int link = first_geom("arm_link1");
+    CHECK(m->geom_matid[link] >= 0);
+    CHECK(has_color(link, gray) && m->geom_rgba[4*link] != 0.5f);  // so it is not that of the material
     mj_deleteModel(m);
     std::filesystem::remove_all(folder);
 }
@@ -7403,6 +7583,7 @@ int main(int argc, char** argv)
         {"scene_builder_terrain", scene_builder_terrain},
         {"scene_builder_meshes", scene_builder_meshes},
         {"edit_scene_meshes", edit_scene_meshes},
+        {"edit_scene_floor", edit_scene_floor},
         {"weld_grasp_and_release", weld_grasp_and_release},
         {"weld_while_running", weld_while_running},
         {"weld_after_edits", weld_after_edits},
@@ -7449,6 +7630,7 @@ int main(int argc, char** argv)
         {"failed_edits_keep_the_simulation", failed_edits_keep_the_simulation},
         {"scene_builder_robot_from_file", scene_builder_robot_from_file},
         {"scene_builder_robot_from_file_with_several", scene_builder_robot_from_file_with_several},
+        {"scene_builder_model_from_file", scene_builder_model_from_file},
         {"edit_scene_robot_with_meshes", edit_scene_robot_with_meshes},
         {"remove_and_add_again", remove_and_add_again},
         {"version", version},
@@ -7457,6 +7639,7 @@ int main(int argc, char** argv)
         {"camera_windows", camera_windows},
         {"window_screenshots", window_screenshots},
         {"scene_builder_materials", scene_builder_materials},
+        {"scene_builder_colors", scene_builder_colors},
         {"realistic_light", realistic_light},
         {"image_renderer", image_renderer},
         {"image_renderer_in_window", image_renderer_in_window},

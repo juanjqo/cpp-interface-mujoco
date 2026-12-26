@@ -42,6 +42,9 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
     file of the robot (`ur5e.xml`) to that of its scene (`scene.xml`).
   - The physics options of the file are not used: MuJoCo prints a warning when they differ from those of the scene.
   - URDF files are not accepted. Convert them to MJCF first.
+- **Models from files:** `add_model_from_file("kitchen/table.xml", "table_", x)` adds all the bodies of a file, with what they
+  have between them (e.g., a weld), and returns the names of those attached to the world. The rest is as above: the floor, the
+  lights, etc. of the file are not added.
 - **Mounting a robot on another one:** pass a body of the scene as the parent, e.g., an arm on the back of a
   quadruped. The pose is then relative to that body, which carries the robot:
   ```cpp
@@ -115,8 +118,9 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 - **Friction:** `scene.set_friction("crate", 0.05)` sets the sliding friction of the contacts of an object, a body of a
   robot or the floor (default: 1). It is used whatever the friction of the other body: by default MuJoCo uses the greatest
   of both, so a slippery object would not slide on a normal floor. If both were set with it, the greatest is used.
-- **Materials:** `scene.set_material("crate", metallic, roughness)` sets what an object, a body of a robot or the floor looks
-  made of, in the [realistic images](gui.md#realistic-images) and in the view mode `REALISTIC`.
+- **Materials:** `scene.set_material("crate", metallic, roughness)` sets what an object, a body of a robot, a site or the floor
+  looks made of, in the [realistic images](gui.md#realistic-images) and in the view mode `REALISTIC`. There is also a list of them, e.g.,
+  `scene.set_material("crate", DQ_MujocoSceneBuilder::MATERIAL::BRUSHED_METAL)`.
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
 - **Robots with meshes and textures** (e.g., those of cpp-interface-mujoco-robots) must have their files in the
@@ -135,7 +139,7 @@ using SHAPE = DQ_MujocoSceneBuilder::SITE_SHAPE;
 scene.rename("box", "crate");
 const std::string copy = scene.duplicate("crate", x_copy);  // "crate_2". Also a whole robot, by its root body
 scene.set_shape("crate", SHAPE::CYLINDER, {0.05, 0.1, 0});  // the mass stays the same
-scene.set_color("crate", {0, 0.5, 1, 1});
+scene.set_color("crate", {0, 0.5, 1, 1});                   // also a body of a robot, or only one of its geometries
 scene.set_mass("crate", 0.5);
 scene.set_body("crate", BODY::KINEMATIC);                   // in edit_scene(), it stays where it is now
 ```

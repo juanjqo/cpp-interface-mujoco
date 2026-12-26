@@ -235,7 +235,7 @@ public:
      */
     struct FileRequest
     {
-        enum class Action { NONE, NEW, OPEN, SAVE, QUIT };
+        enum class Action { NONE, NEW, OPEN, SAVE, QUIT, ADD, ADD_MESH };  // the last two: only of the dialog, for what is added to the scene
         Action action = Action::NONE;
         std::string file;  // OPEN, SAVE
     };
@@ -297,10 +297,10 @@ public:
      */
     struct SceneEdit
     {
-        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT };
+        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_COLOR, ADD_MODEL };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
-        mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, or mjOBJ_BODY: an object with physics
+        mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_BODY: an object with physics, or mjOBJ_GEOM: the floor
         int id = -1;               // RENAME: finds a light without a name
         bool directional = false;  // the added light
         Sensor sensor = Sensor::NONE;  // of the added site
@@ -312,7 +312,7 @@ public:
         float rgba[4] = {0, 0, 0, 1};
         mjtNum pos[3] = {0, 0, 0};  // in the frame of the parent
         mjtNum quat[4] = {1, 0, 0, 0};
-        bool has_pose = false;      // SET_PARENT, DUPLICATE, EDIT: pos and quat are its new pose, instead of the usual one
+        bool has_pose = false;      // SET_PARENT, DUPLICATE, EDIT, and the ADD of a mesh: pos and quat are its new pose, instead of the usual one
         // EDIT: what changes of an object with physics, and also its shape, size and rgba. mass is always its mass.
         bool new_shape = false, new_color = false, new_mass = false, new_friction = false, new_collisions = false,
              new_body = false;
@@ -320,6 +320,22 @@ public:
         double friction = 0;
         bool collides = true;
         Movable body = Movable::FIXED;
+        // SET_MATERIAL: of a body, of a geometry (type mjOBJ_GEOM) or of a site
+        double metallic = 0;
+        double roughness = 0.5;
+        std::vector<std::string> materials;  // to undo it: the names of those that its geometries had, instead of the values
+        // SET_COLOR: rgba, of these geometries of the body name (empty: all of them), or of the geometry name if its body has
+        // no name. type is what is selected: the body, or one geometry (mjOBJ_GEOM).
+        std::vector<int> geometries;
+        std::vector<std::array<float, 4>> colors;  // to undo it: those that all its geometries had
+        // ADD_MODEL: its names start with name and "_". Its place is the first free one near pos, unless it has_pose.
+        std::string file;
+        std::vector<std::string> bodies;  // those that were added to the world
+        // ADD of a mesh (shape mjGEOM_MESH), also of file: its scale, the point of the file that is its origin (in the units of
+        // the file), and the box around it (m, from that point). It is placed as a model, on the ground.
+        double scale = 1;
+        mjtNum origin[3] = {0, 0, 0};
+        mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
     };
 
     /**
@@ -547,6 +563,18 @@ private:
         bool focus_name = false, focus_folder = false, focus_search = false;
     };
     FileDialog file_dialog_;
+    // The window to add a model or a mesh to the scene (Add > Robot or model, Add > Mesh, or a file dropped on the editor)
+    struct ModelToAdd
+    {
+        std::string file;
+        char name[64] = "";
+        bool is_mesh = false;
+        int unit = 0;  // of the mesh
+        mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};  // the box around the mesh, in the units of the file
+        bool dropped = false;  // it can also be opened
+        bool open_popup = false;
+    };
+    ModelToAdd model_to_add_;
     std::vector<std::string> recent_files_;  // of the menu, while it is open
     bool clicked_ = false;  // in the last frame
     int interaction_ = 0;
@@ -724,7 +752,9 @@ private:
     void _file_shortcuts(const Frame& frame);
     // NEW, OPEN or QUIT, after asking what to do with the changes that are not saved
     void _leave_model(const FileRequest::Action& action, const std::string& file = "");
-    void _open_dropped(const std::vector<std::string>& files);
+    void _open_dropped(const std::vector<std::string>& files, const bool& replaying);
+    void _ask_to_add(const std::string& file, const bool& dropped);
+    void _add_model_window(const Frame& frame);
     void _continue_pending();
     void _save(const Frame& frame, const bool& as);
     void _open_file_dialog(const FileRequest::Action& action, const std::string& folder, const std::string& name);
@@ -768,6 +798,10 @@ private:
     // The field to rename an object, on the body with name body_name
     void _name_field(const int& type, const char* name, const char* body_name);
     void _object_section(const mjModel* m, const int& body);
+    bool _can_set_material(const mjModel* m, const int& type, const int& id) const;
+    void _material_section(const Frame& frame, const int& type, const int& id);
+    bool _can_set_color(const mjModel* m, const int& type, const int& id) const;
+    void _color_rows(const mjModel* m, const int& type, const int& id);
     void _finish_object_edit();
     void _request_edit(const SceneEdit& edit);
     void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);

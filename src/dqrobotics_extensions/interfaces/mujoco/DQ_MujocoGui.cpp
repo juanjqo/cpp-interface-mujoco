@@ -11,6 +11,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include "DQ_MujocoCameras.h"
 #include "DQ_MujocoLogo.h"
 #include "DQ_MujocoOpenUrl.h"
+#include "DQ_MujocoSceneBuilderImpl.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -314,6 +315,13 @@ std::string short_folder(const std::string& folder)
     return folder;
 }
 
+std::string lower_case(std::string text)
+{
+    for (char& c : text)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
 /**
  * @brief can_open checks whether a file has the extension of the models, or that of the recordings of a simulation.
  */
@@ -324,6 +332,66 @@ bool can_open(const std::filesystem::path& file)
                    [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return extension == ".xml" || extension == ".mjrec";
 }
+
+bool is_model(const std::filesystem::path& file)
+{
+    return can_open(file) && lower_case(file.extension().string()) == ".xml";
+}
+
+bool is_mesh(const std::filesystem::path& file)
+{
+    const std::string extension = lower_case(file.extension().string());
+    return extension == ".stl" || extension == ".obj" || extension == ".msh";
+}
+
+/**
+ * @brief is_shown whether the dialog shows a file, for each of its uses.
+ */
+template <typename Action>
+bool is_shown(const Action& action, const std::filesystem::path& file)
+{
+    return action == Action::ADD_MESH ? is_mesh(file) : action == Action::OPEN ? can_open(file) : is_model(file);
+}
+
+/**
+ * @brief read_mesh_box reads the box around a mesh, in the frame and the units of its file.
+ * @throws std::runtime_error If it is not valid, with MuJoCo's message
+ */
+void read_mesh_box(const std::string& file, mjtNum low[3], mjtNum high[3])
+{
+    const std::unique_ptr<mjSpec, void (*)(mjSpec*)> spec(mj_makeSpec(), mj_deleteSpec);
+    mjsMesh* mesh = mjs_addMesh(spec.get(), nullptr);
+    mjs_setName(mesh->element, "mesh");
+    mjs_setString(mesh->file, std::filesystem::absolute(file).string().c_str());
+    // Without the convex hull nor the volume, which are slower
+    mesh->inertia = mjMESH_INERTIA_SHELL;
+    mjsGeom* geom = mjs_addGeom(mjs_findBody(spec.get(), "world"), nullptr);
+    geom->type = mjGEOM_MESH;
+    geom->contype = geom->conaffinity = 0;
+    mjs_setString(geom->meshname, "mesh");
+    const std::unique_ptr<mjModel, void (*)(mjModel*)> m(mj_compile(spec.get(), nullptr), mj_deleteModel);
+    if (!m)
+        throw std::runtime_error(mjs_getError(spec.get()));
+    for (int v = 0; v < m->nmeshvert; v++)
+    {
+        // MuJoCo moves the vertices to the center of the mesh
+        const mjtNum vertex[3] = {m->mesh_vert[3 * v], m->mesh_vert[3 * v + 1], m->mesh_vert[3 * v + 2]};
+        mjtNum p[3];
+        mju_rotVecQuat(p, vertex, m->mesh_quat);
+        mju_addTo3(p, m->mesh_pos);
+        for (int k = 0; k < 3; k++)
+        {
+            low[k] = v == 0 ? p[k] : std::min(low[k], p[k]);
+            high[k] = v == 0 ? p[k] : std::max(high[k], p[k]);
+        }
+    }
+}
+
+constexpr float OBJECT_COLOR[4] = {0.75f, 0.75f, 0.78f, 1.0f};  // of those that are added
+
+// The units of the files of meshes, which do not say theirs
+constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
+    {"Meters", 1}, {"Centimeters", 0.01}, {"Millimeters", 0.001}, {"Inches", 0.0254}};
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING,
                   BACK, FORWARD, UP, STAR, STAR_ON, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC };
@@ -730,6 +798,16 @@ bool is_object(const mjModel* m, const int& b)
 {
     const bool has_children = b + 1 < m->nbody && m->body_parentid[b + 1] == b;  // the bodies are in depth-first order
     return b > 0 && m->body_geomnum[b] == 1 && !has_children && (m->body_jntnum[b] == 0 || has_free_joint(m, b));
+}
+
+/**
+ * @brief drawn_color returns the color of a geometry as MuJoCo draws it: that of its material, unless it has its own one.
+ */
+const float* drawn_color(const mjModel* m, const int& g)
+{
+    const float* rgba = m->geom_rgba + 4 * g;
+    const bool default_color = rgba[0] == 0.5f && rgba[1] == 0.5f && rgba[2] == 0.5f && rgba[3] == 1.0f;
+    return default_color && m->geom_matid[g] >= 0 ? m->mat_rgba + 4 * m->geom_matid[g] : rgba;
 }
 
 /**
@@ -1521,6 +1599,11 @@ void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, con
         draft_ = ObjectDraft();
     if (edit.action == SceneEdit::Action::REMOVE || edit.action == SceneEdit::Action::RENAME)
         added_.erase({edit.type, edit.name});
+    for (const std::string& body : edit.bodies)  // of a model that was added, or that was undone
+        if (edit.action == SceneEdit::Action::REMOVE)
+            added_.erase({mjOBJ_BODY, body});
+        else
+            added_.insert({mjOBJ_BODY, body});
     if (edit.action == SceneEdit::Action::REMOVE)
         return;
     if (const auto window = camera_windows_.find(edit.name);
@@ -1529,8 +1612,13 @@ void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, con
         show_camera_window(edit.name, false);
         show_camera_window(name, true);
     }
-    added_.insert({edit.type, name});
-    const int id = mj_name2id(m, edit.type, name.c_str());
+    const bool is_color = edit.action == SceneEdit::Action::SET_COLOR;
+    if (edit.action != SceneEdit::Action::SET_MATERIAL && !is_color)  // also those of the model have one
+        added_.insert({edit.type, name});
+    int id = mj_name2id(m, edit.type, name.c_str());
+    if (is_color && edit.type == mjOBJ_GEOM && edit.geometries.size() == 1)  // found by its body
+        if (const int body = mj_name2id(m, mjOBJ_BODY, name.c_str()); body >= 0 && edit.geometries[0] < m->body_geomnum[body])
+            id = m->body_geomadr[body] + edit.geometries[0];
     if (id < 0)
         return;
     select_object(m, edit.type, id);
@@ -1606,6 +1694,17 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
     const char* name = is_body ? mj_id2name(m, mjOBJ_BODY, root) : nullptr;
     const int edited = name && (draft_.changed || draft_.sent) && draft_.edit.name == name && is_object(m, root)
                        ? m->body_geomadr[root] : -1;
+    // The geometries whose color is being changed
+    std::set<int> colored;
+    if (const SceneEdit& edit = draft_.edit;
+        (draft_.changed || draft_.sent) && edit.action == SceneEdit::Action::SET_COLOR)
+    {
+        if (edit.geometries.empty())
+            colored.insert(mj_name2id(m, mjOBJ_GEOM, edit.name.c_str()));
+        else if (const int body = mj_name2id(m, mjOBJ_BODY, edit.name.c_str()); body >= 0)
+            for (const int& k : edit.geometries)
+                colored.insert(m->body_geomadr[body] + k);
+    }
     for (int i = 0; i < scn.ngeom; i++)
     {
         mjvGeom& geom = scn.geoms[i];
@@ -1622,6 +1721,11 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
         }
         else if (geom.objtype != object_.type || geom.objid != object_.id || geom.category == mjCAT_DECOR)
             continue;
+        if (colored.count(geom.objid))
+        {
+            std::copy(draft_.edit.rgba, draft_.edit.rgba + 4, geom.rgba);
+            continue;  // with its color, not that of the selection
+        }
         if (is_body && geom.objid == edited)
         {
             const SceneEdit& edit = draft_.edit;
@@ -2104,19 +2208,165 @@ void MujocoGui::_continue_pending()
 }
 
 /**
- * @brief _open_dropped opens the model whose file was dropped on the window. It first asks about the changes that are not saved.
+ * @brief _open_dropped asks whether to add the model whose file was dropped on the window, or to open it. A mesh can only be
+ *        added. A recording is opened, and also a model during a replay. It then asks about the changes that are not saved.
  */
-void MujocoGui::_open_dropped(const std::vector<std::string>& files)
+void MujocoGui::_open_dropped(const std::vector<std::string>& files, const bool& replaying)
 {
     if (ImGui::GetTopMostPopupModal())
         show_message("Not opened: close the dialog first", "Then drop the file again", true);
     else if (files.size() > 1)
-        show_message("Not opened: drop only one file", "The editor has one model at a time", true);
-    else if (!can_open(files[0]))
+        show_message("Not opened: drop only one file", "To add several models, drop them one by one", true);
+    else if (is_mesh(files[0]) && replaying)
+        show_message("Not added: a recording is being replayed", "", true);
+    else if (!can_open(files[0]) && !is_mesh(files[0]))
         show_message("Not opened: it is not an XML file",
-                     "Drop here a model in MuJoCo's format (MJCF), or a recording of a simulation (.mjrec)", true);
+                     "Drop here a model in MuJoCo's format (MJCF), a mesh (.stl, .obj, .msh), or a recording of a simulation "
+                     "(.mjrec)", true);
+    else if ((is_model(files[0]) && !replaying) || is_mesh(files[0]))
+        _ask_to_add(files[0], true);
     else
         _leave_model(FileRequest::Action::OPEN, files[0]);
+}
+
+/**
+ * @brief _ask_to_add opens the window to add a model or a mesh to the scene, with a name taken from its file.
+ */
+void MujocoGui::_ask_to_add(const std::string& file, const bool& dropped)
+{
+    model_to_add_ = ModelToAdd();
+    model_to_add_.file = file;
+    const std::filesystem::path path(file);
+    model_to_add_.is_mesh = is_mesh(path);
+    if (model_to_add_.is_mesh)
+    {
+        double size = 0;
+        try
+        {
+            read_mesh_box(file, model_to_add_.low, model_to_add_.high);
+        }
+        catch (const std::exception& e)
+        {
+            show_message("Not added: " + path.filename().string() + " is not a valid mesh", e.what(), true);
+            return;
+        }
+        for (int k = 0; k < 3; k++)
+            size = std::max(size, model_to_add_.high[k] - model_to_add_.low[k]);
+        model_to_add_.unit = size > 3 ? 2 : 0;  // a guess: few objects are larger than 3 m, and many files are in millimeters
+    }
+    model_to_add_.dropped = dropped && !model_to_add_.is_mesh;
+    model_to_add_.open_popup = true;
+    // That of its folder for the files scene.xml, etc. of many robots
+    std::string name = path.stem().string();
+    if (!model_to_add_.is_mesh && (name.rfind("scene", 0) == 0 || name == "robot" || name == "model") && !path.parent_path().filename().empty())
+        name = path.parent_path().filename().string();
+    std::snprintf(model_to_add_.name, sizeof(model_to_add_.name), "%s", name.c_str());
+}
+
+/**
+ * @brief _add_model_window asks for the name of the model that is added to the scene, or for that of a mesh and its units. If
+ *        the file of a model was dropped on the window, it can be opened instead.
+ */
+void MujocoGui::_add_model_window(const Frame& frame)
+{
+    ModelToAdd& model = model_to_add_;
+    const char* title = "Add to the scene";
+    if (std::exchange(model.open_popup, false))
+        ImGui::OpenPopup(title);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove))
+        return;
+    const float em = ImGui::GetFontSize();
+    ImGui::TextUnformatted(std::filesystem::path(model.file).filename().string().c_str());
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", short_folder(std::filesystem::path(model.file).parent_path().string()).c_str());
+    ImGui::Spacing();
+    auto label = [&](const char* text) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(4.5f * em);
+        ImGui::SetNextItemWidth(22 * em);
+    };
+    label("Name");
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    bool add = ImGui::InputText("##name", model.name, sizeof(model.name),
+                                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    const double scale = MESH_UNITS[model.unit].scale;
+    if (model.is_mesh)
+    {
+        label("Units");
+        if (ImGui::BeginCombo("##units", MESH_UNITS[model.unit].name))
+        {
+            for (int i = 0; i < IM_ARRAYSIZE(MESH_UNITS); i++)
+                if (ImGui::Selectable(MESH_UNITS[i].name, i == model.unit))
+                    model.unit = i;
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Those of the file, which does not say them");
+        label("Size");
+        ImGui::Text("%.4g x %.4g x %.4g m", scale * (model.high[0] - model.low[0]), scale * (model.high[1] - model.low[1]),
+                    scale * (model.high[2] - model.low[2]));
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 30 * em);
+    if (model.is_mesh)
+        ImGui::TextWrapped("It collides as its convex hull: without its holes. Its colors and textures are not used.");
+    else
+        ImGui::TextWrapped("The names of its bodies, joints, etc. start with \"%s_\". Its floor, its lights and its cameras are not added.",
+                           model.name);
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+
+    const ImVec2 button_size(7 * em, 0);
+    ImGui::BeginDisabled(model.name[0] == 0);
+    ImGui::PushStyleColor(ImGuiCol_Button, color(ACCENT, 0.55f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color(ACCENT, 0.75f));
+    add |= ImGui::Button("Add", button_size);
+    ImGui::PopStyleColor(2);
+    ImGui::EndDisabled();
+    if (model.dropped)
+    {
+        ImGui::SameLine();
+        if (ImGui::Button("Open instead", ImVec2(9 * em, 0)))
+        {
+            _leave_model(FileRequest::Action::OPEN, model.file);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SetItemTooltip("Close this scene, and edit the file");
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", button_size) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        ImGui::CloseCurrentPopup();
+    else if (add && model.name[0])
+    {
+        SceneEdit edit;
+        edit.action = model.is_mesh ? SceneEdit::Action::ADD : SceneEdit::Action::ADD_MODEL;
+        edit.type = mjOBJ_BODY;
+        edit.name = model.name;
+        edit.file = model.file;
+        if (model.is_mesh)
+        {
+            edit.shape = mjGEOM_MESH;
+            edit.scale = scale;
+            // The center of its base if the origin of the file is out of it, e.g., in a part of an assembly
+            bool is_far = false;
+            for (int k = 0; k < 3; k++)
+                is_far |= model.low[k] > 0 || model.high[k] < 0;
+            for (int k = 0; k < 3; k++)
+            {
+                edit.origin[k] = !is_far ? 0 : k == 2 ? model.low[2] : 0.5 * (model.low[k] + model.high[k]);
+                edit.low[k] = scale * (model.low[k] - edit.origin[k]);
+                edit.high[k] = scale * (model.high[k] - edit.origin[k]);
+            }
+            std::copy(OBJECT_COLOR, OBJECT_COLOR + 4, edit.rgba);
+        }
+        mju_copy3(edit.pos, frame.cam.lookat);
+        _request_edit(edit);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 /**
@@ -2163,7 +2413,7 @@ void MujocoGui::_file_windows(const Frame& frame)
         dropped_files = std::exchange(dropped_files_, {});
     }
     if (!dropped_files.empty())
-        _open_dropped(dropped_files);
+        _open_dropped(dropped_files, frame.replay.active);
     if (quit_asked)
         _leave_model(Action::QUIT);
     if (pending_after_save_ && result == SaveResult::SAVED)
@@ -2213,6 +2463,7 @@ void MujocoGui::_file_windows(const Frame& frame)
         _save(frame, false);
 
     _file_dialog();
+    _add_model_window(frame);
 }
 
 
@@ -2281,13 +2532,6 @@ void draw_file_icon(const FileIcon& icon, const ImVec2& corner, const float& siz
 FileIcon icon_of(const std::string& file)
 {
     return std::filesystem::path(file).extension() == ".xml" ? FileIcon::MODEL : FileIcon::RECORDING;
-}
-
-std::string lower_case(std::string text)
-{
-    for (char& c : text)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return text;
 }
 
 std::string size_text(const std::uintmax_t& size)
@@ -2390,9 +2634,7 @@ bool MujocoGui::_read_folder(const std::string& folder)
         std::error_code ignored;
         const std::string name = it->path().filename().string();
         const bool is_folder = it->is_directory(ignored);
-        if (name.empty() || name[0] == '.' || (!is_folder && (!can_open(it->path())
-                                                        || (dialog.action == FileRequest::Action::SAVE
-                                                            && it->path().extension() == ".mjrec"))))
+        if (name.empty() || name[0] == '.' || (!is_folder && !is_shown(dialog.action, it->path())))
             continue;
         const std::uintmax_t size = is_folder ? 0 : it->file_size(ignored);
         entries.push_back({name, it->path().string(), is_folder, modification_time(it->path()), ignored ? 0 : size});
@@ -2423,7 +2665,7 @@ bool MujocoGui::_read_recent()
         std::error_code error;
         const fs::path path(file);
         const std::uintmax_t size = fs::file_size(path, error);
-        if (!error)
+        if (!error && is_shown(dialog.action, path))
             entries.push_back({path.filename().string(), file, false, modification_time(path), size});
     }
     if (entries.empty())
@@ -2463,7 +2705,7 @@ void MujocoGui::_go_to(const std::string& folder)
         dialog.back.push_back(previous);
         dialog.forward.clear();
     }
-    dialog.focus_search = dialog.action == FileRequest::Action::OPEN;
+    dialog.focus_search = dialog.action != FileRequest::Action::SAVE;
 }
 
 /**
@@ -2481,7 +2723,7 @@ void MujocoGui::_go_back(const bool& forward)
     from.pop_back();
     if (folder.empty() ? _read_recent() : _read_folder(folder))
         to.push_back(previous);
-    dialog.focus_search = dialog.action == FileRequest::Action::OPEN;
+    dialog.focus_search = dialog.action != FileRequest::Action::SAVE;
 }
 
 /**
@@ -2767,7 +3009,10 @@ void MujocoGui::_file_dialog()
     if (dialog.action == Action::NONE)
         return;
     const bool saving = dialog.action == Action::SAVE;
-    const char* title = saving ? "Save the model" : "Open a model or a recording";
+    const bool adding_mesh = dialog.action == Action::ADD_MESH;
+    const bool adding = dialog.action == Action::ADD || adding_mesh;
+    const char* title = saving ? "Save the model" : adding_mesh ? "Add a mesh" : adding ? "Add a robot or a model"
+                                                                                            : "Open a model or a recording";
     if (std::exchange(dialog.open_popup, false))
         ImGui::OpenPopup(title);
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -2856,7 +3101,9 @@ void MujocoGui::_file_dialog()
         ImGui::TextDisabled("Its meshes and textures are copied next to it");
     else
         ImGui::TextDisabled("%s", selected != dialog.entries.end() ? short_folder(selected->path).c_str()
-                                                                   : "MuJoCo models (.xml) and recordings (.mjrec)");
+                                                                   : adding_mesh ? "Meshes (.stl, .obj, .msh)"
+                                                                   : adding ? "MuJoCo models (.xml)"
+                                                                            : "MuJoCo models (.xml) and recordings (.mjrec)");
 
     const ImVec2 button_size(7 * em, 0);
     bool accept = name_entered;
@@ -2867,7 +3114,7 @@ void MujocoGui::_file_dialog()
     ImGui::BeginDisabled(saving ? dialog.name[0] == 0 : selected == dialog.entries.end());
     ImGui::PushStyleColor(ImGuiCol_Button, color(ACCENT, 0.55f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color(ACCENT, 0.75f));
-    if (ImGui::Button(!saving ? "Open" : (dialog.replace.empty() ? "Save" : "Replace"), button_size))
+    if (ImGui::Button(adding ? "Add..." : !saving ? "Open" : (dialog.replace.empty() ? "Save" : "Replace"), button_size))
     {
         if (saving)
             accept = true;
@@ -2979,7 +3226,10 @@ void MujocoGui::_file_dialog()
             }
             else
             {
-                _request_file(dialog.action, path.string());
+                if (adding)
+                    _ask_to_add(path.string(), false);
+                else
+                    _request_file(dialog.action, path.string());
                 dialog.action = Action::NONE;
                 ImGui::CloseCurrentPopup();
             }
@@ -3102,6 +3352,22 @@ void MujocoGui::_menu_bar(const Frame& frame)
             _add_object_menu(frame.cam);
             ImGui::EndMenu();
         }
+        if (ImGui::MenuItem("Robot or model..."))
+            _open_file_dialog(FileRequest::Action::ADD, "", "");
+        if (ImGui::MenuItem("Mesh..."))
+            _open_file_dialog(FileRequest::Action::ADD_MESH, "", "");
+        bool has_floor = false;
+        for (int g = m->body_geomadr[0]; g < m->body_geomadr[0] + m->body_geomnum[0]; g++)
+            has_floor |= m->geom_type[g] == mjGEOM_PLANE;
+        if (ImGui::MenuItem("Floor", nullptr, false, !has_floor))
+        {
+            SceneEdit edit;
+            edit.type = mjOBJ_GEOM;
+            edit.name = "floor";
+            _request_edit(edit);
+        }
+        if (has_floor && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("The scene already has one");
         ImGui::EndMenu();
     }
 
@@ -3645,7 +3911,10 @@ bool MujocoGui::_was_added(const mjModel* m, const int& type, const int& id) con
     if (name && is_editor_ && (type == mjOBJ_SITE || type == mjOBJ_CAMERA || type == mjOBJ_LIGHT
                                || (type == mjOBJ_BODY && id > 0 && m->body_parentid[id] == 0)))
         return true;
-    return name && added_.count({type, name}) > 0;
+    // The floor, etc. A body with that name would be found first
+    if (type == mjOBJ_GEOM && (!name || m->geom_bodyid[id] != 0 || mj_name2id(m, mjOBJ_BODY, name) >= 0))
+        return false;
+    return name && ((is_editor_ && type == mjOBJ_GEOM) || added_.count({type, name}) > 0);
 }
 
 void MujocoGui::_remove_selection(const mjModel* m)
@@ -3835,8 +4104,7 @@ void MujocoGui::_add_object_menu(const mjvCamera& cam)
             edit.name = s.name;
             edit.shape = s.shape;
             std::copy(s.size, s.size + 3, edit.size);
-            const float rgba[4] = {0.75f, 0.75f, 0.78f, 1.0f};
-            std::copy(rgba, rgba + 4, edit.rgba);
+            std::copy(OBJECT_COLOR, OBJECT_COLOR + 4, edit.rgba);
             mju_copy3(edit.pos, cam.lookat);
             edit.pos[2] = std::max(edit.pos[2], 2 * r);  // not in the ground
             _request_edit(edit);
@@ -3921,7 +4189,7 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
                                                   0.5f * (ImGui::GetTextLineHeight() - icon)), icon);
     // A site, a camera or a light added in the GUI can be dropped on a body, or on the joint that moves it
     const bool added = _was_added(m, type, id);
-    if (added && type != mjOBJ_BODY && ImGui::BeginDragDropSource())
+    if (added && type != mjOBJ_BODY && type != mjOBJ_GEOM && ImGui::BeginDragDropSource())
     {
         ImGui::SetDragDropPayload(type == mjOBJ_CAMERA ? "DQ_CAMERA" : type == mjOBJ_LIGHT ? "DQ_LIGHT" : "DQ_SITE", label.c_str(), label.size() + 1);
         ImGui::Text("Move %s to a body or a joint", label.c_str());
@@ -4203,6 +4471,27 @@ void MujocoGui::_properties_panel(const Frame& frame)
             && ImGui::CollapsingHeader("Object", ImGuiTreeNodeFlags_DefaultOpen))
             _object_section(m, b);
 
+        if (_can_set_material(m, mjOBJ_BODY, b) && ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            if (!(is_object(m, b) && _was_added(m, mjOBJ_BODY, b)))  // it is with its shape
+                _color_rows(m, mjOBJ_BODY, b);
+            _material_section(frame, mjOBJ_BODY, b);
+        }
+
+        // The floor, etc., which are not selected with a click
+        if (b == 0 && is_editor_ && m->body_geomnum[0] > 0
+            && ImGui::CollapsingHeader("Geometries", ImGuiTreeNodeFlags_DefaultOpen))
+            for (int g = m->body_geomadr[0]; g < m->body_geomadr[0] + m->body_geomnum[0]; g++)
+            {
+                ImGui::PushID(g);
+                if (ImGui::TextLink(object_label(m, mjOBJ_GEOM, g, "geometry").c_str()))
+                {
+                    _select(m, mjOBJ_GEOM, g);
+                    reveal_selection_ = true;
+                }
+                ImGui::PopID();
+            }
+
         for (const Harness& harness : frame.harnesses)
             if (harness.body == b && ImGui::CollapsingHeader("Harness", ImGuiTreeNodeFlags_DefaultOpen))
                 _harness_section(harness);
@@ -4382,6 +4671,18 @@ void MujocoGui::_object_properties(const Frame& frame)
             row("Friction", "%.4g", m->geom_friction[3 * i]);
             ImGui::EndTable();
         }
+        const bool has_color = _can_set_color(m, mjOBJ_GEOM, i), has_material = _can_set_material(m, mjOBJ_GEOM, i);
+        if (has_material)
+            ImGui::SeparatorText("Material");
+        else if (has_color)
+            ImGui::Separator();
+        if (has_color)
+            _color_rows(m, mjOBJ_GEOM, i);
+        if (has_material)
+            _material_section(frame, mjOBJ_GEOM, i);
+        ImGui::Spacing();
+        if (_was_added(m, mjOBJ_GEOM, i) && ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+            _remove_selection(m);
     }
 }
 
@@ -4434,17 +4735,13 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
         now.name = name;
         now.shape = static_cast<mjtGeom>(m->geom_type[g]);
         mju_copy3(now.size, m->geom_size + 3 * g);
-        // The color of its material, unless it has its own one, as MuJoCo draws it
-        const float* rgba = m->geom_rgba + 4 * g;
-        const bool default_color = rgba[0] == 0.5f && rgba[1] == 0.5f && rgba[2] == 0.5f && rgba[3] == 1.0f;
-        if (default_color && m->geom_matid[g] >= 0)
-            rgba = m->mat_rgba + 4 * m->geom_matid[g];
+        const float* rgba = drawn_color(m, g);
         std::copy(rgba, rgba + 4, now.rgba);
         now.mass = m->body_mass[b];
         now.friction = m->geom_friction[3 * g];
         now.collides = m->geom_contype[g] || m->geom_conaffinity[g];
         now.body = has_free_joint(m, b) ? Movable::FREE : m->body_mocapid[b] >= 0 ? Movable::KINEMATIC : Movable::FIXED;
-        const bool editing = (draft_.changed || draft_.sent) && draft_.edit.name == name;
+        const bool editing = (draft_.changed || draft_.sent) && draft_.edit.action == now.action && draft_.edit.name == name;
         SceneEdit edit = editing ? draft_.edit : now;
 
         auto label = [](const char* text) {
@@ -4515,6 +4812,206 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
         _duplicate_selection(m);
     if (added && ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
         _remove_selection(m);
+}
+
+/**
+ * @brief _can_set_material whether the Properties panel can change the material of a site, a body or a geometry: any site
+ *        with a name. The others, in the editor, any with a name, and otherwise the objects added in the GUI.
+ */
+bool MujocoGui::_can_set_material(const mjModel* m, const int& type, const int& id) const
+{
+    const char* name = mj_id2name(m, type, id);
+    if (!name)
+        return false;
+    if (type == mjOBJ_SITE)  // as its color
+        return true;
+    if (type == mjOBJ_GEOM)  // set_material() looks for a body with that name first
+        return (is_editor_ || _was_added(m, type, id)) && mj_name2id(m, mjOBJ_BODY, name) < 0;
+    return id > 0 && m->body_geomnum[id] > 0 && (is_editor_ || _was_added(m, type, id));
+}
+
+/**
+ * @brief _can_set_color whether the Properties panel can change the color of a body or a geometry. As the material, but
+ *        also that of a geometry without a name, which is found by its body.
+ */
+bool MujocoGui::_can_set_color(const mjModel* m, const int& type, const int& id) const
+{
+    if (type != mjOBJ_GEOM)
+        return _can_set_material(m, type, id);
+    return _can_set_material(m, type, id) || (is_editor_ && mj_id2name(m, mjOBJ_BODY, m->geom_bodyid[id]));
+}
+
+/**
+ * @brief _color_rows edits the colors of a body or of a geometry (DQ_MujocoSceneBuilder::set_color()): one row for each
+ *        color of the body, which changes all its geometries that have it.
+ */
+void MujocoGui::_color_rows(const mjModel* m, const int& type, const int& id)
+{
+    const bool is_body = type == mjOBJ_BODY;
+    const int body = is_body ? id : m->geom_bodyid[id];
+    const char* body_name = mj_id2name(m, mjOBJ_BODY, body);
+    const int first = is_body ? m->body_geomadr[id] : id;
+    const int count = is_body ? m->body_geomnum[id] : 1;
+    bool any_seen = false;  // the others are for the collisions
+    for (int g = first; is_body && g < first + count; g++)
+        any_seen |= m->geom_group[g] < 3;
+    std::vector<std::pair<std::array<float, 4>, std::vector<int>>> colors;  // with the numbers of its geometries
+    for (int g = first; g < first + count; g++)
+    {
+        if (any_seen && m->geom_group[g] >= 3)
+            continue;
+        const float* rgba = drawn_color(m, g);
+        const std::array<float, 4> color = {rgba[0], rgba[1], rgba[2], rgba[3]};
+        auto it = std::find_if(colors.begin(), colors.end(), [&](const auto& c) { return c.first == color; });
+        if (it == colors.end())
+            it = colors.insert(colors.end(), {color, {}});
+        it->second.push_back(g - m->body_geomadr[body]);
+    }
+    for (std::size_t c = 0; c < colors.size(); c++)
+    {
+        const std::vector<int>& geometries = colors[c].second;
+        SceneEdit edit;
+        edit.action = SceneEdit::Action::SET_COLOR;
+        edit.type = static_cast<mjtObj>(type);
+        edit.name = body_name ? body_name : mj_id2name(m, type, id);
+        if (body_name)
+            edit.geometries = geometries;
+        std::copy(colors[c].first.begin(), colors[c].first.end(), edit.rgba);
+        if ((draft_.changed || draft_.sent) && draft_.edit.action == edit.action && draft_.edit.name == edit.name
+            && draft_.edit.geometries == edit.geometries)
+            edit = draft_.edit;
+        ImGui::PushID(geometries[0]);
+        ImGui::AlignTextToFramePadding();
+        if (colors.size() == 1)
+            ImGui::TextUnformatted("Color");
+        else
+            ImGui::Text("Color %d", static_cast<int>(c) + 1);
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const bool changed = ImGui::ColorEdit4("##color", edit.rgba,
+                                               ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
+        if (colors.size() > 1)
+            ImGui::SetItemTooltip("%d of the shapes of this body", static_cast<int>(geometries.size()));
+        ImGui::PopID();
+        if (changed)
+        {
+            draft_.edit = edit;
+            draft_.changed = true;
+            draft_.sent = false;
+        }
+    }
+}
+
+/**
+ * @brief _material_section edits what a body, a geometry or a site looks made of (DQ_MujocoSceneBuilder::set_material()).
+ */
+void MujocoGui::_material_section(const Frame& frame, const int& type, const int& id)
+{
+    using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
+    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
+    static constexpr std::pair<const char*, MATERIAL> materials[] = {
+        {"Polished metal", MATERIAL::POLISHED_METAL}, {"Brushed metal", MATERIAL::BRUSHED_METAL},
+        {"Metallic paint", MATERIAL::METALLIC_PAINT}, {"Glossy plastic", MATERIAL::GLOSSY_PLASTIC},
+        {"Matte plastic", MATERIAL::MATTE_PLASTIC},   {"Rubber", MATERIAL::RUBBER}};
+    const mjModel* m = frame.m;
+    SceneEdit edit;
+    edit.action = SceneEdit::Action::SET_MATERIAL;
+    edit.type = static_cast<mjtObj>(type);
+    edit.name = mj_id2name(m, type, id);
+
+    // The values that it has now: those of the geometries that are seen (the others are for the collisions)
+    const bool is_body = type == mjOBJ_BODY;
+    const int* const materials_of = type == mjOBJ_SITE ? m->site_matid : m->geom_matid;
+    const int first = is_body ? m->body_geomadr[id] : id;
+    const int count = is_body ? m->body_geomnum[id] : 1;
+    bool any_seen = false;
+    for (int g = first; is_body && g < first + count; g++)
+        any_seen |= m->geom_group[g] < 3;
+    bool is_default = true, is_mixed = false, is_first = true;
+    for (int g = first; g < first + count; g++)
+    {
+        if (any_seen && m->geom_group[g] >= 3)
+            continue;
+        const int material = materials_of[g];
+        const bool no_values = material < 0 || m->mat_metallic[material] < 0 || m->mat_roughness[material] < 0;
+        const double metallic = no_values ? edit.metallic : m->mat_metallic[material];
+        const double roughness = no_values ? edit.roughness : m->mat_roughness[material];
+        if (is_first)
+        {
+            is_default = no_values;
+            edit.metallic = metallic;
+            edit.roughness = roughness;
+        }
+        else
+            is_mixed |= no_values != is_default || metallic != edit.metallic || roughness != edit.roughness;
+        is_first = false;
+    }
+    if ((draft_.changed || draft_.sent) && draft_.edit.action == edit.action && draft_.edit.type == type
+        && draft_.edit.name == edit.name)
+    {
+        edit = draft_.edit;
+        is_default = is_mixed = false;
+    }
+
+    auto label = [](const char* text) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+    };
+    bool changed = false;
+    const char* look = is_mixed ? "Several" : is_default ? "Default" : "Custom";
+    auto is_like = [&](const MATERIAL& material) {
+        const MaterialValues values = material_values(material);
+        return !is_mixed && !is_default && std::abs(values.metallic - edit.metallic) < 1e-3
+               && std::abs(values.roughness - edit.roughness) < 1e-3;
+    };
+    for (const auto& [name, material] : materials)
+        if (is_like(material))
+            look = name;
+    label("Made of");
+    if (ImGui::BeginCombo("##material", look))
+    {
+        for (const auto& [name, material] : materials)
+            if (ImGui::Selectable(name, is_like(material)))
+            {
+                edit.metallic = material_values(material).metallic;
+                edit.roughness = material_values(material).roughness;
+                changed = true;
+            }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("It keeps its color: e.g., gold is a yellow metal");
+    // Two decimals: each combination is another material in the file
+    auto slider = [&](const char* text, const char* id, double& value, const char* tooltip) {
+        label(text);
+        float number = static_cast<float>(value);
+        if (ImGui::SliderFloat(id, &number, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+        {
+            value = std::round(100.0 * number) / 100.0;
+            changed = true;
+        }
+        ImGui::SetItemTooltip("%s", tooltip);
+    };
+    slider("Metallic", "##metallic", edit.metallic, "1 for a metal, and 0 for anything else");
+    slider("Roughness", "##roughness", edit.roughness, "From 0 (polished) to 1 (matte)");
+    if (changed)
+    {
+        draft_.edit = edit;
+        draft_.changed = true;
+        draft_.sent = false;
+    }
+
+    // The classic renderer does not show it
+    if (frame.view_mode == VIEW_MODE::REALISTIC)
+        return;
+    const bool available = DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped(available ? "It is only seen in the realistic view."
+                                 : "It is only seen in the realistic view, which this library was built without.");
+    ImGui::PopStyleColor();
+    if (available && ImGui::Button("Realistic view", ImVec2(-FLT_MIN, 0)))
+        _call([](DQ_MujocoInterface& mi) { mi.set_view_mode(VIEW_MODE::REALISTIC); }, "The view mode was not changed");
 }
 
 /**
@@ -4781,6 +5278,11 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
             mju_copy3(input.size, size);
             std::copy(rgba, rgba + 4, input.rgba);
         }
+    }
+    if (_can_set_material(m, mjOBJ_SITE, i))
+    {
+        ImGui::SeparatorText("Material");
+        _material_section(frame, mjOBJ_SITE, i);
     }
     ImGui::Spacing();
     if (name && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))

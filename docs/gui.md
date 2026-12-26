@@ -55,12 +55,33 @@ The **Add** menu (or a right click on a body or a joint of the Scene panel) adds
 sphere, a capsule, a cylinder, an ellipsoid, a box or a plane (a thin box) that the body carries, without mass or
 collisions, so the robot moves as before. It is useful, e.g., to mark a link with the primitives of a constraint. Place
 it with the gizmo, or with exact values in the Properties panel, relative to the world or to its body, and change its
-name, size and color there. To move it to another body, drop it on that body (or on the joint that moves it) in the
+name, size, color and material there. To move it to another body, drop it on that body (or on the joint that moves it) in the
 Scene panel: it stays where it is in the world. The program reads its pose with `get_site_pose()`.
 
 The menu also adds **objects with physics**: a box, a sphere, a cylinder or a capsule. In the Properties panel, change their
 name, shape, size, color, mass and friction, whether they collide, and their type: free, fixed or kinematic (it moves and
 pushes the others, but nothing moves it). The mass stays the same when the size changes.
+
+**Material**, below them, is what the object looks made of: metal, paint, plastic or rubber, or your own values of **Metallic** and
+**Roughness**. It keeps its color: gold is a yellow metal. It is only seen in the
+[view mode](visualization.md#view-modes) `REALISTIC` and in the [realistic images](#realistic-images).
+
+In the [editor](#editor), the bodies of a robot have a material too, and also a **Color**, or one for each color of their shapes. To
+change only one shape, choose it in the Scene panel, with **Show > Geometries**.
+
+**Add > Robot or model** adds to the scene all the bodies of a MuJoCo file (MJCF, `.xml`), e.g., a robot of
+[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), with its joints, actuators, sensors, meshes and textures, at
+its "home" keyframe if it has one. In the [editor](#editor), you can also drop the file on the window. It asks for a name, with which
+the names of its joints, bodies, etc. start (`ur5e_elbow_joint`), so the same robot can be added several times. The model is placed on
+the ground, in the nearest free place to where the 3D view looks: move it with the gizmo. Its floor, its lights and its cameras are not
+added, nor its physics options. If they differ from those of the scene, MuJoCo says it in the Messages panel.
+
+**Add > Mesh** adds an object from an STL, OBJ or MSH file, which can also be dropped on the window of the editor. These files do not
+say their units: choose them, and check the size that the window shows. It is a free object of 1 kg, on the ground: change its type, its
+mass, etc. as those of the others. It collides as its convex hull, so a mug is full.
+
+**Add > Floor** adds an infinite floor at z = 0, with collisions, if the scene has none. To change
+its color and its material, or to delete it, select the world in the Scene panel, and then the floor in the Properties panel.
 
 **Duplicate** (Ctrl+D, or a right click in the Scene panel) copies the selected site, camera or light, or a body of the world with
 everything on it: an object, or a whole robot with its joints, actuators and sensors, in the posture that it has now. The
@@ -200,10 +221,11 @@ gizmo or in the Properties panel, and save it with **File > Save** (Ctrl+S). The
 file, so that the original is not replaced by accident. Play the simulation to try the model, and reset it to go on.
 
 In the editor, the sites, cameras and lights of the model can also be changed, moved to another body and deleted, and the bodies of
-the world (e.g., an object or a whole robot) renamed and deleted. The shape, the mass, etc. can be changed only in objects with
-one geometry, without joints other than a free one. The **File** menu can also open another model or make a
-new scene, and the window asks before it loses changes that are not saved. To open a model, you can also drop its XML file on
-the window, or use **File > Open recent**.
+the world (e.g., an object or a whole robot) renamed and deleted, and the floor deleted. The shape, the mass, etc. can be changed only in objects with
+one geometry, without joints other than a free one. The material can be changed in any body with a name, also in those of a robot,
+and in the floor: select the world in the Scene panel, and then the floor in the Properties panel. The **File** menu can also open another model or make a
+new scene, and the window asks before it loses changes that are not saved. You can also drop an XML file on the
+window, which asks whether to add it to the scene or to open it, or a mesh to add it, or use **File > Open recent**.
 
 The dialog to open and save files has at its left the recent files, some folders and your favorites: the star adds the folder
 that it shows, and a right click removes a favorite. Click a part of the path to go there, or next to it to write one. When a
@@ -298,6 +320,7 @@ using RENDERER = DQ_MujocoInterface::RENDERER;
 
 scene.set_material("gold_ball", 1.0, 0.2);  // DQ_MujocoSceneBuilder: a metal, polished
 scene.set_material("arm_link1", 0.0, 0.3);  // plastic or paint, glossy
+scene.set_material("wheel", DQ_MujocoSceneBuilder::MATERIAL::RUBBER);  // or one of a list
 ...
 if (DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
     mi.set_image_renderer(RENDERER::FILAMENT);
@@ -307,7 +330,7 @@ mi.save_screenshot("robot.png");
 In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulkan, or macOS (Apple silicon), and a library
 [built](installation.md#realistic-images-filament) with `-DDQ_MUJOCO_BUILD_FILAMENT=ON`.
 
-- **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot or the floor. The
+- **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot, a site or the floor. The
   [generic robots](robots.md) have theirs: glossy white covers and metallic joints. An XML file can also have the attributes
   `metallic` and `roughness` in its `<material>`, normal maps, and lights with `intensity`.
 - **Lights:** those without `intensity` get one, and the headlight is dimmed so that they cast shadows. The light around the

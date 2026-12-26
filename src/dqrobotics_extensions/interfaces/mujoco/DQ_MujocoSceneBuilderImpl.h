@@ -22,6 +22,13 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 namespace DQ_robotics_extensions
 {
 
+// The values that set_material() gives to each MATERIAL
+struct MaterialValues
+{
+    double metallic, roughness;
+};
+MaterialValues material_values(const DQ_MujocoSceneBuilder::MATERIAL& material);
+
 class DQ_MujocoSceneBuilder::Impl
 {
 public:
@@ -121,6 +128,14 @@ public:
     mjsGeom* object_geom(const std::string& name) const;
     // The geometries of a body, or the floor (a geometry of the world). It throws if there are none
     std::vector<mjsGeom*> geoms_of(const std::string& bodyname, const std::string& function_name) const;
+    // The names of the materials (empty: without one) of the geometries of a body, of a geometry or of a site. They can be
+    // changed: restore_materials() gives them those that they had, to undo set_material().
+    std::vector<mjString*> materials_of(const std::string& name, const ELEMENT& type, const std::string& function_name) const;
+    void restore_materials(const std::string& name, const ELEMENT& type, const std::vector<std::string>& materials);
+    // The colors of the geometries of a body, or of a geometry, as they are written: restore_colors() undoes set_color()
+    std::vector<std::array<float, 4>> colors_of(const std::string& name) const;
+    void restore_colors(const std::string& name, const std::vector<std::array<float, 4>>& colors);
+    static void set_rgba(mjsGeom* geom, const float rgba[4]);
     struct ObjectEdit
     {
         bool new_shape = false, new_color = false, new_mass = false, new_friction = false, new_collisions = false,
@@ -159,15 +174,18 @@ public:
                        const double size[3], const BODY& body, const Eigen::Vector4d& rgba,
                        const double& mass, const std::string& parent_body, const std::string& mesh = "");
     // Adds a mesh (the asset) to the scene, with its file, unless it already has it, and returns its name
-    std::string add_mesh_asset(const std::string& file, const double& scale, const std::string& function_name);
+    std::string add_mesh_asset(const std::string& file, const double& scale, const mjtNum origin[3], const std::string& function_name);
     DQ_MujocoRobotDescription add_robot(const DQ_MujocoRobotDescription& robot,
                                         const std::string& prefix, const DQ_robotics::DQ& pose,
                                         const std::string& parent_body);
     DQ_MujocoRobotDescription add_robot_from_file(const std::string& file, const std::string& prefix,
                                                   const DQ_robotics::DQ& pose, const std::string& parent_body,
                                                   const std::string& root_body);
-    // The common part of the two above: attaches the body root_id of the robot, parsed into child and
-    // compiled into model, with the files in robot.model.assets
+    std::vector<std::string> add_model_from_file(const std::string& file, const std::string& prefix,
+                                                 const DQ_robotics::DQ& pose);
+    // The common part of those above: attaches the body root_id of the robot (or, if it is all_bodies_, every body of its
+    // world), parsed into child and compiled into model, with the files in robot.model.assets
+    static constexpr int all_bodies_ = -1;
     DQ_MujocoRobotDescription place_robot(mjSpec* child, const mjModel* model, const int& root_id,
                                           const DQ_MujocoRobotDescription& robot,
                                           const std::string& prefix, const DQ_robotics::DQ& pose,

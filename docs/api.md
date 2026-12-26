@@ -92,12 +92,14 @@ The documentation of each class and method, with all its details, is at
 | `add_floor(name)` | An infinite checkered floor at z = 0 |
 | `add_light(name, position, direction, directional, parent)` | A spot or directional light, on a body (or in the world) |
 | `add_box/sphere/cylinder/capsule(name, x, sizes..., body, rgba, mass, parent)` | A primitive object, `FIXED`, `KINEMATIC` or `FREE`, or `FIXED` to the body `parent` |
-| `add_mesh(name, x, file, body, rgba, mass, scale, parent)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull) |
+| `add_mesh(name, x, file, body, rgba, mass, scale, parent, origin)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull). `origin` is the point of the file placed at `x` |
 | `add_plane(name, x, half_sizes, body, rgba)` | A plane, `FIXED` or `KINEMATIC`, with its normal along the z axis of `x` (its contacts are infinite) |
 | `add_terrain(name, x, heights, resolution, rgba)` | An uneven terrain, from a matrix with its heights on a grid centered at `x` |
 | `add_weld(name, body, other_body)` | A weld between two bodies, disabled at first (see `set_weld_enabled()`) |
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
-| `set_material(body, metallic, roughness)` | What a body, or the floor, looks made of in the [images of Filament](gui.md#realistic-images) |
+| `set_color(name, rgba, geometry)` | The color of an object, a body of a robot or a geometry (e.g., the floor). `geometry` is the number of only one of the geometries of the body |
+| `set_material(name, metallic, roughness)` | What a body, a geometry (e.g., the floor) or a site looks made of in the [images of Filament](gui.md#realistic-images) |
+| `set_material(name, material)` | The same, with one of a list: `POLISHED_METAL`, `BRUSHED_METAL`, `METALLIC_PAINT`, `GLOSSY_PLASTIC`, `MATTE_PLASTIC` or `RUBBER` |
 | `add_site(name, x, size, rgba, parent)` | A site (a frame without physics), on a body (or in the world), shown as a sphere |
 | `add_site(name, x, shape, size, rgba, parent)` | A site shown as a capsule, a cylinder, an ellipsoid or a box |
 | `attach_site(name, x, parent)` / `attach_camera(name, x, parent)` | Move a site, with its sensors, or a camera to another body |
@@ -109,8 +111,9 @@ The documentation of each class and method, with all its details, is at
 | `add_touch_sensor(name, x, half_sizes, parent)` | A touch sensor: the normal force of the contacts inside a box, on a body (or in the world) |
 | `add_robot(robot, prefix, x, parent)` | A robot (e.g., of the robots library), placed at `x` in the world, or mounted at `x` on the body `parent`; returns its description in the scene |
 | `add_robot_from_file(file, prefix, x, parent, root_body)` | A robot from an MJCF file, with its meshes and textures. `root_body` chooses it if the file has more bodies attached to its world |
+| `add_model_from_file(file, prefix, x)` | All the bodies of an MJCF file, e.g., a robot or a table with objects, with its world frame at `x`; returns the names of those attached to the world |
 | `remove(name, type)` | Remove an object, site, sensor (by its site), camera, light, weld, the floor, or a robot (by its prefixed root body) |
 | `rename(name, new_name, type)` | Rename a body, a site, a camera or a light, wherever the scene uses it |
 | `duplicate(name, x, type)` | Add a copy of an object, a robot, a site, a camera or a light at `x`; returns its name |
-| `set_shape(name, shape, size)` / `set_color(name, rgba)` / `set_mass(name, mass)` / `set_body(name, body)` | Change an object with one geometry: its shape and size / color / mass / whether it is `FIXED`, `KINEMATIC` or `FREE` |
+| `set_shape(name, shape, size)` / `set_mass(name, mass)` / `set_body(name, body)` | Change an object with one geometry: its shape and size / mass / whether it is `FIXED`, `KINEMATIC` or `FREE` |
 | `build()` | The scene as a `DQ_MujocoModel`, with a "home" keyframe |
