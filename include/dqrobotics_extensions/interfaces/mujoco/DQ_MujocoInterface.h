@@ -470,6 +470,9 @@ public:
 
     void trigger_next_simulation_step();
     double get_simulation_time() const;
+    // How MuJoCo computes each step. RK4 is the most accurate one for bodies that turn freely, e.g., in space
+    void set_integrator(const DQ_MujocoSceneBuilder::INTEGRATOR& integrator);
+    DQ_MujocoSceneBuilder::INTEGRATOR get_integrator() const;
 
     // Processes the window events: call it regularly from the main thread (e.g., as the loop condition)
     bool should_close_window() const;

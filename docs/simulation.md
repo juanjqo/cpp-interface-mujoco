@@ -25,6 +25,22 @@ In stepped mode, nothing slows the loop down: without pacing, the simulation run
 step it in real time, pace the loop (e.g., with a sas `Clock`, as in [`twist_open_loop`](../examples/twist_open_loop.cpp)),
 or use `start_simulation()`.
 
+## Integrator
+
+It computes the velocities and the positions after each step. `set_integrator()` changes that of the loaded model, also while the
+simulation runs, and the scene builder has the same function for a new scene:
+
+```cpp
+mi.set_integrator(DQ_MujocoSceneBuilder::INTEGRATOR::RK4);
+```
+
+- **`IMPLICITFAST`**, the default of the scene builder: stable with stiff actuators, damping and contacts. Use it for robots.
+- **`RK4`**: computes the forces four times per step. It is slower, but much more accurate for smooth motions without contacts, such as
+  a body that turns freely in space. In [`tennis_racket`](../examples/tennis_racket.cpp), it keeps the angular momentum, which slowly
+  changes with the other ones.
+- **`EULER`**: the default of MuJoCo, so that of the files that do not have one.
+- **`IMPLICIT`**: as `IMPLICITFAST`, with more terms in its derivatives. It is slower.
+
 ## Save and restore the state
 
 `get_state()` keeps an instant of the simulation, and `set_state()` goes back to it as many times as you want. For example, to

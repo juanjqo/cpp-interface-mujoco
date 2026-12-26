@@ -16,6 +16,7 @@ The documentation of each class and method, with all its details, is at
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
 | `get_version()` | (static) Version of the library (major.minor.patch), defined in `CMakeLists.txt` |
 | `get_simulation_time()` | Simulation time in seconds |
+| `set_integrator(integrator)` / `get_integrator()` | [How MuJoCo computes each step](simulation.md#integrator): `DQ_MujocoSceneBuilder::INTEGRATOR::EULER`, `RK4`, `IMPLICIT` or `IMPLICITFAST` |
 | `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless) |
 | `close_window()` | Close the window, as its close button |
 | `undo()` / `redo()` | Undo or redo the last change of the scene made in the GUI; `false` if there is none (see [Undo and redo](gui.md#undo-and-redo)) |

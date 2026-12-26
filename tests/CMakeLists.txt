@@ -202,6 +202,7 @@ set(TESTS
     initial_poses
     element_properties
     light_intensity
+    integrators
     messages
     change_objects
     large_scene_in_window

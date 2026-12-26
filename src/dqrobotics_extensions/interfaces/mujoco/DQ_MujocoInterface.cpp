@@ -7396,6 +7396,47 @@ double DQ_MujocoInterface::get_simulation_time() const
 }
 
 /**
+ * @brief Set the numerical integrator, which computes the velocities and the positions after each step
+ * @param integrator IMPLICITFAST, the default of DQ_MujocoSceneBuilder, is stable with stiff actuators, damping and contacts: it
+ *        is the best one for robots. RK4 computes the forces four times per step: it is slower, but much more accurate for smooth
+ *        motions without contacts, e.g., it keeps the energy and the angular momentum of a body that turns freely in space.
+ *        The models of files that do not have one use EULER, the default of MuJoCo.
+ *
+ * It takes effect in the next step, also while the simulation runs in real time. It is part of the model: it is kept by
+ * edit_scene() and written by save_model(). Another model has its own.
+ *
+ * @code
+ * mi.set_integrator(DQ_MujocoSceneBuilder::INTEGRATOR::RK4);
+ * @endcode
+ *
+ * @throws std::runtime_error If no model is loaded
+ */
+void DQ_MujocoInterface::set_integrator(const DQ_MujocoSceneBuilder::INTEGRATOR& integrator)
+{
+    _check_model();
+    const mjtIntegrator value = to_mujoco(integrator);
+    impl_->_change_model([&]() {
+        impl_->m_->opt.integrator = value;
+        impl_->spec_->option.integrator = value;
+    });
+}
+
+/**
+ * @brief The numerical integrator of the model (see set_integrator())
+ * @throws std::runtime_error If no model is loaded
+ */
+DQ_MujocoSceneBuilder::INTEGRATOR DQ_MujocoInterface::get_integrator() const
+{
+    _check_model();
+    using INTEGRATOR = DQ_MujocoSceneBuilder::INTEGRATOR;
+    std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
+    for (const INTEGRATOR integrator : {INTEGRATOR::EULER, INTEGRATOR::RK4, INTEGRATOR::IMPLICIT, INTEGRATOR::IMPLICITFAST})
+        if (to_mujoco(integrator) == impl_->m_->opt.integrator)
+            return integrator;
+    throw std::runtime_error(error_msg_layout_ + "get_integrator. The integrator of the model is unknown.");
+}
+
+/**
  * @brief Start the simulation in real time
  *
  * A physics thread steps the simulation so that the simulation time follows the wall-clock time,

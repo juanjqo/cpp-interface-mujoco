@@ -34,6 +34,9 @@ struct MaterialValues
 };
 MaterialValues material_values(const DQ_MujocoSceneBuilder::MATERIAL& material);
 
+// The integrator, as MuJoCo has it
+mjtIntegrator to_mujoco(const DQ_MujocoSceneBuilder::INTEGRATOR& integrator);
+
 class DQ_MujocoSceneBuilder::Impl
 {
 public:

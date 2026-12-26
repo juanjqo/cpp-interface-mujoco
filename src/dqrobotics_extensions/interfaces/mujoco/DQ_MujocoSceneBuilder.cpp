@@ -579,6 +579,19 @@ MaterialValues material_values(const DQ_MujocoSceneBuilder::MATERIAL& material)
     throw std::invalid_argument("Unknown material.");
 }
 
+mjtIntegrator to_mujoco(const DQ_MujocoSceneBuilder::INTEGRATOR& integrator)
+{
+    using INTEGRATOR = DQ_MujocoSceneBuilder::INTEGRATOR;
+    switch (integrator)
+    {
+    case INTEGRATOR::EULER:        return mjINT_EULER;
+    case INTEGRATOR::RK4:          return mjINT_RK4;
+    case INTEGRATOR::IMPLICIT:     return mjINT_IMPLICIT;
+    case INTEGRATOR::IMPLICITFAST: return mjINT_IMPLICITFAST;
+    }
+    throw std::invalid_argument("Unknown integrator.");
+}
+
 DQ_MujocoSceneBuilder::Impl::Impl(const std::string& name)
 {
     spec_ = mj_makeSpec();
@@ -2464,13 +2477,7 @@ void DQ_MujocoSceneBuilder::set_timestep(const double& timestep)
  */
 void DQ_MujocoSceneBuilder::set_integrator(const INTEGRATOR& integrator)
 {
-    switch (integrator)
-    {
-    case INTEGRATOR::EULER:        impl_->spec_->option.integrator = mjINT_EULER; break;
-    case INTEGRATOR::RK4:          impl_->spec_->option.integrator = mjINT_RK4; break;
-    case INTEGRATOR::IMPLICIT:     impl_->spec_->option.integrator = mjINT_IMPLICIT; break;
-    case INTEGRATOR::IMPLICITFAST: impl_->spec_->option.integrator = mjINT_IMPLICITFAST; break;
-    }
+    impl_->spec_->option.integrator = to_mujoco(integrator);
 }
 
 /**

@@ -7043,6 +7043,74 @@ static void messages()
     CHECK(mju_setLogHandler(original) == count_mujoco_message);
 }
 
+// The integrator of the loaded model: at once, after an edit, and in a file. Only RK4 keeps the angular momentum of a body that turns
+// freely about its axis of intermediate inertia
+static void integrators()
+{
+    using INTEGRATOR = DQ_MujocoSceneBuilder::INTEGRATOR;
+    using RF = DQ_MujocoInterface::REFERENCE_FRAME;
+    const std::filesystem::path folder = empty_folder("integrators");
+    DQ_MujocoInterface mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.get_integrator());
+    CHECK_THROWS(std::runtime_error, mi.set_integrator(INTEGRATOR::RK4));
+
+    DQ_MujocoSceneBuilder scene;
+    scene.set_gravity(DQ(0));
+    const Vector3d half(0.34, 0.125, 0.01);
+    scene.add_box("racket", DQ(1), half, BODY::FREE, {1, 1, 1, 1}, 0.3);
+    mi.load_model(scene.build());
+    CHECK(mi.get_integrator() == INTEGRATOR::IMPLICITFAST);
+
+    const Vector3d squares = half.cwiseProduct(half);
+    const Vector3d inertia = 0.3/3*Vector3d(squares(1) + squares(2), squares(0) + squares(2), squares(0) + squares(1));
+    auto momentum = [&]() {  // in the world
+        const DQ r = mi.get_base_pose("racket").P();
+        const Vector3d l = inertia.cwiseProduct(mi.get_base_twist("racket", RF::BODY_FRAME).P().vec3());
+        return Vector3d((r*(l(0)*i_ + l(1)*j_ + l(2)*k_)*conj(r)).vec3());
+    };
+    auto change_of_momentum = [&]() {
+        mi.reset_simulation();
+        mi.set_base_twist("racket", 0.01*i_ + 2*M_PI*j_ + 0.01*k_, RF::BODY_FRAME);
+        const Vector3d start = momentum();
+        double largest = 0;
+        for (int i = 0; i < 5000; i++)
+        {
+            mi.trigger_next_simulation_step();
+            largest = std::max(largest, (momentum() - start).norm()/start.norm());
+        }
+        return largest;
+    };
+    CHECK(change_of_momentum() > 1e-3);
+    mi.set_integrator(INTEGRATOR::RK4);
+    CHECK(mi.get_integrator() == INTEGRATOR::RK4);
+    CHECK(change_of_momentum() < 1e-7);
+
+    // It is part of the model
+    mi.edit_scene([](DQ_MujocoSceneBuilder& b) { b.add_site("a", DQ(1), 0.01); });
+    CHECK(mi.get_integrator() == INTEGRATOR::RK4);
+    CHECK(change_of_momentum() < 1e-7);
+    const std::string saved = (folder / "saved.xml").string();
+    mi.save_model(saved);
+    DQ_MujocoInterface other(HEADLESS);
+    other.load_model(saved);
+    CHECK(other.get_integrator() == INTEGRATOR::RK4);
+    mi.edit_scene([](DQ_MujocoSceneBuilder& b) { b.set_integrator(INTEGRATOR::IMPLICIT); });
+    CHECK(mi.get_integrator() == INTEGRATOR::IMPLICIT);
+
+    // While it runs
+    mi.start_simulation();
+    for (const INTEGRATOR integrator : {INTEGRATOR::EULER, INTEGRATOR::RK4, INTEGRATOR::IMPLICIT, INTEGRATOR::IMPLICITFAST})
+    {
+        mi.set_integrator(integrator);
+        CHECK(mi.get_integrator() == integrator);
+        const double t = mi.get_simulation_time();
+        for (int i = 0; i < 1000 && mi.get_simulation_time() <= t; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(mi.get_simulation_time() > t);
+    }
+    mi.stop_simulation();
+}
+
 // The intensity of the lights, which scales their colors: at once, after an edit, and in a file
 static void light_intensity()
 {
@@ -8542,6 +8610,7 @@ int main(int argc, char** argv)
         {"initial_poses", initial_poses},
         {"element_properties", element_properties},
         {"light_intensity", light_intensity},
+        {"integrators", integrators},
         {"messages", messages},
         {"change_objects", change_objects},
         {"large_scene_in_window", large_scene_in_window},

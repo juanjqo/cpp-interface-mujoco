@@ -9,6 +9,7 @@ set(EXAMPLES
     twist_open_loop
     sun_earth_moon
     solar_system
+    tennis_racket
 )
 # Examples that use the robots library (DQ_MUJOCO_BUILD_ROBOTS=ON)
 set(ROBOT_EXAMPLES
