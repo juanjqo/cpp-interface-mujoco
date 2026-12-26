@@ -62,9 +62,13 @@ The menu also adds **objects with physics**: a box, a sphere, a cylinder or a ca
 name, shape, size, color, mass and friction, whether they collide, and their type: free, fixed or kinematic (it moves and
 pushes the others, but nothing moves it). The mass stays the same when the size changes.
 
-**Material**, below them, is what the object looks made of: metal, paint, plastic or rubber, or your own values of **Metallic** and
-**Roughness**. It keeps its color: gold is a yellow metal. It is only seen in the
-[view mode](visualization.md#view-modes) `REALISTIC` and in the [realistic images](#realistic-images).
+**Material**, below them, is what the object looks made of: metal, paint, plastic, rubber or crystal, or your own values of
+**Metallic** and **Roughness**. It keeps its color: gold is a yellow metal. It is only seen in the
+[view mode](visualization.md#view-modes) `REALISTIC` and in the [realistic images](#realistic-images), except the transparency of
+**Crystal**, for glass or clear acrylic: the last value of the color changes how much it is seen.
+
+**Image** puts a PNG image on the object, e.g., of wood, and **Repeat** sets how many times it is repeated along each side. It is seen
+in all the views. The object becomes white, to see the image as it is, and its color tints it. The floor can have one too.
 
 In the [editor](#editor), the bodies of a robot have a material too, and also a **Color**, or one for each color of their shapes. To
 change only one shape, choose it in the Scene panel, with **Show > Geometries**.
@@ -81,7 +85,7 @@ say their units: choose them, and check the size that the window shows. It is a 
 mass, etc. as those of the others. It collides as its convex hull, so a mug is full.
 
 **Add > Floor** adds an infinite floor at z = 0, with collisions, if the scene has none. To change
-its color and its material, or to delete it, select the world in the Scene panel, and then the floor in the Properties panel.
+its color, its image and its material, or to delete it, select the world in the Scene panel, and then the floor in the Properties panel.
 
 **Duplicate** (Ctrl+D, or a right click in the Scene panel) copies the selected site, camera or light, or a body of the world with
 everything on it: an object, or a whole robot with its joints, actuators and sensors, in the posture that it has now. The
@@ -330,6 +334,7 @@ mi.save_screenshot("robot.png");
 In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulkan, or macOS (Apple silicon), and a library
 [built](installation.md#realistic-images-filament) with `-DDQ_MUJOCO_BUILD_FILAMENT=ON`.
 
+- **Transparent materials** (`MATERIAL::CRYSTAL`) reflect the light, but what is behind them is seen without distortion.
 - **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot, a site or the floor. The
   [generic robots](robots.md) have theirs: glossy white covers and metallic joints. An XML file can also have the attributes
   `metallic` and `roughness` in its `<material>`, normal maps, and lights with `intensity`.

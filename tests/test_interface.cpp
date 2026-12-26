@@ -3459,6 +3459,155 @@ static void scene_builder_meshes()
     CHECK(builder.build().assets.size() == 2);
 }
 
+// An image of 4x2 pixels: a row of (200, 120, 60) and another of (20, 40, 160)
+static std::string png_file()
+{
+    static const unsigned char bytes[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0xf0, 0xca, 0xea, 0x34, 0x00, 0x00, 0x00, 0x14, 0x49,
+        0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x3c, 0x51, 0x61, 0xc3, 0x00, 0x03, 0x8c, 0x22, 0x1a, 0x0b, 0xe0, 0x1c, 0x00,
+        0x2d, 0x55, 0x02, 0x5b, 0xbe, 0x1f, 0xf8, 0x26, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60,
+        0x82};
+    return std::string(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+}
+
+static void scene_builder_textures()
+{
+    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
+    using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
+    const TestDirectory directory("dq_mujoco_test_textures");
+    const std::string wood = directory.write("wood.png", png_file());
+    const std::string upper = directory.write("UPPER.PNG", png_file() + " ");  // other content: it is another image
+    const Vector4d red(1, 0, 0, 1), glass(0.2, 0.4, 0.6, 1);
+    DQ_MujocoSceneBuilder scene;
+    scene.add_floor("floor");
+    scene.add_robot(GenericManipulatorRobot::description(), "arm_");
+    const std::vector<std::string> boxes = {"box", "tinted", "plain", "glass", "tried", "clear"};
+    for (std::size_t i = 0; i < boxes.size(); i++)
+        scene.add_box(boxes[i], 1 + 0.5*E_*(static_cast<double>(i + 1)*i_ + 0.1*k_), {0.1, 0.1, 0.1}, BODY::FREE, i < 3 ? red : glass);
+    scene.add_site("mark", 1 + 0.5*E_*(1*k_), 0.1, {0, 1, 0, 0.5});
+
+    scene.set_texture("box", upper);
+    scene.set_texture("box", wood, {2, 1});  // the last one is used
+    scene.set_material("box", 0, 0.5);       // with the image
+    scene.set_material("tinted", MATERIAL::RUBBER);
+    scene.set_texture("tinted", wood);  // with the material
+    scene.set_color("tinted", {0, 1, 0, 1});
+    scene.set_texture_repeat("tinted", {3, 4});
+    scene.set_texture("plain", upper);
+    scene.set_texture("plain", "");
+    scene.set_texture("floor", wood, {0.5, 0.5});
+    scene.set_texture("arm_link1", wood);
+    scene.set_texture("mark", wood, {1, 1}, ELEMENT::SITE);
+
+    CHECK_THROWS(std::invalid_argument, scene.set_texture("unknown", wood));
+    CHECK_THROWS(std::invalid_argument, scene.set_texture("box", wood, {0, 1}));
+    CHECK_THROWS(std::invalid_argument, scene.set_texture("box", wood, {1, std::nan("")}));
+    CHECK_THROWS(std::invalid_argument, scene.set_texture("box", directory.write("wood.jpg", png_file())));
+    CHECK_THROWS(std::runtime_error, scene.set_texture("box", (directory.path / "missing.png").string()));
+    CHECK_THROWS(std::runtime_error, scene.set_texture("box", directory.write("bad.png", "this is not an image")));
+    CHECK_THROWS(std::invalid_argument, scene.set_texture_repeat("plain", {2, 2}));  // without an image
+    CHECK_THROWS(std::invalid_argument, scene.set_texture_repeat("box", {2, -2}));
+
+    // Crystal is transparent. The others are opaque again, except if it had another transparency
+    scene.set_material("glass", MATERIAL::CRYSTAL);
+    scene.set_material("tried", MATERIAL::CRYSTAL);
+    scene.set_material("tried", MATERIAL::GLOSSY_PLASTIC);
+    scene.set_color("clear", {0.2, 0.4, 0.6, 0.1});
+    scene.set_material("clear", MATERIAL::CRYSTAL);
+    scene.set_material("arm_link2", MATERIAL::CRYSTAL);  // with the color of its material
+
+    const std::filesystem::path folder = directory.path / "scene";
+    std::filesystem::create_directories(folder);
+    const DQ_MujocoModel model = scene.build();
+    std::ofstream(folder / "scene.xml") << model.xml;
+    for (const auto& [name, content] : model.assets)
+    {
+        std::filesystem::create_directories((folder / name).parent_path());
+        std::ofstream(folder / name, std::ios::binary).write(reinterpret_cast<const char*>(content.data()), content.size());
+    }
+    char error[500] = "";
+    mjModel* m = mj_loadXML((folder / "scene.xml").string().c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    auto geom_of = [&](const std::string& body) { return m->body_geomadr[mj_name2id(m, mjOBJ_BODY, body.c_str())]; };
+    auto image_of = [&](const int& material) { return material < 0 ? -1 : m->mat_texid[mjNTEXROLE*material + mjTEXROLE_RGB]; };
+    const int box = m->geom_matid[geom_of("box")], tinted = m->geom_matid[geom_of("tinted")];
+    const int image = image_of(box);
+    CHECK(image >= 0 && m->tex_width[image] == 4 && m->tex_height[image] == 2);
+    CHECK(m->tex_colorspace[image] == mjCOLORSPACE_LINEAR);
+    CHECK_NEAR(m->mat_texrepeat[2*box], 2);
+    CHECK_NEAR(m->mat_texrepeat[2*box + 1], 1);
+    CHECK_NEAR(m->mat_roughness[box], 0.5);
+    for (int k = 0; k < 4; k++)
+        CHECK_NEAR(m->geom_rgba[4*geom_of("box") + k], 1);  // to see the image as it is
+    CHECK(image_of(tinted) == image);
+    CHECK_NEAR(m->mat_roughness[tinted], 0.9);
+    CHECK_NEAR(m->mat_texrepeat[2*tinted + 1], 4);
+    CHECK_NEAR(m->geom_rgba[4*geom_of("tinted")], 0);
+    CHECK(image_of(m->geom_matid[geom_of("plain")]) < 0);
+    const int floor = m->geom_matid[mj_name2id(m, mjOBJ_GEOM, "floor")];
+    CHECK(image_of(floor) == image);
+    CHECK_NEAR(m->mat_texrepeat[2*floor], 0.5);
+    CHECK(image_of(m->geom_matid[geom_of("arm_link1")]) == image);
+    CHECK(image_of(m->geom_matid[geom_of("arm_link3")]) < 0);  // it had the same material
+    const int mark = mj_name2id(m, mjOBJ_SITE, "mark");
+    CHECK(image_of(m->site_matid[mark]) == image);
+    CHECK_NEAR(m->site_rgba[4*mark], 1);
+    CHECK_NEAR(m->site_rgba[4*mark + 3], 0.5);  // it keeps its transparency
+    for (int i = 0; i < m->ntex; i++)  // what is not used any more is not written
+        CHECK(std::string(mj_id2name(m, mjOBJ_TEXTURE, i)).find("UPPER") == std::string::npos);
+
+    auto alpha = [&](const std::string& body) { return m->geom_rgba[4*geom_of(body) + 3]; };
+    CHECK_NEAR(alpha("glass"), 0.25);
+    CHECK(std::abs(m->geom_rgba[4*geom_of("glass")] - 0.2) < 1e-6);  // it keeps its color
+    CHECK(std::abs(m->mat_roughness[m->geom_matid[geom_of("glass")]] - 0.05) < 1e-6);
+    CHECK_NEAR(alpha("tried"), 1);
+    CHECK(std::abs(alpha("clear") - 0.1) < 1e-6);
+    CHECK_NEAR(alpha("arm_link2"), 0.25);
+    CHECK(std::abs(m->geom_rgba[4*geom_of("arm_link2") + 2] - 0.8) < 1e-6);
+    mj_deleteModel(m);
+}
+
+static void edit_scene_textures()
+{
+    // In a scene built in memory, one loaded from a file, and one with folders for its files. Then, saved and loaded
+    const TestDirectory directory("dq_mujoco_test_edit_texture");
+    const std::string wood = directory.write("wood.png", png_file());
+    DQ_MujocoSceneBuilder builder;
+    builder.add_floor();
+    for (int i = 0; i < 3; i++)
+    {
+        DQ_MujocoInterface mi(HEADLESS);
+        if (i == 0)
+            mi.load_model(builder.build());
+        else
+            mi.load_model(i == 1 ? "test_scene.xml" : "meshed_robot/meshed_robot.xml");
+        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+            scene.add_box("table", 1 + 0.5*E_*(5.0*i_ + 1.0*k_), {0.1, 0.1, 0.1});
+            scene.set_texture("table", wood);
+        });
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_texture_repeat("table", {5, 5}); });
+        CHECK_THROWS(std::runtime_error, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_texture("table", "no.png"); }));
+        const std::filesystem::path folder = directory.path / std::to_string(i);
+        std::filesystem::create_directories(folder);
+        mi.save_model((folder / "saved.xml").string());
+        char error[500] = "";
+        mjModel* m = mj_loadXML((folder / "saved.xml").string().c_str(), nullptr, error, sizeof(error));
+        CHECK(m != nullptr);
+        const int material = m->geom_matid[m->body_geomadr[mj_name2id(m, mjOBJ_BODY, "table")]];
+        CHECK_NEAR(m->mat_texrepeat[2*material], 5);
+        const int image = m->mat_texid[mjNTEXROLE*material + mjTEXROLE_RGB];
+        CHECK(image >= 0 && m->tex_width[image] == 4);
+        mj_deleteModel(m);
+        // The saved scene can be edited again, without the first file
+        mi.load_model((folder / "saved.xml").string());
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+            scene.set_texture_repeat("table", {1, 1});
+            scene.set_texture("table", "");
+        });
+    }
+}
+
 static void edit_scene_floor()
 {
     // The floor is added to a loaded scene and removed, also by its type, with its texture and its material
@@ -7583,6 +7732,8 @@ int main(int argc, char** argv)
         {"scene_builder_terrain", scene_builder_terrain},
         {"scene_builder_meshes", scene_builder_meshes},
         {"edit_scene_meshes", edit_scene_meshes},
+        {"scene_builder_textures", scene_builder_textures},
+        {"edit_scene_textures", edit_scene_textures},
         {"edit_scene_floor", edit_scene_floor},
         {"weld_grasp_and_release", weld_grasp_and_release},
         {"weld_while_running", weld_while_running},

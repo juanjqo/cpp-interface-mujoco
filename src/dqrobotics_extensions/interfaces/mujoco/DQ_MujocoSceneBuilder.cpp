@@ -9,6 +9,9 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 
 #include "DQ_MujocoSceneBuilderImpl.h"
 #include <algorithm>
+#include <cctype>
+#include <memory>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -203,25 +206,62 @@ void remove_unused(mjSpec* robot)
         mjs_delete(robot, e);
 }
 
-// The end of the name of the materials that set_material() adds: " metallic=1 roughness=0.2"
-const std::string material_suffix = " metallic=";
+// The materials that set_material(), set_texture() and set_texture_repeat() add are copies of others, and their names say
+// what changed: "<name> metallic=1 roughness=0.2 texture=<image> repeat=2 1"
+const std::string values_suffix = " metallic=";
+const std::string texture_suffix = " texture=";
+const std::string repeat_suffix = " repeat=";
+const std::string image_prefix = "image=";  // of the names of the textures that set_texture() adds
+
+struct MaterialName
+{
+    std::string original, values, texture, repeat;  // the last ones: empty if they did not change
+    explicit MaterialName(const std::string& name) : original(name)
+    {
+        auto cut = [this](const std::string& suffix) {
+            const std::size_t n = original.rfind(suffix);
+            const std::string end = n == std::string::npos ? "" : original.substr(n);
+            original.erase(original.size() - end.size());
+            return end;
+        };
+        repeat = cut(repeat_suffix);
+        texture = cut(texture_suffix);
+        values = cut(values_suffix);
+    }
+    std::string str() const { return original + values + texture + repeat; }
+    bool is_added() const { return !(values + texture + repeat).empty(); }
+};
+
+std::string repeat_text(const Vector2d& repeat)
+{
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text << repeat_suffix << repeat(0) << " " << repeat(1);
+    return text.str();
+}
 
 /**
- * @brief remove_unused_materials removes the materials that set_material() added and that nothing uses, since each change
- *        adds another one (e.g., while the user tries some of them in the GUI). It is for a copy that is going to be written.
+ * @brief remove_unused_materials removes the materials that set_material() and set_texture() added and that nothing uses,
+ *        since each change adds another one (e.g., while the user tries some of them in the GUI), and then their images. It is
+ *        for a copy that is going to be written.
  */
 void remove_unused_materials(mjSpec* spec)
 {
-    std::set<mjsElement*> unused;
-    for (mjsElement* e : elements_of(spec, mjOBJ_MATERIAL))
-        if (mjs_getName(e)->find(material_suffix) != std::string::npos)
-            unused.insert(e);
-    if (unused.empty())
-        return;
-    for (mjsElement* e : used_assets(spec))
-        unused.erase(e);
-    for (mjsElement* e : unused)
-        mjs_delete(spec, e);
+    for (const mjtObj& type : {mjOBJ_MATERIAL, mjOBJ_TEXTURE})
+    {
+        std::set<mjsElement*> unused;
+        for (mjsElement* e : elements_of(spec, type))
+            if (const std::string name = *mjs_getName(e); type == mjOBJ_MATERIAL
+                                                              ? MaterialName(name).is_added()
+                                                              : name.find(image_prefix) != std::string::npos)
+                unused.insert(e);
+        if (unused.empty())
+            continue;
+        for (mjsElement* e : used_assets(spec))
+            unused.erase(e);
+        for (mjsElement* e : unused)
+            mjs_delete(spec, e);
+    }
 }
 
 /**
@@ -476,6 +516,7 @@ MaterialValues material_values(const DQ_MujocoSceneBuilder::MATERIAL& material)
     case MATERIAL::GLOSSY_PLASTIC: return {0.0, 0.2};
     case MATERIAL::MATTE_PLASTIC:  return {0.0, 0.5};
     case MATERIAL::RUBBER:         return {0.0, 0.9};
+    case MATERIAL::CRYSTAL:        return {0.0, 0.05, 0.25};
     }
     throw std::invalid_argument("Unknown material.");
 }
@@ -1063,57 +1104,121 @@ std::vector<mjsGeom*> DQ_MujocoSceneBuilder::Impl::geoms_of(const std::string& b
     return geoms;
 }
 
-std::vector<mjString*> DQ_MujocoSceneBuilder::Impl::materials_of(const std::string& name, const ELEMENT& type,
-                                                                 const std::string& function_name) const
+std::vector<DQ_MujocoSceneBuilder::Impl::Look> DQ_MujocoSceneBuilder::Impl::looks_of(const std::string& name,
+                                                                                    const ELEMENT& type,
+                                                                                    const std::string& function_name) const
 {
     if (type == ELEMENT::CAMERA || type == ELEMENT::LIGHT)
         throw std::invalid_argument(function_name + ". The cameras and the lights have no material.");
-    mjsElement* site = name.empty() || type == ELEMENT::BODY ? nullptr : mjs_findElement(spec_, mjOBJ_SITE, name.c_str());
+    mjsElement* element = name.empty() || type == ELEMENT::BODY ? nullptr
+                                                                : mjs_findElement(spec_, mjOBJ_SITE, name.c_str());
     const bool other = type == ELEMENT::ANY
                        && (mjs_findBody(spec_, name.c_str()) || mjs_findElement(spec_, mjOBJ_GEOM, name.c_str()));
-    if (site && !other)
-        return {mjs_asSite(site)->material};
+    if (element && !other)
+    {
+        mjsSite* site = mjs_asSite(element);
+        return {{site->material, site->rgba}};
+    }
     if (type == ELEMENT::SITE)
         throw std::invalid_argument(function_name + ". There is no site \"" + name + "\" in the scene.");
-    std::vector<mjString*> materials;
-    for (const mjsGeom* geom : geoms_of(name, function_name))
-        materials.push_back(geom->material);
+    std::vector<Look> looks;
+    for (mjsGeom* geom : geoms_of(name, function_name))
+        looks.push_back({geom->material, geom->rgba});
+    return looks;
+}
+
+std::vector<std::string> DQ_MujocoSceneBuilder::Impl::materials_of(const std::string& name, const ELEMENT& type) const
+{
+    std::vector<std::string> materials;
+    for (const Look& look : looks_of(name, type, "materials_of"))
+        materials.push_back(*look.material);
     return materials;
 }
 
 void DQ_MujocoSceneBuilder::Impl::restore_materials(const std::string& name, const ELEMENT& type,
                                                     const std::vector<std::string>& materials)
 {
-    const std::vector<mjString*> now = materials_of(name, type, "restore_materials");
-    if (now.size() != materials.size())
+    const std::vector<Look> looks = looks_of(name, type, "restore_materials");
+    if (looks.size() != materials.size())
         throw std::invalid_argument("\"" + name + "\" has other geometries now.");
-    for (std::size_t i = 0; i < now.size(); i++)
-        mjs_setString(now[i], materials[i].c_str());
+    for (std::size_t i = 0; i < looks.size(); i++)
+        mjs_setString(looks[i].material, materials[i].c_str());
 }
 
-std::vector<std::array<float, 4>> DQ_MujocoSceneBuilder::Impl::colors_of(const std::string& name) const
+std::vector<std::array<float, 4>> DQ_MujocoSceneBuilder::Impl::colors_of(const std::string& name, const ELEMENT& type) const
 {
     std::vector<std::array<float, 4>> colors;
-    for (const mjsGeom* geom : geoms_of(name, "colors_of"))
-        colors.push_back({geom->rgba[0], geom->rgba[1], geom->rgba[2], geom->rgba[3]});
+    for (const Look& look : looks_of(name, type, "colors_of"))
+        colors.push_back({look.rgba[0], look.rgba[1], look.rgba[2], look.rgba[3]});
     return colors;
 }
 
-void DQ_MujocoSceneBuilder::Impl::restore_colors(const std::string& name, const std::vector<std::array<float, 4>>& colors)
+void DQ_MujocoSceneBuilder::Impl::restore_colors(const std::string& name, const ELEMENT& type,
+                                                 const std::vector<std::array<float, 4>>& colors)
 {
-    const std::vector<mjsGeom*> geoms = geoms_of(name, "restore_colors");
-    if (geoms.size() != colors.size())
+    const std::vector<Look> looks = looks_of(name, type, "restore_colors");
+    if (looks.size() != colors.size())
         throw std::invalid_argument("\"" + name + "\" has other geometries now.");
-    for (std::size_t i = 0; i < geoms.size(); i++)
-        std::copy(colors[i].begin(), colors[i].end(), geoms[i]->rgba);
+    for (std::size_t i = 0; i < looks.size(); i++)
+        std::copy(colors[i].begin(), colors[i].end(), looks[i].rgba);
 }
 
-void DQ_MujocoSceneBuilder::Impl::set_rgba(mjsGeom* geom, const float rgba[4])
+// MuJoCo replaces exactly this gray, its default color, with the color of the material
+static bool is_default_color(const float rgba[4])
 {
-    std::copy(rgba, rgba + 4, geom->rgba);
-    // MuJoCo replaces exactly this gray, its default color, with the color of the material
-    if (!geom->material->empty() && rgba[0] == 0.5f && rgba[1] == 0.5f && rgba[2] == 0.5f && rgba[3] == 1.0f)
-        geom->rgba[0] = 0.501f;
+    return rgba[0] == 0.5f && rgba[1] == 0.5f && rgba[2] == 0.5f && rgba[3] == 1.0f;
+}
+
+void DQ_MujocoSceneBuilder::Impl::set_rgba(const Look& look, const float rgba[4])
+{
+    const bool is_default = is_default_color(rgba);
+    std::copy(rgba, rgba + 4, look.rgba);
+    if (!look.material->empty() && is_default)
+        look.rgba[0] = 0.501f;
+}
+
+const mjsMaterial* DQ_MujocoSceneBuilder::Impl::find_material(const std::string& name) const
+{
+    mjsElement* element = name.empty() ? nullptr : mjs_findElement(spec_, mjOBJ_MATERIAL, name.c_str());
+    return element ? mjs_asMaterial(element) : nullptr;
+}
+
+std::array<float, 4> DQ_MujocoSceneBuilder::Impl::drawn_color(const Look& look) const
+{
+    const mjsMaterial* material = is_default_color(look.rgba) ? find_material(*look.material) : nullptr;
+    const float* rgba = material ? material->rgba : look.rgba;
+    return {rgba[0], rgba[1], rgba[2], rgba[3]};
+}
+
+void DQ_MujocoSceneBuilder::Impl::change_material(const Look& look, const std::string& new_name,
+                                                  const std::function<void(mjsMaterial*)>& change)
+{
+    // The materials are shared (also by other bodies), so each combination is another one
+    if (!find_material(new_name))
+    {
+        mjsMaterial* material = mjs_addMaterial(spec_, nullptr);
+        mjs_setName(material->element, new_name.c_str());
+        if (const mjsMaterial* old = find_material(*look.material))
+        {
+            *material->textures = *old->textures;
+            material->texuniform = old->texuniform;
+            std::copy(old->texrepeat, old->texrepeat + 2, material->texrepeat);
+            material->emission = old->emission;
+            material->specular = old->specular;
+            material->shininess = old->shininess;
+            material->reflectance = old->reflectance;
+            material->metallic = old->metallic;
+            material->roughness = old->roughness;
+            std::copy(old->rgba, old->rgba + 4, material->rgba);
+        }
+        else  // the default color of the geometries and the sites, which MuJoCo replaces with that of the material
+        {
+            const float rgba[4] = {0.5f, 0.5f, 0.5f, 1.0f};
+            std::copy(rgba, rgba + 4, material->rgba);
+        }
+        change(material);
+    }
+    mjs_setString(look.material, new_name.c_str());
 }
 
 mjsGeom* DQ_MujocoSceneBuilder::Impl::object_geom(const std::string& name) const
@@ -1151,7 +1256,7 @@ void DQ_MujocoSceneBuilder::Impl::edit_object(const std::string& name, const Obj
         geom->alt.type = mjORIENTATION_QUAT;
     }
     if (edit.new_color)
-        set_rgba(geom, edit.rgba);
+        set_rgba({geom->material, geom->rgba}, edit.rgba);
     if (edit.new_friction)
         geom->friction[0] = edit.friction;
     if (edit.new_collisions)
@@ -1380,6 +1485,44 @@ void DQ_MujocoSceneBuilder::Impl::add_primitive(const std::string& name, const D
         geom->rgba[k] = static_cast<float>(rgba(k));
     if (body == BODY::FREE || on_a_body)
         geom->mass = mass;
+}
+
+std::string DQ_MujocoSceneBuilder::Impl::add_texture_asset(const std::string& file, const std::string& function_name)
+{
+    std::string extension = std::filesystem::path(file).extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (extension != ".png")
+        throw std::invalid_argument(function_name + ". The image \"" + file + "\" must be a PNG file, the only format of "
+                                    "MuJoCo.");
+    const std::vector<unsigned char> content = read_file(file, function_name);
+    const std::string path = scene_path(file, content);
+    const std::string name = image_prefix + std::filesystem::path(path).stem().string();
+    if (mjs_findElement(spec_, mjOBJ_TEXTURE, name.c_str()))
+        return name;
+    auto add_to = [&](mjSpec* spec) {
+        mjsTexture* texture = mjs_addTexture(spec, nullptr);
+        mjs_setName(texture->element, name.c_str());
+        mjs_setString(texture->file, path.c_str());
+        mjs_setString(texture->content_type, "image/png");  // also with other extension, e.g., .PNG
+        texture->type = mjTEXTURE_2D;
+        // The colors of the image are used as those of the bodies: otherwise, the classic renderer draws it too dark
+        texture->colorspace = mjCOLORSPACE_LINEAR;
+    };
+
+    // Compile it alone first, to tell now if the file is not valid
+    ScopedVFS vfs;
+    if (!vfs.add(path, content.data(), content.size()))
+        throw std::runtime_error(function_name + ". Failed to read the file \"" + file + "\".");
+    const std::unique_ptr<mjSpec, void (*)(mjSpec*)> spec(mj_makeSpec(), mj_deleteSpec);
+    add_to(spec.get());
+    const std::unique_ptr<mjModel, void (*)(mjModel*)> model(mj_compile(spec.get(), &vfs.vfs), mj_deleteModel);
+    if (!model)
+        throw std::runtime_error(function_name + ". The file \"" + file + "\" is not a valid image: "
+                                 + mjs_getError(spec.get()));
+    add_to(spec_);
+    assets_[path] = content;
+    return name;
 }
 
 std::string DQ_MujocoSceneBuilder::Impl::add_mesh_asset(const std::string& file, const double& scale,
@@ -3103,7 +3246,7 @@ void DQ_MujocoSceneBuilder::set_color(const std::string& name, const Vector4d& r
     const Eigen::Vector4f color = rgba.cast<float>();
     for (std::size_t i = 0; i < geoms.size(); i++)
         if (geometry < 0 || static_cast<int>(i) == geometry)
-            Impl::set_rgba(geoms[i], color.data());
+            Impl::set_rgba({geoms[i]->material, geoms[i]->rgba}, color.data());
 }
 
 /**
@@ -3134,49 +3277,26 @@ void DQ_MujocoSceneBuilder::set_material(const std::string& name, const double& 
     const std::string function_name = error_msg_layout_ + "set_material";
     if (!(metallic >= 0 && metallic <= 1 && roughness >= 0 && roughness <= 1))
         throw std::invalid_argument(function_name + ". The values must be between 0 and 1.");
-    // The materials are shared (also by other bodies), so each combination is another material: a copy of the one that
-    // the geometry or the site has
-    std::ostringstream suffix;
-    suffix.imbue(std::locale::classic());
-    suffix << material_suffix << metallic << " roughness=" << roughness;
-    for (mjString* material_name : impl_->materials_of(name, type, function_name))
+    std::ostringstream values;
+    values.imbue(std::locale::classic());
+    values << values_suffix << metallic << " roughness=" << roughness;
+    for (const Impl::Look& look : impl_->looks_of(name, type, function_name))
     {
-        const std::string old_name = *material_name;
-        const std::string new_name = old_name.substr(0, old_name.find(material_suffix)) + suffix.str();
-        if (!mjs_findElement(impl_->spec_, mjOBJ_MATERIAL, new_name.c_str()))
-        {
-            mjsMaterial* material = mjs_addMaterial(impl_->spec_, nullptr);
-            mjs_setName(material->element, new_name.c_str());
-            mjsElement* element = old_name.empty() ? nullptr
-                                                   : mjs_findElement(impl_->spec_, mjOBJ_MATERIAL, old_name.c_str());
-            if (element)
-            {
-                const mjsMaterial* old = mjs_asMaterial(element);
-                *material->textures = *old->textures;
-                material->texuniform = old->texuniform;
-                std::copy(old->texrepeat, old->texrepeat + 2, material->texrepeat);
-                material->emission = old->emission;
-                material->specular = old->specular;
-                material->shininess = old->shininess;
-                material->reflectance = old->reflectance;
-                std::copy(old->rgba, old->rgba + 4, material->rgba);
-            }
-            else  // the default color of the geometries and the sites, which MuJoCo replaces with that of the material
-            {
-                const float rgba[4] = {0.5f, 0.5f, 0.5f, 1.0f};
-                std::copy(rgba, rgba + 4, material->rgba);
-            }
+        MaterialName material_name(*look.material);
+        material_name.values = values.str();
+        impl_->change_material(look, material_name.str(), [&](mjsMaterial* material) {
             material->metallic = static_cast<float>(metallic);
             material->roughness = static_cast<float>(roughness);
-        }
-        mjs_setString(material_name, new_name.c_str());
+        });
     }
 }
 
 /**
  * @brief Set what a body or a site looks made of, in the images rendered with Filament, with one of the materials of MATERIAL
  * @param name The body, a geometry, e.g., the floor, or a site
- * @param material The material. It keeps the color: e.g., a yellow body looks like gold with POLISHED_METAL.
+ * @param material The material. It keeps the color: e.g., a yellow body looks like gold with POLISHED_METAL. CRYSTAL also
+ *        makes it transparent, if it is opaque (its color has then an opacity of 0.25, which set_color() can change), and the
+ *        other ones make it opaque again. The transparency is also seen with the classic renderer.
  * @param type Its type, only needed for a site with the name of a body or of a geometry (ELEMENT::SITE)
  *
  * Example usage:
@@ -3188,8 +3308,123 @@ void DQ_MujocoSceneBuilder::set_material(const std::string& name, const double& 
  */
 void DQ_MujocoSceneBuilder::set_material(const std::string& name, const MATERIAL& material, const ELEMENT& type)
 {
+    const std::string function_name = error_msg_layout_ + "set_material";
     const MaterialValues values = material_values(material);
+    const MaterialValues crystal = material_values(MATERIAL::CRYSTAL);
+    std::vector<std::array<float, 4>> colors;
+    for (const Impl::Look& look : impl_->looks_of(name, type, function_name))
+    {
+        std::array<float, 4> color = impl_->drawn_color(look);
+        const mjsMaterial* old = impl_->find_material(*look.material);
+        const bool was_crystal = old && old->metallic == static_cast<float>(crystal.metallic)
+                                 && old->roughness == static_cast<float>(crystal.roughness)
+                                 && color[3] == static_cast<float>(crystal.opacity);
+        if (color[3] == 1.0f || was_crystal)
+            color[3] = static_cast<float>(values.opacity);
+        colors.push_back(color);
+    }
     set_material(name, values.metallic, values.roughness, type);
+    const std::vector<Impl::Look> looks = impl_->looks_of(name, type, function_name);
+    for (std::size_t i = 0; i < looks.size(); i++)
+        if (colors[i][3] != impl_->drawn_color(looks[i])[3])
+            Impl::set_rgba(looks[i], colors[i].data());
+}
+
+/**
+ * @brief Put an image on a body or a site, e.g., of wood, of concrete or a label
+ * @param name The body (an object, or a body of the scene or of a robot), a geometry, e.g., the floor, or a site. The
+ *        children of the body are not changed.
+ * @param file The image, a PNG file. It is read now and stored in the scene. If it is empty, the image that it has is removed.
+ * @param repeat How many times the image is repeated along each side: more, to see it smaller. On a floor without limits,
+ *        each image measures 2/repeat meters.
+ * @param type Its type, only needed for a site with the name of a body or of a geometry (ELEMENT::SITE). BODY is also for
+ *        the geometries.
+ *
+ * Both renderers show it. The image is multiplied by the color: a body without an image becomes white, to see it as it is
+ * in the file, and set_color() can tint it afterwards. Each face of a box has the whole image, and the round shapes have it
+ * around them. A mesh with texture coordinates (an OBJ file can have them) uses them, and on other meshes it is seen from
+ * above, so it is stretched on their sides.
+ *
+ * Example usage:
+ * @code
+ * scene.set_texture("table", "wood.png", {2, 1});
+ * scene.set_texture("floor", "concrete.png");
+ * scene.set_material("floor", 0, 0.7);
+ * @endcode
+ *
+ * @throws std::invalid_argument If there is nothing with that name, the body has no geometries, the file is not a PNG, or
+ *         repeat is not positive
+ * @throws std::runtime_error If the file cannot be read or is not valid
+ */
+void DQ_MujocoSceneBuilder::set_texture(const std::string& name, const std::string& file, const Vector2d& repeat,
+                                        const ELEMENT& type)
+{
+    const std::string function_name = error_msg_layout_ + "set_texture";
+    if (!repeat.allFinite() || !(repeat.array() > 0).all())
+        throw std::invalid_argument(function_name + ". The values of repeat must be positive.");
+    const std::vector<Impl::Look> looks = impl_->looks_of(name, type, function_name);
+    const std::string texture = file.empty() ? "" : impl_->add_texture_asset(file, function_name);
+    for (const Impl::Look& look : looks)
+    {
+        const mjsMaterial* old = impl_->find_material(*look.material);
+        const bool had_image = old && std::any_of(old->textures->begin(), old->textures->end(),
+                                                  [](const std::string& image) { return !image.empty(); });
+        if (!had_image && file.empty())
+            continue;
+        const float opacity = impl_->drawn_color(look)[3];
+        MaterialName material_name(*look.material);
+        material_name.texture = texture_suffix + (file.empty() ? "none" : texture.substr(image_prefix.size()));
+        material_name.repeat = file.empty() ? "" : repeat_text(repeat);
+        impl_->change_material(look, material_name.str(), [&](mjsMaterial* material) {
+            // Also without the other maps of the material (e.g., the normals), which are those of the previous image
+            for (std::string& image : *material->textures)
+                image.clear();
+            mjs_setInStringVec(material->textures, mjTEXROLE_RGB, texture.c_str());
+            material->texuniform = 0;
+            const Eigen::Vector2f values = repeat.cast<float>();
+            std::copy(values.data(), values.data() + 2, material->texrepeat);
+        });
+        const float white[4] = {1, 1, 1, opacity};
+        if (!had_image)
+            Impl::set_rgba(look, white);
+    }
+}
+
+/**
+ * @brief Set how many times the image of a body or a site is repeated, e.g., that of set_texture() or the squares of the floor
+ * @param name The body, a geometry, e.g., the floor, or a site
+ * @param repeat The times along each side
+ * @param type Its type, only needed for a site with the name of a body or of a geometry (ELEMENT::SITE)
+ *
+ * Example usage:
+ * @code
+ * scene.set_texture_repeat("floor", {2, 2});
+ * @endcode
+ *
+ * @throws std::invalid_argument If there is nothing with that name, it has no image, or repeat is not positive
+ */
+void DQ_MujocoSceneBuilder::set_texture_repeat(const std::string& name, const Vector2d& repeat, const ELEMENT& type)
+{
+    const std::string function_name = error_msg_layout_ + "set_texture_repeat";
+    if (!repeat.allFinite() || !(repeat.array() > 0).all())
+        throw std::invalid_argument(function_name + ". The values of repeat must be positive.");
+    bool any_image = false;
+    for (const Impl::Look& look : impl_->looks_of(name, type, function_name))
+    {
+        const mjsMaterial* old = impl_->find_material(*look.material);
+        if (!old || std::all_of(old->textures->begin(), old->textures->end(),
+                                [](const std::string& image) { return image.empty(); }))
+            continue;
+        any_image = true;
+        MaterialName material_name(*look.material);
+        material_name.repeat = repeat_text(repeat);
+        impl_->change_material(look, material_name.str(), [&](mjsMaterial* material) {
+            const Eigen::Vector2f values = repeat.cast<float>();
+            std::copy(values.data(), values.data() + 2, material->texrepeat);
+        });
+    }
+    if (!any_image)
+        throw std::invalid_argument(function_name + ". \"" + name + "\" has no image.");
 }
 
 /**

@@ -3164,6 +3164,7 @@ public:
                 break;
             case Action::ADD:  // they are a SceneEdit
             case Action::ADD_MESH:
+            case Action::TEXTURE:
             case Action::NONE:
                 break;
             }
@@ -4437,15 +4438,25 @@ public:
             break;
         }
         case Action::SET_MATERIAL:
+        case Action::SET_TEXTURE:
         {
-            entry.label = "change the material of " + name;
+            const bool is_texture = edit.action == Action::SET_TEXTURE;
+            entry.label = std::string(is_texture ? "change the image of " : "change the material of ") + name;
             const ELEMENT element = edit.type == mjOBJ_SITE ? ELEMENT::SITE : ELEMENT::BODY;  // or a geometry
             _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
-                entry.undo.materials.clear();
-                for (const std::string* material : scene.impl_->materials_of(name, element, "set_material"))
-                    entry.undo.materials.push_back(*material);
+                entry.undo.materials = scene.impl_->materials_of(name, element);
+                entry.undo.colors = scene.impl_->colors_of(name, element);
                 if (!edit.materials.empty())
+                {
                     scene.impl_->restore_materials(name, element, edit.materials);
+                    scene.impl_->restore_colors(name, element, edit.colors);
+                }
+                else if (is_texture && edit.new_texture)
+                    scene.set_texture(name, edit.file, {edit.repeat[0], edit.repeat[1]}, element);
+                else if (is_texture)
+                    scene.set_texture_repeat(name, {edit.repeat[0], edit.repeat[1]}, element);
+                else if (edit.material)
+                    scene.set_material(name, *edit.material, element);
                 else
                     scene.set_material(name, edit.metallic, edit.roughness, element);
             });
@@ -4456,9 +4467,9 @@ public:
             entry.label = "change the color of " + name;
             const Vector4d rgba(edit.rgba[0], edit.rgba[1], edit.rgba[2], edit.rgba[3]);
             _edit_scene([&](DQ_MujocoSceneBuilder& scene) {
-                entry.undo.colors = scene.impl_->colors_of(name);
+                entry.undo.colors = scene.impl_->colors_of(name, ELEMENT::BODY);
                 if (!edit.colors.empty())
-                    scene.impl_->restore_colors(name, edit.colors);
+                    scene.impl_->restore_colors(name, ELEMENT::BODY, edit.colors);
                 else if (edit.geometries.empty())
                     scene.set_color(name, rgba);
                 for (const int& geometry : edit.colors.empty() ? edit.geometries : std::vector<int>())

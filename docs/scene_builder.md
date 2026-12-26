@@ -84,7 +84,8 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
   ```cpp
   scene.add_mesh("mug", x_mug, "mug.stl", BODY::FREE, {0.9, 0.9, 0.9, 1}, 0.3, 0.001);  // mass (kg), scale (from mm)
   ```
-  The file is read at that moment and stored in the scene. Its colors and textures are not used. MuJoCo uses the convex
+  The file is read at that moment and stored in the scene. Its colors and textures are not used, but
+  `set_texture()` can put an image on it, with the texture coordinates of the OBJ if it has them. MuJoCo uses the convex
   hull of the mesh in the contacts, so a mug collides as if it were full. For a hollow object, disable the collisions of
   the mesh and put simple objects on it:
   ```cpp
@@ -120,11 +121,16 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
   of both, so a slippery object would not slide on a normal floor. If both were set with it, the greatest is used.
 - **Materials:** `scene.set_material("crate", metallic, roughness)` sets what an object, a body of a robot, a site or the floor
   looks made of, in the [realistic images](gui.md#realistic-images) and in the view mode `REALISTIC`. There is also a list of them, e.g.,
-  `scene.set_material("crate", DQ_MujocoSceneBuilder::MATERIAL::BRUSHED_METAL)`.
+  `scene.set_material("crate", DQ_MujocoSceneBuilder::MATERIAL::BRUSHED_METAL)`. `CRYSTAL` is for glass or clear acrylic: it also
+  makes the object transparent, in all the views, and `set_color()` changes how much.
+- **Images:** `scene.set_texture("table", "wood.png", {2, 1})` puts a PNG image on an object, a body of a robot, a site or the
+  floor, here twice along one side. It is seen in all the views. The object becomes white, to see the image as it is, and
+  `set_color()` can tint it afterwards. `set_texture_repeat("table", {4, 2})` only changes how many times it is repeated, and
+  `set_texture("table", "")` removes it. On the infinite floor, each image measures `2/repeat` meters.
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
 - **Robots with meshes and textures** (e.g., those of cpp-interface-mujoco-robots) must have their files in the
-  assets of their model (`add_robot_from_file()` reads them). The scene keeps them, and those of `add_mesh()` and
+  assets of their model (`add_robot_from_file()` reads them). The scene keeps them, and those of `add_mesh()`, `set_texture()` and
   `add_terrain()`, under `robot_assets/`, with the hash of their content in the name, so a file used several times is
   stored once. `build()` returns them in its `assets`: to save the scene, write the `xml` and each asset at its path,
   relative to the XML file.

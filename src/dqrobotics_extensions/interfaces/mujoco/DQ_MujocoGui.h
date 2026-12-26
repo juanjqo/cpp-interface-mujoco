@@ -22,6 +22,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 #include <string>
 #include <vector>
 #include "mujoco/mujoco.h"
+#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
 #include "DQ_MujocoElementValues.h"
 #include "DQ_MujocoFileHistory.h"
 #include "DQ_MujocoMessages.h"
@@ -235,7 +236,8 @@ public:
      */
     struct FileRequest
     {
-        enum class Action { NONE, NEW, OPEN, SAVE, QUIT, ADD, ADD_MESH };  // the last two: only of the dialog, for what is added to the scene
+        // The last three: only of the dialog, for what is added to the scene, and for the image of an object
+        enum class Action { NONE, NEW, OPEN, SAVE, QUIT, ADD, ADD_MESH, TEXTURE };
         Action action = Action::NONE;
         std::string file;  // OPEN, SAVE
     };
@@ -297,7 +299,7 @@ public:
      */
     struct SceneEdit
     {
-        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_COLOR, ADD_MODEL };
+        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, ADD_MODEL };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
         mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_BODY: an object with physics, or mjOBJ_GEOM: the floor
@@ -323,11 +325,15 @@ public:
         // SET_MATERIAL: of a body, of a geometry (type mjOBJ_GEOM) or of a site
         double metallic = 0;
         double roughness = 0.5;
-        std::vector<std::string> materials;  // to undo it: the names of those that its geometries had, instead of the values
+        std::optional<DQ_MujocoSceneBuilder::MATERIAL> material;  // instead of the values
+        // SET_TEXTURE: of the same ones. new_texture: the image is file (empty: without one). Otherwise, only repeat changes
+        bool new_texture = false;
+        double repeat[2] = {1, 1};
+        std::vector<std::string> materials;  // to undo them: the names of those that its geometries had, and colors
         // SET_COLOR: rgba, of these geometries of the body name (empty: all of them), or of the geometry name if its body has
         // no name. type is what is selected: the body, or one geometry (mjOBJ_GEOM).
         std::vector<int> geometries;
-        std::vector<std::array<float, 4>> colors;  // to undo it: those that all its geometries had
+        std::vector<std::array<float, 4>> colors;  // to undo it, and the two above: those that all its geometries had
         // ADD_MODEL: its names start with name and "_". Its place is the first free one near pos, unless it has_pose.
         std::string file;
         std::vector<std::string> bodies;  // those that were added to the world
@@ -563,6 +569,7 @@ private:
         bool focus_name = false, focus_folder = false, focus_search = false;
     };
     FileDialog file_dialog_;
+    SceneEdit texture_edit_;  // the one that waits for the image chosen in the dialog
     // The window to add a model or a mesh to the scene (Add > Robot or model, Add > Mesh, or a file dropped on the editor)
     struct ModelToAdd
     {
@@ -800,6 +807,7 @@ private:
     void _object_section(const mjModel* m, const int& body);
     bool _can_set_material(const mjModel* m, const int& type, const int& id) const;
     void _material_section(const Frame& frame, const int& type, const int& id);
+    void _texture_rows(const mjModel* m, const int& type, const int& id);
     bool _can_set_color(const mjModel* m, const int& type, const int& id) const;
     void _color_rows(const mjModel* m, const int& type, const int& id);
     void _finish_object_edit();

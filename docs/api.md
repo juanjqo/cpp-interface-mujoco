@@ -99,7 +99,9 @@ The documentation of each class and method, with all its details, is at
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
 | `set_color(name, rgba, geometry)` | The color of an object, a body of a robot or a geometry (e.g., the floor). `geometry` is the number of only one of the geometries of the body |
 | `set_material(name, metallic, roughness)` | What a body, a geometry (e.g., the floor) or a site looks made of in the [images of Filament](gui.md#realistic-images) |
-| `set_material(name, material)` | The same, with one of a list: `POLISHED_METAL`, `BRUSHED_METAL`, `METALLIC_PAINT`, `GLOSSY_PLASTIC`, `MATTE_PLASTIC` or `RUBBER` |
+| `set_material(name, material)` | The same, with one of a list: `POLISHED_METAL`, `BRUSHED_METAL`, `METALLIC_PAINT`, `GLOSSY_PLASTIC`, `MATTE_PLASTIC`, `RUBBER` or `CRYSTAL` (transparent) |
+| `set_texture(name, file, repeat)` | A PNG image on a body, a geometry (e.g., the floor) or a site, repeated along each side. An empty file removes it |
+| `set_texture_repeat(name, repeat)` | How many times its image is repeated |
 | `add_site(name, x, size, rgba, parent)` | A site (a frame without physics), on a body (or in the world), shown as a sphere |
 | `add_site(name, x, shape, size, rgba, parent)` | A site shown as a capsule, a cylinder, an ellipsoid or a box |
 | `attach_site(name, x, parent)` / `attach_camera(name, x, parent)` | Move a site, with its sensors, or a camera to another body |
