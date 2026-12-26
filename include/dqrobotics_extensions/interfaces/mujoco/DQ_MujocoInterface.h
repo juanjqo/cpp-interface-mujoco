@@ -94,6 +94,19 @@ public:
     };
 
     /**
+     * @brief What renders the images: screenshots, videos and cameras (see set_image_renderer()).
+     *
+     * - CLASSIC: as the window.
+     * - FILAMENT: physically based, with materials that look like metal, plastic, etc., and softer shadows. It needs a
+     *   library built with it (see is_renderer_available()).
+     */
+    enum class RENDERER
+    {
+        CLASSIC,
+        FILAMENT
+    };
+
+    /**
      * @brief How the window draws the scene (see set_view_mode()).
      *
      * - WIREFRAME: the edges of the geometries.
@@ -103,13 +116,16 @@ public:
      *   centers of mass and the support polygons of the robots, which can be hidden with set_view_option().
      * - COLLISION: only the geometries that can collide, also if the model hides them. The meshes are
      *   drawn as MuJoCo uses them: their convex hulls.
+     * - REALISTIC: as NORMAL, but drawn with RENDERER::FILAMENT. It needs a library built with it (see
+     *   is_renderer_available()).
      */
     enum class VIEW_MODE
     {
         WIREFRAME,
         NORMAL,
         DYNAMIC,
-        COLLISION
+        COLLISION,
+        REALISTIC
     };
 
     /**
@@ -539,6 +555,10 @@ public:
                          const CAPTURE_AREA& area = CAPTURE_AREA::WINDOW);
     void stop_recording();
     bool is_recording() const;
+    // What renders them, and the images of the cameras: as the window, or with Filament, more realistic
+    void set_image_renderer(const RENDERER& renderer);
+    RENDERER get_image_renderer() const;
+    static bool is_renderer_available(const RENDERER& renderer);
 
 
     void reset_simulation();

@@ -187,6 +187,9 @@ struct RecordedEvent
  *
  * The file has blocks, each one with its type and its size. A program that crashes leaves a file that can be replayed until
  * its last complete block (about a second before).
+ *
+ * The first block, HEAD, says which version of the library wrote it. It must stay like this in any other format (add what is
+ * new at its end), so that all the versions can say which one to use. tests/recordings has files of other versions.
  */
 class StateRecorder
 {
@@ -300,6 +303,8 @@ private:
     mutable std::ifstream in_;
     std::uint64_t model_offset_ = 0, model_size_ = 0, arrays_offset_ = 0, arrays_size_ = 0;
     int mujoco_version_ = 0;
+    std::string library_version_, library_commit_;  // empty in the files of 1.10.4 and before
+    [[noreturn]] void _throw_other_version(const std::string& reason) const;
     double timestep_ = 0;
     int row_size_ = 0;
     long steps_ = 0;

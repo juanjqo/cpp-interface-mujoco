@@ -87,6 +87,9 @@ forgot to read, with the same functions as in a simulation.
 - After a jump, the plots and the trails show the last 10 s before that instant.
 - After `end_replay()`, the wrenches of `set_external_wrench()` are not applied any more: give them again.
 - The exact values need the same version of MuJoCo. With another one, the replay is similar.
+- **Each file says which version recorded it:** that of this library, its commit, if it was built from a clone of the repository,
+  and that of MuJoCo. If a future version cannot replay it, the error gives them, to know which one to use. The oldest files only
+  have the version of MuJoCo.
 
 ### Signals in a .csv file
 

@@ -267,14 +267,24 @@ static void replace(std::string& xml, const std::string& text, const std::string
     xml.replace(position, text.size(), new_text);
 }
 
-/// Changes the color of a material (the text between the quotes of its rgba)
-static void set_material_color(std::string& xml, const std::string& material, const std::string& rgba)
+/// Changes an attribute of a material (the text between its quotes)
+static void set_material_attribute(std::string& xml, const std::string& material, const std::string& attribute,
+                                   const std::string& value)
 {
     const std::size_t start = xml.find("<material name=\"" + material + "\"");
-    const std::size_t color = xml.find("rgba=\"", start);
-    if (start == std::string::npos || color == std::string::npos)
-        throw std::runtime_error("The scene does not have the material " + material);
-    xml.replace(color + 6, xml.find('"', color + 6) - color - 6, rgba);
+    const std::size_t found = xml.find(" " + attribute + "=\"", start);
+    if (start == std::string::npos || found == std::string::npos || found > xml.find('>', start))
+        throw std::runtime_error("The scene does not have the " + attribute + " of the material " + material);
+    const std::size_t text = found + attribute.size() + 3;
+    xml.replace(text, xml.find('"', text) - text, value);
+}
+
+/// Gives a material the color of some fur, which does not shine
+static void set_fur(std::string& xml, const std::string& material, const std::string& rgba)
+{
+    set_material_attribute(xml, material, "rgba", rgba);
+    set_material_attribute(xml, material, "metallic", "0");
+    set_material_attribute(xml, material, "roughness", "0.9");
 }
 
 /// Adds the cones of a tree to the assets, and returns the tree: a trunk and three cones with snow
@@ -609,9 +619,9 @@ int main()
         // The colors of the reindeer
         for (const Reindeer& r : reindeer)
         {
-            set_material_color(model.xml, r.name + "_trunk", "0.45 0.28 0.16 1");
-            set_material_color(model.xml, r.name + "_link", "0.52 0.34 0.20 1");
-            set_material_color(model.xml, r.name + "_joint", "0.28 0.16 0.09 1");
+            set_fur(model.xml, r.name + "_trunk", "0.45 0.28 0.16 1");
+            set_fur(model.xml, r.name + "_link", "0.52 0.34 0.20 1");
+            set_fur(model.xml, r.name + "_joint", "0.28 0.16 0.09 1");
         }
 
         DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 960);

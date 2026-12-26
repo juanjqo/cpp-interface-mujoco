@@ -4595,6 +4595,374 @@ static std::filesystem::path empty_folder(const std::string& name)
     return folder;
 }
 
+using RENDERER = DQ_MujocoInterface::RENDERER;
+
+// The cameras in HEADLESS mode need EGL, which macOS does not have
+#ifdef __APPLE__
+constexpr auto CAMERAS_RENDERING = DQ_MujocoInterface::RENDERING::WINDOW;
+#else
+constexpr auto CAMERAS_RENDERING = DQ_MujocoInterface::RENDERING::HEADLESS;
+#endif
+
+static void scene_builder_materials()
+{
+    DQ_MujocoSceneBuilder scene("scene");
+    scene.add_floor("floor");
+    scene.add_robot(GenericManipulatorRobot::description(), "arm_");
+    scene.add_box("box", 1 + E_*0.5*(1*i_ + 0.1*k_), {0.1, 0.1, 0.1}, DQ_MujocoSceneBuilder::BODY::FREE, {1, 0, 0, 1});
+    scene.add_box("gray", 1 + E_*0.5*(2*i_ + 0.1*k_), {0.1, 0.1, 0.1}, DQ_MujocoSceneBuilder::BODY::FREE,
+                  {0.5, 0.5, 0.5, 1});  // the default color of MuJoCo, which takes that of the material
+    scene.set_material("box", 1, 0.25);
+    scene.set_material("box", 0.5, 0.75);  // the last one is used
+    scene.set_material("gray", 0, 0.5);
+    scene.set_material("floor", 0, 0.5);
+    scene.set_material("arm_link1", 1, 0.5);
+    CHECK_THROWS(std::invalid_argument, scene.set_material("unknown", 0, 0.5));
+    CHECK_THROWS(std::invalid_argument, scene.set_material("", 0, 0.5));
+    CHECK_THROWS(std::invalid_argument, scene.set_material("box", -0.1, 0.5));
+    CHECK_THROWS(std::invalid_argument, scene.set_material("box", 0, 1.1));
+    CHECK_THROWS(std::invalid_argument, scene.set_material("box", std::nan(""), 0.5));
+
+    char error[500] = "";
+    const std::filesystem::path folder = empty_folder("scene_builder_materials");
+    std::ofstream(folder / "scene.xml") << scene.build().xml;
+    mjModel* m = mj_loadXML((folder / "scene.xml").string().c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    auto material_of = [&](const std::string& body) {
+        return m->geom_matid[m->body_geomadr[mj_name2id(m, mjOBJ_BODY, body.c_str())]];
+    };
+    const int box = material_of("box"), gray = material_of("gray"), link = material_of("arm_link1");
+    CHECK(box >= 0 && gray >= 0 && link >= 0);
+    CHECK_NEAR(m->mat_metallic[box], 0.5);
+    CHECK_NEAR(m->mat_roughness[box], 0.75);
+    CHECK_NEAR(m->mat_rgba[4*gray], 0.5);
+    CHECK_NEAR(m->mat_metallic[link], 1);
+    CHECK_NEAR(m->mat_rgba[4*link + 2], 0.8);  // it keeps the color of the model
+    CHECK_NEAR(m->mat_metallic[material_of("arm_link2")], 0.5);  // it had the same material, and it is not changed
+    // The floor keeps its texture
+    const int floor = m->geom_matid[mj_name2id(m, mjOBJ_GEOM, "floor")];
+    CHECK_NEAR(m->mat_roughness[floor], 0.5);
+    CHECK(m->mat_texid[mjNTEXROLE*floor + mjTEXROLE_RGB] >= 0);
+    mj_deleteModel(m);
+    std::filesystem::remove_all(folder);
+}
+
+// Whether a condition is met in 10 seconds
+static bool soon(const std::function<bool()>& condition)
+{
+    for (int i = 0; i < 2000 && !condition(); i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    return condition();
+}
+
+// The mean of each color of an image
+static Vector3d mean_color(const DQ_MujocoInterface::CameraImage& image)
+{
+    Vector3d mean(0, 0, 0);
+    for (std::size_t i = 0; i < image.rgb.size(); i++)
+        mean(static_cast<int>(i % 3)) += image.rgb[i];
+    return mean*3/static_cast<double>(image.rgb.size());
+}
+
+static DQ_MujocoSceneBuilder renderer_scene()
+{
+    DQ_MujocoSceneBuilder scene("scene");
+    scene.add_floor("floor");
+    scene.add_light("light", 3*k_, DQ(0, 0.3, 0, -1), true);
+    scene.add_box("box", 1 + E_*0.5*(0.5*k_), {0.5, 0.5, 0.5}, DQ_MujocoSceneBuilder::BODY::KINEMATIC, {1, 0, 0, 1});
+    // Its width is not a multiple of 4
+    scene.add_camera("camera", DQ_MujocoSceneBuilder::look_at(-2*i_ + 1*k_, 0.5*k_), "", 45, 321, 241);
+    return scene;
+}
+
+// Filament adds a noise that is not seen, different in each image, unless the model turns it off
+static DQ_MujocoModel renderer_model()
+{
+    DQ_MujocoModel model = renderer_scene().build();
+    const std::size_t end = model.xml.rfind("</mujoco>");
+    CHECK(end != std::string::npos);
+    model.xml.insert(end, "<custom><text name=\"filament.dithering.type\" data=\"none\"/></custom>");
+    return model;
+}
+
+// The light around the scene: a white object lit only by it is neither brown nor black, unless the model configures it
+static void realistic_light()
+{
+    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    {
+        std::cout << "SKIPPED: Filament is not available" << std::endl;
+        return;
+    }
+    auto color_of = [](const std::string& custom) {
+        // The camera looks at the side of the box without light
+        const std::string xml = "<mujoco><visual><headlight active=\"0\"/></visual><custom>" + custom + R"(</custom>
+            <asset><material name="white" rgba="0.8 0.8 0.8 1" metallic="0" roughness="0.5"/></asset>
+            <worldbody>
+              <light pos="3 0 0" dir="-1 0 0" directional="true"/>
+              <geom type="box" size="0.5 0.5 0.5" material="white"/>
+              <camera name="camera" pos="-1.5 0 0" xyaxes="0 -1 0 0 0 1" resolution="64 64"/>
+            </worldbody></mujoco>)";
+        DQ_MujocoInterface mi(CAMERAS_RENDERING);
+        mi.set_image_renderer(RENDERER::FILAMENT);
+        mi.load_model(DQ_MujocoModel{"light.xml", xml, {}});
+        mi.start_camera("camera", 100);
+        CHECK(soon([&]() { return mi.get_camera_image("camera").count >= 2; }));
+        const auto image = mi.get_camera_image("camera");
+        const std::size_t center = 3*(image.width*(image.height/2) + image.width/2);
+        return std::array<int, 3>{image.rgb[center], image.rgb[center + 1], image.rgb[center + 2]};
+    };
+    const auto studio = color_of("");
+    CHECK(studio[0] > 30 && studio[0] < 120);
+    CHECK(std::abs(studio[0] - studio[2]) < 8);
+    const auto configured = color_of("<numeric name=\"filament.fallback.environment_light_intensity\" data=\"0\"/>");
+    CHECK(configured[0] < studio[0]/2);
+}
+
+static void image_renderer()
+{
+    CHECK(DQ_MujocoInterface::is_renderer_available(RENDERER::CLASSIC));
+    DQ_MujocoInterface mi(CAMERAS_RENDERING);
+    CHECK(mi.get_image_renderer() == RENDERER::CLASSIC);
+    mi.set_image_renderer(RENDERER::CLASSIC);
+    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    {
+        CHECK_THROWS(std::runtime_error, mi.set_image_renderer(RENDERER::FILAMENT));
+        CHECK(mi.get_image_renderer() == RENDERER::CLASSIC);
+        std::cout << "SKIPPED: Filament is not available" << std::endl;
+        return;
+    }
+    auto next_image = [&]() {
+        const auto count = mi.get_camera_image("camera").count;
+        CHECK(soon([&]() { return mi.get_camera_image("camera").count >= count + 2; }));
+        return mi.get_camera_image("camera");
+    };
+
+    mi.set_image_renderer(RENDERER::FILAMENT);  // before the model
+    CHECK(mi.get_image_renderer() == RENDERER::FILAMENT);
+    mi.load_model(renderer_scene().build());
+    mi.start_camera("camera", 100, true);
+    const auto filament = next_image();
+    CHECK(filament.width == 321 && filament.height == 241);
+    CHECK(filament.rgb.size() == 3*321*241 && filament.depth.size() == 321*241);
+    const std::size_t center = 321*120 + 160;
+    CHECK(std::abs(filament.depth[center] - 1.5) < 0.1);
+    CHECK(filament.rgb[3*center] > 2*filament.rgb[3*center + 1]);  // the red box
+    // The rows go from top to bottom: the last ones have the floor, which is blue, at a side of the reflection of the box
+    CHECK(filament.rgb[3*(321*235 + 5) + 2] > filament.rgb[3*(321*235 + 5)] + 20);
+    CHECK(filament.rgb[3*(321*235 + 5) + 2] > filament.rgb[3*(321*5 + 5) + 2] + 5);
+
+    // The classic one is another image of the same thing
+    mi.set_image_renderer(RENDERER::CLASSIC);
+    const auto classic = next_image();
+    CHECK(classic.rgb != filament.rgb);
+    CHECK((mean_color(classic) - mean_color(filament)).norm() < 60);
+    CHECK(std::abs(classic.depth[center] - filament.depth[center]) < 1e-3);
+
+    // The scene can be edited, also while it runs, and another model loaded
+    mi.set_image_renderer(RENDERER::FILAMENT);
+    next_image();
+    mi.start_simulation();
+    for (int i = 0; i < 3; i++)
+        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+            scene.set_color("box", {0, i == 2 ? 1.0 : 0.0, i == 2 ? 0.0 : 1.0, 1});
+            scene.set_material("box", 0, 0.5);
+        });
+    const auto edited = next_image();
+    CHECK(edited.rgb[3*center + 1] > 2*edited.rgb[3*center]);  // green
+    CHECK(std::abs(edited.depth[center] - filament.depth[center]) < 1e-3);  // OpenGL, also with Filament
+    mi.stop_simulation();
+    mi.load_model(renderer_scene().build());
+    CHECK(mi.get_image_renderer() == RENDERER::FILAMENT);
+    mi.start_camera("camera", 100);
+    const auto reloaded = next_image();
+    CHECK(reloaded.depth.empty());
+    CHECK(reloaded.rgb[3*center] > 2*reloaded.rgb[3*center + 1]);
+
+    // Two interfaces at once
+    DQ_MujocoInterface other(CAMERAS_RENDERING);
+    other.load_model(renderer_scene().build());
+    other.set_image_renderer(RENDERER::FILAMENT);
+    other.start_camera("camera", 100);
+    next_image();
+    CHECK(soon([&]() { return other.get_camera_image("camera").count > 2; }));
+}
+
+static void image_renderer_in_window()
+{
+    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    {
+        std::cout << "SKIPPED: Filament is not available" << std::endl;
+        return;
+    }
+    const std::filesystem::path folder = empty_folder("image_renderer_in_window");
+    auto file = [&](const std::string& name) { return (folder / name).string(); };
+    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "test", 641, 480);
+    mi.load_model(renderer_model());
+    mi.save_screenshot(file("classic.png"), CAPTURE_AREA::VIEW_3D);
+    mi.set_image_renderer(RENDERER::FILAMENT);
+    mi.save_screenshot(file("filament.png"));  // only the 3D view, whatever the area
+    CHECK(png_size(file("filament.png")) == png_size(file("classic.png")));
+    CHECK(read_binary(file("filament.png")) != read_binary(file("classic.png")));
+
+    // With what the program draws
+    auto changes = [&](const std::function<void()>& change) {
+        mi.save_screenshot(file("before.png"));
+        change();
+        mi.save_screenshot(file("after.png"));
+        return read_binary(file("before.png")) != read_binary(file("after.png"));
+    };
+    CHECK(!changes([]() {}));
+    CHECK(changes([&]() { mi.add_reference_frame("frame", 1.5, 0.05); }));
+    // Just over the box: higher, it is out of the image with some sizes of the window (e.g., in the Retina screens of macOS)
+    CHECK(changes([&]() { mi.add_trajectory("line", {-1*i_ - 1*j_ + 1.1*k_, 1*i_ + 1*j_ + 1.1*k_}); }));
+    CHECK(changes([&]() { mi.set_body_pose("box", 1 + E_*0.5*(0.8*k_)); }));
+    CHECK(changes([&]() { mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::WIREFRAME); }));
+    mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::NORMAL);
+
+    // Screenshots from another thread while the scene is edited
+    std::atomic<bool> done{false};
+    std::atomic<int> screenshots{0};
+    std::thread thread([&]() {
+        while (!done)
+        {
+            mi.save_screenshot(file("thread.png"));
+            screenshots++;
+        }
+    });
+    for (int i = 0; i < 5; i++)
+        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+            scene.add_sphere("ball" + std::to_string(i), 1 + E_*0.5*(1*i_ + i*0.2*j_ + 1*k_), 0.1);
+        });
+    done = true;
+    thread.join();
+    CHECK(screenshots > 0);
+
+    if (std::system("ffmpeg -version > /dev/null 2>&1") == 0)
+    {
+        mi.start_recording(file("video.mp4"), 30);
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("ball0"); });
+        mi.set_image_renderer(RENDERER::CLASSIC);  // while recording
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        mi.stop_recording();
+        CHECK(std::filesystem::file_size(file("video.mp4")) > 1000);
+    }
+    std::filesystem::remove_all(folder);
+}
+
+static void realistic_view()
+{
+    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
+    DQ_MujocoInterface headless(HEADLESS);
+    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    {
+        CHECK_THROWS(std::runtime_error, headless.set_view_mode(VIEW_MODE::REALISTIC));
+        CHECK(headless.get_view_mode() == VIEW_MODE::NORMAL);
+        std::cout << "SKIPPED: Filament is not available" << std::endl;
+        return;
+    }
+    headless.set_view_mode(VIEW_MODE::REALISTIC);  // without a window, it does nothing
+    headless.load_model(renderer_scene().build());
+    CHECK(headless.get_view_mode() == VIEW_MODE::REALISTIC);
+
+    const std::filesystem::path folder = empty_folder("realistic_view");
+    auto image = [&](const DQ_MujocoInterface& mi) {
+        const std::string file = (folder / "view.png").string();
+        for (int i = 0; i < 2; i++)  // the shadows use the camera of the previous frame
+            const_cast<DQ_MujocoInterface&>(mi).save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+        return read_binary(file);
+    };
+    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "test", 641, 480);
+    mi.set_view_mode(VIEW_MODE::REALISTIC);  // before the model
+    mi.load_model(renderer_model());
+    CHECK(mi.get_view_mode() == VIEW_MODE::REALISTIC);
+    mi.set_camera_view({0.5*k_, 4, 90, -10});  // from -y
+    const std::string realistic = image(mi);
+    CHECK(image(mi) == realistic);
+    mi.set_view_mode(VIEW_MODE::NORMAL);
+    const std::string normal = image(mi);
+    CHECK(normal != realistic);
+    mi.set_view_mode(VIEW_MODE::REALISTIC);
+    CHECK(image(mi) == realistic);
+
+    // What is drawn over the image is hidden by the objects in front of it
+    mi.add_trajectory("behind", {-0.2*i_ + 2*j_ + 0.5*k_, 0.2*i_ + 2*j_ + 0.5*k_});
+    CHECK(image(mi) == realistic);
+    mi.add_trajectory("in front", {-0.2*i_ - 2*j_ + 0.5*k_, 0.2*i_ - 2*j_ + 0.5*k_});
+    CHECK(image(mi) != realistic);
+    mi.remove_trajectory("in front");
+    CHECK(image(mi) == realistic);
+    mi.set_view_labels(DQ_MujocoInterface::VIEW_LABELS::BODIES);
+    CHECK(image(mi) != realistic);
+    mi.set_view_labels(DQ_MujocoInterface::VIEW_LABELS::NONE);
+    CHECK(image(mi) == realistic);
+
+    // The options of the view and the lights, without loading the scene again
+    auto changes = [&](const std::function<void()>& change) {
+        const std::string before = image(mi);
+        change();
+        return image(mi) != before;
+    };
+    using OPTION = DQ_MujocoInterface::VIEW_OPTION;
+    const double headlight = mi.get_headlight_intensity(), light = mi.get_light_intensity("light");
+    CHECK(changes([&]() { mi.set_headlight_intensity(0); }));
+    CHECK(changes([&]() { mi.set_light_intensity("light", 0.3); }));
+    for (const OPTION& option : {OPTION::SHADOWS, OPTION::REFLECTIONS, OPTION::SKYBOX})
+    {
+        CHECK(changes([&]() { mi.set_view_option(option, false); }));
+        CHECK(changes([&]() { mi.set_view_option(option, true); }));
+    }
+    mi.set_headlight_intensity(headlight);
+    mi.set_light_intensity("light", light);
+    CHECK(image(mi) == realistic);
+
+    // The renderer of the images is independent
+    mi.set_image_renderer(RENDERER::FILAMENT);
+    const std::string filament = image(mi);
+    mi.set_image_renderer(RENDERER::CLASSIC);
+    CHECK(image(mi) == realistic);
+    mi.set_image_renderer(RENDERER::FILAMENT);
+    mi.set_view_mode(VIEW_MODE::NORMAL);
+    CHECK(image(mi) == filament);
+    mi.set_image_renderer(RENDERER::CLASSIC);
+    CHECK(image(mi) == normal);
+    mi.set_view_mode(VIEW_MODE::REALISTIC);
+
+    // The scene is edited while it runs, and another thread takes screenshots
+    mi.start_simulation();
+    std::atomic<bool> done{false};
+    std::atomic<int> screenshots{0};
+    std::thread thread([&]() {
+        while (!done)
+        {
+            mi.save_screenshot((folder / "thread.png").string());
+            screenshots++;
+        }
+    });
+    for (int i = 0; i < 5; i++)
+        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+            scene.add_sphere("ball" + std::to_string(i), 1 + E_*0.5*(1*i_ + i*0.2*j_ + 1*k_), 0.1);
+        });
+    done = true;
+    thread.join();
+    CHECK(screenshots > 0);
+    mi.stop_simulation();
+    mi.load_model(renderer_model());
+    CHECK(mi.get_view_mode() == VIEW_MODE::REALISTIC);
+    mi.set_camera_view({0.5*k_, 4, 90, -10});
+    mi.remove_trajectory("behind");
+    CHECK(image(mi) == realistic);
+
+    if (DQ_MujocoInterface::is_gui_available())
+    {
+        mi.set_gui_enabled(true);
+        const std::string before = image(mi);
+        mi.select("box");
+        CHECK(image(mi) != before);
+    }
+    std::filesystem::remove_all(folder);
+}
+
 static void window_screenshots()
 {
     const std::filesystem::path folder = empty_folder("window_screenshots");
@@ -6129,35 +6497,42 @@ static void recordings_of_files()
     }
 }
 
-static void recordings_of_the_program()
+// The pose of the reference frame of write_recording() at each step
+static DQ recorded_frame(const int& k)
 {
-    // What the program draws, plots and tells
-    const TestDirectory folder("dq_mujoco_test_recordings_program");
-    const std::string file = (folder.path / "a.mjrec").string();
-    auto pose = [](const int& k) { return 1 + E_*0.5*(0.01*k*i_ + 1*k_); };
+    return 1 + E_*0.5*(0.01*k*i_ + 1*k_);
+}
+
+// A recording with what a program draws, plots and tells. tests/recordings has those of other versions: do not change it
+static void write_recording(const std::string& file)
+{
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(scene_to_record().build());
+    mi.add_reference_frame("x_d", 0.3);
+    mi.add_trajectory("path", {DQ(0), 1*i_, 1*j_});
+    mi.add_trail_trajectory("trail", "ball", DQ_MujocoInterface::TRAIL_SOURCE::BODY);
+    mi.add_trail_trajectory("trail_d", "x_d", DQ_MujocoInterface::TRAIL_SOURCE::REFERENCE_FRAME);
+    mi.start_state_recording(file);
+    for (int k = 0; k < 500; k++)
     {
-        DQ_MujocoInterface mi(HEADLESS);
-        mi.load_model(scene_to_record().build());
-        mi.add_reference_frame("x_d", 0.3);
-        mi.add_trajectory("path", {DQ(0), 1*i_, 1*j_});
-        mi.add_trail_trajectory("trail", "ball", DQ_MujocoInterface::TRAIL_SOURCE::BODY);
-        mi.add_trail_trajectory("trail_d", "x_d", DQ_MujocoInterface::TRAIL_SOURCE::REFERENCE_FRAME);
-        mi.start_state_recording(file);
-        for (int k = 0; k < 500; k++)
-        {
-            mi.set_reference_frame_pose("x_d", pose(k));
-            if (k == 100)
-                mi.add_reference_frame("other");
-            if (k == 200)
-                mi.remove_trajectory("path");
-            if (k == 300)
-                mi.log_message("Halfway", DQ_MujocoInterface::MESSAGE::WARNING);
-            mi.trigger_next_simulation_step();
-            mi.plot("error", 2*k);
-            mi.plot("vector", vec({1.0*k, 0.1*k}));
-        }
-        mi.stop_state_recording();
+        mi.set_reference_frame_pose("x_d", recorded_frame(k));
+        if (k == 100)
+            mi.add_reference_frame("other");
+        if (k == 200)
+            mi.remove_trajectory("path");
+        if (k == 300)
+            mi.log_message("Halfway", DQ_MujocoInterface::MESSAGE::WARNING);
+        mi.trigger_next_simulation_step();
+        mi.plot("error", 2*k);
+        mi.plot("vector", vec({1.0*k, 0.1*k}));
     }
+    mi.stop_state_recording();
+}
+
+// That recording, of this version or of another one
+static void check_recording(const std::string& file)
+{
+    const TestDirectory folder("dq_mujoco_test_check_recording");
     DQ_MujocoInterface mi(HEADLESS);
     mi.add_reference_frame("mine");  // of the program that replays it
     mi.load_state_recording(file);
@@ -6172,7 +6547,7 @@ static void recordings_of_the_program()
     for (int k = 0; k < 499; k++)
     {
         mi.trigger_next_simulation_step();
-        CHECK(pose_error(mi.get_reference_frame_pose("x_d"), pose(k + 1)) < 1e-12);
+        CHECK(pose_error(mi.get_reference_frame_pose("x_d"), recorded_frame(k + 1)) < 1e-12);
         CHECK(has_frame("other") == (k + 1 >= 100));
         CHECK(mi.get_trajectory_names().size() == (k + 1 >= 200 ? 2U : 3U));
         CHECK(mi.get_messages().size() == (k + 1 >= 300 ? 1U : 0U));
@@ -6184,7 +6559,7 @@ static void recordings_of_the_program()
     for (const int k : {50, 400, 150, 250, 0, 499})
     {
         mi.set_replay_time(k * 0.002);
-        CHECK(pose_error(mi.get_reference_frame_pose("x_d"), pose(k)) < 1e-12);
+        CHECK(pose_error(mi.get_reference_frame_pose("x_d"), recorded_frame(k)) < 1e-12);
         CHECK(has_frame("other") == (k >= 100));
         CHECK(has_frame("mine"));
         CHECK(mi.get_trajectory_names().size() == (k >= 200 ? 2U : 3U));
@@ -6246,6 +6621,99 @@ static void recordings_of_the_program()
     signals.every = 0;
     CHECK_THROWS(std::invalid_argument, DQ_MujocoInterface::export_state_recording(file, csv, signals));
     CHECK_THROWS(std::runtime_error, DQ_MujocoInterface::export_state_recording(csv, csv));
+}
+
+static void recordings_of_the_program()
+{
+    const TestDirectory folder("dq_mujoco_test_recordings_program");
+    const std::string file = (folder.path / "a.mjrec").string();
+    write_recording(file);
+    check_recording(file);
+}
+
+// The files of tests/recordings, written by other versions of the library: they must still work (see its README.md)
+static void recordings_of_other_versions()
+{
+    const TestDirectory folder("dq_mujoco_test_recordings_versions");
+    int programs = 0, dodge_balls = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(RECORDINGS_DIRECTORY))
+    {
+        const std::string name = entry.path().filename().string(), file = entry.path().string();
+        if (entry.path().extension() != ".mjrec")
+            continue;
+        std::cout << name << std::endl;
+        if (name.rfind("program_", 0) == 0)
+        {
+            check_recording(file);
+            programs++;
+            continue;
+        }
+        CHECK(name.rfind("dodge_ball_", 0) == 0);
+        dodge_balls++;
+
+        // The example dodge_ball, with a robot with meshes: its joints and a ball, when it hits the leg
+        DQ_MujocoInterface mi(HEADLESS);
+        mi.load_state_recording(file);
+        CHECK_NEAR(mi.get_replay_duration(), 1.792);
+        CHECK(mi.get_floating_base_names().size() == 10);
+        const std::vector<std::string> knees = {"humanoid_left_knee_joint", "humanoid_right_knee_joint"};
+        auto is_near = [](const VectorXd& a, const VectorXd& b) { return (a - b).norm() < 1e-6; };
+        mi.set_replay_time(1.66);
+        CHECK(is_near(mi.get_joint_positions(knees), vec({1.882742523, 1.891707823})));
+        CHECK(is_near(mi.get_base_pose("humanoid_pelvis").translation().vec3(),
+                      vec({-0.1496019112, -0.06138022484, 0.4723779538})));
+        CHECK(is_near(mi.get_base_pose("ball_8").translation().vec3(), vec({0.4154031056, -0.2379272325, 0.2087724707})));
+        CHECK(mi.get_trajectory_names().size() == 9);
+        CHECK(mi.get_trajectory("trail 8").size() > 10);
+        mi.set_replay_time(1);
+        CHECK(is_near(mi.get_joint_positions(knees), vec({0.4371246692, 0.4371044707})));
+        CHECK(mi.get_trajectory_names().empty());
+        mi.start_simulation();  // and it plays
+        CHECK(soon([&]() { return mi.get_replay_time() > 1.2; }));
+        mi.stop_simulation();
+        const std::string csv = (folder.path / "a.csv").string();
+        DQ_MujocoInterface::export_state_recording(file, csv);
+        std::ifstream in(csv);
+        CHECK(std::count(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>(), '\n') == 1793);
+    }
+    CHECK(programs > 0 && dodge_balls > 0);
+}
+
+// A file that this version cannot replay: the error says which version recorded it
+static void recordings_say_their_version()
+{
+    const TestDirectory folder("dq_mujoco_test_recordings_say_their_version");
+    const std::string file = (folder.path / "a.mjrec").string();
+    write_recording(file);
+    const std::string content = read_binary(file);
+    const std::string version = EXPECTED_VERSION;
+    const std::size_t position = content.find(version);
+    CHECK(position < 100);  // in its first block
+
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_state_recording(file);
+    const std::string other_version(version.size(), '9');
+    auto error = [&](const std::size_t& at, const std::string& text) {  // with this change, as if another version wrote it
+        std::string changed = content;
+        changed.replace(position, version.size(), other_version);
+        changed.replace(at, text.size(), text);
+        const std::string other = folder.write("other.mjrec", changed);
+        try { mi.load_state_recording(other); } catch (const std::runtime_error& e) { return std::string(e.what()); }
+        return std::string();
+    };
+    CHECK(error(position, other_version).empty());  // only the version: it can be replayed
+    const std::size_t arrays = content.find("ARRY");
+    CHECK(arrays != std::string::npos);
+    for (const std::string& message : {error(7, "2"),                                            // the format
+                                       error(content.find("<mujoco"), "<nothing"),               // the text of the model
+                                       error(content.find("robot_pelvis", arrays), "ROBOT")})    // its elements
+    {
+        CHECK(message.find("cannot be replayed") != std::string::npos);
+        CHECK(message.find("cpp-interface-mujoco, " + version) != std::string::npos);
+        CHECK(message.find("recorded it: " + other_version + " (") != std::string::npos);
+        CHECK(message.find("MuJoCo 4.") != std::string::npos);
+    }
+    CHECK(mi.is_replaying());  // the one before stays
 }
 
 static void replay_in_real_time()
@@ -6367,7 +6835,7 @@ static void replay_in_window()
     }
 
     // With the GUI, while the program does the same as always
-    mi.set_gui_enabled(true);
+    mi.set_gui_enabled(DQ_MujocoInterface::is_gui_available());
     mi.start_simulation();
     for (int i = 0; i < 20; i++)
     {
@@ -6988,6 +7456,11 @@ int main(int argc, char** argv)
         {"gui_in_window_mode", gui_in_window_mode},
         {"camera_windows", camera_windows},
         {"window_screenshots", window_screenshots},
+        {"scene_builder_materials", scene_builder_materials},
+        {"realistic_light", realistic_light},
+        {"image_renderer", image_renderer},
+        {"image_renderer_in_window", image_renderer_in_window},
+        {"realistic_view", realistic_view},
         {"window_recording", window_recording},
         {"plot_samples", plot_samples},
         {"plot_history", plot_history},
@@ -7011,6 +7484,8 @@ int main(int argc, char** argv)
         {"record_and_replay", record_and_replay},
         {"recordings_of_files", recordings_of_files},
         {"recordings_of_the_program", recordings_of_the_program},
+        {"recordings_of_other_versions", recordings_of_other_versions},
+        {"recordings_say_their_version", recordings_say_their_version},
         {"replay_in_real_time", replay_in_real_time},
         {"recent_files", recent_files},
         {"trails_of_a_replay", trails_of_a_replay},
@@ -7027,6 +7502,11 @@ int main(int argc, char** argv)
     };
 
     std::vector<std::string> selected;
+    if (argc == 3 && argv[1] == std::string("write_recording"))  // for tests/recordings
+    {
+        write_recording(argv[2]);
+        return 0;
+    }
     for (int i = 1; i < argc; i++)
         selected.push_back(argv[i]);
     if (selected.empty())

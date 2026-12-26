@@ -180,6 +180,7 @@ public:
         bool preview_environment;  // the light, floor and background that are only drawn
         bool preview_floor;        // the model has no floor, so one of those is drawn
         Replay replay;
+        bool filament;  // the images are rendered with Filament (set_image_renderer())
     };
 
     /**
@@ -411,6 +412,12 @@ public:
 
     // Viewer thread, with the viewer lock held: the selected body (-1: none)
     int selected_body() const { return selected_body_; }
+    // The selected body, or another object of the 3D view, for the outline of the view mode REALISTIC
+    void selection(mjtObj& type, int& id) const
+    {
+        type = selected_body_ > 0 ? mjOBJ_BODY : static_cast<mjtObj>(object_.type);
+        id = selected_body_ > 0 ? selected_body_ : object_.id;
+    }
     // From the 3D view (the Scene panel reveals it), with the clicked point in the body frame
     void select_body(const int& body, const mjtNum local_point[3]);
     // The body ids changed (the scene was edited): new_id gives the new id of a body, or -1 if it is gone

@@ -15,6 +15,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "DQ_MujocoSceneBuilderImpl.h"
 #include "DQ_MujocoCameras.h"
 #include "DQ_MujocoCapture.h"
+#include "DQ_MujocoFilament.h"
 #include "DQ_MujocoCenterOfMass.h"
 #include "DQ_MujocoContacts.h"
 #include "DQ_MujocoDistance.h"
@@ -565,6 +566,26 @@ public:
     JointHold joint_hold_;
 #endif
 
+    // The images rendered with Filament (set_image_renderer()): screenshots, videos and cameras. It is started while a
+    // model is loaded and it is the chosen renderer. The viewer and camera threads only take shots from it
+    std::unique_ptr<FilamentRenderer> filament_;  // changed only by the main thread, with viewer_mutex_
+    std::atomic<RENDERER> image_renderer_{RENDERER::CLASSIC};
+    std::atomic<bool> filament_frame_pending_{false};  // a frame of the video is being rendered
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+    // The image of the view mode REALISTIC. The viewer asks for one in each frame, and draws the last one
+    struct RealisticView
+    {
+        std::mutex mutex;
+        std::condition_variable condition;
+        std::vector<unsigned char> rgb;  // empty until the first one of a model
+        int width = 0;
+        int height = 0;
+        bool pending = false;            // one is being rendered
+        bool slow = false;               // the last one took more than a frame: the viewer does not wait for them
+    };
+    RealisticView realistic_view_;
+#endif
+
     // Camera thread (from the first start_camera() on): renders the cameras offscreen, with its own
     // OpenGL context. Its lock order: it takes physics_mutex_ to copy the state.
     std::unique_ptr<CameraRenderer> cameras_;
@@ -755,6 +776,7 @@ public:
         _end_state_recording("");
         physics_thread_.reset();
         _delete_camera_renderer();
+        _stop_filament();
 
         // free visualization storage while the window (and its OpenGL context) still exists
         _free_visualization();
@@ -784,6 +806,7 @@ public:
         if (!cameras_)
         {
             auto cameras = std::make_unique<CameraRenderer>(rendering_ == RENDERING::WINDOW, m_, d_, physics_mutex_);
+            cameras->set_filament(image_renderer_ == RENDERER::FILAMENT ? filament_.get() : nullptr);
             std::lock_guard<std::mutex> lock(viewer_mutex_);  // the viewer reads the images of the camera windows
             cameras_ = std::move(cameras);
         }
@@ -795,6 +818,92 @@ public:
         std::unique_ptr<CameraRenderer> cameras;
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         cameras.swap(cameras_);
+    }
+
+    /**
+     * @brief _set_image_renderer chooses the renderer of the images. Main thread only.
+     */
+    void _set_image_renderer(const RENDERER& renderer)
+    {
+        if (renderer == image_renderer_)
+            return;
+        if (renderer == RENDERER::FILAMENT)
+        {
+            _prepare_filament();
+            image_renderer_ = renderer;
+            if (cameras_)
+                cameras_->set_filament(filament_.get());
+            return;
+        }
+        image_renderer_ = renderer;
+        if (cameras_)
+            cameras_->set_filament(nullptr);
+        if (!_uses_filament())
+            _stop_filament();
+    }
+
+    // Whether the images or the window are rendered with Filament. Main thread only
+    bool _uses_filament() const
+    {
+        return image_renderer_ == RENDERER::FILAMENT || (view_mode_ == VIEW_MODE::REALISTIC && rendering_ == RENDERING::WINDOW);
+    }
+
+    /**
+     * @brief _prepare_filament creates the renderer, and starts it if there is a model. Main thread only.
+     * @throws std::runtime_error If Filament cannot be used
+     */
+    void _prepare_filament()
+    {
+        const std::string reason = FilamentRenderer::unavailable_reason();
+        if (!reason.empty())
+            throw std::runtime_error("Filament cannot be used: " + reason + ".");
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+        if (!filament_)
+        {
+            auto filament = std::make_unique<FilamentRenderer>(m_);
+            std::lock_guard<std::mutex> lock(viewer_mutex_);
+            filament_ = std::move(filament);
+        }
+#endif
+        if (model_loaded_)
+            filament_->start();
+    }
+
+    /**
+     * @brief _stop_filament frees what Filament has of the model, before it changes. The cameras are stopped or paused.
+     */
+    void _stop_filament()
+    {
+        if (!filament_)
+            return;
+        filament_->stop();
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+        std::lock_guard<std::mutex> lock(realistic_view_.mutex);
+        realistic_view_.rgb.clear();
+#endif
+    }
+
+    /**
+     * @brief _start_filament loads the model again in Filament, if it is used. If it fails, the images and the window
+     *        are drawn with the classic renderer.
+     */
+    void _start_filament()
+    {
+        if (!filament_ || !_uses_filament())
+            return;
+        try
+        {
+            filament_->start();
+        }
+        catch (const std::exception& e)
+        {
+            report_warning(std::string(e.what()) + " The classic renderer is used.");
+            image_renderer_ = RENDERER::CLASSIC;
+            if (view_mode_ == VIEW_MODE::REALISTIC)
+                _set_view_mode(VIEW_MODE::NORMAL);
+            if (cameras_)
+                cameras_->set_filament(nullptr);
+        }
     }
 
     /**
@@ -912,6 +1021,7 @@ public:
         _stop_simulation();
         physics_thread_.reset();  // its period depends on the timestep of the model
         _delete_camera_renderer();
+        _stop_filament();
         model_loaded_ = false;
         _free_visualization();
         _free_dynamics_data();
@@ -1020,6 +1130,7 @@ public:
             initialize(window_width_, window_height_, title);
         }
         model_loaded_ = true;
+        _start_filament();
     }
 
     /**
@@ -2179,6 +2290,21 @@ public:
     // Of set_view_mode() and of the buttons of the GUI
     void _set_view_mode(const VIEW_MODE& mode)
     {
+        if (mode == VIEW_MODE::REALISTIC)
+        {
+            if (rendering_ == RENDERING::WINDOW)
+                _prepare_filament();
+            else if (const std::string reason = FilamentRenderer::unavailable_reason(); !reason.empty())
+                throw std::runtime_error("Filament cannot be used: " + reason + ".");
+        }
+        const bool stop = view_mode_ == VIEW_MODE::REALISTIC && mode != VIEW_MODE::REALISTIC;
+        _change_view_mode(mode);
+        if (stop && !_uses_filament())
+            _stop_filament();
+    }
+
+    void _change_view_mode(const VIEW_MODE& mode)
+    {
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         if (mode != VIEW_MODE::DYNAMIC)
         {
@@ -2306,6 +2432,11 @@ public:
 #endif
             const mjvOption view_options = view_mode_options(view_mode_, opt_);
             double simulation_time;
+            [[maybe_unused]] int model_geoms = 0;  // of the scene: those after them are drawn by this class
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+            std::unique_ptr<FilamentRenderer::Shot> shot;       // for the screenshots and the video
+            std::unique_ptr<FilamentRenderer::Shot> view_shot;  // for the window (REALISTIC)
+#endif
             std::vector<mjtNum> harness_points(3 * harnesses.size(), 0);
             std::vector<CenterOfMassMarker> centers_of_mass;
             std::vector<SupportPolygonMarker> support_polygons;
@@ -2317,9 +2448,23 @@ public:
                 options.flags[mjVIS_COM] = 0;  // the markers replace the spheres of MuJoCo
                 mjv_updateScene(m_, d_, &options, &pert_, &cam_, mjCAT_ALL, &scn_);
                 apply_view_mode(view_mode_, m_, d_, options, scn_);
-                // COLLISION shows only what collides
-                preview_.draw(m_, scn_, con_, preview_view_, view_mode_ != VIEW_MODE::COLLISION,
-                              options.flags[mjVIS_TEXTURE] != 0);
+                // COLLISION shows only what collides, and REALISTIC has its own light
+                if (view_mode_ != VIEW_MODE::REALISTIC)
+                    preview_.draw(m_, scn_, con_, preview_view_, view_mode_ != VIEW_MODE::COLLISION,
+                                  options.flags[mjVIS_TEXTURE] != 0);
+                model_geoms = scn_.ngeom;
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+                mjvOption shot_options = opt_;
+                shot_options.flags[mjVIS_COM] = 0;
+                if (capture.filament)
+                    shot = filament_->take_shot(d_, shot_options, cam_);
+                if (view_mode_ == VIEW_MODE::REALISTIC && _wants_realistic_view(!capture.screenshots.empty()))
+                {
+                    view_shot = filament_->take_shot(d_, shot_options, cam_);
+                    if (view_shot)
+                        view_shot->perturb = pert_;
+                }
+#endif
                 simulation_time = d_->time;
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
@@ -2337,10 +2482,44 @@ public:
                 _draw_reference_frame(name, frame);
             for (std::size_t i = 0; i < harnesses.size(); i++)
                 _draw_harness(harnesses[i].second, harness_points.data() + 3 * i);
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+            for (FilamentRenderer::Shot* s : {shot.get(), view_shot.get()})
+                if (s)
+                {
+                    s->geoms.assign(scn_.geoms + model_geoms, scn_.geoms + scn_.ngeom);
+                    s->wireframe = view_mode_ == VIEW_MODE::WIREFRAME;
+                    s->shadows = scn_.flags[mjRND_SHADOW] != 0;
+                    s->reflections = scn_.flags[mjRND_REFLECTION] != 0;
+                    s->skybox = scn_.flags[mjRND_SKYBOX] != 0;
+                    s->haze = scn_.flags[mjRND_HAZE] != 0;
+                }
+            if (shot)
+                for (const Polyline& polyline : polylines)
+                    shot->lines.push_back({polyline.points, polyline.rgba, polyline.line_width});
+#ifdef DQ_MUJOCO_HAS_GUI
+            if (view_shot && gui)
+                gui->selection(view_shot->selected_type, view_shot->selected_id);
+#endif
+            const bool screenshot_of_window = !capture.screenshots.empty() && !capture.filament;
+#endif
 #ifdef DQ_MUJOCO_HAS_GUI
             if (gui)
                 gui->highlight_selection(m_, scn_);
 #endif
+
+            // The 3D view, without the GUI
+            auto draw_view = [&](const mjrRect& rect) {
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+                if (view_mode_ == VIEW_MODE::REALISTIC)
+                    _draw_realistic_view(rect, std::move(view_shot), screenshot_of_window ? &capture : nullptr);
+                else
+#endif
+                    mjr_render(rect, &scn_, &con_);
+                _draw_polylines(polylines);
+                draw_support_polygons(scn_, support_polygons);
+                draw_centers_of_mass(scn_, centers_of_mass);
+                _read_window(capture, CAPTURE_AREA::VIEW_3D, rect);
+            };
 
             const mjrRect window_rect = {0, 0, framebuffer_width_.load(), framebuffer_height_.load()};
             mjrRect viewport = window_rect;
@@ -2363,7 +2542,7 @@ public:
                                              _gui_trajectories(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
-                                             _gui_replay()});
+                                             _gui_replay(), image_renderer_ == RENDERER::FILAMENT});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -2402,11 +2581,7 @@ public:
                     std::lock_guard<std::mutex> physics_lock(physics_mutex_);
                     plot_sources_ = gui->update_plots(m_);
                 }
-                mjr_render(viewport, &scn_, &con_);
-                _draw_polylines(polylines);
-                draw_support_polygons(scn_, support_polygons);
-                draw_centers_of_mass(scn_, centers_of_mass);
-                _read_window(capture, CAPTURE_AREA::VIEW_3D, viewport);
+                draw_view(viewport);
                 gui->render();
                 gui_drawn = true;
                 gui_frames_++;
@@ -2414,11 +2589,7 @@ public:
             else
 #endif
             {
-                mjr_render(viewport, &scn_, &con_);
-                _draw_polylines(polylines);
-                draw_support_polygons(scn_, support_polygons);
-                draw_centers_of_mass(scn_, centers_of_mass);
-                _read_window(capture, CAPTURE_AREA::VIEW_3D, viewport);
+                draw_view(viewport);
             }
 
             if (show_profiler_ && !gui_drawn)
@@ -2440,6 +2611,10 @@ public:
                 }
             }
             _read_window(capture, CAPTURE_AREA::WINDOW, window_rect);
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+            if (capture.filament)
+                _render_capture(capture, std::move(shot), viewport);
+#endif
         }
 
         glfwSwapBuffers(window_);  // allowed from any thread
@@ -2459,7 +2634,89 @@ public:
         std::vector<std::shared_ptr<Screenshot>> screenshots;
         std::shared_ptr<VideoRecorder> recorder;
         CAPTURE_AREA recording_area = CAPTURE_AREA::WINDOW;
+        bool filament = false;  // they are rendered with Filament, instead of read from the window
     };
+
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+    /**
+     * @brief _wants_realistic_view returns whether the image of this frame must be rendered: not while the last one is, unless
+     *        a screenshot waits for it. Viewer thread only.
+     */
+    bool _wants_realistic_view(const bool& screenshot)
+    {
+        std::lock_guard<std::mutex> lock(realistic_view_.mutex);
+        return screenshot || !realistic_view_.pending;
+    }
+
+    /**
+     * @brief _draw_realistic_view draws the 3D view with Filament (REALISTIC). Viewer thread only.
+     * @param shot nullptr if there is no new image.
+     * @param capture If it is given, it has screenshots of the window, which need the image of this frame. If there is none
+     *        (the scene is being edited), they wait for the next frame.
+     *
+     * The classic renderer draws it first, without effects: it gives the depth, which hides what is drawn later (e.g., the
+     * trajectories), and it is what is seen until the first image is ready. The window waits for the image of its frame if they
+     * are fast enough, so that it does not lag behind the gizmos. Otherwise, it draws the last one.
+     */
+    void _draw_realistic_view(const mjrRect& rect, std::unique_ptr<FilamentRenderer::Shot> shot, FrameCapture* capture)
+    {
+        using std::chrono::milliseconds;
+        RealisticView& view = realistic_view_;
+        std::unique_lock<std::mutex> lock(view.mutex);
+        auto wait = [&](const milliseconds& time) {
+            return view.condition.wait_for(lock, time, [&]() { return !view.pending; });
+        };
+        const bool rendered = shot && rect.width > 0 && rect.height > 0 && (!capture || wait(milliseconds(5000)));
+        if (rendered)
+        {
+            view.pending = true;
+            shot->width = rect.width;
+            shot->height = rect.height;
+            shot->bottom_up = true;
+            const auto start = steady_clock::now();
+            lock.unlock();
+            filament_->render(std::move(shot), [&view, rect, start](std::vector<unsigned char>&& rgb) {
+                {
+                    std::lock_guard<std::mutex> view_lock(view.mutex);
+                    view.pending = false;
+                    view.slow = steady_clock::now() - start > milliseconds(12);
+                    if (!rgb.empty())
+                    {
+                        view.rgb = std::move(rgb);
+                        view.width = rect.width;
+                        view.height = rect.height;
+                    }
+                }
+                view.condition.notify_all();
+            });
+        }
+        else
+            lock.unlock();
+
+        std::array<mjtByte, mjNRNDFLAG> flags;
+        std::copy(scn_.flags, scn_.flags + mjNRNDFLAG, flags.begin());
+        for (const int flag : {mjRND_SHADOW, mjRND_REFLECTION, mjRND_SKYBOX, mjRND_HAZE, mjRND_FOG})
+            scn_.flags[flag] = 0;
+        mjr_render(rect, &scn_, &con_);
+        std::copy(flags.begin(), flags.end(), scn_.flags);
+
+        lock.lock();
+        if (capture || !view.slow)
+            wait(milliseconds(capture ? 5000 : 10));
+        if (!view.rgb.empty())
+        {
+            draw_image(rect, view.width, view.height, view.rgb.data());
+            draw_labels(rect, scn_, con_);
+        }
+        lock.unlock();
+        if (capture && !rendered && rect.width > 0 && rect.height > 0)
+        {
+            std::lock_guard<std::mutex> capture_lock(capture_mutex_);
+            screenshots_.insert(screenshots_.end(), capture->screenshots.begin(), capture->screenshots.end());
+            capture->screenshots.clear();
+        }
+    }
+#endif
 
     /**
      * @brief _next_capture returns what must be read of the frame that starts. Viewer thread only.
@@ -2473,14 +2730,64 @@ public:
         if (gui_enabled_ && gui_frames_ < 5)
             return capture;
 #endif
+        const bool filament = image_renderer_ == RENDERER::FILAMENT;
         capture.screenshots.swap(screenshots_);
-        if (recorder_ && recorder_->wants_frame())
+        if (recorder_ && recorder_->wants_frame() && !(filament && filament_frame_pending_))
         {
             capture.recorder = recorder_;
             capture.recording_area = recording_area_;
         }
+        capture.filament = filament && (capture.recorder || !capture.screenshots.empty());
         return capture;
     }
+
+#ifdef DQ_MUJOCO_HAS_FILAMENT
+    /**
+     * @brief _render_capture renders the 3D view with Filament, in its thread, for what was asked of the frame. If it
+     *        cannot now (the scene is being edited), the screenshots wait for the next frame. Viewer thread only.
+     */
+    void _render_capture(FrameCapture& capture, std::unique_ptr<FilamentRenderer::Shot> shot, const mjrRect& viewport)
+    {
+        if (shot)
+        {
+            shot->width = viewport.width;
+            shot->height = viewport.height;
+            shot->bottom_up = true;
+        }
+        if (capture.recorder)
+            filament_frame_pending_ = true;
+        const bool empty = viewport.width <= 0 || viewport.height <= 0;  // e.g., the window is minimized
+        filament_->render(std::move(shot), [this, capture, viewport, empty](std::vector<unsigned char>&& rgb) {
+            if (!empty && rgb.empty())
+            {
+                std::lock_guard<std::mutex> lock(capture_mutex_);
+                screenshots_.insert(screenshots_.end(), capture.screenshots.begin(), capture.screenshots.end());
+            }
+            else
+            {
+                {
+                    std::lock_guard<std::mutex> lock(capture_mutex_);
+                    for (const auto& screenshot : capture.screenshots)
+                    {
+                        screenshot->image = {viewport.width, viewport.height, rgb};
+                        screenshot->done = true;
+                    }
+                }
+                capture_condition_.notify_all();
+                if (capture.recorder && !rgb.empty())
+                {
+                    WindowImage image = capture.recorder->buffer();
+                    image.width = viewport.width;
+                    image.height = viewport.height;
+                    image.rgb = std::move(rgb);
+                    capture.recorder->add_frame(std::move(image));
+                }
+            }
+            if (capture.recorder)
+                filament_frame_pending_ = false;
+        });
+    }
+#endif
 
     /**
      * @brief _read_window reads the pixels of an area of the frame being drawn, for what was asked of that area.
@@ -2488,6 +2795,8 @@ public:
      */
     void _read_window(FrameCapture& capture, const CAPTURE_AREA& area, const mjrRect& rect)
     {
+        if (capture.filament)
+            return;  // see _render_capture()
         auto read = [&](WindowImage& image) {
             image.width = std::max(0, rect.width);
             image.height = std::max(0, rect.height);
@@ -2526,7 +2835,18 @@ public:
         screenshot->area = area;
         std::unique_lock<std::mutex> lock(capture_mutex_);
         screenshots_.push_back(screenshot);
-        capture_condition_.wait_for(lock, std::chrono::seconds(10), [&]() { return screenshot->done || closing_; });
+        const auto done = [&]() { return screenshot->done || closing_; };
+        if constexpr (FilamentRenderer::needs_main_thread)
+            for (const auto start = steady_clock::now();
+                 !capture_condition_.wait_for(lock, std::chrono::milliseconds(2), done)
+                 && steady_clock::now() - start < std::chrono::seconds(10);)
+            {
+                lock.unlock();
+                FilamentRenderer::serve_main_thread();
+                lock.lock();
+            }
+        else
+            capture_condition_.wait_for(lock, std::chrono::seconds(10), done);
         if (!screenshot->done)
         {
             screenshots_.erase(std::remove(screenshots_.begin(), screenshots_.end(), screenshot), screenshots_.end());
@@ -3692,11 +4012,13 @@ public:
                 impl._stop_viewer();  // the OpenGL context is now current in this thread
             if (impl.cameras_)
                 impl.cameras_->pause();
+            impl._stop_filament();
         }
         SceneChange(const SceneChange&) = delete;
         SceneChange& operator=(const SceneChange&) = delete;
         ~SceneChange()
         {
+            impl._start_filament();
             if (impl.cameras_)
             {
                 try
@@ -6820,8 +7142,14 @@ void DQ_MujocoInterface::close_window()
  * DYNAMIC also shows the centers of mass and the support polygons of the robots, and hides them again when it ends, unless they
  * were already shown or they are changed in the meantime with set_view_option() or in the GUI.
  *
+ * REALISTIC draws the 3D view with Filament, as set_image_renderer() does with the images. It takes more of the GPU, and
+ * editing the scene takes some tenths of a second more. It has no preview light nor floor. Call set_view_mode() from the main
+ * thread to start or to end it.
+ *
  * It only changes the drawing: neither the simulation nor the images of the cameras. It can be called before
  * load_model(), and it is kept when the scene is edited or another model is loaded.
+ *
+ * @throws std::runtime_error If the mode is REALISTIC and Filament is not available (see is_renderer_available())
  */
 void DQ_MujocoInterface::set_view_mode(const VIEW_MODE& mode)
 {
@@ -7759,7 +8087,8 @@ std::vector<std::string> DQ_MujocoInterface::get_camera_names() const
  * @param rate_hz Images per second (in wall-clock time), at most 500. If the computer cannot render
  *        them that fast, images are skipped: the count of the images tells how many were rendered.
  * @param with_depth Also read the depth of each pixel, as distances in meters.
- * @param quality FULL (as the viewer, the default) or FAST (without shadows, reflections and skybox).
+ * @param quality FULL (as the viewer, the default) or FAST (without shadows, reflections and skybox). The renderer is that
+ *        of set_image_renderer(), for all the cameras.
  *
  * The size of the images is the resolution of the camera in the model (set by add_camera(), or the
  * resolution attribute of a `<camera>`), or 640x480 if it has none. A camera looks along the -z axis
@@ -9614,6 +9943,55 @@ void DQ_MujocoInterface::save_screenshot(const std::string& file, const CAPTURE_
 {
     _check_model();
     impl_->_save_screenshot(file, area);
+}
+
+/**
+ * @brief Choose the renderer of the images: the screenshots, the videos and the cameras. The window is not changed: see
+ *        VIEW_MODE::REALISTIC in set_view_mode().
+ * @param renderer See RENDERER. It is CLASSIC by default.
+ *
+ * Example usage:
+ * @code
+ * if (DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT))
+ *     mi.set_image_renderer(DQ_MujocoInterface::RENDERER::FILAMENT);
+ * mi.save_screenshot("robot.png");
+ * @endcode
+ *
+ * With FILAMENT, the screenshots and the videos always have only the 3D view, as with CAPTURE_AREA::VIEW_3D, in the view mode
+ * NORMAL (or WIREFRAME). They have the reference frames, the trajectories and the harnesses, but not the labels, the centers
+ * of mass, the support polygons nor the preview light and floor. The images are rendered in another thread: neither the
+ * simulation nor the window wait for them.
+ *
+ * The look depends on the materials: see DQ_MujocoSceneBuilder::set_material(). An XML file can also have the materials and
+ * lights of MuJoCo for this renderer (the attributes metallic and roughness of `<material>`, and intensity of `<light>`).
+ *
+ * Call it from the main thread. It can be called before load_model(), and it is kept when another model is loaded. While
+ * Filament is used, editing the scene takes some tenths of a second more, since the scene is loaded in it again.
+ *
+ * @throws std::runtime_error If the renderer is not available (see is_renderer_available()), with the reason
+ */
+void DQ_MujocoInterface::set_image_renderer(const RENDERER& renderer)
+{
+    impl_->_set_image_renderer(renderer);
+}
+
+/**
+ * @brief The renderer of the images, including a change made in the GUI.
+ */
+DQ_MujocoInterface::RENDERER DQ_MujocoInterface::get_image_renderer() const
+{
+    return impl_->image_renderer_;
+}
+
+/**
+ * @brief Whether set_image_renderer() can use a renderer in this computer.
+ *
+ * CLASSIC is always available. FILAMENT needs a library built with the option DQ_MUJOCO_BUILD_FILAMENT of CMake (Linux, and macOS
+ * with Apple silicon). On Linux it needs Vulkan: a GPU with its drivers, or Mesa's software renderer, which is much slower.
+ */
+bool DQ_MujocoInterface::is_renderer_available(const RENDERER& renderer)
+{
+    return renderer == RENDERER::CLASSIC || FilamentRenderer::unavailable_reason().empty();
 }
 
 /**

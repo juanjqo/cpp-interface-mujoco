@@ -16,6 +16,7 @@
 | EGL (optional, Linux) | System package. It renders the cameras in HEADLESS mode (no display needed); without it, cameras need WINDOW mode |
 | [ffmpeg](https://ffmpeg.org) (optional) | System package (`sudo apt install ffmpeg` or `brew install ffmpeg`). It is only needed to [record videos](gui.md#screenshots-and-videos), not to build the library |
 | [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) and [ImPlot](https://github.com/epezent/implot) 1.1 | For the GUI (`DQ_MUJOCO_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
+| [Filament](https://github.com/google/filament) (optional, Linux and macOS) | For the [realistic images](gui.md#realistic-images) (`DQ_MUJOCO_BUILD_FILAMENT`, OFF by default). CMake downloads the library of the official release of MuJoCo (30 MB), which is installed with this one. See [Realistic images (Filament)](#realistic-images-filament) |
 
 Ubuntu:
 
@@ -53,6 +54,7 @@ cd ~/git/cpp-interface-mujoco
 #    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
 #    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
+#    For the realistic images (Linux, macOS), add -DDQ_MUJOCO_BUILD_FILAMENT=ON (see "Realistic images (Filament)" below)
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr/local
@@ -76,6 +78,7 @@ sudo ldconfig
 #    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
 #    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
+#    For the realistic images (Linux, macOS), add -DDQ_MUJOCO_BUILD_FILAMENT=ON (see "Realistic images (Filament)" below)
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=$HOME/opt
@@ -110,6 +113,48 @@ install -Dm644 docs/images/logo.svg ~/.local/share/icons/hicolor/scalable/apps/c
 
 The first configure downloads and compiles MuJoCo, so it takes a few minutes. After updating the library (e.g.,
 `git pull`), build and install it again.
+
+## Realistic images (Filament)
+
+The [realistic images](gui.md#realistic-images), and the [view mode](visualization.md#view-modes) `REALISTIC` of the window,
+are optional, and are not built by default. On Linux (x86_64; arm64 is not tested yet) they need Vulkan, which comes with the
+drivers of the GPU. Without a GPU, install the software renderer, which is slower:
+
+```shell
+sudo apt install mesa-vulkan-drivers
+```
+
+Configure with the option, also in an existing `build` folder, and build:
+
+```shell
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDQ_MUJOCO_BUILD_FILAMENT=ON
+cmake --build build -j$(nproc)
+```
+
+The first configure downloads 30 MB more. The option is kept in the `build` folder: the next times, only build. Then try the
+example, whose window opens in the mode `REALISTIC`:
+
+```shell
+cd build/examples && ./realistic_images
+```
+
+If it says that Filament is not available, or the last button in the top-right corner of the 3D view is disabled, the library
+was built without the option, or there is no Vulkan. `vulkaninfo --summary` (of the package `vulkan-tools`) lists its devices.
+
+To use it in other projects, install the library again (step 4 above). They need no option: `find_package()` is the same, and
+`DQ_MujocoInterface::is_renderer_available()` tells them whether Filament can be used.
+
+To build without it again, configure with `-DDQ_MUJOCO_BUILD_FILAMENT=OFF`.
+
+### macOS
+
+It needs a Mac with Apple silicon, where the tests pass. The option and the commands are the same (use
+`-j$(sysctl -n hw.ncpu)`), and nothing else has to be installed: Filament uses OpenGL there. The images larger than the screens,
+and the start of Filament, need the main thread: call `should_close_window()` regularly. To check it:
+
+```shell
+ctest --test-dir build --output-on-failure -R "realistic|image_renderer"
+```
 
 ## Docker
 
@@ -146,6 +191,15 @@ software, because Docker has no access to the GPU of the Mac.
 Without a GPU, the window is faster if you turn off Shadow and Reflection in the Visualization panel.
 
 To run another example, give its name, e.g., `docker compose run --rm demo ./gui` (with the same `-f` file).
+
+The [realistic images](gui.md#realistic-images) (Filament) are not in the image by default, which would be larger. To build it
+with them, set `FILAMENT=ON` (also with the other `-f` files):
+
+```shell
+FILAMENT=ON docker compose run --build --rm demo ./realistic_images
+```
+
+Without a GPU, and on macOS, they are drawn in software, which is slower.
 
 The screenshots and videos taken from the GUI are saved in `docker/captures` of this repository.
 

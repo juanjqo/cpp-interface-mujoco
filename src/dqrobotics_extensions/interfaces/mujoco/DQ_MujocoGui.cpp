@@ -326,7 +326,7 @@ bool can_open(const std::filesystem::path& file)
 }
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING,
-                  BACK, FORWARD, UP, STAR, STAR_ON, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION };
+                  BACK, FORWARD, UP, STAR, STAR_ON, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
 
@@ -498,6 +498,13 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
     case Icon::VIEW_COLLISION:  // a ball in a convex hull
         draw->AddNgon(c, 1.3f * r, col, 6, std::max(1.0f, 0.16f * r));
         draw->AddCircleFilled(c, 0.65f * r, col);
+        break;
+    case Icon::VIEW_REALISTIC:  // a shiny ball
+        draw->AddCircle(c, 1.15f * r, col, 0, std::max(1.0f, 0.16f * r));
+        draw->PathArcTo(c, 1.15f * r, -IM_PI * 0.15f, IM_PI * 0.85f);
+        draw->PathArcTo(c - ImVec2(0.35f * r, 0.35f * r), 1.05f * r, IM_PI * 0.75f, -IM_PI * 0.05f);
+        draw->PathFillConcave(col);
+        draw->AddCircleFilled(c - ImVec2(0.4f * r, 0.4f * r), 0.22f * r, col);
         break;
     }
     if (hovered && tooltip)
@@ -1859,7 +1866,7 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
     const float margin = 6.0f * content_scale_;
     const ImVec2 padding(2, 2);
     const float spacing = 1;
-    const float width = 4 * ICON_BUTTON_WIDTH * ImGui::GetFrameHeight() + 3 * spacing + 2 * padding.x;
+    const float width = 5 * ICON_BUTTON_WIDTH * ImGui::GetFrameHeight() + 4 * spacing + 2 * padding.x;
     ImVec2 corner(view_rect[2] - margin, view_rect[1] + margin);  // the top-right one of the row
     if (show_navigation_ && frame.cam.type != mjCAMERA_FIXED)  // the navigation gizmo is there
     {
@@ -1881,9 +1888,10 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, 0));
     if (ImGui::Begin("##view_mode_toolbar", nullptr, flags))
     {
-        auto button = [&](const char* id, const Icon& icon, const VIEW_MODE& mode, const char* tooltip) {
-            if (icon_button(id, icon, tooltip, true, frame.view_mode == mode))
-                _call([mode](DQ_MujocoInterface& mi) { mi.set_view_mode(mode); });
+        auto button = [&](const char* id, const Icon& icon, const VIEW_MODE& mode, const char* tooltip,
+                          const bool& enabled = true) {
+            if (icon_button(id, icon, tooltip, enabled, frame.view_mode == mode))
+                _call([mode](DQ_MujocoInterface& mi) { mi.set_view_mode(mode); }, "The view mode was not changed");
         };
         button("##wireframe", Icon::VIEW_WIREFRAME, VIEW_MODE::WIREFRAME, "Wireframe");
         ImGui::SameLine();
@@ -1896,6 +1904,11 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
         ImGui::SameLine();
         button("##collision", Icon::VIEW_COLLISION, VIEW_MODE::COLLISION,
                "Collision: only the geometries that can collide,\nand the meshes as their convex hulls");
+        ImGui::SameLine();
+        const bool filament = DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT);
+        button("##realistic", Icon::VIEW_REALISTIC, VIEW_MODE::REALISTIC,
+               filament ? "Realistic: with a physically based renderer (Filament)"
+                        : "Realistic: it needs a library built with DQ_MUJOCO_BUILD_FILAMENT (and Vulkan, on Linux)", filament);
     }
     ImGui::End();
     ImGui::PopStyleVar(3);
@@ -3166,7 +3179,19 @@ void MujocoGui::_menu_bar(const Frame& frame)
                 _request_capture(CaptureRequest::Action::RECORD_GIF);
         }
         ImGui::Separator();
+        ImGui::BeginDisabled(frame.filament);  // it always renders only the 3D view
         ImGui::MenuItem("Only the 3D view", nullptr, &capture_only_view_, !frame.recording);
+        ImGui::EndDisabled();
+        using RENDERER = DQ_MujocoInterface::RENDERER;
+        const bool available = DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT);
+        if (ImGui::MenuItem("Realistic images (Filament)", nullptr, frame.filament, available && !frame.recording))
+            _call([renderer = frame.filament ? RENDERER::CLASSIC : RENDERER::FILAMENT](DQ_MujocoInterface& mi) {
+                mi.set_image_renderer(renderer);
+            }, "The renderer was not changed");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", available ? "The screenshots, the videos and the cameras, with a physically based renderer.\n"
+                                                "The window does not change"
+                                              : "It needs a library built with DQ_MUJOCO_BUILD_FILAMENT (and Vulkan, on Linux)");
         ImGui::Separator();
         if (frame.replay.recording)
         {

@@ -10,3 +10,5 @@ docs/images/*.gif
 *.md
 *.user
 MUJOCO_LOG.TXT
+# Only for the tests
+tests/recordings

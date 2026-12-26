@@ -209,6 +209,11 @@ void VideoRecorder::_start_ffmpeg()
         throw std::runtime_error(std::string("Failed to create a pipe for ffmpeg: ") + std::strerror(errno) + ".");
     fcntl(fds[0], F_SETFD, FD_CLOEXEC);
     fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+#ifdef F_SETNOSIGPIPE
+    // If ffmpeg ends, write() only fails: macOS sends SIGPIPE to the process, not to the thread that writes, so blocking it
+    // in that thread (see _write_frames()) is not enough
+    fcntl(fds[1], F_SETNOSIGPIPE, 1);
+#endif
 #endif
 
     posix_spawn_file_actions_t actions;
@@ -342,7 +347,7 @@ void VideoRecorder::add_frame(WindowImage&& image)
 void VideoRecorder::_write_frames()
 {
 #ifndef _WIN32
-    // If ffmpeg ends, write() fails instead of ending the program
+    // If ffmpeg ends, write() fails instead of ending the program (on macOS, with F_SETNOSIGPIPE)
     sigset_t signals;
     sigemptyset(&signals);
     sigaddset(&signals, SIGPIPE);

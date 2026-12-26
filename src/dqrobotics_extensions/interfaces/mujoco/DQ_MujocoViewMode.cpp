@@ -9,7 +9,9 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 
 
 #include "DQ_MujocoViewMode.h"
+#include "GLFW/glfw3.h"  // the OpenGL 1.1 functions
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace DQ_robotics_extensions
@@ -180,6 +182,79 @@ void apply_view_mode(const VIEW_MODE& mode, const mjModel* m, const mjData* d, c
         }
         add_invisible_geoms(m, d, options, collides, drawn, scn);
     }
+}
+
+void draw_image(const mjrRect& rect, const int& width, const int& height, const unsigned char* rgb)
+{
+    if (rect.width <= 0 || rect.height <= 0 || width <= 0 || height <= 0)
+        return;
+    glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_PIXEL_MODE_BIT
+                 | GL_VIEWPORT_BIT | GL_TRANSFORM_BIT);
+    glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_FOG);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_CULL_FACE);
+    glDepthMask(GL_FALSE);
+    glViewport(rect.left, rect.bottom, rect.width, rect.height);
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    glRasterPos2f(-1, -1);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+    // It has another size while the window is being resized
+    glPixelZoom(static_cast<float>(rect.width) / static_cast<float>(width),
+                static_cast<float>(rect.height) / static_cast<float>(height));
+    glDrawPixels(width, height, GL_RGB, GL_UNSIGNED_BYTE, rgb);
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glPopClientAttrib();
+    glPopAttrib();
+}
+
+void draw_labels(const mjrRect& rect, const mjvScene& scn, const mjrContext& con)
+{
+    float view[16], projection[16];
+    glGetFloatv(GL_MODELVIEW_MATRIX, view);
+    glGetFloatv(GL_PROJECTION_MATRIX, projection);
+    auto transform = [](const float m[16], const float (&p)[4], float (&result)[4]) {
+        for (int i = 0; i < 4; i++)
+            result[i] = m[i]*p[0] + m[4 + i]*p[1] + m[8 + i]*p[2] + m[12 + i]*p[3];
+    };
+    glPushAttrib(GL_ALL_ATTRIB_BITS);  // mjr_text() changes them, and the matrices
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glViewport(rect.left, rect.bottom, rect.width, rect.height);
+    for (int i = 0; i < scn.ngeom; i++)
+    {
+        const mjvGeom& geom = scn.geoms[i];
+        if (!geom.label[0])
+            continue;
+        float in_camera[4], p[4];
+        transform(view, {geom.pos[0], geom.pos[1], geom.pos[2], 1}, in_camera);
+        transform(projection, in_camera, p);
+        const float x = p[0]/p[3], y = p[1]/p[3];
+        if (p[3] > 0 && std::abs(x) < 1 && std::abs(y) < 1)
+            mjr_text(mjFONT_SHADOW, geom.label, &con, 0.5f*(x + 1), 0.5f*(y + 1), 1, 1, 1);
+    }
+    glMatrixMode(GL_MODELVIEW);
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glPopAttrib();
 }
 
 }  // namespace DQ_robotics_extensions

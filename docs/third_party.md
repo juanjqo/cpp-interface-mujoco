@@ -17,6 +17,10 @@ MIT), which are downloaded at build time and built into the library. Its font is
 [Roboto](https://fonts.google.com/specimen/Roboto) (Apache-2.0, see
 [its notice](../cmake/third_party/roboto/NOTICE)), from the sources of Dear ImGui.
 
+The [realistic images](gui.md#realistic-images), if the library was built with them, are rendered with
+[Filament](https://github.com/google/filament) (Apache-2.0), through the library `libmujoco_filament.so` of the official release
+of MuJoCo, which is installed with this one, with its license and the notices of its dependencies.
+
 The installation includes the licenses, in `share/doc/dqrobotics-interface-mujoco`: those of this library, and those
 of MuJoCo and of the libraries built into it (`third_party/`: libccd, LodePNG, MarchingCubeCpp, miniz, Qhull,
 tinyobjloader and TinyXML-2), of the libraries and the font of the GUI, and of the G1 model.

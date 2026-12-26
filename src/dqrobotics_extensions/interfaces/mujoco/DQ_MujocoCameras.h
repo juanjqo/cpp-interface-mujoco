@@ -11,6 +11,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 
 #pragma once
 #include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h>
+#include "DQ_MujocoFilament.h"
 #include "mujoco/mujoco.h"
 #include <marinholab/sas/core/sas_thread_manager.hpp>
 #include <atomic>
@@ -36,6 +37,8 @@ namespace DQ_robotics_extensions
  *
  * A camera is rendered for the program (start_camera()), for a window of the GUI (show_in_window()), or for
  * both: they share the images, rendered with the settings of the program.
+ *
+ * With set_filament(), the colors are rendered with Filament. The depth is always rendered with OpenGL.
  *
  * The context and the GPU resources are created in the calling (main) thread, so that errors are
  * reported at once; the thread is stopped while they change (start_camera(), stop_camera(), and
@@ -65,6 +68,9 @@ public:
     // Renders the cameras of the windows of the GUI (true: with depth), and stops the others that the program
     // did not start
     void show_in_windows(const std::map<std::string, bool>& windows, const CAMERA_QUALITY& quality);
+
+    // Renders the colors with Filament, or with OpenGL (nullptr). The renderer must outlive this one
+    void set_filament(FilamentRenderer* filament);
 
     // The size of the images of a camera of the model
     static void resolution(const mjModel* m, const int& id, int& width, int& height);
@@ -107,6 +113,7 @@ private:
     mjModel* const& m_;
     mjData* const& d_;  // the data are not const: mjv_updateScene() takes it so
     std::mutex& physics_mutex_;
+    FilamentRenderer* filament_ = nullptr;  // changed only while the thread is stopped
     mjvOption option_;  // what the cameras show: the visual geometries, no sites, frames or labels
 
     // OpenGL context: a hidden GLFW window, or EGL (opaque handles, see DQ_MujocoCameras.cpp)
@@ -134,8 +141,9 @@ private:
 
     void _create_context();
     void _destroy_context();
-    void _make_current() const;
+    bool _make_current() const;
     void _release_current() const;
+    bool _context_is_lost() const;
     // Runs f with the context current in the calling (main) thread, and restores the context that
     // was current before (e.g., that of the window, while edit_scene() rebuilds the viewer)
     template<typename F>

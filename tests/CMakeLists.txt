@@ -18,7 +18,8 @@ target_link_libraries(test_interface PRIVATE dqrobotics_extensions::interface-mu
 add_dependencies(test_interface copy_test_models)
 # Some internal classes are tested too (those of the plots and of the preview environment, which uses MuJoCo)
 target_include_directories(test_interface PRIVATE ${PROJECT_SOURCE_DIR}/src/dqrobotics_extensions/interfaces/mujoco)
-target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}"
+                           RECORDINGS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/recordings")
 
 # Embeds tests/models/embedded, to test dq_mujoco_embed_model (DQ_MUJOCO_BUILD_ROBOTS includes it)
 dq_mujoco_embed_model(test_interface
@@ -88,6 +89,7 @@ set(TESTS
     scene_builder_objects_on_bodies
     scene_builder_object_on_a_body_with_a_class
     scene_builder_friction
+    scene_builder_materials
     scene_builder_planes
     scene_builder_terrain
     scene_builder_meshes
@@ -145,6 +147,10 @@ set(TESTS
     gui_in_window_mode
     camera_windows
     window_screenshots
+    realistic_light
+    image_renderer
+    image_renderer_in_window
+    realistic_view
     window_recording
     plot_samples
     plot_history
@@ -168,6 +174,8 @@ set(TESTS
     record_and_replay
     recordings_of_files
     recordings_of_the_program
+    recordings_of_other_versions
+    recordings_say_their_version
     replay_in_real_time
     recent_files
     trails_of_a_replay
@@ -192,6 +200,16 @@ endforeach()
 set_tests_properties(headless_mode_needs_no_display PROPERTIES
     ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:"
 )
+
+# Without a display, stopping Filament breaks the OpenGL context of the cameras with the driver of NVIDIA
+if(NOT APPLE)
+    add_test(NAME image_renderer_without_display
+             COMMAND test_interface image_renderer
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/models)
+    set_tests_properties(image_renderer_without_display PROPERTIES
+        ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:"
+    )
+endif()
 
 # Undefined behavior in the destructor does not always crash, so also check it with valgrind
 find_program(VALGRIND valgrind)

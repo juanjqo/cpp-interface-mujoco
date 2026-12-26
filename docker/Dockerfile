@@ -3,6 +3,7 @@
 #
 # Build it from the root of this repository (or with the compose files of this folder):
 #   docker build -f docker/Dockerfile -t cpp-interface-mujoco .
+# For the realistic images (Filament), add: --build-arg FILAMENT=ON
 FROM ubuntu:24.04
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
@@ -42,6 +43,16 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 ########################################################################################################
+# Optional: the realistic images (Filament) need Vulkan. These are its loader and Mesa's drivers, which include the one
+# that renders without a GPU; the driver of NVIDIA comes from the NVIDIA Container Toolkit.
+ARG FILAMENT=OFF
+RUN if [ "$FILAMENT" = ON ]; then \
+        apt-get update && \
+        apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers && \
+        rm -rf /var/lib/apt/lists/*; \
+    fi
+
+########################################################################################################
 # Build and install the library, which downloads and builds MuJoCo, and keep the examples. The compilation is cached
 # (ccache), so the image is built faster after a change in the source.
 COPY . /opt/cpp-interface-mujoco/source
@@ -51,6 +62,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
         -DCMAKE_INSTALL_PREFIX=/usr/local \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+        -DDQ_MUJOCO_BUILD_FILAMENT="$FILAMENT" \
         -DDQ_MUJOCO_BUILD_TESTS=OFF && \
     cmake --build /tmp/build -j"$(nproc)" && \
     cmake --install /tmp/build && \

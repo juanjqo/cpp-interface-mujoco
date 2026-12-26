@@ -41,4 +41,16 @@ mjvOption view_mode_options(const DQ_MujocoInterface::VIEW_MODE& mode, const mjv
 void apply_view_mode(const DQ_MujocoInterface::VIEW_MODE& mode, const mjModel* m, const mjData* d,
                      const mjvOption& options, mjvScene& scn);
 
+/**
+ * @brief draw_image draws an image (RGB, with the rows from bottom to top) over what is drawn in a rectangle of the window,
+ *        which it fills, without changing its depth. The matrices of the camera are kept.
+ */
+void draw_image(const mjrRect& rect, const int& width, const int& height, const unsigned char* rgb);
+
+/**
+ * @brief draw_labels draws the labels of a scene, as mjr_render() does. It must have drawn the scene before in that rectangle,
+ *        since the matrices of the camera are those that it leaves.
+ */
+void draw_labels(const mjrRect& rect, const mjvScene& scn, const mjrContext& con);
+
 }  // namespace DQ_robotics_extensions

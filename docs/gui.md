@@ -147,7 +147,7 @@ window does the same as the function in each frame.
 | View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |
 | Messages | `log_message()`, `get_messages()`, `clear_messages()` |
-| Capture | `save_screenshot()`, `start_recording()`, `stop_recording()` |
+| Capture | `save_screenshot()`, `start_recording()`, `stop_recording()`, `set_image_renderer()` |
 | Capture, of the simulation | `start_state_recording()`, `stop_state_recording()`, `load_state_recording()`, `export_state_recording()` |
 | Bar of the replay | `set_replay_time()`, `set_replay_speed()`, `end_replay()` |
 
@@ -286,6 +286,40 @@ other colors appear later.
 
 The images are read as they are drawn, not from the screen: other windows are not seen, and macOS asks for no permission.
 There is no window to record in headless mode: use the [cameras](sensors_and_cameras.md#cameras) there.
+
+### Realistic images
+
+The screenshots, the videos and the cameras can be rendered with [Filament](https://github.com/google/filament), a physically
+based renderer included in MuJoCo: metals reflect what is around them, and the shadows are finer. The window does it with the
+[view mode](visualization.md#view-modes) `REALISTIC`, the last button of the top-right corner of its 3D view; both are independent.
+
+```cpp
+using RENDERER = DQ_MujocoInterface::RENDERER;
+
+scene.set_material("gold_ball", 1.0, 0.2);  // DQ_MujocoSceneBuilder: a metal, polished
+scene.set_material("arm_link1", 0.0, 0.3);  // plastic or paint, glossy
+...
+if (DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    mi.set_image_renderer(RENDERER::FILAMENT);
+mi.save_screenshot("robot.png");
+```
+
+In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulkan, or macOS (Apple silicon), and a library
+[built](installation.md#realistic-images-filament) with `-DDQ_MUJOCO_BUILD_FILAMENT=ON`.
+
+- **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot or the floor. The
+  [generic robots](robots.md) have theirs: glossy white covers and metallic joints. An XML file can also have the attributes
+  `metallic` and `roughness` in its `<material>`, normal maps, and lights with `intensity`.
+- **Lights:** those without `intensity` get one, and the headlight is dimmed so that they cast shadows. The light around the
+  scene is that of a photo studio, with some soft boxes that the materials reflect (they are not in the background). The elements
+  `filament.*` of the `<custom>` of a model replace those values (see MuJoCo's documentation).
+- **What they show:** only the 3D view, without the GUI (to record the GUI too, use the view mode `REALISTIC` and the classic
+  images), with the reference frames, trajectories and harnesses, but without the
+  labels, the centers of mass, the support polygons and the [preview light and floor](visualization.md#models-without-a-light-or-a-floor).
+  The view modes `DYNAMIC` and `COLLISION` are as `NORMAL`.
+- **Performance:** they are rendered in another thread, so neither the simulation nor the window wait for them. Without a GPU,
+  they are much slower than those of the classic renderer.
+- **Editing the scene** takes some tenths of a second more while Filament is used, since the scene is loaded in it again.
 
 ## Replay
 

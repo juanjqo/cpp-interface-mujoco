@@ -8,6 +8,7 @@ It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotic
 */
 
 #include "DQ_MujocoRecording.h"
+#include "dq_mujoco_commit.h"
 #include "mujoco/mjxmacro.h"
 
 #include <algorithm>
@@ -24,6 +25,7 @@ namespace DQ_robotics_extensions
 namespace
 {
 constexpr char MAGIC[8] = {'D', 'Q', 'M', 'J', 'R', 'E', 'C', '1'};
+constexpr std::size_t MAGIC_NAME = sizeof(MAGIC) - 1;  // the last character is the version of the format
 constexpr std::size_t BLOCK_HEADER = 4 + sizeof(std::uint64_t);  // the type and the size
 
 /**
@@ -44,6 +46,12 @@ void for_each_array(const mjModel* m, F&& f)
     f("opt", &m->opt, sizeof(m->opt));
     f("vis", &m->vis, sizeof(m->vis));
     f("stat", &m->stat, sizeof(m->stat));
+}
+
+std::string mujoco_name(const int& version)  // e.g., 4002000: MuJoCo 4.2.0
+{
+    return "MuJoCo " + std::to_string(version / 1000000) + "." + std::to_string(version / 1000 % 1000) + "."
+           + std::to_string(version % 1000);
 }
 
 std::string names_of(const mjModel* m)
@@ -188,6 +196,8 @@ StateRecorder::StateRecorder(const std::string& file, const mjModel* reference, 
     header.value(static_cast<std::int32_t>(mj_version()));
     header.value(timestep_);
     header.value(static_cast<std::int32_t>(layout_.size));
+    header.text(DQ_MUJOCO_VERSION);
+    header.text(DQ_MUJOCO_COMMIT);
     header_ = std::move(header.bytes);
 
     ByteWriter arrays;
@@ -467,7 +477,7 @@ StateRecording::StateRecording(const std::string& file) : file_(file)
     char magic[sizeof(MAGIC)] = {};
     in_.seekg(0);
     in_.read(magic, sizeof(magic));
-    if (!in_ || std::memcmp(magic, MAGIC, sizeof(MAGIC)) != 0)
+    if (!in_ || std::memcmp(magic, MAGIC, MAGIC_NAME) != 0)
         throw std::runtime_error("The file \"" + file + "\" is not a recording of a simulation (see "
                                  "start_state_recording()).");
 
@@ -488,6 +498,13 @@ StateRecording::StateRecording(const std::string& file) : file_(file)
             mujoco_version_ = reader.value<std::int32_t>();
             timestep_ = reader.value<double>();
             row_size_ = reader.value<std::int32_t>();
+            if (!reader.at_end())
+            {
+                library_version_ = reader.text();
+                library_commit_ = reader.text();
+            }
+            if (magic[MAGIC_NAME] != MAGIC[MAGIC_NAME])
+                _throw_other_version("the format of the file is another one");
         }
         else if (type == "MODL")
         {
@@ -530,6 +547,17 @@ StateRecording::StateRecording(const std::string& file) : file_(file)
         throw std::runtime_error("The recording \"" + file + "\" has no steps.");
 }
 
+void StateRecording::_throw_other_version(const std::string& reason) const
+{
+    std::string recorded = library_version_.empty() ? "1.10.4 or an older one (" : library_version_ + " (";
+    if (!library_commit_.empty())
+        recorded += "commit " + library_commit_ + ", ";
+    recorded += mujoco_name(mujoco_version_) + ")";
+    throw std::runtime_error("The recording \"" + file_ + "\" cannot be replayed with this version of cpp-interface-mujoco, "
+                             DQ_MUJOCO_VERSION " (" + mujoco_name(mj_version()) + "): " + reason
+                             + ". Use the version that recorded it: " + recorded + ".");
+}
+
 std::vector<char> StateRecording::_read(const std::uint64_t& offset, const std::uint64_t& size) const
 {
     std::vector<char> bytes(size);
@@ -561,7 +589,14 @@ DQ_MujocoModel StateRecording::model() const
 
 void StateRecording::compile(CompiledModel& compiled) const
 {
-    compile_model(model(), compiled);
+    try
+    {
+        compile_model(model(), compiled);
+    }
+    catch (const std::exception& e)
+    {
+        _throw_other_version(e.what());
+    }
     const std::vector<char> bytes = _read(arrays_offset_, arrays_size_);
     ByteReader reader(bytes);
     reader.value<std::int32_t>();
@@ -570,9 +605,7 @@ void StateRecording::compile(CompiledModel& compiled) const
     for (long& size : sizes)
         size = static_cast<long>(reader.value<std::int64_t>());
     if (!same_elements(compiled.model, names, sizes) || RowLayout(compiled.model).size != row_size_)
-        throw std::runtime_error("The recording \"" + file_ + "\" is of the version " + std::to_string(mujoco_version_)
-                                 + " of MuJoCo, and it cannot be replayed with this one ("
-                                 + std::to_string(mj_version()) + ").");
+        _throw_other_version("its model has other elements");
     if (mujoco_version_ != mj_version())
         return;  // the arrays can have another meaning
     std::map<std::string, std::pair<const char*, std::uint64_t>> arrays;
