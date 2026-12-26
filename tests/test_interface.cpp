@@ -4769,6 +4769,7 @@ static void image_renderer()
         });
     const auto edited = next_image();
     CHECK(edited.rgb[3*center + 1] > 2*edited.rgb[3*center]);  // green
+    CHECK(std::abs(edited.depth[center] - filament.depth[center]) < 1e-3);  // OpenGL, also with Filament
     mi.stop_simulation();
     mi.load_model(renderer_scene().build());
     CHECK(mi.get_image_renderer() == RENDERER::FILAMENT);

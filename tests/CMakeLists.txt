@@ -198,6 +198,16 @@ set_tests_properties(headless_mode_needs_no_display PROPERTIES
     ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:"
 )
 
+# Without a display, stopping Filament breaks the OpenGL context of the cameras with the driver of NVIDIA
+if(NOT APPLE)
+    add_test(NAME image_renderer_without_display
+             COMMAND test_interface image_renderer
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/models)
+    set_tests_properties(image_renderer_without_display PROPERTIES
+        ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:"
+    )
+endif()
+
 # Undefined behavior in the destructor does not always crash, so also check it with valgrind
 find_program(VALGRIND valgrind)
 if(VALGRIND)

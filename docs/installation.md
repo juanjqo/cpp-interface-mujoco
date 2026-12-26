@@ -146,9 +146,9 @@ To use it in other projects, install the library again (step 4 above). They need
 
 To build without it again, configure with `-DDQ_MUJOCO_BUILD_FILAMENT=OFF`.
 
-### macOS (experimental)
+### macOS
 
-It needs a Mac with Apple silicon, and it has not been tested enough yet. The option and the commands are the same (use
+It needs a Mac with Apple silicon, where the tests pass. The option and the commands are the same (use
 `-j$(sysctl -n hw.ncpu)`), and nothing else has to be installed: Filament uses OpenGL there. The images larger than the screens,
 and the start of Filament, need the main thread: call `should_close_window()` regularly. To check it:
 
@@ -191,6 +191,15 @@ software, because Docker has no access to the GPU of the Mac.
 Without a GPU, the window is faster if you turn off Shadow and Reflection in the Visualization panel.
 
 To run another example, give its name, e.g., `docker compose run --rm demo ./gui` (with the same `-f` file).
+
+The [realistic images](gui.md#realistic-images) (Filament) are not in the image by default, which would be larger. To build it
+with them, set `FILAMENT=ON` (also with the other `-f` files):
+
+```shell
+FILAMENT=ON docker compose run --build --rm demo ./realistic_images
+```
+
+Without a GPU, and on macOS, they are drawn in software, which is slower.
 
 The screenshots and videos taken from the GUI are saved in `docker/captures` of this repository.
 

@@ -9986,8 +9986,8 @@ DQ_MujocoInterface::RENDERER DQ_MujocoInterface::get_image_renderer() const
 /**
  * @brief Whether set_image_renderer() can use a renderer in this computer.
  *
- * CLASSIC is always available. FILAMENT needs a library built with the option DQ_MUJOCO_BUILD_FILAMENT of CMake (Linux, and macOS,
- * which is experimental). On Linux it needs Vulkan: a GPU with its drivers, or Mesa's software renderer, which is much slower.
+ * CLASSIC is always available. FILAMENT needs a library built with the option DQ_MUJOCO_BUILD_FILAMENT of CMake (Linux, and macOS
+ * with Apple silicon). On Linux it needs Vulkan: a GPU with its drivers, or Mesa's software renderer, which is much slower.
  */
 bool DQ_MujocoInterface::is_renderer_available(const RENDERER& renderer)
 {

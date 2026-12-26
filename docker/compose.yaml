@@ -7,6 +7,9 @@
 #
 # To run another example, e.g., gui:
 #   docker compose run --rm demo ./gui
+#
+# To build it with the realistic images (Filament):
+#   FILAMENT=ON docker compose run --build --rm demo ./realistic_images
 
 services:
   demo:
@@ -14,6 +17,8 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
+      args:
+        FILAMENT: ${FILAMENT:-OFF}
     environment:
       DISPLAY: ${DISPLAY:-:0}
       XAUTHORITY: /root/.Xauthority

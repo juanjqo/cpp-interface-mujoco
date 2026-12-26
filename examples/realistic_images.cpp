@@ -16,7 +16,7 @@ writes the same instant with both renderers, realistic_images_classic.png and re
 then a video of 8 seconds with Filament, realistic_images.mp4 (it needs ffmpeg). The window shows it too: the buttons
 in the top-right corner of the 3D view change how it is drawn (VIEW_MODE::REALISTIC is the last one).
 
-Filament needs a library built with -DDQ_MUJOCO_BUILD_FILAMENT=ON (Linux) and Vulkan. Without it, only the first image
+Filament needs a library built with -DDQ_MUJOCO_BUILD_FILAMENT=ON, and Vulkan on Linux. Without it, only the first image
 is written.
 */
 
@@ -105,7 +105,7 @@ int main()
         }
     }
     else
-        std::cout << "Filament is not available: build the library with -DDQ_MUJOCO_BUILD_FILAMENT=ON (Linux), in a "
+        std::cout << "Filament is not available: build the library with -DDQ_MUJOCO_BUILD_FILAMENT=ON, in a "
                      "computer with Vulkan." << std::endl;
 
     //--------------------------------------------------------------------------------------------

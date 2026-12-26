@@ -141,8 +141,9 @@ private:
 
     void _create_context();
     void _destroy_context();
-    void _make_current() const;
+    bool _make_current() const;
     void _release_current() const;
+    bool _context_is_lost() const;
     // Runs f with the context current in the calling (main) thread, and restores the context that
     // was current before (e.g., that of the window, while edit_scene() rebuilds the viewer)
     template<typename F>

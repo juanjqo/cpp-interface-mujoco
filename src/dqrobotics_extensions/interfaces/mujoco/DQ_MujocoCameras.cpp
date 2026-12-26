@@ -49,7 +49,7 @@ CameraRenderer::~CameraRenderer()
     _stop_thread();
     for (auto& [name, camera] : cameras_)
         mjv_freeScene(&camera.scene);
-    if (gpu_created_)
+    if (gpu_created_ && !_context_is_lost())
         _with_context([&]() { mjr_freeContext(&gpu_); });
     _destroy_context();
 }
@@ -164,16 +164,18 @@ void CameraRenderer::_destroy_context()
     context_created_ = false;
 }
 
-void CameraRenderer::_make_current() const
+bool CameraRenderer::_make_current() const
 {
     if (hidden_window_)
     {
         glfwMakeContextCurrent(hidden_window_);
-        return;
+        return true;
     }
 #ifdef DQ_MUJOCO_HAS_EGL
     const auto surface = egl_surface_ ? static_cast<EGLSurface>(egl_surface_) : EGL_NO_SURFACE;
-    eglMakeCurrent(static_cast<EGLDisplay>(egl_display_), surface, surface, static_cast<EGLContext>(egl_context_));
+    return eglMakeCurrent(static_cast<EGLDisplay>(egl_display_), surface, surface, static_cast<EGLContext>(egl_context_));
+#else
+    return false;
 #endif
 }
 
@@ -187,6 +189,22 @@ void CameraRenderer::_release_current() const
 #ifdef DQ_MUJOCO_HAS_EGL
     eglMakeCurrent(static_cast<EGLDisplay>(egl_display_), EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 #endif
+}
+
+/**
+ * @brief _context_is_lost checks if the context of EGL stopped working, with its GPU resources. Not in the camera thread.
+ *
+ * Without a display, the driver of NVIDIA invalidates it (EGL_BAD_CONTEXT) when Filament, in this or in another interface,
+ * destroys the last Vulkan instance of the program, e.g., to load another model.
+ */
+bool CameraRenderer::_context_is_lost() const
+{
+    if (!context_created_ || hidden_window_)
+        return false;
+    if (!_make_current())
+        return true;
+    _release_current();
+    return false;
 }
 
 template<typename F>
@@ -210,9 +228,17 @@ void CameraRenderer::_with_context(F&& f)
 /**
  * @brief _make_gpu_resources makes MuJoCo's GPU resources of the cameras (meshes, textures, ...),
  *        or remakes them (rebuild), with an offscreen buffer as large as the largest camera.
+ *        If the context is lost, it also makes another one.
  */
 void CameraRenderer::_make_gpu_resources(const bool& rebuild)
 {
+    if (_context_is_lost())
+    {
+        mjr_defaultContext(&gpu_);  // its resources were lost with it
+        gpu_created_ = false;
+        _destroy_context();
+        _create_context();
+    }
     int width = 0, height = 0;
     for (const auto& [name, camera] : cameras_)
     {
@@ -454,6 +480,8 @@ void CameraRenderer::_start_thread()
 {
     if (thread_ || cameras_.empty())
         return;
+    if (_context_is_lost())
+        _make_gpu_resources(false);
     release_requested_ = false;
     released_ = false;
     thread_ = std::make_unique<ThreadManager>("mujoco_cameras", tick_period, [this]() { _tick(); },

@@ -12,7 +12,7 @@
 if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$" OR NOT BUILD_SHARED_LIBS)
     message(FATAL_ERROR "DQ_MUJOCO_BUILD_FILAMENT is only available on Linux and macOS, with BUILD_SHARED_LIBS.")
 endif()
-if(APPLE)  # experimental
+if(APPLE)
     if(NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
         message(FATAL_ERROR "DQ_MUJOCO_BUILD_FILAMENT: the release of MuJoCo for macOS is only for Apple silicon.")
     endif()
