@@ -45,17 +45,18 @@ class DQ_MujocoInterface
 {
 public:
     /**
-     * @brief How the simulation is visualized.
+     * @brief Whether the simulation has a window.
      *
      * - WINDOW: load_model() opens a window, which a viewer thread draws at 60 Hz.
      * - HEADLESS: no window is opened. Use it to run simulations without a display (e.g.,
      *   automated tests, CI, or batch experiments).
      */
-    enum class RENDERING
+    enum class DISPLAY
     {
         WINDOW,
         HEADLESS
     };
+    using RENDERING = DISPLAY;  ///< Its old name, for the programs that use it
 
     /**
      * @brief Frame in which a twist is expressed (see get_base_twist() and set_base_twist()).
@@ -430,13 +431,13 @@ public:
 
     /**
      * @brief Create the interface. load_model() then loads a model, and opens the window (if any).
-     * @param rendering WINDOW (default) or HEADLESS.
+     * @param display WINDOW (default) or HEADLESS.
      * @param window_title Title of the window. If empty, the name of the model and the version of
      *        this library are used.
      * @param window_width Width of the window in screen coordinates.
      * @param window_height Height of the window in screen coordinates.
      */
-    explicit DQ_MujocoInterface(const RENDERING& rendering = RENDERING::WINDOW,
+    explicit DQ_MujocoInterface(const DISPLAY& display = DISPLAY::WINDOW,
                                 const std::string& window_title = "",
                                 const int& window_width = 1280,
                                 const int& window_height = 920);

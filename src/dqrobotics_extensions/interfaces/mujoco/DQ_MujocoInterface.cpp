@@ -617,7 +617,7 @@ public:
     GLFWwindow* window_ = nullptr;
 
     // Window settings
-    RENDERING rendering_{RENDERING::WINDOW};
+    DISPLAY display_{DISPLAY::WINDOW};
     std::string window_title_;
     int window_width_{1280};
     int window_height_{920};
@@ -742,9 +742,9 @@ public:
     /**
      * @brief Impl
      */
-    Impl(const RENDERING& rendering, const std::string& window_title,
+    Impl(const DISPLAY& display, const std::string& window_title,
          const int& window_width, const int& window_height)
-        : rendering_(rendering), window_title_(window_title),
+        : display_(display), window_title_(window_title),
           window_width_(window_width), window_height_(window_height)
     {
         if (window_width <= 0 || window_height <= 0)
@@ -761,7 +761,7 @@ public:
         mjr_defaultContext(&con_);
         mjv_defaultPerturb(&pert_);
 #ifdef DQ_MUJOCO_HAS_GUI
-        if (rendering == RENDERING::WINDOW)
+        if (display == DISPLAY::WINDOW)
             MujocoGui::StepTimes::install_clock();
 #endif
     };
@@ -805,7 +805,7 @@ public:
     {
         if (!cameras_)
         {
-            auto cameras = std::make_unique<CameraRenderer>(rendering_ == RENDERING::WINDOW, m_, d_, physics_mutex_);
+            auto cameras = std::make_unique<CameraRenderer>(display_ == DISPLAY::WINDOW, m_, d_, physics_mutex_);
             cameras->set_filament(image_renderer_ == RENDERER::FILAMENT ? filament_.get() : nullptr);
             std::lock_guard<std::mutex> lock(viewer_mutex_);  // the viewer reads the images of the camera windows
             cameras_ = std::move(cameras);
@@ -845,7 +845,7 @@ public:
     // Whether the images or the window are rendered with Filament. Main thread only
     bool _uses_filament() const
     {
-        return image_renderer_ == RENDERER::FILAMENT || (view_mode_ == VIEW_MODE::REALISTIC && rendering_ == RENDERING::WINDOW);
+        return image_renderer_ == RENDERER::FILAMENT || (view_mode_ == VIEW_MODE::REALISTIC && display_ == DISPLAY::WINDOW);
     }
 
     /**
@@ -1115,7 +1115,7 @@ public:
             dynamic_shows_centers_of_mass_ = dynamic_shows_support_polygons_ = false;
             _show_dynamic_options();
         }
-        if (rendering_ == RENDERING::WINDOW)
+        if (display_ == DISPLAY::WINDOW)
         {
             // When no title was given: the model name (<mujoco model="...">), if it has one, and the
             // version of this library
@@ -2292,7 +2292,7 @@ public:
     {
         if (mode == VIEW_MODE::REALISTIC)
         {
-            if (rendering_ == RENDERING::WINDOW)
+            if (display_ == DISPLAY::WINDOW)
                 _prepare_filament();
             else if (const std::string reason = FilamentRenderer::unavailable_reason(); !reason.empty())
                 throw std::runtime_error("Filament cannot be used: " + reason + ".");
@@ -2829,7 +2829,7 @@ public:
      */
     WindowImage _take_screenshot(const CAPTURE_AREA& area)
     {
-        if (rendering_ != RENDERING::WINDOW)
+        if (display_ != DISPLAY::WINDOW)
             throw std::runtime_error("There is no window in HEADLESS mode.");
         auto screenshot = std::make_shared<Screenshot>();
         screenshot->area = area;
@@ -7249,12 +7249,12 @@ void check_vector_size(const std::vector<std::string>& jointnames, const VectorX
 
 /// @endcond
 
-DQ_MujocoInterface::DQ_MujocoInterface(const RENDERING& rendering,
+DQ_MujocoInterface::DQ_MujocoInterface(const DISPLAY& display,
                                        const std::string& window_title,
                                        const int& window_width,
                                        const int& window_height)
 {
-    impl_ = std::make_unique<DQ_MujocoInterface::Impl>(rendering, window_title, window_width, window_height);
+    impl_ = std::make_unique<DQ_MujocoInterface::Impl>(display, window_title, window_width, window_height);
     impl_->interface_ = this;
 }
 

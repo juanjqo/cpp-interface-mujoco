@@ -121,8 +121,8 @@ In the GUI, all this is in the **Capture** menu (see [Replay](gui.md#replay)).
 
 ```cpp
 DQ_MujocoInterface windowed;  // opens a 1280x920 window with the GUI, titled with the model name and the version
-DQ_MujocoInterface custom(DQ_MujocoInterface::RENDERING::WINDOW, "My simulation", 1920, 1080);
-DQ_MujocoInterface headless(DQ_MujocoInterface::RENDERING::HEADLESS);  // no window, no display needed
+DQ_MujocoInterface custom(DQ_MujocoInterface::DISPLAY::WINDOW, "My simulation", 1920, 1080);
+DQ_MujocoInterface headless(DQ_MujocoInterface::DISPLAY::HEADLESS);  // no window, no display needed
 ```
 
 In headless mode, no window is opened and `should_close_window()` always returns `false`, so the same simulation loop

@@ -104,7 +104,7 @@ int main()
     //--------------------------------------------------------------------------------------------
     // Show it with the GUI, and run it in real time
     //--------------------------------------------------------------------------------------------
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 960);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 960);
     mi.load_model(scene.build());
     mi.reset_simulation("home");  // every robot at its home configuration, where it was placed
     mi.set_site_frame_view(false);

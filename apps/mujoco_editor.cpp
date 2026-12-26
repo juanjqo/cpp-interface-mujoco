@@ -59,7 +59,7 @@ int main(int argc, char** argv)
     }
     try
     {
-        DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "mujoco_editor");
+        DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "mujoco_editor");
         mi.set_editor_enabled(true);
         mi.set_file_history(history_file());
         if (file.empty())

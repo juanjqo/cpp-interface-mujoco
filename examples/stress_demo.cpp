@@ -264,7 +264,7 @@ int main(int argc, char** argv)
     scene.add_floor();
     scene.add_light("sun", 4*k_, DQ(0, 0.2, 0.1, -1), true);
 
-    DQ_MujocoInterface mi(headless ? DQ_MujocoInterface::RENDERING::HEADLESS : DQ_MujocoInterface::RENDERING::WINDOW,
+    DQ_MujocoInterface mi(headless ? DQ_MujocoInterface::DISPLAY::HEADLESS : DQ_MujocoInterface::DISPLAY::WINDOW,
                           "", 1600, 960);
     mi.load_model(scene.build());
     mi.set_site_frame_view(false);

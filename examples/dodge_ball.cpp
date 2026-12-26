@@ -188,7 +188,7 @@ static void record(const std::string& file)
     const auto humanoid = scene.add_robot(GenericHumanoidRobot::description(), "humanoid_");
     const std::vector<std::string> balls = add_machine(scene);
 
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::HEADLESS);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::HEADLESS);
     DQ_MujocoModel model = scene.build();
     // The balls bounce. By default, a contact of MuJoCo is soft: it takes about 20 ms, and at this speed a ball goes through a leg
     for (const std::string& ball : balls)
@@ -258,7 +258,7 @@ static void direct(DQ_MujocoInterface& mi, const double& t, const bool& backward
 
 static void show(const std::string& file)
 {
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 960);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 960);
     mi.load_state_recording(file);  // the file has the model and the trails
     mi.set_site_frame_view(false);
     for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,

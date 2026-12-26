@@ -100,7 +100,7 @@ static void record(const std::string& file)
                           Vector3d::Constant(half_size), BODY::FREE, {0.95, 0.35 + 0.12*row, 0.2, 1.0}, 0.1);
         }
 
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::HEADLESS);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::HEADLESS);
     mi.load_model(scene.build());
     mi.reset_simulation("home");
     mi.add_trail_trajectory("path of the hand", "hand", DQ_MujocoInterface::TRAIL_SOURCE::BODY);  // it is also recorded
@@ -155,7 +155,7 @@ static bool play_until(DQ_MujocoInterface& mi, const double& time)
 
 static void replay(const std::string& file)
 {
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1920, 1080);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1920, 1080);
     mi.load_state_recording(file);  // instead of load_model(): the file has the model
 
     // What it has

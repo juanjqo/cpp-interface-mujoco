@@ -81,7 +81,7 @@ int main(int argc, char** argv)
     scene.add_camera("overview", DQ_MujocoSceneBuilder::look_at(-1.0*i_ - 1.5*j_ + 1.2*k_, 0.4*i_ + 0.2*k_),
                      "", 45, 640, 480);
 
-    DQ_MujocoInterface mi(headless ? DQ_MujocoInterface::RENDERING::HEADLESS : DQ_MujocoInterface::RENDERING::WINDOW);
+    DQ_MujocoInterface mi(headless ? DQ_MujocoInterface::DISPLAY::HEADLESS : DQ_MujocoInterface::DISPLAY::WINDOW);
     mi.load_model(scene.build());
     mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
     mi.reset_simulation("home");

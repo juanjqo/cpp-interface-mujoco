@@ -475,7 +475,7 @@ int main()
     scene.add_camera("hand_camera", DQ_MujocoSceneBuilder::look_at(-0.06*i_ + 0.03*k_, -0.36*i_ + 1.0*k_, -1.0*i_),
                      "mobile_arm_link6", 70, 640, 480);
 
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 960);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 960);
     mi.load_model(scene.build());
     mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
     mi.reset_simulation("home");  // every robot at its home configuration, where it was placed

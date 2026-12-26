@@ -34,7 +34,7 @@ int main()
     const DQ_MujocoRobotDescription robot = GenericManipulatorRobot::description();
     const DQ_SerialManipulatorDH kinematics = GenericManipulatorRobot::kinematics();
 
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::HEADLESS);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::HEADLESS);
     mi.load_model(robot.model);
     mi.reset_simulation(robot.home_keyframe);
 

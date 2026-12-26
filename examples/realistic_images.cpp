@@ -77,7 +77,7 @@ int main()
     scene.add_sphere("rubber", at(0.38*i_ + 0.38*j_ + 0.07*k_), 0.07, BODY::FREE, {0.12, 0.45, 0.25, 1.0});
     scene.set_material("rubber", DQ_MujocoSceneBuilder::MATERIAL::RUBBER);
 
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 900);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 900);
     mi.load_model(scene.build());
     mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
     mi.reset_simulation("home");

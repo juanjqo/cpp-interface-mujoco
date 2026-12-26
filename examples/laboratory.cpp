@@ -67,7 +67,7 @@ int main()
     //--------------------------------------------------------------------------------------------
     // The laboratory, and a robot on its bench
     //--------------------------------------------------------------------------------------------
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 900);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 900);
     mi.load_model("laboratory_scene/laboratory.xml");
     DQ_MujocoRobotDescription robot;
     mi.edit_scene([&robot](DQ_MujocoSceneBuilder& scene)

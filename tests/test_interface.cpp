@@ -58,7 +58,9 @@ using namespace DQ_robotics;
 using namespace DQ_robotics_extensions;
 using namespace Eigen;
 
-static constexpr auto HEADLESS = DQ_MujocoInterface::RENDERING::HEADLESS;
+static constexpr auto HEADLESS = DQ_MujocoInterface::DISPLAY::HEADLESS;
+// The old name of DISPLAY
+static_assert(DQ_MujocoInterface::RENDERING::HEADLESS == HEADLESS);
 
 /*********************************************
  * MINIMAL TEST HELPERS
@@ -5163,9 +5165,9 @@ using RENDERER = DQ_MujocoInterface::RENDERER;
 
 // The cameras in HEADLESS mode need EGL, which macOS does not have
 #ifdef __APPLE__
-constexpr auto CAMERAS_RENDERING = DQ_MujocoInterface::RENDERING::WINDOW;
+constexpr auto CAMERAS_DISPLAY = DQ_MujocoInterface::DISPLAY::WINDOW;
 #else
-constexpr auto CAMERAS_RENDERING = DQ_MujocoInterface::RENDERING::HEADLESS;
+constexpr auto CAMERAS_DISPLAY = DQ_MujocoInterface::DISPLAY::HEADLESS;
 #endif
 
 static void scene_builder_materials()
@@ -5328,7 +5330,7 @@ static void ktx_textures_warning()
           <geom type="box" size="0.5 0.5 0.5"/>
           <camera name="camera" pos="-1.5 0 0" xyaxes="0 -1 0 0 0 1" resolution="64 64"/>
         </worldbody></mujoco>)";
-    DQ_MujocoInterface mi(CAMERAS_RENDERING);
+    DQ_MujocoInterface mi(CAMERAS_DISPLAY);
     mi.load_model(DQ_MujocoModel{"ktx.xml", xml, {{"around.ktx", std::vector<unsigned char>(256, 'k')}}});
     mi.start_camera("camera", 100);
     CHECK(soon([&]() { return mi.get_camera_image("camera").count >= 1; }));
@@ -5364,7 +5366,7 @@ static void realistic_light()
               <geom type="box" size="0.5 0.5 0.5" material="white"/>
               <camera name="camera" pos="-1.5 0 0" xyaxes="0 -1 0 0 0 1" resolution="64 64"/>
             </worldbody></mujoco>)";
-        DQ_MujocoInterface mi(CAMERAS_RENDERING);
+        DQ_MujocoInterface mi(CAMERAS_DISPLAY);
         mi.set_image_renderer(RENDERER::FILAMENT);
         mi.load_model(DQ_MujocoModel{"light.xml", xml, {}});
         mi.start_camera("camera", 100);
@@ -5414,7 +5416,7 @@ static void realistic_relief()
         }
         scene.add_light("light", -2*i_ - 1*j_ + 3*k_, DQ(0, 0.5, 0.3, -0.8), true);
         scene.add_camera("camera", 1 + 0.5*E_*(8*k_), "", 20, 640, 160);
-        DQ_MujocoInterface mi(CAMERAS_RENDERING);
+        DQ_MujocoInterface mi(CAMERAS_DISPLAY);
         mi.set_image_renderer(RENDERER::FILAMENT);
         mi.load_model(scene.build());
         mi.start_camera("camera", 100);
@@ -5436,7 +5438,7 @@ static void realistic_relief()
 static void image_renderer()
 {
     CHECK(DQ_MujocoInterface::is_renderer_available(RENDERER::CLASSIC));
-    DQ_MujocoInterface mi(CAMERAS_RENDERING);
+    DQ_MujocoInterface mi(CAMERAS_DISPLAY);
     CHECK(mi.get_image_renderer() == RENDERER::CLASSIC);
     mi.set_image_renderer(RENDERER::CLASSIC);
     if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
@@ -5494,7 +5496,7 @@ static void image_renderer()
     CHECK(reloaded.rgb[3*center] > 2*reloaded.rgb[3*center + 1]);
 
     // Two interfaces at once
-    DQ_MujocoInterface other(CAMERAS_RENDERING);
+    DQ_MujocoInterface other(CAMERAS_DISPLAY);
     other.load_model(renderer_scene().build());
     other.set_image_renderer(RENDERER::FILAMENT);
     other.start_camera("camera", 100);
@@ -5511,7 +5513,7 @@ static void image_renderer_in_window()
     }
     const std::filesystem::path folder = empty_folder("image_renderer_in_window");
     auto file = [&](const std::string& name) { return (folder / name).string(); };
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "test", 641, 480);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "test", 641, 480);
     mi.load_model(renderer_model());
     mi.save_screenshot(file("classic.png"), CAPTURE_AREA::VIEW_3D);
     mi.set_image_renderer(RENDERER::FILAMENT);
@@ -5587,7 +5589,7 @@ static void realistic_view()
             const_cast<DQ_MujocoInterface&>(mi).save_screenshot(file, CAPTURE_AREA::VIEW_3D);
         return read_binary(file);
     };
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "test", 641, 480);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "test", 641, 480);
     mi.set_view_mode(VIEW_MODE::REALISTIC);  // before the model
     mi.load_model(renderer_model());
     CHECK(mi.get_view_mode() == VIEW_MODE::REALISTIC);

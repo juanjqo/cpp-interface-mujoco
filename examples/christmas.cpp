@@ -624,7 +624,7 @@ int main()
             set_fur(model.xml, r.name + "_joint", "0.28 0.16 0.09 1");
         }
 
-        DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1600, 960);
+        DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 960);
         mi.load_model(model);
         mi.set_site_frame_view(false);
         for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,

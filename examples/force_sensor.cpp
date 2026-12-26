@@ -128,7 +128,7 @@ int main()
                   {0.9, 0.6, 0.2, 1.0}, BOX_MASS);
     scene.set_friction("floor", FLOOR_FRICTION);
 
-    DQ_MujocoInterface mi(DQ_MujocoInterface::RENDERING::WINDOW, "", 1920, 1080);
+    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1920, 1080);
     mi.load_model(scene.build());
     mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
     mi.reset_simulation("home");
