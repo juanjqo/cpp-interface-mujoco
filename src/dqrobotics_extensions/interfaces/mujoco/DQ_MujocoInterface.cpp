@@ -404,7 +404,7 @@ public:
         bool enabled = true;
     };
     std::map<std::string, Harness> harnesses_;
-    // The same with the wrenches of set_external_wrench(), about the origin of the body, in the world
+    // The same with the wrenches of set_external_wrench(), about the origin of the body, in its frame
     struct ExternalWrench
     {
         int body = -1;
@@ -5394,13 +5394,15 @@ public:
         mj_comPos(m_, d_);
         for (const auto& [name, w] : external_wrenches_)
         {
-            // xfrc_applied acts at the center of mass of the body
-            mjtNum arm[3], torque[3];
+            // xfrc_applied is in the world, and acts at the center of mass of the body
+            mjtNum force[3], torque[3], arm[3], torque_of_force[3];
+            mju_mulMatVec3(force, d_->xmat + 9 * w.body, w.force);
+            mju_mulMatVec3(torque, d_->xmat + 9 * w.body, w.torque);
             mju_sub3(arm, d_->xpos + 3 * w.body, d_->xipos + 3 * w.body);
-            mju_cross(torque, arm, w.force);
-            mju_addTo3(d_->xfrc_applied + 6 * w.body, w.force);
-            mju_addTo3(d_->xfrc_applied + 6 * w.body + 3, w.torque);
+            mju_cross(torque_of_force, arm, force);
+            mju_addTo3(d_->xfrc_applied + 6 * w.body, force);
             mju_addTo3(d_->xfrc_applied + 6 * w.body + 3, torque);
+            mju_addTo3(d_->xfrc_applied + 6 * w.body + 3, torque_of_force);
         }
         if (no_harness)
             return;
@@ -9862,15 +9864,25 @@ void DQ_MujocoInterface::set_initial_pose(const std::string& bodyname, const DQ&
 }
 
 /**
- * @brief Apply a wrench to a body from now on, e.g., to push a robot, as dragging it with the mouse in the GUI (Ctrl + drag)
- * @param bodyname The body.
- * @param wrench f + E_*tau, as in get_wrench(): the force (N) and the torque (N m) about the origin of the body, both in the
- *        world frame. DQ(0) stops it.
+ * @brief Apply a wrench, expressed in the body frame, to a body from now on, e.g., to push a robot, as dragging it with the mouse in the GUI (Ctrl + drag)
+ * @param bodyname The body: a FREE object, a floating base or a link of a robot.
+ * @param wrench f + E_*tau, as in get_wrench(): the force (N) and the torque (N m) about the origin of the body, both
+ *        expressed in the body frame. DQ(0) stops it.
+ *
+ * It turns with the body, as the force of a propeller. To push in a direction of the world, give it in each iteration of the
+ * control loop, with the rotation r of the body:
+ *
+ * @code
+ * const DQ r = mi.get_body_pose("box").P();
+ * mi.set_external_wrench("box", conj(r)*f*r + E_*(conj(r)*tau*r));  // f and tau in the world
+ * @endcode
  *
  * It replaces the previous one of the same body, and it acts together with the harness of the body, if it has one. It is
  * removed by reset_simulation().
  *
- * @throws std::invalid_argument If the wrench is not a pure dual quaternion, or the body is the world
+ * @see get_external_wrench(), get_contact_wrench()
+ * @throws std::invalid_argument If the wrench is not a pure dual quaternion, or nothing can push the body: the world, or a
+ *         FIXED or KINEMATIC one
  * @throws std::runtime_error If there is no such body
  */
 void DQ_MujocoInterface::set_external_wrench(const std::string& bodyname, const DQ& wrench)
@@ -9880,8 +9892,12 @@ void DQ_MujocoInterface::set_external_wrench(const std::string& bodyname, const 
     if (!is_pure(wrench) || !wrench.q.allFinite())
         throw std::invalid_argument(function_name + ". The wrench must be a pure dual quaternion.");
     const int body = impl_->_get_body_handle(bodyname);
-    if (body == 0)
-        throw std::invalid_argument(function_name + ". The world cannot be pushed.");
+    // One that does not move any more, after a change in the scene, can still be left without its wrench
+    const mjModel* m = impl_->m_;
+    const bool moves = m->body_dofnum[m->body_weldid[body]] > 0;  // it, or the body that carries it, has joints
+    if (body == 0 || (!moves && !wrench.q.isZero(0)))
+        throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" cannot be pushed: it is not moved by the "
+                                    "physics.");
     if (impl_->_ignore_in_replay())
         return;
     Impl::ExternalWrench external{body, {wrench.q(1), wrench.q(2), wrench.q(3)}, {wrench.q(5), wrench.q(6), wrench.q(7)}};
@@ -9890,6 +9906,69 @@ void DQ_MujocoInterface::set_external_wrench(const std::string& bodyname, const 
         impl_->external_wrenches_.erase(bodyname);
     else
         impl_->external_wrenches_[bodyname] = external;
+}
+
+/**
+ * @brief Get the wrench that set_external_wrench() applies to a body, expressed in the body frame
+ * @param bodyname The body.
+ * @return f + E_*tau, in N and N m, expressed in the body frame, with the torque about its origin, or DQ(0) if there is none.
+ *         It does not include other forces, e.g., those of the mouse in the GUI, the harness or the contacts (see
+ *         get_contact_wrench()).
+ * @throws std::runtime_error If there is no such body
+ */
+DQ DQ_MujocoInterface::get_external_wrench(const std::string& bodyname) const
+{
+    _check_model();
+    impl_->_get_body_handle(bodyname);
+    std::lock_guard<std::mutex> lock(impl_->command_mutex_);
+    const auto it = impl_->external_wrenches_.find(bodyname);
+    if (it == impl_->external_wrenches_.end())
+        return DQ(0);
+    const Impl::ExternalWrench& w = it->second;
+    return DQ(0, w.force[0], w.force[1], w.force[2], 0, w.torque[0], w.torque[1], w.torque[2]);
+}
+
+/**
+ * @brief Get the wrench of all the contacts of a body, expressed in the body frame, e.g., that of the ground on a foot, or of
+ *        an object on a gripper
+ * @param bodyname The body, with everything attached below it: the last link of an arm for its hand, or the base for the whole
+ *        robot. The contacts between them are not included.
+ * @return f + E_*tau, in N and N m, expressed in the body frame, with the torque about its origin: what the rest of the scene
+ *         does to the body. It is DQ(0) if nothing touches it.
+ *
+ * It is the sum of those of get_contacts(), which gives each one, in the world. As them, it is that of the last step.
+ *
+ * @throws std::invalid_argument If the body is the world, which includes everything
+ * @throws std::runtime_error If there is no such body
+ */
+DQ DQ_MujocoInterface::get_contact_wrench(const std::string& bodyname) const
+{
+    _check_model();
+    const int body = impl_->_get_body_handle(bodyname);
+    if (body == 0)
+        throw std::invalid_argument(error_msg_layout_ + "get_contact_wrench. The world includes all the bodies: there are no "
+                                    "contacts with others.");
+    return impl_->read_state([&](const mjData* d) {
+        const mjModel* m = impl_->m_;
+        mjtNum force[3] = {0, 0, 0}, torque[3] = {0, 0, 0};  // in the world
+        for (const BodyContact& c : impl_->_get_contacts(d))
+        {
+            const bool includes[2] = {is_attached_to(m, c.bodies[0], body), is_attached_to(m, c.bodies[1], body)};
+            if (includes[0] == includes[1])
+                continue;
+            const double sign = includes[1] ? 1 : -1;  // the force is that on bodies[1]
+            mjtNum arm[3], torque_of_force[3];
+            mju_sub3(arm, c.point.data(), d->xpos + 3 * body);
+            mju_cross(torque_of_force, arm, c.force.data());
+            mju_addToScl3(force, c.force.data(), sign);
+            mju_addToScl3(torque, c.torque.data(), sign);
+            mju_addToScl3(torque, torque_of_force, sign);
+        }
+        mjtNum f[3], tau[3];
+        mju_mulMatTVec3(f, d->xmat + 9 * body, force);
+        mju_mulMatTVec3(tau, d->xmat + 9 * body, torque);
+        return DQ(0, f[0], f[1], f[2], 0, tau[0], tau[1], tau[2]);
+    });
 }
 
 /**

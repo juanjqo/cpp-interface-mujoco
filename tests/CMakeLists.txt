@@ -185,6 +185,7 @@ set(TESTS
     trajectory_styles
     harness_values
     external_wrench
+    contact_wrench
     state_repeats_the_motion
     state_after_edits
     state_while_running

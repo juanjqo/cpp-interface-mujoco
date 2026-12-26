@@ -635,9 +635,14 @@ public:
     // Where a body starts, also after a reset and in save_model(), as the gizmo of the GUI before the simulation
     // starts. A FIXED body of the world (e.g., the base of an arm) moves at once
     void            set_initial_pose(const std::string& bodyname, const DQ_robotics::DQ& pose);
-    // A wrench f + E_*tau (in the world, about the origin of the body) that acts on a body from now on, until it is
-    // DQ(0) or the simulation is reset
+    // The wrenches of the bodies are f + E_*tau, expressed in the BODY FRAME (not in the world), with the torque about
+    // the origin of the body. With xi_body, that of get_base_twist() in BODY_FRAME, the power is
+    // dot(f, xi_body.D()) + dot(tau, xi_body.P())
+    // One that acts on a body from now on, turning with it, until it is DQ(0) or the simulation is reset
     void            set_external_wrench(const std::string& bodyname, const DQ_robotics::DQ& wrench);
+    DQ_robotics::DQ get_external_wrench(const std::string& bodyname) const;  // that of set_external_wrench(), or DQ(0)
+    // The sum of the contacts of a body and everything attached below it with the rest of the scene
+    DQ_robotics::DQ get_contact_wrench(const std::string& bodyname) const;
 
     DQ_robotics::DQ get_site_pose(const std::string& objectname) const;
     void set_site_pose(const std::string& objectname, const DQ_robotics::DQ& pose);

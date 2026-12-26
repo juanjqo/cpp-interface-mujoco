@@ -26,6 +26,7 @@ struct BodyContact
     Point point;                // in the middle of the penetration
     Point normal;               // from bodies[0] to bodies[1]
     Point force;                // on bodies[1], with the friction (bodies[0] has the opposite one)
+    Point torque;               // the same, at the point: only with torsional or rolling friction (condim 4 or 6)
     mjtNum distance;            // negative: penetration
 };
 

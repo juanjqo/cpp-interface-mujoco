@@ -6600,6 +6600,28 @@ static void external_wrench()
     CHECK_NEAR(mi.get_base_twist("b").D().q(2), v);
     CHECK(std::abs(v - 0.2) < 1e-6);
 
+    // It turns with the body: a force along its x axis, through its center of mass. The program gives and reads the same one
+    mi.reset_simulation();
+    CHECK(mi.get_external_wrench("b") == DQ(0));
+    const DQ x = (std::cos(0.6) + std::sin(0.6)*k_)*(1 + 0.5*E_*(1*i_ - 2*j_));  // 1.2 rad
+    mi.set_base_pose("b", x);
+    const DQ wrench = 4*i_;
+    mi.set_external_wrench("b", wrench);
+    CHECK(mi.get_external_wrench("b") == wrench);
+    step(100);
+    const DQ velocity = mi.get_base_twist("b", DQ_MujocoInterface::REFERENCE_FRAME::BODY_FRAME).D();
+    CHECK(error_of(velocity - 0.2*i_) < 1e-6);
+    CHECK(error_of(mi.get_base_twist("b").D() - 0.2*(std::cos(1.2)*i_ + std::sin(1.2)*j_)) < 1e-6);
+    // Also the torque, and while it turns: the body frame is always that of the body, about a principal axis
+    mi.reset_simulation();
+    mi.set_base_pose("b", (std::cos(0.6) + std::sin(0.6)*i_)*DQ(1));
+    mi.set_external_wrench("b", E_*(0.1*j_));
+    step(500);
+    const DQ w_body = mi.get_base_twist("b", DQ_MujocoInterface::REFERENCE_FRAME::BODY_FRAME).P();
+    CHECK(std::abs(w_body.q(1)) < 1e-6 && w_body.q(2) > 0.1 && std::abs(w_body.q(3)) < 1e-6);
+    mi.set_external_wrench("b", DQ(0));
+    CHECK(mi.get_external_wrench("b") == DQ(0));
+
     // The force alone, at the origin, turns it
     mi.reset_simulation();
     mi.set_external_wrench("b", 4*j_);
@@ -6612,6 +6634,87 @@ static void external_wrench()
     CHECK_THROWS(std::invalid_argument, mi.set_external_wrench("b", DQ(1)));
     CHECK_THROWS(std::invalid_argument, mi.set_external_wrench("world", 1*i_));
     CHECK_THROWS(std::runtime_error, mi.set_external_wrench("unknown", 1*i_));
+    CHECK_THROWS(std::runtime_error, mi.get_external_wrench("unknown"));
+
+    // Only what the physics moves can be pushed: also a link of a robot, but not its fixed base. It stays after an edit
+    DQ_MujocoSceneBuilder scene;
+    scene.add_robot(GenericManipulatorRobot::description(), "arm_");
+    scene.add_box("fixed", 1 + 0.5*E_*(3*i_), {0.1, 0.1, 0.1}, BODY::FIXED);
+    scene.add_box("handle", 1 + 0.5*E_*(4*i_), {0.1, 0.1, 0.1}, BODY::KINEMATIC);
+    mi.load_model(scene.build());
+    CHECK_THROWS(std::invalid_argument, mi.set_external_wrench("fixed", 1*i_));
+    CHECK_THROWS(std::invalid_argument, mi.set_external_wrench("handle", 1*i_));
+    mi.set_external_wrench("arm_link3", 1*i_ + E_*(2*k_));
+    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.add_box("other", 1 + 0.5*E_*(5*i_), {0.1, 0.1, 0.1}); });
+    CHECK(mi.get_external_wrench("arm_link3") == 1*i_ + E_*(2*k_));
+    CHECK(mi.get_external_wrench("arm_link2") == DQ(0));
+}
+
+static void contact_wrench()
+{
+    // A box on a slope, whose origin is not its center of mass, a ball that is turned but does not slip (condim 4), and a tray
+    // with a load, on the floor
+    const double slope = 0.3, g = 9.81;
+    DQ_MujocoModel model;
+    model.name = "contact_wrench.xml";
+    model.xml = R"(<mujoco><option timestep="0.001"/><worldbody>
+      <geom name="floor" type="plane" size="0 0 .05"/>
+      <body name="slope" euler="0 17.188733853924695 0" pos="0 0 2"><geom type="box" size="1 1 .1"/></body>
+      <body name="box"><freejoint/><geom type="box" size=".1 .1 .1" pos=".05 .02 0" mass="2" friction="2 .005 .0001"/></body>
+      <body name="ball" pos="3 0 .1"><freejoint/><geom type="sphere" size=".1" mass="1" condim="4" friction="1 .05 .0001"/></body>
+      <body name="tray" pos="-3 0 .05"><freejoint/><geom type="box" size=".3 .3 .05" mass="3"/></body>
+      <body name="load" pos="-3 .1 .15"><freejoint/><geom type="box" size=".05 .05 .05" mass="1"/></body>
+      <body name="air" pos="0 5 5" gravcomp="1"><freejoint/><geom type="box" size=".1 .1 .1" mass="1"/></body>
+      </worldbody></mujoco>)";
+    DQ_MujocoInterface mi(HEADLESS);
+    mi.load_model(model);
+    const DQ r_slope = std::cos(slope/2) + std::sin(slope/2)*j_, r_yaw = std::cos(0.4) + std::sin(0.4)*k_;
+    const DQ r = r_slope*r_yaw;
+    mi.set_base_pose("box", r + 0.5*E_*(2*k_ + r_slope*(0.2*k_)*conj(r_slope))*r);
+    const double torque = 0.02;
+    for (int i = 0; i < 3000; i++)
+    {
+        const DQ r_ball = mi.get_base_pose("ball").P();
+        mi.set_external_wrench("ball", E_*(conj(r_ball)*(torque*k_)*r_ball));
+        mi.trigger_next_simulation_step();
+    }
+    auto torque_about = [](const DQ& p, const DQ& f) { return cross(p, f); };
+
+    // At rest, it is the opposite of the weight, seen from the box
+    const DQ r_box = mi.get_body_pose("box").P();
+    const DQ weight = conj(r_box)*(2*g*k_)*r_box;
+    const DQ w = mi.get_contact_wrench("box");
+    CHECK(error_of(w.P() - weight) < 0.02);
+    CHECK(error_of(w.D() - torque_about(0.05*i_ + 0.02*j_, weight)) < 0.005);
+    CHECK(error_of(w.P() - g*2*k_) > 1);  // it is not in the world
+
+    // The torque of the friction, which is not a force
+    const DQ r_ball = mi.get_body_pose("ball").P(), w_ball = mi.get_contact_wrench("ball");
+    CHECK(error_of(r_ball*w_ball.P()*conj(r_ball) - 1*g*k_) < 0.02);
+    CHECK(error_of(r_ball*w_ball.D()*conj(r_ball) + torque*k_) < 0.002);
+
+    // The floor and the load act on the tray. Each body has the opposite wrench of the other one
+    CHECK(error_of(mi.get_contact_wrench("tray").P() - 3*g*k_) < 0.05);
+    CHECK(error_of(mi.get_contact_wrench("load").P() - 1*g*k_) < 0.05);
+    CHECK(error_of(mi.get_contact_wrench("tray").D()) < 0.05);
+    CHECK(mi.get_contact_wrench("air") == DQ(0));
+    const DQ x = mi.get_body_pose("slope").P();
+    CHECK(error_of(x*mi.get_contact_wrench("slope").P()*conj(x) + 2*g*k_) < 0.02);
+
+    CHECK_THROWS(std::invalid_argument, mi.get_contact_wrench("world"));
+    CHECK_THROWS(std::runtime_error, mi.get_contact_wrench("unknown"));
+
+    // A whole robot, from its base: the sum of the contacts of all its links
+    DQ_MujocoSceneBuilder scene;
+    scene.add_floor();
+    const auto robot = scene.add_robot(GenericQuadrupedRobot::description(), "robot_");
+    mi.load_model(scene.build());
+    mi.reset_simulation("home");
+    for (int i = 0; i < 300; i++)
+        mi.trigger_next_simulation_step();
+    const DQ r_robot = mi.get_body_pose(robot.floating_base).P(), w_robot = mi.get_contact_wrench(robot.floating_base);
+    CHECK(error_of(r_robot*w_robot.P()*conj(r_robot) - total_force(mi.get_contacts(robot.floating_base))) < 1e-6);
+    CHECK(error_of(w_robot.P()) > 10);
 }
 
 // A humanoid that is pushed, a hanging box, a weld, a site and a kinematic body
@@ -8397,6 +8500,7 @@ int main(int argc, char** argv)
         {"trajectory_styles", trajectory_styles},
         {"harness_values", harness_values},
         {"external_wrench", external_wrench},
+        {"contact_wrench", contact_wrench},
         {"state_repeats_the_motion", state_repeats_the_motion},
         {"state_after_edits", state_after_edits},
         {"state_while_running", state_while_running},

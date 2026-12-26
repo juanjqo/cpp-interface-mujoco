@@ -236,6 +236,31 @@ MuJoCo stores the velocity of a free joint (`qvel`) in a third, mixed form: the 
 the world frame, followed by the angular velocity in the body frame. The interface converts it, so you never need to
 handle `qvel` directly.
 
+## Wrenches of the bodies
+
+They are `f + E_*tau`, a force (N) and a torque (N·m), **expressed in the body frame**, not in the world. The torque is about the
+origin of the body:
+
+```cpp
+mi.set_external_wrench("box", 5*k_ + E_*(0.1*i_));   // from now on, turning with the box. DQ(0) stops it
+DQ w = mi.get_external_wrench("box");                // the one that is applied, or DQ(0)
+DQ w_ground = mi.get_contact_wrench("left_foot");    // what touches the body does to it: all the contacts together
+```
+
+- `set_external_wrench` works with the bodies that the physics moves: `FREE` objects, floating bases and links of a robot.
+- To push in a direction of the world, change its frame in each iteration, since the body turns:
+
+  ```cpp
+  const DQ r = mi.get_body_pose("box").P();
+  mi.set_external_wrench("box", conj(r)*f*r + E_*(conj(r)*tau*r));   // f and tau in the world
+  ```
+
+- `get_contact_wrench` includes everything attached below the body, e.g., the whole robot from its base, but not the contacts
+  between its own links. [`get_contacts`](visualization.md#contacts) gives each contact, in the world.
+- With `xi_body = mi.get_base_twist("box", RF::BODY_FRAME)`, the power of a wrench is `dot(f, xi_body.D()) + dot(tau, xi_body.P())`.
+- A force/torque sensor measures the wrench between a body and its parent, e.g., in a wrist: see `get_wrench()` in
+  [Sensors](sensors_and_cameras.md).
+
 ## Models in memory
 
 `load_model` also accepts a `DQ_MujocoModel`: the XML text plus the files it refers to, keyed by their path relative

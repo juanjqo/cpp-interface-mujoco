@@ -178,7 +178,7 @@ window does the same as the function in each frame.
 | Gizmo and Pose fields: free and kinematic bodies | `set_base_pose()`, `set_body_pose()`; before the simulation starts, `set_initial_pose()` |
 | Gizmo and Pose fields: fixed bodies | `set_initial_pose()` |
 | Pose and values of a site, a camera or a light | `set_site_properties()`, `set_camera_properties()`, `set_light_properties()`, `set_light_intensity()` |
-| Ctrl + drag while the simulation runs | `set_external_wrench()`, with the force that you compute |
+| Ctrl + drag while the simulation runs | `set_external_wrench()`, with the force that you compute, expressed in the body frame |
 | Joints panel | `set_joint_positions()` |
 | Harness | `set_harness()` |
 | Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |

@@ -29,6 +29,7 @@ void find_contacts(const mjModel* m, const mjData* d, std::vector<BodyContact>& 
         mjtNum force[6];
         mj_contactForce(m, d, i, force);
         mju_mulMatTVec3(contact.force.data(), c.frame, force);
+        mju_mulMatTVec3(contact.torque.data(), c.frame, force + 3);
         contact.distance = c.dist;
     }
 }

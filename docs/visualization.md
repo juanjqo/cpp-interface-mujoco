@@ -183,7 +183,8 @@ and the base, those of the whole robot. Each one has:
 | `force` | Force of `other_body` on `body`, with the friction (N) |
 | `distance` | Between their surfaces (m), negative if one is inside the other |
 
-There can be several between the same two bodies, e.g., one at each corner of a box: the total force is their sum. For
+There can be several between the same two bodies, e.g., one at each corner of a box: the total force is their sum, and
+[`get_contact_wrench`](simulation.md#wrenches-of-the-bodies) gives their total wrench. For
 example, to grasp a crate (see [welds](scene_builder.md)) only if the arm touches it:
 
 ```cpp
