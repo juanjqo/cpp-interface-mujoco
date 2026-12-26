@@ -96,6 +96,9 @@ They are only drawn, in the window and in its screenshots and videos: they are n
 writes or in the images of the cameras of the model, and nothing collides with that floor. To hold a robot with a floating base,
 add a real one with `add_floor()` (see [Scene builder](scene_builder.md)).
 
+They have the mean size of the links of the robots, as the joints, the centers of mass and the contacts that are drawn, also in
+a large room. `<statistic meansize="0.05"/>` in the model sets another size, in meters.
+
 ## Reference frames
 
 To plot a frame (a desired pose, a target, an intermediate frame of your kinematics, ...) you don't need a site in

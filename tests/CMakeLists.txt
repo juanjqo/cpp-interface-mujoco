@@ -170,6 +170,7 @@ set(TESTS
     plot_history
     plots_in_a_file
     plots_api
+    size_of_the_frames_in_window
     plots_in_window
     shadows_and_reflections
     shadows_and_reflections_in_window_mode
@@ -243,6 +244,7 @@ set_tests_properties(
     image_renderer_in_window
     realistic_view
     window_recording
+    size_of_the_frames_in_window
     plots_in_window
     shadows_and_reflections_in_window_mode
     view_modes_in_window

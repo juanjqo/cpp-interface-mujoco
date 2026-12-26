@@ -1415,6 +1415,54 @@ public:
         //// bodyframe axis width and length
         m_->vis.scale.framewidth = 0.05;
         m_->vis.scale.framelength = 1;
+        // What is drawn on the scene (frames, joints, centers of mass, contacts...) has the size of the robots, unless the
+        // model sets it (<statistic meansize>)
+        if (const double size = _mean_size_of_robots(m_); size > 0 && std::isnan(spec_->stat.meansize))
+            m_->stat.meansize = size;
+    }
+
+    /**
+     * @brief _mean_size_of_robots returns the mean size of the bodies of the robots (the kinematic trees with hinge, slide or
+     *        ball joints), or 0 if there are none. The size of a body is computed as MuJoCo does for stat.meansize, which is the
+     *        mean of all the bodies: a room around a small robot makes it much larger than the robot.
+     */
+    static double _mean_size_of_robots(const mjModel* m)
+    {
+        std::vector<bool> is_robot(m->nbody, false);  // by the root of the tree
+        for (int j = 0; j < m->njnt; j++)
+            if (m->jnt_type[j] != mjJNT_FREE)
+                is_robot[m->body_rootid[m->jnt_bodyid[j]]] = true;
+
+        // The distances from the center of mass of each body to its joints, to those of its children, and to the far side of
+        // its geoms, in the frame of the body
+        std::vector<double> sizes(m->nbody, 1e-5);
+        auto reach = [&](const int& body, const mjtNum* point, const double& radius) {
+            sizes[body] = std::max<double>(sizes[body], mju_dist3(m->body_ipos + 3 * body, point) + radius);
+        };
+        for (int j = 0; j < m->njnt; j++)
+        {
+            const int body = m->jnt_bodyid[j];
+            if (m->jnt_type[j] == mjJNT_FREE)
+                continue;
+            reach(body, m->jnt_pos + 3 * j, 0);
+            mjtNum in_parent[3];
+            mju_rotVecQuat(in_parent, m->jnt_pos + 3 * j, m->body_quat + 4 * body);
+            mju_addTo3(in_parent, m->body_pos + 3 * body);
+            reach(m->body_parentid[body], in_parent, 0);
+        }
+        for (int g = 0; g < m->ngeom; g++)
+            if (m->geom_rbound[g] > 0)
+                reach(m->geom_bodyid[g], m->geom_pos + 3 * g, m->geom_rbound[g]);
+
+        double sum = 0;
+        int count = 0;
+        for (int b = 1; b < m->nbody; b++)
+            if (is_robot[m->body_rootid[b]])
+            {
+                sum += sizes[b];
+                count++;
+            }
+        return count > 0 ? sum / count : 0;
     }
 
     /**

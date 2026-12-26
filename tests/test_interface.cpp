@@ -20,7 +20,7 @@ Most tests run in HEADLESS mode. The ones that check the window (load_model_twic
 two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window,
 center_of_mass_in_window, support_polygon_in_window, camera_tracking,
 viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode, shadows_and_reflections_in_window_mode,
-window_screenshots, window_recording, plots_in_window, replay_in_window) need a display; on a headless machine, use xvfb-run. window_recording needs
+window_screenshots, window_recording, size_of_the_frames_in_window, plots_in_window, replay_in_window) need a display; on a headless machine, use xvfb-run. window_recording needs
 ffmpeg (it is skipped without it).
 */
 
@@ -5866,6 +5866,40 @@ static void plots_api()
     CHECK_THROWS(std::invalid_argument, mi.plot("q", VectorXd()));
 }
 
+// The frames of the sites have the size of the robot, whatever there is around it
+static void size_of_the_frames_in_window()
+{
+    const std::filesystem::path folder = empty_folder("size_of_the_frames_in_window");
+    auto arm = [&](const std::string& name, const std::string& size) {
+        std::ofstream(folder / name) << "<mujoco><statistic extent=\"1\" " << size << R"(/><worldbody>
+            <body name="link_1"><geom size="0.02"/>
+              <body name="link_2" pos="0 0 0.1"><joint name="joint" axis="0 1 0"/><geom size="0.02"/>
+                <site name="tool" pos="0 0 0.05" size="0.001"/></body></body>
+          </worldbody></mujoco>)";
+        return (folder / name).string();
+    };
+    DQ_MujocoInterface mi;
+    mi.set_gui_enabled(false);
+    mi.set_view_option(DQ_MujocoInterface::VIEW_OPTION::PREVIEW_ENVIRONMENT, false);
+    auto view = [&]() {
+        mi.set_camera_view({0.1*k_, 0.5, 90, 0});
+        show_for(mi, 0.1);
+        mi.save_screenshot((folder / "view.png").string(), CAPTURE_AREA::VIEW_3D);
+        return read_binary(folder / "view.png");
+    };
+    mi.load_model(arm("arm.xml", ""));
+    const std::string alone = view();
+    // A wall that is not seen, behind the camera: the image is the same
+    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        scene.add_box("wall", 1 + 0.5*E_*(-3*j_), Vector3d(5, 0.1, 5));
+    });
+    CHECK(view() == alone);
+    // The model can have another size
+    mi.load_model(arm("small.xml", R"(meansize="0.01")"));
+    CHECK(view() != alone);
+    std::filesystem::remove_all(folder);
+}
+
 static void plots_in_window()
 {
     if (!DQ_MujocoInterface::is_gui_available())
@@ -8197,6 +8231,7 @@ int main(int argc, char** argv)
         {"plot_history", plot_history},
         {"plots_in_a_file", plots_in_a_file},
         {"plots_api", plots_api},
+        {"size_of_the_frames_in_window", size_of_the_frames_in_window},
         {"plots_in_window", plots_in_window},
         {"shadows_and_reflections", shadows_and_reflections},
         {"shadows_and_reflections_in_window_mode", shadows_and_reflections_in_window_mode},
