@@ -6,7 +6,7 @@
 #      To build only the library, add: -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
 #      To skip the robots library (embedded robot models), add: -DDQ_MUJOCO_BUILD_ROBOTS=OFF
 #      To build without the GUI of the viewer (Dear ImGui), add: -DDQ_MUJOCO_BUILD_GUI=OFF
-#      For photorealistic images with Filament (Linux and macOS, a download of 30 MB), add: -DDQ_MUJOCO_BUILD_FILAMENT=ON
+#      To build without the realistic images (Filament, a download of 30 MB), add: -DDQ_MUJOCO_BUILD_FILAMENT=OFF
 #
 #   2. Build the library, examples and tests
 #        cmake --build build -j$(nproc)
@@ -39,7 +39,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(dqrobotics-interface-mujoco
-        VERSION 1.12.0
+        VERSION 1.12.1
         DESCRIPTION "An unofficial DQ Robotics interface for C++20 to interact with Mujoco."
         HOMEPAGE_URL "https://github.com/juanjqo/cpp-interface-mujoco"
         LANGUAGES CXX)
@@ -62,7 +62,13 @@ option(DQ_MUJOCO_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(DQ_MUJOCO_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 option(DQ_MUJOCO_BUILD_ROBOTS "Build the generic robots library (generic robot models embedded in the library)" ON)
 option(DQ_MUJOCO_BUILD_GUI "Build the GUI of the viewer (Dear ImGui, built into the library)" ON)
-option(DQ_MUJOCO_BUILD_FILAMENT "Build the images of Filament, a physically based renderer (Linux and macOS)" OFF)
+# Only where the release of MuJoCo has its library (see cmake/Filament.cmake)
+set(FILAMENT_BY_DEFAULT OFF)
+if(BUILD_SHARED_LIBS AND ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|aarch64|arm64)$")
+                          OR (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")))
+    set(FILAMENT_BY_DEFAULT ON)
+endif()
+option(DQ_MUJOCO_BUILD_FILAMENT "Build the images of Filament, a physically based renderer (Linux and macOS)" ${FILAMENT_BY_DEFAULT})
 option(DQ_MUJOCO_BUILD_EDITOR "Build the editor of models (needs the GUI)" ${PROJECT_IS_TOP_LEVEL})
 
 include(dependencies.cmake)

@@ -336,7 +336,7 @@ mi.save_screenshot("robot.png");
 ```
 
 In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulkan, or macOS (Apple silicon), and a library
-[built](installation.md#realistic-images-filament) with `-DDQ_MUJOCO_BUILD_FILAMENT=ON`.
+[built with Filament](installation.md#realistic-images-filament), as it is by default.
 
 - **Transparent materials** (`MATERIAL::CRYSTAL`) reflect the light, but what is behind them is seen without distortion.
 - **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot, a site or the floor. The
