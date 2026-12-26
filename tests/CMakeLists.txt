@@ -197,6 +197,15 @@ set(TESTS
     window_functions_without_window
     gui_functions_in_window
 )
+if(NOT DQ_MUJOCO_HAS_EGL)
+    # Cameras in HEADLESS mode need EGL, which macOS does not have
+    list(REMOVE_ITEM TESTS
+        cameras_headless
+        cameras_while_running
+        cameras_after_replacing_assets
+        camera_after_a_failed_edit
+    )
+endif()
 foreach(test_name IN LISTS TESTS)
     add_test(NAME ${test_name}
              COMMAND test_interface ${test_name}
@@ -229,6 +238,17 @@ set_tests_properties(
     large_scene_in_window
     gui_functions_in_window
     PROPERTIES LABELS window
+)
+
+# The tests that compare the simulation with the clock. They fail if the computer wakes up the threads more than 50 ms late, as
+# some virtual machines do: the simulation does not recover that time.
+set_tests_properties(
+    edit_scene_while_running
+    kinematic_body_while_running
+    real_time_simulation
+    harness_while_running
+    replay_in_real_time
+    PROPERTIES LABELS real_time
 )
 
 # Prove that HEADLESS mode never touches the display

@@ -13,7 +13,9 @@ Most tests run in headless mode. The ones that check the window need a display; 
 of uninitialized memory. The videos are only tested if ffmpeg is installed.
 
 Without a display or OpenGL, add `-LE window` to leave out the tests that open a window. The CI workflow does it on macOS
-(Apple silicon) if its machine has no accelerated OpenGL: there, run all the tests on a real Mac before a release.
+(Apple silicon) if its machine has no accelerated OpenGL, and the tests with the label `real_time` only give a warning there,
+since a virtual machine may not keep real time: run all the tests on a real Mac before a release. The tests of the cameras in
+HEADLESS mode only run with EGL, so not on macOS.
 
 ## Building the documentation
 
