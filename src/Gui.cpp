@@ -60,6 +60,21 @@ std::mutex& opengl_backend_mutex()
     return mutex;
 }
 
+/**
+ * @brief discard_backend_errors discards the OpenGL errors of ImGui's backend on macOS. It asks for the version and uses
+ *        vertex array objects as in OpenGL 3, which are errors in the legacy context, although it draws well without them.
+ *        Otherwise, the next mjr_makeContext() finds them and warns about them as if they were its own.
+ */
+void discard_backend_errors()
+{
+#ifdef __APPLE__
+    // Not until there are none: without a current context, glGetError() can always return one
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++)
+    {
+    }
+#endif
+}
+
 //--------------------------------------------------------------------------------------------------
 // Style: a dark theme in the style of the editors of game engines and 3D tools
 //--------------------------------------------------------------------------------------------------
@@ -1388,6 +1403,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _process_events();
 
     ImGui_ImplOpenGL3_NewFrame();
+    discard_backend_errors();  // also those of ImGui_ImplOpenGL3_Init()
     backend_lock.unlock();
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
@@ -1539,6 +1555,7 @@ void MujocoGui::render()
     ImGui::Render();
     std::lock_guard<std::mutex> lock(opengl_backend_mutex());
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    discard_backend_errors();
 }
 
 void MujocoGui::select_body(const int& body, const mjtNum local_point[3])
