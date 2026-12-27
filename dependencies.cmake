@@ -122,6 +122,7 @@ if(APPLE)
         "-framework CoreVideo"
         "-framework CoreFoundation"
         "-framework OpenGL"
+        objc  # see src/ContextUse.cpp
         glfw
         Eigen3::Eigen
     )

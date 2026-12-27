@@ -88,6 +88,7 @@ add_library(${PROJECT_NAME}
     src/Capture.cpp
     src/CenterOfMass.cpp
     src/Contacts.cpp
+    src/ContextUse.cpp
     src/Distance.cpp
     src/FileHistory.cpp
     src/LibraryFolder.cpp

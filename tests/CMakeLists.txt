@@ -15,6 +15,9 @@ add_executable(test_interface test_interface.cpp)
 set_target_properties(test_interface PROPERTIES CXX_STANDARD 17)
 # GLFW is linked directly because one test checks the GLFW error state
 target_link_libraries(test_interface PRIVATE mujoco_stage::generic_robots glfw mujoco::mujoco)
+if(APPLE)
+    target_link_libraries(test_interface PRIVATE "-framework CoreFoundation")  # screens_change_in_window
+endif()
 add_dependencies(test_interface copy_test_models)
 if(TARGET mujoco_stage::umirobot)
     target_link_libraries(test_interface PRIVATE mujoco_stage::umirobot)
@@ -231,6 +234,9 @@ if(NOT MUJOCO_STAGE_HAS_EGL)
         camera_after_a_failed_edit
     )
 endif()
+if(APPLE)
+    list(APPEND TESTS screens_change_in_window)
+endif()
 foreach(test_name IN LISTS TESTS)
     add_test(NAME ${test_name}
              COMMAND test_interface ${test_name}
@@ -271,6 +277,10 @@ set_tests_properties(
     library_robots_in_window
     PROPERTIES LABELS window
 )
+
+if(APPLE)
+    set_tests_properties(screens_change_in_window PROPERTIES LABELS window)
+endif()
 
 # The tests that compare the simulation with the clock. They fail if the computer wakes up the threads more than 50 ms late, as
 # some virtual machines do: the simulation does not recover that time.

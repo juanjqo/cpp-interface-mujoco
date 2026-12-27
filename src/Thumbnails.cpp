@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "Thumbnails.h"
+#include "ContextUse.h"
 #include "Messages.h"
 #include "Preview.h"
 #include "Recording.h"
@@ -336,6 +337,7 @@ ThumbnailRenderer::ThumbnailRenderer()
     glfwDefaultWindowHints();
     if (!window_)
         throw std::runtime_error("Failed to create the OpenGL context of the thumbnails (a hidden GLFW window).");
+    protect_context(window_);
     thread_ = std::thread([this]() { _run(); });
 }
 
@@ -347,6 +349,7 @@ ThumbnailRenderer::~ThumbnailRenderer()
     }
     wake_up_.notify_one();
     thread_.join();
+    forget_context(window_);
     glfwDestroyWindow(window_);
 }
 
@@ -440,7 +443,10 @@ void ThumbnailRenderer::_run()
         try
         {
             if (!is_file(thumbnail.object) || !read_image(thumbnail.object, thumbnail))
+            {
+                const ContextUse use(window_);
                 render(thumbnail.object, robot.get(), thumbnail);
+            }
         }
         catch (const std::exception& e)
         {

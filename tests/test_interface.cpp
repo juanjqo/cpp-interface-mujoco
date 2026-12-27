@@ -41,6 +41,10 @@ ffmpeg (it is skipped without it).
 #include "Signals.h"  // internal: the samples of the plots
 #include "Thumbnails.h"  // internal: the images of the Library panel
 #include <GLFW/glfw3.h>
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <dlfcn.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -8885,6 +8889,45 @@ static void library_folders_in_window()
     CHECK(glfw_errors == 0);
 }
 
+#ifdef __APPLE__
+// macOS tells that the screens changed, also a moment after a program starts, and then GLFW updates the OpenGL contexts of its
+// windows in the main thread. It crashed if a frame was being drawn.
+static void screens_change_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    SceneBuilder scene("screens");
+    scene.add_floor();
+    scene.add_box("box", 1 + E_*0.5*(0.5*k_), {0.1, 0.1, 0.1});
+    scene.add_camera("camera", 1 + E_*0.5*(2*k_));
+    Simulator mi;
+    mi.load_model(scene.build());
+    mi.set_camera_window("camera", true);  // it is drawn in another hidden window
+    const void* const* application = static_cast<const void* const*>(dlsym(RTLD_DEFAULT, "NSApp"));
+    CHECK(application && *application);
+    // The screenshots, from another thread, keep the viewer busy in the middle of the frames
+    std::atomic<bool> stop{false};
+    const std::string file = (empty_folder("screens_change_in_window") / "view.png").string();
+    std::thread screenshots([&]() {
+        while (!stop)
+            mi.save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+    });
+    for (int i = 0; i < 1000; i++)
+    {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetLocalCenter(),
+                                             CFSTR("NSApplicationDidChangeScreenParametersNotification"), *application,
+                                             nullptr, true);
+        mi.should_close_window();  // processes the events
+        sleep_for(0.001 * (i % 4));
+    }
+    stop = true;
+    screenshots.join();
+    // It is still drawn
+    mi.save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+    CHECK(!read_binary(file).empty());
+    CHECK(glfw_errors == 0);
+}
+#endif
+
 // What each mode draws, seen in the images of the 3D view: whether they change when an object is moved
 static void view_modes_in_window()
 {
@@ -9284,6 +9327,9 @@ int main(int argc, char** argv)
         {"window_functions_without_window", window_functions_without_window},
         {"gui_functions_in_window", gui_functions_in_window},
         {"library_panel_in_window", library_panel_in_window},
+#ifdef __APPLE__
+        {"screens_change_in_window", screens_change_in_window},
+#endif
         {"library_folders_in_window", library_folders_in_window},
     };
 

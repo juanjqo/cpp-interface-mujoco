@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "Cameras.h"
+#include "ContextUse.h"
 #include "Messages.h"
 #include "GLFW/glfw3.h"
 #include <algorithm>
@@ -68,6 +69,7 @@ void CameraRenderer::_create_context()
         glfwDefaultWindowHints();
         if (!hidden_window_)
             throw std::runtime_error("Failed to create the OpenGL context of the cameras (a hidden GLFW window).");
+        protect_context(hidden_window_);
         context_created_ = true;
         return;
     }
@@ -147,7 +149,10 @@ void CameraRenderer::_destroy_context()
     if (!context_created_)
         return;
     if (hidden_window_)
+    {
+        forget_context(hidden_window_);
         glfwDestroyWindow(hidden_window_);
+    }
     hidden_window_ = nullptr;
 #ifdef MUJOCO_STAGE_HAS_EGL
     // The display is not terminated: EGL displays are shared by the whole process
@@ -514,6 +519,7 @@ void CameraRenderer::_tick()
         released_ = true;
         return;
     }
+    const ContextUse use(hidden_window_);
     if (!thread_has_context_)
     {
         _make_current();

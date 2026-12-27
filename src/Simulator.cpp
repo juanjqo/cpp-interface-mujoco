@@ -16,6 +16,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "Filament.h"
 #include "CenterOfMass.h"
 #include "Contacts.h"
+#include "ContextUse.h"
 #include "Distance.h"
 #include "ElementValues.h"
 #include "Signals.h"
@@ -848,7 +849,11 @@ public:
 #endif
 
         // close the window, and GLFW if this is the last simulator using it
-        if (window_) glfwDestroyWindow(window_);
+        if (window_)
+        {
+            forget_context(window_);
+            glfwDestroyWindow(window_);
+        }
         if (hand_cursor_) glfwDestroyCursor(hand_cursor_);
         if (rotation_cursor_) glfwDestroyCursor(rotation_cursor_);
         _release_glfw();
@@ -1413,6 +1418,7 @@ public:
             set_window_class_hints("");  // the program can create its own windows
             if (window_ == nullptr)
                 throw std::runtime_error("Error in window()");
+            protect_context(window_);
             set_window_icon(window_);
 
             // Store this pointer for callbacks
@@ -2534,6 +2540,7 @@ public:
             viewer_released_ = true;
             return;
         }
+        const ContextUse use(window_);  // until the end of the frame
         if (!viewer_has_context_)
         {
             glfwMakeContextCurrent(window_);  // allowed from any thread
