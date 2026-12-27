@@ -49,7 +49,8 @@ RobotDescription UMIRobot::description(const FINISH& finish)
  *         the MuJoCo model.
  *
  * The DH parameters are those of umirobot_control/commons/_umirobot_csim_robot.py of
- * https://github.com/mmmarinho/umirobot. Its reference frame is at joint 1.
+ * https://github.com/mmmarinho/umirobot. Its reference frame is at joint 1, with the axes of the base: there, it is turned -6
+ * degrees about z (see robots/models/umirobot/README.md).
  */
 DQ_robotics::DQ_SerialManipulatorDH UMIRobot::kinematics()
 {
@@ -65,8 +66,7 @@ DQ_robotics::DQ_SerialManipulatorDH UMIRobot::kinematics()
            0,      0,      0,      0,       0;     // joint types (all revolute)
 
     DQ_SerialManipulatorDH arm(dh);
-    const DQ r = DQ(0.99863, 0, 0, -0.0523359).normalize();  // -6 degrees about z
-    const DQ x = r + 0.5*E_*(-0.015469*i_ + 0.00323*j_ + 0.059873*k_)*r;
+    const DQ x = 1 + 0.5*E_*(-0.015722*i_ + 0.001595*j_ + 0.059873*k_);
     arm.set_reference_frame(x);
     arm.set_base_frame(x);
     arm.set_lower_q_limit(VectorXd::Constant(5, -pi2));

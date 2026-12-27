@@ -124,6 +124,7 @@ do not look for them in `$HOME/opt`, nor in the build folder. To see the icon th
 ```shell
 install -Dm644 resources/mujoco_stage.desktop -t ~/.local/share/applications
 install -Dm644 docs/images/logo.svg ~/.local/share/icons/hicolor/scalable/apps/mujoco_stage.svg
+touch ~/.local/share/icons/hicolor   # so that the desktop looks for new icons: without it, it shows a gear
 ```
 
 The first configure downloads and compiles MuJoCo, so it takes a few minutes. After updating the library (e.g.,

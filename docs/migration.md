@@ -51,6 +51,10 @@ The models of real robots, `cpp-interface-mujoco-robots`, are now `mujoco_stage_
 From version 2.1, the editor `mujoco_editor` is `mujoco_stage_editor`. It keeps the recent files and the favorites. The previous
 program is not removed: `sudo rm /usr/local/bin/mujoco_editor`.
 
+From version 2.1.1, the base of the UMIRobot is along the axes of its frame. Before, the model and `UMIRobot::kinematics()` were
+turned -6 degrees about z, as in its URDF. Turn by 6 degrees the poses of its end effector that a program has written in its
+code, or keep the previous place of the robot with a base turned -6 degrees.
+
 Installing 2.0 does not remove the files of 1.x, except with the Debian package. Remove them, so that no program is built
 with them by mistake, and build and install again the libraries that use them (e.g., mujoco_stage_robots). With the
 default folder, `/usr/local`:

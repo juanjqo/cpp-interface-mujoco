@@ -1482,6 +1482,52 @@ static void umirobot()
             CHECK(same_pose_error(arm.fkm(q), mi.get_site_pose(effector)) < 1e-5);
         }
 
+        // With q = 0, the arm is along x
+        mi.set_joint_positions(robot.joint_names, VectorXd::Zero(5));
+        CHECK(same_pose_error(rotation(mi.get_site_pose(effector)), 0.5*(1 + i_ - j_ + k_)) < 1e-5);
+
+        // The sides of the base are along the axes: those of its mesh, by their area
+        const TestDirectory directory("mujoco_stage_test_umirobot");
+        directory.write("robot.xml", robot.model.xml);
+        for (const auto& [name, content] : robot.model.assets)
+        {
+            std::filesystem::create_directories((directory.path / name).parent_path());
+            std::ofstream(directory.path / name, std::ios::binary).write(reinterpret_cast<const char*>(content.data()), content.size());
+        }
+        char error[500] = "";
+        mjModel* m = mj_loadXML((directory.path / "robot.xml").string().c_str(), nullptr, error, sizeof(error));
+        CHECK(m != nullptr);
+        mjData* d = mj_makeData(m);
+        mj_forward(m, d);
+        double sides = 0, aligned = 0;
+        const int base = mj_name2id(m, mjOBJ_BODY, "UMIRobot_link_1");
+        for (int g = m->body_geomadr[base]; g < m->body_geomadr[base] + m->body_geomnum[base]; g++)
+        {
+            const int mesh = m->geom_dataid[g];
+            for (int f = m->mesh_faceadr[mesh]; f < m->mesh_faceadr[mesh] + m->mesh_facenum[mesh]; f++)
+            {
+                mjtNum corners[3][3], u[3], v[3], n[3];
+                for (int k = 0; k < 3; k++)
+                {
+                    const float* vertex = m->mesh_vert + 3*(m->mesh_vertadr[mesh] + m->mesh_face[3*f + k]);
+                    const mjtNum p[3] = {vertex[0], vertex[1], vertex[2]};
+                    mju_mulMatVec3(corners[k], d->geom_xmat + 9*g, p);
+                }
+                mju_sub3(u, corners[1], corners[0]);
+                mju_sub3(v, corners[2], corners[0]);
+                mju_cross(n, u, v);
+                const double area = mju_normalize3(n);
+                if (area == 0 || std::abs(n[2]) > 0.05)
+                    continue;
+                sides += area;
+                if (std::max(std::abs(n[0]), std::abs(n[1])) > std::cos(0.5*M_PI/180))
+                    aligned += area;
+            }
+        }
+        mj_deleteData(d);
+        mj_deleteModel(m);
+        CHECK(sides > 0 && aligned > 0.7*sides);
+
         // Its actuators move it, and it can be placed in a scene
         SceneBuilder scene;
         const DQ x = 1 + 0.5*E_*(0.3*i_ + 0.5*k_);
