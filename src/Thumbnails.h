@@ -10,6 +10,8 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #pragma once
 #include <condition_variable>
 #include <deque>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -21,6 +23,8 @@ struct GLFWwindow;
 namespace mujoco_stage
 {
 
+struct RobotDescription;
+
 /**
  * @brief The image of an object of the library.
  */
@@ -28,14 +32,14 @@ struct Thumbnail
 {
     static constexpr int WIDTH = 256, HEIGHT = 192;
 
-    std::string object;              // one of SceneBuilder::get_asset_names(), or the absolute path of a model
+    std::string object;              // one of SceneBuilder::get_asset_names(), or the absolute path of a model, or that of set_robot()
     std::vector<unsigned char> rgb;  // rows from top to bottom. Empty if it could not be rendered
     // The box around it, in meters, from its origin. Zero for an infinite floor, or if it was not loaded
     double low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
 };
 
 /**
- * @brief What the panel says about a model that is in a file.
+ * @brief What the panel says about a model that is in a file, or a robot of the program.
  */
 struct ModelDetails
 {
@@ -60,6 +64,7 @@ public:
     ThumbnailRenderer& operator=(const ThumbnailRenderer&) = delete;
 
     // Any thread
+    void set_robot(const std::string& object, const std::shared_ptr<const RobotDescription>& robot);  // before its requests
     void request(const std::string& object);        // only the first time has an effect
     void request_details(const std::string& file);  // the same. They are found before the images that are waiting
     void forget(const std::string& folder);         // its files can be requested again, since they may have changed
@@ -70,6 +75,7 @@ private:
     GLFWwindow* window_ = nullptr;
     std::mutex mutex_;  // of the members below. No other lock is taken while holding it
     std::condition_variable wake_up_;
+    std::map<std::string, std::shared_ptr<const RobotDescription>> robots_;
     std::set<std::string> requested_, requested_details_;
     std::deque<std::string> pending_, pending_details_;
     std::vector<Thumbnail> finished_;

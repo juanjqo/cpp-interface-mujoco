@@ -929,11 +929,13 @@ double MujocoGui::StepTimes::standard_deviation() const
 // Construction
 //--------------------------------------------------------------------------------------------------
 
-MujocoGui::MujocoGui(const float& content_scale, MessageLog& messages, const FileHistory& file_history)
+MujocoGui::MujocoGui(const float& content_scale, MessageLog& messages, const FileHistory& file_history,
+                     const RobotLibrary& robots)
     : content_scale_(content_scale > 0 ? content_scale : 1.0f),
       last_frame_(std::chrono::steady_clock::now()),
       messages_(messages),
-      file_history_(file_history)
+      file_history_(file_history),
+      robots_(robots)
 {
     IMGUI_CHECKVERSION();
     ImGuiContext* previous = ImGui::GetCurrentContext();
@@ -4210,7 +4212,8 @@ namespace
 const std::string ENVIRONMENT_PREFIX = "environment_";  // of the names of the objects of the library
 const std::string FLOOR_PREFIX = "floor_";
 constexpr const char* LIBRARY_PAYLOAD = "LIBRARY_OBJECT";  // of what is dragged to the 3D view
-constexpr const char* LIBRARY_CATEGORIES[] = {"All", "Objects", "Floors", "Environments"};
+constexpr const char* LIBRARY_CATEGORIES[] = {"All", "Objects", "Floors", "Environments", "Robots"};
+constexpr int ROBOTS_CATEGORY = 4;  // shown if there are any
 
 /// Suzanne gold, for suzanne_gold
 std::string asset_label(std::string text)
@@ -4269,6 +4272,11 @@ void MujocoGui::_add_asset(const mjvCamera& cam, const std::string& asset, const
     edit.name = is_floor ? "floor" : asset.rfind(ENVIRONMENT_PREFIX, 0) == 0 ? asset.substr(ENVIRONMENT_PREFIX.size()) : asset;
     mju_copy3(edit.pos, pos ? pos : cam.lookat);
     edit.has_pose = pos != nullptr;
+    if (pos)  // it is dropped there
+    {
+        mju_copy3(edit.low, library_drag_.low);
+        mju_copy3(edit.high, library_drag_.high);
+    }
     _request_edit(edit);
 }
 
@@ -4279,7 +4287,7 @@ void MujocoGui::_add_asset(const mjvCamera& cam, const std::string& asset, const
  */
 void MujocoGui::_add_library_item(const mjvCamera& cam, const LibraryItem& item, const std::string& file, const mjtNum* pos)
 {
-    if (item.folder.empty())
+    if (item.folder.empty() && !item.robot)
     {
         _add_asset(cam, item.object, pos);
         return;
@@ -4287,10 +4295,25 @@ void MujocoGui::_add_library_item(const mjvCamera& cam, const LibraryItem& item,
     SceneEdit edit;
     edit.action = SceneEdit::Action::ADD_MODEL;
     edit.type = mjOBJ_BODY;
-    edit.file = file.empty() ? item.object : file;
-    edit.name = name_of_model(edit.file);
+    if (item.robot)
+    {
+        // generic_manipulator, for Generic manipulator
+        edit.robot = item.robot;
+        edit.name = lower_case(item.label);
+        std::replace(edit.name.begin(), edit.name.end(), ' ', '_');
+    }
+    else
+    {
+        edit.file = file.empty() ? item.object : file;
+        edit.name = name_of_model(edit.file);
+    }
     mju_copy3(edit.pos, pos ? pos : cam.lookat);
     edit.has_pose = pos != nullptr;
+    if (pos)  // it is dropped there
+    {
+        mju_copy3(edit.low, library_drag_.low);
+        mju_copy3(edit.high, library_drag_.high);
+    }
     _request_edit(edit);
 }
 
@@ -5762,7 +5785,7 @@ void MujocoGui::_update_library_drag(const Frame& frame, const float view_rect[4
         drag = LibraryDrag();
         return;
     }
-    if (item->category > 1)  // a floor or an environment has only one place
+    if (item->category == 2 || item->category == 3)  // a floor or an environment has only one place
     {
         if (drag.dropped)
         {
@@ -7412,8 +7435,9 @@ void MujocoGui::_library_places(const bool& in_a_list)
             return;
         }
     }
+    const bool has_robots = std::any_of(library_.begin(), library_.end(), [](const LibraryItem& item) { return item.robot != nullptr; });
     for (int i = 0; i < IM_ARRAYSIZE(LIBRARY_CATEGORIES); i++)
-        if (ImGui::Selectable(LIBRARY_CATEGORIES[i], library_folder_.empty() && i == library_category_))
+        if ((i != ROBOTS_CATEGORY || has_robots) && ImGui::Selectable(LIBRARY_CATEGORIES[i], library_folder_.empty() && i == library_category_))
         {
             library_category_ = i;
             library_folder_.clear();
@@ -7471,6 +7495,7 @@ void MujocoGui::_update_library(ThumbnailRenderer* thumbnails)
         std::stable_sort(library_.begin(), library_.end(),
                          [](const LibraryItem& a, const LibraryItem& b) { return a.category < b.category; });
     }
+    _update_library_robots(thumbnails);
     _update_library_folders(thumbnails);
     if (!thumbnails)
     {
@@ -7502,6 +7527,43 @@ void MujocoGui::_update_library(ThumbnailRenderer* thumbnails)
         glPixelStorei(GL_UNPACK_ALIGNMENT, previous_alignment);
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture));
     }
+}
+
+/**
+ * @brief _update_library_robots lists the robots of the program (Simulator::add_library_robot()), if they changed.
+ */
+void MujocoGui::_update_library_robots(ThumbnailRenderer* thumbnails)
+{
+    const int version = robots_.version();
+    if (version == robots_version_ && robots_with_images_ == (thumbnails != nullptr))
+        return;
+    robots_version_ = version;
+    robots_with_images_ = thumbnails != nullptr;
+    std::erase_if(library_, [](const LibraryItem& item) { return item.robot != nullptr; });
+    auto place = std::find_if(library_.begin(), library_.end(), [](const LibraryItem& item) { return !item.folder.empty(); });
+    std::set<std::string> objects;
+    for (const RobotLibrary::Robot& robot : robots_.robots())
+    {
+        LibraryItem item;
+        item.object = "robot:" + std::to_string(robot.id);
+        item.label = robot.name;
+        item.description = robot.description;
+        item.category = ROBOTS_CATEGORY;
+        item.robot = robot.robot;
+        objects.insert(item.object);
+        if (thumbnails)
+            thumbnails->set_robot(item.object, robot.robot);
+        place = std::next(library_.insert(place, std::move(item)));
+    }
+    if (objects.empty() && library_category_ == ROBOTS_CATEGORY)
+        library_category_ = 0;
+    // The images of those that were removed
+    std::erase_if(library_images_, [&](const auto& entry) {
+        const bool is_removed = entry.first.rfind("robot:", 0) == 0 && !objects.count(entry.first);
+        if (is_removed && entry.second.texture)
+            glDeleteTextures(1, &entry.second.texture);
+        return is_removed;
+    });
 }
 
 /**
@@ -7729,8 +7791,10 @@ void MujocoGui::_library_details(const Frame& frame)
     if (ImGui::BeginChild("##text", ImVec2(0, -ImGui::GetFrameHeightWithSpacing())))
     {
         ImGui::TextUnformatted(item->label.c_str());
-        const bool is_model = !item->folder.empty();
-        if (!is_model)
+        const bool is_model = !item->folder.empty() || item->robot;
+        if (item->robot)
+            ImGui::TextDisabled("Robot of this program");
+        else if (!is_model)
         {
             ImGui::TextDisabled("%s", item->object.c_str());
             ImGui::SetItemTooltip("Its name for SceneBuilder::add_asset()");
@@ -7767,7 +7831,10 @@ void MujocoGui::_library_details(const Frame& frame)
                 ImGui::TextDisabled("Size: %.3g x %.3g x %.3g m", details.high[0] - details.low[0],
                                     details.high[1] - details.low[1], details.high[2] - details.low[2]);
             }
-            ImGui::TextDisabled("%s", short_folder(std::filesystem::path(library_variant_).parent_path().string()).c_str());
+            if (item->robot)
+                ImGui::TextUnformatted(item->description.c_str());
+            else
+                ImGui::TextDisabled("%s", short_folder(std::filesystem::path(library_variant_).parent_path().string()).c_str());
         }
         else
             ImGui::TextUnformatted(item->description.c_str());

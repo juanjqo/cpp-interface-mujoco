@@ -246,8 +246,8 @@ public:
         PLOTS,
         NAVIGATION_GIZMO,
         MESSAGES,
-        LIBRARY  ///< the objects of SceneBuilder::add_asset() and the models of add_library_folder(), with an image. Only an
-                 ///< editor shows it at first
+        LIBRARY  ///< the objects of SceneBuilder::add_asset() the models of add_library_folder() and the robots of
+                 ///< add_library_robot(), with an image. Only an editor shows it at first
     };
 
     /**
@@ -518,7 +518,7 @@ public:
     static bool is_gui_available();
     void set_gui_enabled(const bool& flag);
     bool is_gui_enabled() const;
-    // The GUI as an editor of models (as the program mujoco_editor), which can also open other ones
+    // The GUI as an editor of models (as the program mujoco_stage_editor), which can also open other ones
     void set_editor_enabled(const bool& flag);
     bool is_editor_enabled() const;
     // The files opened or saved last, and the favorite folders, of its File menu
@@ -531,6 +531,10 @@ public:
     void remove_library_folder(const std::string& folder);
     std::vector<std::string> get_library_folders() const;
     void set_file_history(const std::string& file);  // keeps all of them between programs
+    // The robots of that panel, e.g., those of the robots library
+    void add_library_robot(const std::string& name, const RobotDescription& robot, const std::string& description = "");
+    void remove_library_robot(const std::string& name);
+    std::vector<std::string> get_library_robots() const;
     // The panels, as its View menu, and what is selected
     void set_panel_visible(const PANEL& panel, const bool& flag);
     bool is_panel_visible(const PANEL& panel) const;

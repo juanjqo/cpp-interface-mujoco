@@ -54,7 +54,7 @@ cd ~/git/mujoco_stage
 #    To skip the robots library (embedded robot models), add -DMUJOCO_STAGE_BUILD_ROBOTS=OFF
 #    To skip only the UMIRobot, whose model is under the GPL, add -DMUJOCO_STAGE_BUILD_UMIROBOT=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DMUJOCO_STAGE_BUILD_GUI=OFF
-#    To skip the editor (mujoco_editor), add -DMUJOCO_STAGE_BUILD_EDITOR=OFF
+#    To skip the editor (mujoco_stage_editor), add -DMUJOCO_STAGE_BUILD_EDITOR=OFF
 #    To build without the realistic images (Filament), add -DMUJOCO_STAGE_BUILD_FILAMENT=OFF (see below)
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
@@ -79,7 +79,7 @@ sudo ldconfig
 #    To skip the robots library (embedded robot models), add -DMUJOCO_STAGE_BUILD_ROBOTS=OFF
 #    To skip only the UMIRobot, whose model is under the GPL, add -DMUJOCO_STAGE_BUILD_UMIROBOT=OFF
 #    To build without the GUI of the viewer (Dear ImGui), add -DMUJOCO_STAGE_BUILD_GUI=OFF
-#    To skip the editor (mujoco_editor), add -DMUJOCO_STAGE_BUILD_EDITOR=OFF
+#    To skip the editor (mujoco_stage_editor), add -DMUJOCO_STAGE_BUILD_EDITOR=OFF
 #    To build without the realistic images (Filament), add -DMUJOCO_STAGE_BUILD_FILAMENT=OFF (see below)
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \

@@ -48,6 +48,9 @@ The models of real robots, `cpp-interface-mujoco-robots`, are now `mujoco_stage_
 | `libdqrobotics-interface-mujoco` (Debian package) | `libmujoco-stage` |
 | `share/dqrobotics-interface-mujoco/models/umirobot` | `share/mujoco_stage/models/umirobot` |
 
+From version 2.1, the editor `mujoco_editor` is `mujoco_stage_editor`. It keeps the recent files and the favorites. The previous
+program is not removed: `sudo rm /usr/local/bin/mujoco_editor`.
+
 Installing 2.0 does not remove the files of 1.x, except with the Debian package. Remove them, so that no program is built
 with them by mistake, and build and install again the libraries that use them (e.g., mujoco_stage_robots). With the
 default folder, `/usr/local`:

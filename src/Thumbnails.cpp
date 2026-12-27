@@ -116,24 +116,30 @@ void place_camera(const mjModel* m, const std::string& object, const bool& has_b
 }
 
 /**
- * @brief load_file loads a model of a file, in its first keyframe.
+ * @brief load loads a model of a file in its first keyframe, or a robot (if it is not nullptr) in its home one.
  * @throws std::runtime_error If it is not valid
  */
-std::unique_ptr<mjData, decltype(&mj_deleteData)> load_file(const std::string& file, CompiledModel& compiled)
+std::unique_ptr<mjData, decltype(&mj_deleteData)> load(const std::string& file, const RobotDescription* robot, CompiledModel& compiled)
 {
-    char error[1000] = "";
-    compiled.spec = mj_parseXML(file.c_str(), nullptr, error, sizeof(error));
-    if (!compiled.spec)
-        throw std::runtime_error(error);
-    compiled.model = mj_compile(compiled.spec, nullptr);
-    if (!compiled.model)
-        throw std::runtime_error(mjs_getError(compiled.spec));
+    if (robot)
+        compile_model(robot->model, compiled);
+    else
+    {
+        char error[1000] = "";
+        compiled.spec = mj_parseXML(file.c_str(), nullptr, error, sizeof(error));
+        if (!compiled.spec)
+            throw std::runtime_error(error);
+        compiled.model = mj_compile(compiled.spec, nullptr);
+        if (!compiled.model)
+            throw std::runtime_error(mjs_getError(compiled.spec));
+    }
     const mjModel* m = compiled.model;
     std::unique_ptr<mjData, decltype(&mj_deleteData)> d(mj_makeData(m), mj_deleteData);
     if (!d)
         throw std::runtime_error("There is no memory for its data.");
-    if (m->nkey > 0)
-        mj_resetDataKeyframe(m, d.get(), 0);
+    const int key = robot ? mj_name2id(m, mjOBJ_KEY, robot->home_keyframe.c_str()) : static_cast<int>(m->nkey) > 0 ? 0 : -1;
+    if (key >= 0)
+        mj_resetDataKeyframe(m, d.get(), key);
     // Only what is drawn: neither its contacts nor its forces
     mj_kinematics(m, d.get());
     mj_comPos(m, d.get());
@@ -146,14 +152,14 @@ std::unique_ptr<mjData, decltype(&mj_deleteData)> load_file(const std::string& f
 /**
  * @brief details_of loads a model to say what it has.
  */
-ModelDetails details_of(const std::string& file)
+ModelDetails details_of(const std::string& file, const RobotDescription* robot)
 {
     ModelDetails details;
     details.file = file;
     try
     {
         CompiledModel compiled;
-        const auto d = load_file(file, compiled);
+        const auto d = load(file, robot, compiled);
         const mjModel* m = compiled.model;
         details.bodies = static_cast<int>(m->nbody) - 1;
         details.dof = static_cast<int>(m->nv);
@@ -166,6 +172,8 @@ ModelDetails details_of(const std::string& file)
         mju_copy3(details.high, high);
         if (details.bodies == 0)
             details.error = "It has no bodies.";
+        else if (robot && std::count(m->body_parentid + 1, m->body_parentid + m->nbody, 0) != 1)
+            details.error = "A robot must have only one body in the world.";  // SceneBuilder::add_robot()
     }
     catch (const std::exception& e)
     {
@@ -253,12 +261,12 @@ bool read_image(const std::string& model, Thumbnail& result)
 /**
  * @brief render renders an object alone. The OpenGL context must be current.
  */
-void render(const std::string& object, Thumbnail& result)
+void render(const std::string& object, const RobotDescription* robot, Thumbnail& result)
 {
     CompiledModel compiled;
     std::unique_ptr<mjData, decltype(&mj_deleteData)> d(nullptr, mj_deleteData);
-    if (is_file(object))
-        d = load_file(object, compiled);
+    if (robot || is_file(object))
+        d = load(object, robot, compiled);
     else
     {
         SceneBuilder scene("thumbnail");
@@ -342,6 +350,12 @@ ThumbnailRenderer::~ThumbnailRenderer()
     glfwDestroyWindow(window_);
 }
 
+void ThumbnailRenderer::set_robot(const std::string& object, const std::shared_ptr<const RobotDescription>& robot)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    robots_[object] = robot;
+}
+
 void ThumbnailRenderer::request(const std::string& object)
 {
     {
@@ -397,6 +411,7 @@ void ThumbnailRenderer::_run()
     {
         Thumbnail thumbnail;
         std::string file;  // of the details
+        std::shared_ptr<const RobotDescription> robot;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             wake_up_.wait(lock, [this]() { return stop_ || !pending_.empty() || !pending_details_.empty(); });
@@ -412,10 +427,12 @@ void ThumbnailRenderer::_run()
                 thumbnail.object = pending_.front();
                 pending_.pop_front();
             }
+            if (const auto it = robots_.find(file.empty() ? thumbnail.object : file); it != robots_.end())
+                robot = it->second;
         }
         if (!file.empty())
         {
-            ModelDetails details = details_of(file);
+            ModelDetails details = details_of(file, robot.get());
             std::lock_guard<std::mutex> lock(mutex_);
             finished_details_.push_back(std::move(details));
             continue;
@@ -423,7 +440,7 @@ void ThumbnailRenderer::_run()
         try
         {
             if (!is_file(thumbnail.object) || !read_image(thumbnail.object, thumbnail))
-                render(thumbnail.object, thumbnail);
+                render(thumbnail.object, robot.get(), thumbnail);
         }
         catch (const std::exception& e)
         {

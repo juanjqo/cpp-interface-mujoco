@@ -24,6 +24,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "Placement.h"
 #include "Preview.h"
 #include "Recording.h"
+#include "RobotLibrary.h"
 #include "SupportPolygon.h"
 #include "ViewMode.h"
 #include "Logo.h"
@@ -334,6 +335,7 @@ public:
 
     MessageLog messages_;  // the first member, since the others can write in it
     FileHistory file_history_;
+    RobotLibrary library_robots_;  // of the Library panel
 
     std::mutex physics_mutex_;  // protects d_ and the mutable parts of m_ (site poses)
     std::mutex viewer_mutex_;   // protects cam_, opt_, scn_
@@ -4319,6 +4321,13 @@ public:
             view.distance = 2.2 * reach;
             _set_camera_view(view);
         };
+        // The farthest corner of its box, if it has a pose
+        auto reach_of_box = [&]() {
+            double square = 0;
+            for (int k = 0; k < 3; k++)
+                square += std::pow(std::max(std::abs(edit.low[k]), std::abs(edit.high[k])), 2);
+            return std::sqrt(square);
+        };
         std::string name = edit.name;
         HistoryEntry entry;
         entry.redo = entry.undo = edit;
@@ -4411,18 +4420,34 @@ public:
             for (int k = 2; is_used(); k++)
                 name = edit.name + "_" + std::to_string(k);
             entry.label = "add " + name;
-            const double reach = edit.has_pose ? 0 : _find_free_place(_box_of(edit.file), entry.redo.pos);
+            double reach = reach_of_box();
+            if (!edit.has_pose && edit.robot)
+            {
+                CompiledModel compiled;
+                compile_model(edit.robot->model, compiled);
+                reach = _find_free_place(_box_of(compiled.model), entry.redo.pos);
+            }
+            else if (!edit.has_pose)
+                reach = _find_free_place(_box_of(edit.file), entry.redo.pos);
             entry.redo.has_pose = true;
             const DQ pose = pose_from_mujoco(entry.redo.pos, entry.redo.quat);
             const std::string prefix = name + "_";
             // It is undone with the scene before it: what it brings is much more than its bodies
             _edit_scene([&](SceneBuilder& scene) {
-                entry.redo.bodies = scene.add_model_from_file(edit.file, prefix, pose);
+                if (edit.robot)
+                    scene.add_robot(*edit.robot, prefix, pose);
+                else
+                    entry.redo.bodies = scene.add_model_from_file(edit.file, prefix, pose);
             }, &previous);
-            name = entry.redo.bodies.front();
+            for (int b = 1; b < m_->nbody && edit.robot; b++)  // the only one of a robot in the world
+                if (const char* body = m_->body_parentid[b] == 0 ? mj_id2name(m_, mjOBJ_BODY, b) : nullptr)
+                    if (std::string(body).rfind(prefix, 0) == 0)
+                        entry.redo.bodies = {body};
+            name = entry.redo.bodies.empty() ? prefix : entry.redo.bodies.front();
             const std::size_t count = entry.redo.bodies.size();
             gui_->show_message("Added " + name.substr(0, prefix.size() - 1)
-                                   + (count > 1 ? ": " + std::to_string(count) + " bodies" : ""), edit.file, false);
+                                   + (count > 1 ? ": " + std::to_string(count) + " bodies" : ""),
+                               edit.robot ? edit.robot->model.name : edit.file, false);
             show_up_to(reach);
             break;
         }
@@ -4460,7 +4485,7 @@ public:
             for (int k = 2; is_used(); k++)
                 name = edit.name + "_" + std::to_string(k);
             entry.label = "add " + name;
-            double reach = 0;
+            double reach = is_floor || is_environment ? 0 : reach_of_box();
             if (is_floor || is_environment)
                 mju_zero3(entry.redo.pos);
             else if (!edit.has_pose)
@@ -5144,7 +5169,8 @@ public:
         glfwGetWindowContentScale(window_, &scale_x, &scale_y);
         const float framebuffer_scale = screen_width_ > 0
                                         ? static_cast<float>(framebuffer_width_) / screen_width_ : 1.0f;
-        auto gui = std::make_unique<MujocoGui>(scale_x / std::max(1.0f, framebuffer_scale), messages_, file_history_);
+        auto gui = std::make_unique<MujocoGui>(scale_x / std::max(1.0f, framebuffer_scale), messages_, file_history_,
+                                               library_robots_);
         gui->set_editor(editor_enabled_);
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         gui_ = std::move(gui);
@@ -10623,7 +10649,7 @@ bool Simulator::is_gui_enabled() const
 }
 
 /**
- * @brief Make the GUI an editor of models, as in the program mujoco_editor (off by default)
+ * @brief Make the GUI an editor of models, as in the program mujoco_stage_editor (off by default)
  * @param flag true to enable it. It also shows the GUI.
  *
  * The window can then also open other models (with the File menu, or by dropping their XML file on it, which can also add
@@ -10744,12 +10770,57 @@ std::vector<std::string> Simulator::get_library_folders() const
 }
 
 /**
+ * @brief Add a robot to the Library panel (see PANEL::LIBRARY), with an image of it, so that the user can add it to the scene
+ * @param name What the panel shows, e.g., "Generic manipulator". If there is already one with this name, it is replaced. The
+ *        names of what is added to the scene start with it: generic_manipulator_, generic_manipulator_2_, etc.
+ * @param robot The robot, e.g., one of the robots library. As in SceneBuilder::add_robot(), it must have only one body in the
+ *        world. It is shown and added at its home keyframe.
+ * @param description What it is, in a few words, which the panel also shows (optional).
+ *
+ * The program mujoco_stage_editor adds the generic robots. It can be called before load_model().
+ *
+ * Example:
+ * @code
+ * sim.add_library_robot("Generic manipulator", GenericManipulatorRobot::description());
+ * @endcode
+ * @throws std::invalid_argument If the name or the model of the robot is empty
+ */
+void Simulator::add_library_robot(const std::string& name, const RobotDescription& robot, const std::string& description)
+{
+    if (name.empty())
+        throw std::invalid_argument("Bad call in Simulator::add_library_robot. The name is empty.");
+    if (robot.model.xml.empty())
+        throw std::invalid_argument("Bad call in Simulator::add_library_robot. The model of the robot is empty.");
+    impl_->library_robots_.add(name, robot, description);
+}
+
+/**
+ * @brief Remove a robot from the Library panel (see add_library_robot()). Those in the scene stay there.
+ * @param name Its name. It has no effect if it is not in the panel.
+ */
+void Simulator::remove_library_robot(const std::string& name)
+{
+    impl_->library_robots_.remove(name);
+}
+
+/**
+ * @brief The names of the robots of the Library panel (see add_library_robot()), in the order in which they were added
+ */
+std::vector<std::string> Simulator::get_library_robots() const
+{
+    std::vector<std::string> names;
+    for (const RobotLibrary::Robot& robot : impl_->library_robots_.robots())
+        names.push_back(robot.name);
+    return names;
+}
+
+/**
  * @brief Keep the recent files, the favorite folders and those of the library in a file, to have them again the next time
  * @param file A text file, which only this function uses. It is created, with its folder, when there is something to keep.
  *        Empty: from now on, they are not written.
  *
  * By default they are forgotten when the program ends, since the library writes no files on its own. The program
- * mujoco_editor calls it. What the file has replaces the lists of this object. If it cannot be written, they are only kept
+ * mujoco_stage_editor calls it. What the file has replaces the lists of this object. If it cannot be written, they are only kept
  * while the program runs.
  */
 void Simulator::set_file_history(const std::string& file)

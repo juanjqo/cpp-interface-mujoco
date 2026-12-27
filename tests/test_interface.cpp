@@ -8110,6 +8110,82 @@ static void library_folders()
     CHECK(other.get_favorite_folders().size() == 1);
 }
 
+// The robots that a program adds to the Library panel
+static void library_robots()
+{
+    using Names = std::vector<std::string>;
+    Simulator mi(HEADLESS);
+    CHECK(mi.get_library_robots().empty());
+    mi.add_library_robot("Arm", robots::GenericManipulatorRobot::description(), "An arm");
+    mi.add_library_robot("Quadruped", robots::GenericQuadrupedRobot::description());
+    mi.add_library_robot("Arm", robots::GenericManipulatorRobot::description());  // replaced
+    CHECK((mi.get_library_robots() == Names{"Arm", "Quadruped"}));
+    CHECK_THROWS(std::invalid_argument, mi.add_library_robot("", robots::GenericManipulatorRobot::description()));
+    CHECK_THROWS(std::invalid_argument, mi.add_library_robot("Empty", RobotDescription()));
+    mi.remove_library_robot("None");
+    mi.remove_library_robot("Arm");
+    CHECK((mi.get_library_robots() == Names{"Quadruped"}));
+}
+
+static void library_robots_in_window()
+{
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    const std::map<std::string, RobotDescription> all = {
+        {"Arm", robots::GenericManipulatorRobot::description()}, {"Quadruped", robots::GenericQuadrupedRobot::description()},
+        {"Humanoid", robots::GenericHumanoidRobot::description()}, {"Base", robots::GenericDifferentialRobot::description()}};
+    Simulator mi;
+    for (const auto& [name, robot] : all)
+        mi.add_library_robot(name, robot);
+    SceneBuilder scene("library");
+    scene.add_floor();
+    mi.load_model(scene.build());
+    mi.set_panel_visible(Simulator::PANEL::LIBRARY, true);
+    show_for(mi, 0.3);
+    mi.remove_library_robot("Arm");
+    mi.add_library_robot("Base", all.at("Base"));
+    show_for(mi, 0.3);
+    for (const std::string& name : mi.get_library_robots())
+        mi.remove_library_robot(name);
+    show_for(mi, 0.1);
+    for (const auto& message : mi.get_messages())
+        CHECK(message.type == Simulator::MESSAGE::INFO);
+
+    // Their images and their details
+    ThumbnailRenderer renderer;
+    std::map<std::string, ModelDetails> details;
+    std::map<std::string, Thumbnail> images;
+    std::map<std::string, RobotDescription> requested = all;
+    requested["Two bodies"].model = {"two.xml", "<mujoco><worldbody><body><geom size='1'/></body><body><geom size='1'/></body>"
+                                                "</worldbody></mujoco>", {}};
+    requested["Not valid"].model = {"none.xml", "<mujoco><nothing/></mujoco>", {}};
+    for (const auto& [name, robot] : requested)
+    {
+        renderer.set_robot("robot:" + name, std::make_shared<const RobotDescription>(robot));
+        renderer.request("robot:" + name);
+        renderer.request_details("robot:" + name);
+    }
+    for (int k = 0; k < 2000 && (images.size() < requested.size() || details.size() < requested.size()); k++)
+    {
+        for (Thumbnail& image : renderer.take_finished())
+            images[image.object.substr(6)] = std::move(image);
+        for (ModelDetails& d : renderer.take_details())
+            details[d.file.substr(6)] = std::move(d);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(images.size() == requested.size() && details.size() == requested.size());
+    for (const auto& [name, robot] : all)
+    {
+        CHECK(!images[name].rgb.empty() && details[name].error.empty());
+        CHECK(details[name].actuators >= static_cast<int>(robot.joint_names.size()));
+        CHECK(details[name].low[2] > -0.01 && details[name].high[2] > 0.05);  // on the floor
+    }
+    CHECK(details["Arm"].dof == 6 && details["Quadruped"].dof == 14);
+    CHECK(!details["Two bodies"].error.empty() && !details["Not valid"].error.empty() && images["Not valid"].rgb.empty());
+    CHECK(glfw_errors == 0);
+}
+
 // Where an object that is dragged from the Library panel is placed
 static void place_dropped_objects()
 {
@@ -8879,6 +8955,8 @@ int main(int argc, char** argv)
         {"replay_in_real_time", replay_in_real_time},
         {"recent_files", recent_files},
         {"library_folders", library_folders},
+        {"library_robots", library_robots},
+        {"library_robots_in_window", library_robots_in_window},
         {"place_dropped_objects", place_dropped_objects},
         {"trails_of_a_replay", trails_of_a_replay},
         {"recording_from_several_threads", recording_from_several_threads},

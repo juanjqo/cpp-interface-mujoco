@@ -27,6 +27,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "FileHistory.h"
 #include "LibraryFolder.h"
 #include "Messages.h"
+#include "RobotLibrary.h"
 #include "Signals.h"
 #include "Thumbnails.h"
 #include "ViewMode.h"
@@ -352,12 +353,14 @@ public:
         std::vector<std::array<float, 4>> colors;  // to undo it, and the two above: those that all its geometries had
         // ADD_MODEL: its names start with name and "_". Its place is the first free one near pos, unless it has_pose.
         std::string file;
+        std::shared_ptr<const RobotDescription> robot;  // instead of file
         std::vector<std::string> bodies;  // those that were added to the world
         // ADD_ASSET: which one (see SceneBuilder::add_asset()). It is placed as a model, except the floors, which
         // replace that of the scene
         std::string asset;
         // ADD of a mesh (shape mjGEOM_MESH), also of file: its scale, the point of the file that is its origin (in the units of
         // the file), and the box around it (m, from that point). It is placed as a model, on the ground.
+        // The box is also that of an ADD_MODEL or an ADD_ASSET that has_pose, so that the camera shows all of it.
         double scale = 1;
         mjtNum origin[3] = {0, 0, 0};
         mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
@@ -408,7 +411,8 @@ public:
      * @param content_scale Scale of the contents of the window (e.g., 2 on a high-DPI display).
      * @param messages Those of the Messages panel, where the window writes too.
      */
-    MujocoGui(const float& content_scale, MessageLog& messages, const FileHistory& file_history);
+    MujocoGui(const float& content_scale, MessageLog& messages, const FileHistory& file_history,
+              const RobotLibrary& robots);
     // Needs the OpenGL context current in the calling thread if the GUI was drawn
     ~MujocoGui();
     MujocoGui(const MujocoGui&) = delete;
@@ -699,12 +703,13 @@ private:
     // The Library panel
     struct LibraryItem
     {
-        std::string object;              // of SceneBuilder::get_asset_names(), or the path of a model
+        std::string object;              // of SceneBuilder::get_asset_names(), the path of a model, or "robot:" and its id
         std::string label;
         std::string description;
         int category = 0;                // in LIBRARY_CATEGORIES
         std::string folder;              // of the library, for a model (empty: it is an asset)
         std::vector<std::string> files;  // of a model: it and its variants
+        std::shared_ptr<const RobotDescription> robot;  // of the program (Simulator::add_library_robot())
     };
     struct LibraryImage
     {
@@ -778,6 +783,9 @@ private:
     // The Messages panel (viewer thread only)
     MessageLog& messages_;
     const FileHistory& file_history_;
+    const RobotLibrary& robots_;  // of the Library panel
+    int robots_version_ = -1;     // of those that it shows
+    bool robots_with_images_ = false;  // the ThumbnailRenderer has them
     std::vector<MessageLog::Entry> entries_;  // a copy, made when they change
     long messages_version_ = 0;
     long seen_message_ = 0;       // the last one that was in the panel
@@ -915,6 +923,7 @@ private:
     void _library_details(const Frame& frame);
     void _update_library(ThumbnailRenderer* thumbnails);
     void _update_library_folders(ThumbnailRenderer* thumbnails);
+    void _update_library_robots(ThumbnailRenderer* thumbnails);
     void _add_library_item(const mjvCamera& cam, const LibraryItem& item, const std::string& file = "",
                            const mjtNum* pos = nullptr);
     void _library_drag_source(const Frame& frame, const LibraryItem& item);
