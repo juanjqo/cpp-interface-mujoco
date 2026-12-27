@@ -200,6 +200,8 @@ set(TESTS
     library_robots
     camera_cursors
     near_plane_of_view
+    fit_view
+    fit_distance_to_points
     place_dropped_objects
     trails_of_a_replay
     recording_from_several_threads

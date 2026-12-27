@@ -34,6 +34,7 @@ ffmpeg (it is skipped without it).
 #include "Cursors.h"  // internal: those that move and rotate the camera
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
+#include "FitView.h"  // internal: from where an object is seen whole
 #include "NearPlane.h"  // internal: from where the view draws the objects
 #include "Placement.h"  // internal: where an object is dropped
 #include "Preview.h"  // internal: the light and the floor that are only drawn
@@ -8258,6 +8259,148 @@ static void near_plane_of_view()
     mj_deleteModel(m);
 }
 
+// The camera that sees an object whole (fit_view())
+static void fit_view()
+{
+    using ELEMENT = SceneBuilder::ELEMENT;
+    using BODY = SceneBuilder::BODY;
+    SceneBuilder scene("fit");
+    scene.add_floor();
+    scene.add_box("small", 1 + 0.5*E_*(2*i_ + 1*j_ + 0.05*k_), {0.05, 0.05, 0.05}, BODY::KINEMATIC);
+    scene.add_box("rod", 1 + 0.5*E_*(-3*i_ + 1*k_), {0.01, 1.0, 0.01}, BODY::KINEMATIC);
+    scene.add_box("on_rod", 1 + 0.5*E_*(0.5*k_), {0.1, 0.1, 0.1}, BODY::FIXED, {1, 0, 0, 1}, 1, "rod");
+    scene.add_site("mark", 1 + 0.5*E_*(1*k_), 0.02);
+    scene.add_camera("camera", 1 + 0.5*E_*(4*k_));
+    const Model model = scene.build();
+    Simulator mi(Simulator::DISPLAY::HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.fit_view());
+    mi.load_model(model);
+    mi.set_camera_view({DQ(0), 7, 35, -20});
+
+    // The direction is the same, and it looks at the center of the object
+    mi.fit_view("small");
+    Simulator::CameraView view = mi.get_camera_view();
+    CHECK((view.target.vec3() - Vector3d(2, 1, 0.05)).norm() < 1e-6);
+    CHECK(view.azimuth == 35 && view.elevation == -20);
+    CHECK(view.distance > 0.15 && view.distance < 0.6);
+    const double near = view.distance;
+    // With what hangs from it
+    mi.fit_view("rod");
+    view = mi.get_camera_view();
+    CHECK(view.distance > 2 && view.distance < 6);
+    CHECK(view.target.vec3()(2) > 1.1);
+    // The whole scene, without the floor
+    mi.fit_view();
+    view = mi.get_camera_view();
+    CHECK(std::abs(view.target.vec3()(0) + 0.5) < 0.1);
+    CHECK(view.distance > 4 && view.distance < 20);
+    // What has no size, or no body
+    mi.fit_view("mark");
+    CHECK((mi.get_camera_view().target.vec3() - Vector3d(0, 0, 1)).norm() < 1e-6);
+    CHECK(mi.get_camera_view().distance < 0.3);
+    mi.fit_view("camera", 0, ELEMENT::CAMERA);
+    CHECK((mi.get_camera_view().target.vec3() - Vector3d(0, 0, 4)).norm() < 1e-6);
+
+    CHECK_THROWS(std::invalid_argument, mi.fit_view("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.fit_view("small", 0, ELEMENT::SITE));
+    CHECK_THROWS(std::invalid_argument, mi.fit_view("small", -1));
+
+    // While it follows that body, it goes on. For another one, it stops
+    mi.set_camera_tracking("small");
+    mi.fit_view("small");
+    CHECK(mi.get_camera_tracking() == "small");
+    CHECK(std::abs(mi.get_camera_view().distance - near) < 1e-6);
+    mi.fit_view("rod");
+    CHECK(mi.get_camera_tracking().empty());
+    // From a camera of the model, which looks down
+    mi.set_view_camera("camera");
+    mi.fit_view("small", 1);
+    CHECK(mi.get_view_camera().empty());
+    CHECK(std::abs(mi.get_camera_view().elevation + 90) < 1e-3);
+    CHECK((mi.get_camera_view().target.vec3() - Vector3d(2, 1, 0.05)).norm() < 1e-6);
+
+    // Little by little, until something else moves the view
+    mi.set_camera_view({DQ(0), 7, 35, -20});
+    mi.fit_view("small", 0.2);
+    CHECK(mi.get_camera_view().distance > near);
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CHECK_NEAR(mi.get_camera_view().distance, near);
+    mi.fit_view("rod", 0.1);
+    mi.set_camera_view({DQ(0), 7, 35, -20});
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CHECK_NEAR(mi.get_camera_view().distance, 7.0);
+
+    // An environment is seen from the inside, and only a floor, as the view starts
+    SceneBuilder room("room");
+    room.add_asset("room", "environment_laboratory");
+    mi.load_model(room.build());
+    mi.fit_view();
+    const double inside = mi.get_camera_view().distance;
+    CHECK(inside > 1 && inside < 8);
+    mi.fit_view("room");
+    CHECK_NEAR(mi.get_camera_view().distance, inside);
+    room.add_box("box", 1 + 0.5*E_*(1*i_ + 0.1*k_), {0.1, 0.1, 0.1}, BODY::KINEMATIC);
+    mi.load_model(room.build());
+    mi.fit_view();
+    CHECK(mi.get_camera_view().distance < 1.5);
+    // It does not go through the walls, which are 3 m from the center
+    for (const double y : {-2.5, 2.5})
+        room.add_box("far" + std::to_string(y > 0), 1 + 0.5*E_*(y*j_ + 1*k_), {0.1, 0.1, 1}, BODY::KINEMATIC);
+    mi.load_model(room.build());
+    mi.set_camera_view({DQ(0), 1, 90, 0});
+    mi.fit_view();
+    CHECK(mi.get_camera_view().distance > 2.5 && mi.get_camera_view().distance < 3);
+    // But an object beside a wall is seen from its distance: the user can turn the view
+    room.add_box("beside", 1 + 0.5*E_*(2*i_ - 2.8*j_ + 0.5*k_), {0.1, 0.1, 0.5}, BODY::KINEMATIC);
+    mi.load_model(room.build());
+    mi.set_camera_view({DQ(0), 1, 90, 0});
+    mi.fit_view("beside");
+    CHECK(mi.get_camera_view().distance > 1);
+    SceneBuilder empty("empty");
+    empty.add_floor();
+    mi.load_model(empty.build());
+    view = mi.get_camera_view();
+    mi.set_camera_view({5*i_, 1, 0, 0});
+    mi.fit_view();
+    CHECK_NEAR(mi.get_camera_view().distance, view.distance);
+}
+
+// Everything is inside the view, and fills it, from any direction and with any shape of the window
+static void fit_distance_to_points()
+{
+    std::vector<std::array<mjtNum, 3>> points;
+    for (int corner = 0; corner < 8; corner++)
+        points.push_back({corner & 1 ? 1.0 : -1.0, corner & 2 ? 0.2 : -0.2, corner & 4 ? 0.05 : -0.05});
+    const mjtNum lookat[3] = {0, 0, 0};
+    mjvCamera camera;
+    mjv_defaultCamera(&camera);
+    camera.type = mjCAMERA_FREE;
+    const double fovy = 45, tan_y = std::tan(fovy*mjPI/360);
+    for (const int orthographic : {0, 1})
+        for (const double azimuth : {0.0, 40.0, 90.0, 200.0})
+            for (const double elevation : {-90.0, -30.0, 0.0, 60.0})
+                for (const double aspect_ratio : {0.5, 1.0, 2.5})
+                {
+                    camera.azimuth = azimuth;
+                    camera.elevation = elevation;
+                    camera.orthographic = orthographic;
+                    camera.distance = fit_distance(points, camera, lookat, fovy, aspect_ratio);
+                    mjtNum position[3], forward[3], up[3], right[3];
+                    mjv_cameraFrame(position, forward, up, right, nullptr, &camera);
+                    double farthest = 0;  // from the center of the image: 1 is its edge
+                    for (const auto& point : points)
+                    {
+                        mjtNum p[3];
+                        mju_sub3(p, point.data(), position);
+                        const double depth = orthographic ? camera.distance : mju_dot3(p, forward);
+                        CHECK(depth > 0.02);
+                        farthest = std::max({farthest, std::abs(mju_dot3(p, right))/(depth*tan_y*aspect_ratio),
+                                             std::abs(mju_dot3(p, up))/(depth*tan_y)});
+                    }
+                    CHECK(farthest > 0.8 && farthest < 0.9);
+                }
+}
+
 // The cursors while the mouse moves and rotates the camera
 static void camera_cursors()
 {
@@ -9124,6 +9267,8 @@ int main(int argc, char** argv)
         {"library_robots", library_robots},
         {"camera_cursors", camera_cursors},
         {"near_plane_of_view", near_plane_of_view},
+        {"fit_view", fit_view},
+        {"fit_distance_to_points", fit_distance_to_points},
         {"library_robots_in_window", library_robots_in_window},
         {"place_dropped_objects", place_dropped_objects},
         {"trails_of_a_replay", trails_of_a_replay},

@@ -51,6 +51,7 @@ The documentation of each class and method, with all its details, is at
 | `get_base_pose(body)` / `set_base_pose(body, x)` | Floating-base pose as a unit dual quaternion (set: teleport) |
 | `get_base_twist(body, frame)` / `set_base_twist(body, xi, frame)` | Floating-base twist in `WORLD_FRAME` (default, reference point at the world origin) or `BODY_FRAME` (reference point at the body origin) (set: teleport) |
 | `set_camera_view(view)` / `get_camera_view()` | The point of view of the window: target, distance, azimuth and elevation |
+| `fit_view(name, transition_time, type)` | Move the camera to see a body whole, with what hangs from it, or a site, a camera or a light. Empty name: the whole scene |
 | `set_camera_tracking(body)` / `get_camera_tracking()` | Make the view follow a body (empty name: free view) / the body it follows |
 | `set_view_camera(name)` / `get_view_camera()` | Look from a camera of the model (empty name: free view) / that camera |
 | `add_reference_frame(name, length, width, opacity, label)` / `remove_reference_frame(name)` | Create or remove a frame that is only drawn (no XML needed) |

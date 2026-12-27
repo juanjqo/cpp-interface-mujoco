@@ -423,7 +423,7 @@ constexpr float OBJECT_COLOR[4] = {0.75f, 0.75f, 0.78f, 1.0f};  // of those that
 constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
     {"Meters", 1}, {"Centimeters", 0.01}, {"Millimeters", 0.001}, {"Inches", 0.0254}};
 
-enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, SCREENSHOT, RECORD, STOP_RECORDING,
+enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
                   BACK, FORWARD, UP, STAR, STAR_ON, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
@@ -553,6 +553,18 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         const ImVec2 tip = c + ImVec2(0.15f * r, 0.5f * r);
         draw->AddTriangleFilled(tip + ImVec2(0.35f * r, 0), tip + ImVec2(-0.15f * r, -0.32f * r),
                                 tip + ImVec2(-0.15f * r, 0.32f * r), col);
+        break;
+    }
+    case Icon::FIT:  // an object inside the corners of a frame
+    {
+        const float t = std::max(1.5f, 0.2f * r), l = 0.5f * r;
+        for (const ImVec2& corner : {ImVec2(-r, -r), ImVec2(r, -r), ImVec2(r, r), ImVec2(-r, r)})
+        {
+            const ImVec2 line[3] = {c + corner + ImVec2(corner.x > 0 ? -l : l, 0), c + corner,
+                                    c + corner + ImVec2(0, corner.y > 0 ? -l : l)};
+            draw->AddPolyline(line, 3, col, t);
+        }
+        draw->AddCircleFilled(c, 0.42f * r, col);
         break;
     }
     case Icon::BACK:
@@ -1472,7 +1484,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     // The gizmo, the navigation gizmo and the toolbar, over the 3D view
     const float overlay_rect[4] = {view_rect.Min.x, view_rect.Min.y, view_rect.Max.x, view_rect.Max.y};
     _viewport_overlay(frame, overlay_rect);
-    _viewport_toolbar(overlay_rect);
+    _viewport_toolbar(frame, overlay_rect);
     _view_mode_toolbar(frame, overlay_rect);
     _camera_windows(frame, overlay_rect);
     _update_library_drag(frame, overlay_rect);
@@ -1981,7 +1993,47 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
     }
 }
 
-void MujocoGui::_viewport_toolbar(const float view_rect[4])
+/**
+ * @brief _has_fit_target tells if _fit_view() shows what is selected, instead of the whole scene.
+ */
+bool MujocoGui::_has_fit_target(const mjModel* m) const
+{
+    return (object_.id >= 0 ? object_body(m, object_.type, object_.id) : selected_body_) > 0
+           || (object_.id >= 0 && !object_.name.empty()
+               && (object_.type == mjOBJ_SITE || object_.type == mjOBJ_CAMERA || object_.type == mjOBJ_LIGHT
+                   || (object_.type == mjOBJ_GEOM && m->geom_type[object_.id] != mjGEOM_PLANE)));
+}
+
+/**
+ * @brief _fit_view moves the camera to see the selected object whole, or the whole scene if nothing is selected.
+ */
+void MujocoGui::_fit_view(const mjModel* m)
+{
+    using ELEMENT = SceneBuilder::ELEMENT;
+    std::string name;
+    ELEMENT type = ELEMENT::BODY;
+    if (_has_fit_target(m))
+    {
+        if (object_.id >= 0 && !object_.name.empty())
+        {
+            if (object_.type == mjOBJ_SITE || object_.type == mjOBJ_CAMERA || object_.type == mjOBJ_LIGHT)
+                type = object_.type == mjOBJ_SITE ? ELEMENT::SITE : object_.type == mjOBJ_CAMERA ? ELEMENT::CAMERA : ELEMENT::LIGHT;
+            if (type != ELEMENT::BODY || object_.type == mjOBJ_GEOM)
+                name = object_.name;
+        }
+        // The body of what has no name or no place, e.g., a joint. A body without a name is found by the one that carries it
+        for (int b = object_.id >= 0 ? object_body(m, object_.type, object_.id) : selected_body_; name.empty() && b > 0;
+             b = m->body_parentid[b])
+            if (const char* body = mj_id2name(m, mjOBJ_BODY, b))
+                name = body;
+    }
+    _call([name, type](Simulator& sim) {
+        constexpr double TIME = 0.3;  // s, to see where the camera goes
+        sim.fit_view(name, TIME, type);
+    }, "The view was not changed");
+}
+
+void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
 {
     // The tools of the gizmo, in the top-left corner of the 3D view
     const float margin = 6.0f * content_scale_;
@@ -2005,6 +2057,10 @@ void MujocoGui::_viewport_toolbar(const float view_rect[4])
             gizmo_local_ = !gizmo_local_;
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("The gizmo follows the axes of the %s", gizmo_local_ ? "body" : "world");
+        ImGui::Separator();
+        if (icon_button("##fit", Icon::FIT, _has_fit_target(frame.m) ? "Fit the selected object to the view (F)"
+                                                                     : "Fit the whole scene to the view (F)"))
+            _fit_view(frame.m);
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
@@ -2159,6 +2215,8 @@ void MujocoGui::_shortcuts(const Frame& frame)
             tool_ = Tool::MOVE;
         if (ImGui::IsKeyPressed(ImGuiKey_E, false))
             tool_ = Tool::ROTATE;
+        if (ImGui::IsKeyPressed(ImGuiKey_F, false))
+            _fit_view(frame.m);
     }
 }
 
@@ -3510,6 +3568,9 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (ImGui::MenuItem(follow.c_str(), nullptr,
                             cam.type == mjCAMERA_TRACKING && cam.trackbodyid == selected_body_, body != nullptr))
             _call([name = std::string(body)](Simulator& sim) { sim.set_camera_tracking(name); });
+        ImGui::Separator();
+        if (ImGui::MenuItem(_has_fit_target(m) ? "Fit the selected object to the view" : "Fit the whole scene to the view", "F"))
+            _fit_view(m);
         if (m->ncam > 0)
         {
             ImGui::SeparatorText("Cameras of the model");

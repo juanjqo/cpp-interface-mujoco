@@ -947,7 +947,9 @@ private:
     void _trails_section(const Frame& frame, const int& body);
     void _trajectories_section(const Frame& frame);
     void _viewport_overlay(const Frame& frame, const float view_rect[4]);
-    void _viewport_toolbar(const float view_rect[4]);
+    void _viewport_toolbar(const Frame& frame, const float view_rect[4]);
+    void _fit_view(const mjModel* m);  // to the selection, or to the whole scene
+    bool _has_fit_target(const mjModel* m) const;
     void _view_mode_toolbar(const Frame& frame, const float view_rect[4]);
 };
 

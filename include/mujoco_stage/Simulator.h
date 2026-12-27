@@ -501,6 +501,9 @@ public:
     // The point of view: free (it can be moved with the mouse), following a body, or that of a camera of the model
     void set_camera_view(const CameraView& view);
     CameraView get_camera_view() const;
+    void fit_view(const std::string& name = "",  // empty: the whole scene
+                  const double& transition_time = 0,
+                  const SceneBuilder::ELEMENT& type = SceneBuilder::ELEMENT::ANY);
     void set_camera_tracking(const std::string& bodyname);
     std::string get_camera_tracking() const;
     void set_view_camera(const std::string& cameraname);  // empty: free again

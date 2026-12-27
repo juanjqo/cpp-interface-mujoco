@@ -36,6 +36,10 @@ Drag in the 3D view with the left button to rotate the camera, and with the righ
 curved arrows, or a closed hand. With Shift, the right button moves it in the horizontal
 plane. The wheel, or a drag with the middle button, zooms.
 
+**F**, or the last button of the toolbar of the 3D view, moves the camera to see the selected object whole, with all that hangs
+from it (e.g., the base of a robot is the whole robot). If nothing is selected, it is the whole scene, without its floor. The
+direction of the camera does not change, and it stays inside the walls of an environment if there is room. It is also in the Camera menu, and `sim.fit_view("name")` in the code.
+
 What is very near the camera is not drawn. In MuJoCo that distance depends only on the size of the scene (`<map znear>`), and
 small objects would be cut in a large room. Here it is also at most 2 % of the distance to the point that the camera
 looks at, down to 1 cm. The cameras of the model keep the distance of MuJoCo.
@@ -247,7 +251,7 @@ window does the same as the function in each frame.
 | Joints panel | `set_joint_positions()` |
 | Harness | `set_harness()` |
 | Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
-| Camera menu, mouse and navigation gizmo | `set_camera_view()`, `set_camera_tracking()`, `set_view_camera()` |
+| Camera menu, mouse and navigation gizmo | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |

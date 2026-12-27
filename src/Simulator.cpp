@@ -21,6 +21,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "Signals.h"
 #include "Cursors.h"
 #include "FileHistory.h"
+#include "FitView.h"
 #include "Messages.h"
 #include "NearPlane.h"
 #include "Placement.h"
@@ -333,6 +334,7 @@ public:
             action = mjMOUSE_ZOOM;
         }
         std::lock_guard<std::mutex> lock(viewer_mutex_);
+        view_transition_.reset();
         mjv_moveCamera(m_, action, dx / height, dy / height, &cam_);
     }
 
@@ -347,6 +349,7 @@ public:
         }
 #endif
         std::lock_guard<std::mutex> lock(viewer_mutex_);
+        view_transition_.reset();
         mjv_moveCamera(m_, mjMOUSE_ZOOM, 0, 0.05 * yoffset, &cam_);
     }
 
@@ -655,6 +658,16 @@ public:
     std::string camera_tracking_body_;  // re-resolved after edits, since body ids can change
 
     mjvCamera cam_;                      // abstract camera
+    // The view moves to where fit_view() puts it. Protected by viewer_mutex_
+    struct ViewTransition
+    {
+        mjtNum from[3], to[3];  // the point that it looks at
+        double from_distance, to_distance;
+        steady_clock::time_point start;
+        double duration;  // s
+    };
+    std::optional<ViewTransition> view_transition_;
+    std::atomic<float> view_aspect_ratio_{4.0f/3.0f};  // of the 3D view, without the panels
     mjvOption opt_;                      // visualization options
     mjvScene scn_;                       // abstract scene
     mjrContext con_;                     // custom GPU context
@@ -1159,6 +1172,7 @@ public:
         // <visual><global azimuth/elevation>).
         if (!same_model)
         {
+            view_transition_.reset();
             mjv_defaultFreeCamera(m_, &cam_);
             mjv_defaultOption(&opt_);
             opt_.frame = mjFRAME_SITE;
@@ -2447,6 +2461,7 @@ public:
      */
     void _set_camera_view(const CameraView& view)
     {
+        view_transition_.reset();
         if (cam_.type != mjCAMERA_TRACKING)
         {
             cam_.type = mjCAMERA_FREE;
@@ -2456,6 +2471,24 @@ public:
         cam_.distance = view.distance;
         cam_.azimuth = view.azimuth;
         cam_.elevation = view.elevation;
+    }
+
+    /**
+     * @brief _move_view moves the view towards where fit_view() puts it. The caller must hold viewer_mutex_.
+     */
+    void _move_view()
+    {
+        if (!view_transition_)
+            return;
+        const ViewTransition& t = *view_transition_;
+        const double time = std::chrono::duration<double>(steady_clock::now() - t.start).count()/t.duration;
+        const double s = time < 1 ? time*time*(3 - 2*time) : 1;  // it starts and ends slowly
+        if (cam_.type != mjCAMERA_TRACKING)
+            for (int k = 0; k < 3; k++)
+                cam_.lookat[k] = (1 - s)*t.from[k] + s*t.to[k];
+        cam_.distance = s < 1 ? t.from_distance*std::pow(t.to_distance/t.from_distance, s) : t.to_distance;
+        if (s >= 1)
+            view_transition_.reset();
     }
 
     // The byte with the groups of a type of element that are drawn
@@ -2530,6 +2563,7 @@ public:
 #ifdef MUJOCO_STAGE_HAS_GUI
             MujocoGui* gui = gui_enabled_ ? gui_.get() : nullptr;
 #endif
+            _move_view();
             const mjvOption view_options = view_mode_options(view_mode_, opt_);
             double simulation_time;
             [[maybe_unused]] int model_geoms = 0;  // of the scene: those after them are drawn by this class
@@ -2610,6 +2644,8 @@ public:
 
             // The 3D view, without the GUI
             auto draw_view = [&](const mjrRect& rect) {
+                if (rect.width > 0 && rect.height > 0)
+                    view_aspect_ratio_ = static_cast<float>(rect.width)/static_cast<float>(rect.height);
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
                 if (view_mode_ == VIEW_MODE::REALISTIC)
                     _draw_realistic_view(rect, std::move(view_shot), screenshot_of_window ? &capture : nullptr);
@@ -7855,7 +7891,122 @@ void Simulator::set_camera_view(const CameraView& view)
 Simulator::CameraView Simulator::get_camera_view() const
 {
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->_move_view();
     return impl_->_camera_view();
+}
+
+/**
+ * @brief Move the point of view of the window so that an object is seen whole, as the button "Fit to view" of the GUI (F)
+ * @param name A body (with all that hangs from it, e.g., the base of a robot is the whole robot), a site, a camera or a light. If
+ *        it is empty, the whole scene, without its floor, nor its environment.
+ * @param transition_time How long the view takes to get there, in seconds. 0: at once.
+ * @param type Its type, only needed if something else has the same name.
+ *
+ * The camera keeps looking in the same direction: only its target and its distance change. While the view follows a body, it goes
+ * on if name is that body, and only the distance changes. An environment is seen from the inside, and the camera does not go
+ * through its walls, unless it would be too near.
+ *
+ * Example usage:
+ * @code
+ * sim.fit_view("beaker");
+ * sim.save_screenshot("beaker.png");
+ * @endcode
+ * @throws std::invalid_argument If there is nothing with that name, or the time is negative
+ * @throws std::runtime_error If no model is loaded
+ */
+void Simulator::fit_view(const std::string& name, const double& transition_time, const SceneBuilder::ELEMENT& type)
+{
+    _check_model();
+    if (!std::isfinite(transition_time) || transition_time < 0)
+        throw std::invalid_argument(error_msg_layout_ + "fit_view. The time must not be negative.");
+    using ELEMENT = SceneBuilder::ELEMENT;
+    const mjModel* m = impl_->m_;  // it only changes in this thread
+    mjtObj found = mjOBJ_UNKNOWN;
+    int id = -1;
+    auto find = [&](const mjtObj& candidate) {
+        if (id < 0 && !name.empty() && (id = mj_name2id(m, candidate, name.c_str())) >= 0)
+            found = candidate;
+    };
+    for (const ELEMENT& t : {ELEMENT::BODY, ELEMENT::SITE, ELEMENT::CAMERA, ELEMENT::LIGHT})
+        if (type == ELEMENT::ANY || type == t)
+        {
+            find(SceneBuilder::Impl::to_mujoco(t));
+            if (t == ELEMENT::BODY)
+                find(mjOBJ_GEOM);  // e.g., those of the world
+        }
+    if (id < 0 && !name.empty())
+        throw std::invalid_argument(error_msg_layout_ + "fit_view. There is no \"" + name + "\" in the scene.");
+    if (found == mjOBJ_BODY && id == 0)
+        found = mjOBJ_UNKNOWN;  // the world
+
+    mjtByte geomgroup[mjNGROUP];
+    int fixed_camera = -1;          // the camera of the model that the window shows
+    mjtNum forward[3] = {0, 0, 0};  // and where it looks
+    std::unique_ptr<ScenePoses> poses;
+    std::vector<mjtNum> subtree_com;
+    {
+        std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+        std::copy(impl_->opt_.geomgroup, impl_->opt_.geomgroup + mjNGROUP, geomgroup);
+        if (impl_->cam_.type == mjCAMERA_FIXED)
+            fixed_camera = impl_->cam_.fixedcamid;
+    }
+    {
+        std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
+        poses = std::make_unique<ScenePoses>(m, impl_->d_);
+        if (found == mjOBJ_BODY)
+            subtree_com.assign(impl_->d_->subtree_com + 3*id, impl_->d_->subtree_com + 3*id + 3);
+        if (fixed_camera >= 0)
+            for (int k = 0; k < 3; k++)
+                forward[k] = -impl_->d_->cam_xmat[9*fixed_camera + 3*k + 2];
+    }
+    FitTarget target;
+    if (!find_fit_target(m, *poses, found, id, geomgroup, target))
+    {
+        // Only a floor: as the view starts
+        mjvCamera start;
+        mjv_defaultFreeCamera(m, &start);
+        mju_copy3(target.center, start.lookat);
+        target.interior = start.distance;
+    }
+
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    mjvCamera& cam = impl_->cam_;
+    impl_->view_transition_.reset();
+    const bool follows_it = cam.type == mjCAMERA_TRACKING && found == mjOBJ_BODY && cam.trackbodyid == id;
+    if (follows_it)
+        mju_copy3(target.center, subtree_com.data());
+    else if (cam.type != mjCAMERA_FREE)
+    {
+        // Free again. From a camera of the model, looking in its direction
+        if (fixed_camera >= 0)
+        {
+            cam.azimuth = mju_atan2(forward[1], forward[0])*180/mjPI;
+            cam.elevation = std::asin(std::clamp<double>(forward[2], -1, 1))*180/mjPI;
+        }
+        cam.type = mjCAMERA_FREE;
+        cam.trackbodyid = cam.fixedcamid = -1;
+        impl_->camera_tracking_body_.clear();
+    }
+    double distance = target.interior;
+    if (distance <= 0)
+        distance = stay_inside(m, *poses, cam, target.center,
+                               fit_distance(target.points, cam, target.center, m->vis.global.fovy, impl_->view_aspect_ratio_));
+    // From a camera of the model, the view was in another place: it does not move there little by little
+    if (transition_time > 0 && fixed_camera < 0 && cam.distance > 0)
+    {
+        Impl::ViewTransition transition;
+        mju_copy3(transition.from, cam.lookat);
+        mju_copy3(transition.to, target.center);
+        transition.from_distance = cam.distance;
+        transition.to_distance = distance;
+        transition.start = std::chrono::steady_clock::now();
+        transition.duration = transition_time;
+        impl_->view_transition_ = transition;
+        return;
+    }
+    if (!follows_it)
+        mju_copy3(cam.lookat, target.center);
+    cam.distance = distance;
 }
 
 /**
@@ -7884,6 +8035,7 @@ void Simulator::set_view_camera(const std::string& cameraname)
         throw std::invalid_argument(error_msg_layout_ + "set_view_camera. There is no camera \"" + cameraname
                                     + "\" in the model.");
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->view_transition_.reset();
     impl_->camera_tracking_body_.clear();
     impl_->cam_.trackbodyid = -1;
     impl_->cam_.fixedcamid = camera;
@@ -10342,6 +10494,7 @@ void Simulator::set_camera_tracking(const std::string& bodyname)
     _check_model();
     const int body_id = bodyname.empty() ? -1 : impl_->_get_body_handle(bodyname);
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->view_transition_.reset();
     impl_->camera_tracking_body_ = bodyname;
     mjvCamera& cam = impl_->cam_;
     if (body_id == -1)

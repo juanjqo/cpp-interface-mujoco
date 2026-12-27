@@ -1,0 +1,66 @@
+/**
+SPDX-License-Identifier: LGPL-3.0-or-later
+Copyright (C) 2025-2026 Juan Jose Quiroz Omana
+
+This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
+*/
+
+// Internal header (not installed): from where an object is seen whole (see Simulator::fit_view()).
+
+#pragma once
+#include <array>
+#include <vector>
+#include "mujoco/mujoco.h"
+
+namespace mujoco_stage
+{
+
+/**
+ * @brief The poses that are needed to know where the objects are. They are copied from the state of the simulation, which then
+ *        goes on while the vertices of the meshes are read.
+ */
+struct ScenePoses
+{
+    std::vector<mjtNum> geom_xpos, geom_xmat, flexvert_xpos, site_xpos, site_xmat, cam_xpos, light_xpos, xpos;
+
+    ScenePoses(const mjModel* m, const mjData* d);
+};
+
+/**
+ * @brief What is seen whole: points that enclose it, and the point that the camera looks at.
+ */
+struct FitTarget
+{
+    std::vector<std::array<mjtNum, 3>> points;
+    mjtNum center[3] = {0, 0, 0};
+    double interior = 0;  ///< not 0: it is an environment, which is seen from the inside, at this distance from its center
+};
+
+/**
+ * @brief find_fit_target finds what to fit in the view.
+ * @param type, id A body (with all that hangs from it), a geometry, a site, a camera or a light. mjOBJ_UNKNOWN: the whole
+ *        scene, without the floors, nor the environments if there is something else.
+ * @param geomgroup The groups of geometries that are seen (mjNGROUP values). If all those of the object are hidden, they count.
+ * @return false if there is nothing to fit, e.g., a floor alone.
+ */
+bool find_fit_target(const mjModel* m, const ScenePoses& poses, const mjtObj& type, const int& id, const mjtByte* geomgroup,
+                     FitTarget& target);
+
+/**
+ * @brief fit_distance returns how far from a point must be the camera that looks at it, so that others are seen.
+ * @param camera Its azimuth, elevation and orthographic are used.
+ * @param lookat The point that it looks at.
+ * @param fovy The vertical field of view, in degrees.
+ * @param aspect_ratio Of the view: its width divided by its height.
+ */
+double fit_distance(const std::vector<std::array<mjtNum, 3>>& points, const mjvCamera& camera, const mjtNum lookat[3],
+                    const double& fovy, const double& aspect_ratio);
+
+/**
+ * @brief stay_inside returns a distance with which the camera does not go through a wall of an environment, behind which nothing
+ *        would be seen. If the wall is too near to see the object from it (less than half of distance), it returns distance.
+ */
+double stay_inside(const mjModel* m, const ScenePoses& poses, const mjvCamera& camera, const mjtNum lookat[3],
+                   const double& distance);
+
+}  // namespace mujoco_stage
