@@ -22,6 +22,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "Cursors.h"
 #include "FileHistory.h"
 #include "Messages.h"
+#include "NearPlane.h"
 #include "Placement.h"
 #include "Preview.h"
 #include "Recording.h"
@@ -2546,6 +2547,7 @@ public:
                 mjvOption options = view_options;
                 options.flags[mjVIS_COM] = 0;  // the markers replace the spheres of MuJoCo
                 mjv_updateScene(m_, d_, &options, &pert_, &cam_, mjCAT_ALL, &scn_);
+                fit_near_plane(scn_, cam_);
                 apply_view_mode(view_mode_, m_, d_, options, scn_);
                 // COLLISION shows only what collides, and REALISTIC has its own light
                 if (view_mode_ != VIEW_MODE::REALISTIC)

@@ -199,6 +199,7 @@ set(TESTS
     library_folders
     library_robots
     camera_cursors
+    near_plane_of_view
     place_dropped_objects
     trails_of_a_replay
     recording_from_several_threads

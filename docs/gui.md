@@ -36,6 +36,10 @@ Drag in the 3D view with the left button to rotate the camera, and with the righ
 curved arrows, or a closed hand. With Shift, the right button moves it in the horizontal
 plane. The wheel, or a drag with the middle button, zooms.
 
+What is very near the camera is not drawn. In MuJoCo that distance depends only on the size of the scene (`<map znear>`), and
+small objects would be cut in a large room. Here it is also at most 2 % of the distance to the point that the camera
+looks at, down to 1 cm. The cameras of the model keep the distance of MuJoCo.
+
 ## Moving bodies with the mouse
 
 **Ctrl + drag** in the 3D view interacts with the selected body, as in MuJoCo's simulate (MuJoCo's perturbation):

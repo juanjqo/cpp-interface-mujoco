@@ -34,6 +34,7 @@ ffmpeg (it is skipped without it).
 #include "Cursors.h"  // internal: those that move and rotate the camera
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
+#include "NearPlane.h"  // internal: from where the view draws the objects
 #include "Placement.h"  // internal: where an object is dropped
 #include "Preview.h"  // internal: the light and the floor that are only drawn
 #include "Signals.h"  // internal: the samples of the plots
@@ -8194,6 +8195,69 @@ static void library_folders()
     CHECK(other.get_favorite_folders().size() == 1);
 }
 
+// What is near the camera of the view is not cut, also in a large scene
+static void near_plane_of_view()
+{
+    SceneBuilder scene("large");
+    scene.add_box("wall", 1 + 0.5*E_*(40*i_ + 1*k_), {0.1, 40, 1}, SceneBuilder::BODY::FIXED);
+    const TestDirectory directory("mujoco_stage_test_near_plane");
+    char error[500] = "";
+    mjModel* m = mj_loadXML(directory.write("scene.xml", scene.build().xml).c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    mjData* d = mj_makeData(m);
+    mj_forward(m, d);
+    const double of_model = m->vis.map.znear*m->stat.extent;
+    CHECK(of_model > 0.2);
+
+    mjvCamera camera;
+    mjv_defaultFreeCamera(m, &camera);
+    for (const double distance : {0.001, 0.06, 2.0, 1e4})
+    {
+        camera.distance = distance;
+        const mjvGLCamera before = mjv_camera2GLCamera(m, d, &camera);
+        mjvGLCamera view = before;
+        fit_near_plane(view, camera);
+        CHECK(view.frustum_near > 0 && view.frustum_near <= before.frustum_near && view.frustum_far == before.frustum_far);
+        CHECK(view.frustum_near < std::max(0.2*distance, 0.0101));  // the shadows need 1 cm
+        if (distance == 1e4)
+            CHECK(view.frustum_near == before.frustum_near);  // as MuJoCo
+        // The same field of view
+        CHECK_NEAR(view.frustum_top/view.frustum_near, before.frustum_top/before.frustum_near);
+        CHECK_NEAR(view.frustum_bottom/view.frustum_near, before.frustum_bottom/before.frustum_near);
+        CHECK_NEAR(view.frustum_width/view.frustum_near, before.frustum_width/before.frustum_near);
+    }
+    // The shadows of a directional light start at the same place, and the other lights do not move
+    mjvScene drawn;
+    mjv_defaultScene(&drawn);
+    mjv_makeScene(m, &drawn, 100);
+    mjvOption option;
+    mjv_defaultOption(&option);
+    camera.distance = 0.1;
+    mjv_updateScene(m, d, &option, nullptr, &camera, mjCAT_ALL, &drawn);
+    drawn.nlight = 2;
+    for (int i = 0; i < 2; i++)
+    {
+        drawn.lights[i] = mjvLight();
+        drawn.lights[i].type = i == 0 ? mjLIGHT_DIRECTIONAL : mjLIGHT_SPOT;
+        drawn.lights[i].pos[2] = 3;
+        drawn.lights[i].dir[2] = -1;
+    }
+    const float near_before = drawn.camera[0].frustum_near;
+    fit_near_plane(drawn, camera);
+    CHECK(drawn.camera[0].frustum_near < near_before && drawn.camera[1].frustum_near == drawn.camera[0].frustum_near);
+    CHECK_NEAR(drawn.lights[0].pos[2] - drawn.camera[0].frustum_near, 3 - near_before);
+    CHECK(drawn.lights[1].pos[2] == 3);
+    mjv_freeScene(&drawn);
+
+    camera.orthographic = 1;
+    mjvGLCamera view = mjv_camera2GLCamera(m, d, &camera);
+    const float orthographic_near = view.frustum_near, orthographic_top = view.frustum_top;
+    fit_near_plane(view, camera);
+    CHECK(view.frustum_near == orthographic_near && view.frustum_top == orthographic_top);
+    mj_deleteData(d);
+    mj_deleteModel(m);
+}
+
 // The cursors while the mouse moves and rotates the camera
 static void camera_cursors()
 {
@@ -9059,6 +9123,7 @@ int main(int argc, char** argv)
         {"library_folders", library_folders},
         {"library_robots", library_robots},
         {"camera_cursors", camera_cursors},
+        {"near_plane_of_view", near_plane_of_view},
         {"library_robots_in_window", library_robots_in_window},
         {"place_dropped_objects", place_dropped_objects},
         {"trails_of_a_replay", trails_of_a_replay},
