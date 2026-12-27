@@ -1,7 +1,7 @@
 Roboto (Roboto-Medium.ttf), by Christian Robertson
 https://fonts.google.com/specimen/Roboto
 
-The font is embedded in libdqrobotics-interface-mujoco, as the font of the GUI of the viewer. It is
+The font is embedded in libmujoco_stage, as the font of the GUI of the viewer. It is
 taken from the sources of Dear ImGui (misc/fonts/Roboto-Medium.ttf).
 
 Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in

@@ -1,4 +1,4 @@
-Source: libdqrobotics-interface-mujoco
+Source: libmujoco-stage
 Section: libdevel
 Priority: optional
 Maintainer: Juan José Quiroz Omaña <juanjqogm@gmail.com>
@@ -20,7 +20,7 @@ Build-Depends: debhelper-compat (= 13),
 Standards-Version: 4.6.2
 Homepage: https://github.com/juanjqo/mujoco_stage
 
-Package: libdqrobotics-interface-mujoco
+Package: libmujoco-stage
 Architecture: any
 # The libraries are shared (upstream's default) and dpkg-shlibdeps finds
 # their system dependencies (GLFW, EGL, ...). libdqrobotics and
@@ -33,6 +33,9 @@ Depends: libdqrobotics,
  ${shlibs:Depends},
  ${misc:Depends}
 Provides: ${mujoco:Provides}
+# The previous name of this package, which has files with the same paths (e.g., libmujoco.so)
+Conflicts: libdqrobotics-interface-mujoco
+Replaces: libdqrobotics-interface-mujoco
 # For the realistic images (Filament), which load Vulkan when they are used:
 # without it, everything else works
 Recommends: libvulkan1,
@@ -45,11 +48,9 @@ Description: C++ toolkit for MuJoCo: scenes, robot simulation and visualization
  dual quaternions, using DQ Robotics.
  .
  This package ships the libraries, their headers and the CMake package
- dqrobotics-interface-mujoco, with dq_mujoco_embed_model() and the targets
- dqrobotics_extensions::interface-mujoco,
- dqrobotics_extensions::interface-mujoco-generic-robots and
- dqrobotics_extensions::interface-mujoco-umirobot (the model of the UMIRobot
- is under the GPL-3.0-or-later). It also has the MuJoCo 4.2 shared library it
- is built with (libmujoco.so), with the licenses of MuJoCo and its bundled
+ mujoco_stage, with mujoco_stage_embed_model() and the targets
+ mujoco_stage::mujoco_stage, mujoco_stage::generic_robots and
+ mujoco_stage::umirobot (the model of the UMIRobot is under the
+ GPL-3.0-or-later). It also has the MuJoCo 4.2 shared library it is built with (libmujoco.so), with the licenses of MuJoCo and its bundled
  libraries, and Filament, for the realistic images (libmujoco_filament.so, of
  the release of MuJoCo), which needs Vulkan.

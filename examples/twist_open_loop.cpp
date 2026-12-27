@@ -30,7 +30,7 @@ on a circle.
 Run it from the directory that contains floating_box.xml (the build copies it next to the executable).
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
+#include "mujoco_stage/Simulator.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
@@ -38,7 +38,7 @@ Run it from the directory that contains floating_box.xml (the build copies it ne
 #include <iostream>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
 
@@ -57,7 +57,7 @@ static void sig_int_handler(int)
  * PHASES
  * *******************************************/
 
-using RF = DQ_MujocoInterface::REFERENCE_FRAME;
+using RF = Simulator::REFERENCE_FRAME;
 
 struct Phase
 {
@@ -71,8 +71,8 @@ int main()
 {
     std::signal(SIGINT, sig_int_handler);
 
-    DQ_MujocoInterface mi;
-    mi.load_model("floating_box.xml");
+    Simulator sim;
+    sim.load_model("floating_box.xml");
 
     const std::string box = "box";
     const double phase_duration = 4.0;  // s
@@ -85,10 +85,10 @@ int main()
     };
 
     // Start 0.5 m away from the world z axis, so that the orbit in phase 2 is visible
-    mi.set_base_pose(box, 1 + 0.5*E_*(0.5*i_ + 0.2*k_));
+    sim.set_base_pose(box, 1 + 0.5*E_*(0.5*i_ + 0.2*k_));
 
-    mi.add_reference_frame("world", 0.2, 0.008);
-    mi.add_reference_frame(box, 0.25, 0.006);
+    sim.add_reference_frame("world", 0.2, 0.008);
+    sim.add_reference_frame(box, 0.25, 0.006);
 
     int current_phase = -1;
 
@@ -98,26 +98,26 @@ int main()
     // automatically.
     Clock clock(0.002);
     clock.init();
-    while (!mi.should_close_window() && !kill_this_process)
+    while (!sim.should_close_window() && !kill_this_process)
     {
-        const double t = mi.get_simulation_time();
+        const double t = sim.get_simulation_time();
         const int phase_index = static_cast<int>(t/phase_duration) % phases.size();
         const Phase& phase = phases.at(phase_index);
 
         if (phase_index != current_phase)
         {
-            const DQ x = mi.get_base_pose(box);
+            const DQ x = sim.get_base_pose(box);
             std::cout << "t = " << t << "  " << phase.description
                       << "  (box at " << x.translation().vec3().transpose() << ")" << std::endl;
-            mi.log_message(phase.description);  // in the Messages panel
+            sim.log_message(phase.description);  // in the Messages panel
             current_phase = phase_index;
         }
 
         // Open loop: the same twist in every step, whatever the pose of the box
-        mi.set_base_twist(box, phase.twist, phase.reference_frame);
-        mi.trigger_next_simulation_step();
+        sim.set_base_twist(box, phase.twist, phase.reference_frame);
+        sim.trigger_next_simulation_step();
 
-        mi.set_reference_frame_pose(box, mi.get_base_pose(box));
+        sim.set_reference_frame_pose(box, sim.get_base_pose(box));
         clock.update_and_sleep();
     }
     return 0;

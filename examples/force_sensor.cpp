@@ -19,9 +19,9 @@ A floating window shows the images of a camera on the last link, which sees the 
 The robot has kinematic control: it follows a path, and does not control the force.
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/SceneBuilder.h"
+#include "mujoco_stage/robots/GenericManipulatorRobot.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
@@ -33,10 +33,11 @@ The robot has kinematic control: it follows a path, and does not control the for
 #include <vector>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
+using namespace mujoco_stage::robots;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
-using BODY = DQ_MujocoSceneBuilder::BODY;
+using BODY = SceneBuilder::BODY;
 
 /*********************************************
  * SIGNAL HANDLER
@@ -97,12 +98,12 @@ int main()
     //--------------------------------------------------------------------------------------------
     // The scene: the robot, with the paddle, the sensor and the camera, and the box
     //--------------------------------------------------------------------------------------------
-    DQ_MujocoSceneBuilder scene("force sensor example");
+    SceneBuilder scene("force sensor example");
     scene.add_floor();
     scene.add_light("sun", 3*k_, DQ(0, 0.36, 0, -1), true);
     // The robot is turned 90 degrees to its right, to leave the right of the 3D view for the window of the camera
     const DQ x_base = std::cos(M_PI/4) - std::sin(M_PI/4)*k_;
-    const DQ_MujocoRobotDescription arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_", x_base);
+    const RobotDescription arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_", x_base);
 
     // The paddle is another body, fixed to the last link: the sensor measures the force between both
     const DQ paddle_position = 0.12*k_;  // seen from the last link
@@ -119,19 +120,19 @@ int main()
     }
     scene.add_force_torque_sensor("flange", pose(DQ(1), -0.06*k_), "paddle");
     // A camera on the last link too. It looks along the paddle, to see the box at both sides of it
-    scene.add_camera("hand_camera", DQ_MujocoSceneBuilder::look_at(0.18*i_ - 0.03*k_, paddle_position, -1*k_),
+    scene.add_camera("hand_camera", SceneBuilder::look_at(0.18*i_ - 0.03*k_, paddle_position, -1*k_),
                      "arm_link6", 75, 640, 480);
 
     scene.add_box("box", x_base*pose(DQ(1), 0.5*i_ + 0.06*k_), {0.06, 0.08, 0.06}, BODY::FREE,
                   {0.9, 0.6, 0.2, 1.0}, BOX_MASS);
     scene.set_friction("floor", FLOOR_FRICTION);
 
-    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1920, 1080);
-    mi.load_model(scene.build());
-    mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
-    mi.reset_simulation("home");
-    mi.set_site_frame_view(false);
-    mi.set_camera_window("hand_camera", true);  // a floating window with its images
+    Simulator sim(Simulator::DISPLAY::WINDOW, "", 1920, 1080);
+    sim.load_model(scene.build());
+    sim.set_panel_visible(Simulator::PANEL::MESSAGES, false);  // this example has no messages
+    sim.reset_simulation("home");
+    sim.set_site_frame_view(false);
+    sim.set_camera_window("hand_camera", true);  // a floating window with its images
 
     //--------------------------------------------------------------------------------------------
     // Run it in real time
@@ -141,23 +142,23 @@ int main()
     const DQ down = j_;  // 180 degrees about y: the z axis of the paddle points down
 
     const std::vector<Waypoint> path = pushing_path();
-    const VectorXd q_home = mi.get_joint_positions(arm.joint_names);
+    const VectorXd q_home = sim.get_joint_positions(arm.joint_names);
     VectorXd q_target = q_home;
     DQ previous_position = kinematics.fkm(q_home).translation();
     std::size_t waypoint = 0;
     double waypoint_time = 0.0, previous_time = 0.0, next_print_time = 0.5;
     double push = 0.0;  // the filtered force that pushes the box
 
-    mi.start_simulation();
+    sim.start_simulation();
     Clock clock(SAMPLING_TIME);
     clock.init();
     std::cout << std::fixed << std::setprecision(2);
-    while (!mi.should_close_window() && !kill_this_process)
+    while (!sim.should_close_window() && !kill_this_process)
     {
-        const double t = mi.get_simulation_time();
+        const double t = sim.get_simulation_time();
         if (t < previous_time)  // the simulation was reset (e.g., in the GUI): the path also starts again
         {
-            mi.reset_simulation("home");  // a reset without a keyframe leaves the joints at zero
+            sim.reset_simulation("home");  // a reset without a keyframe leaves the joints at zero
             q_target = q_home;
             previous_position = kinematics.fkm(q_home).translation();
             waypoint = 0;
@@ -180,7 +181,7 @@ int main()
         }
 
         // Kinematic control, J*q_dot = gain*(x_desired - x), with damped least squares
-        const VectorXd q = mi.get_joint_positions(arm.joint_names);
+        const VectorXd q = sim.get_joint_positions(arm.joint_names);
         const DQ x = kinematics.fkm(q);
         if (vec8(x_desired).dot(vec8(x)) < 0)
             x_desired = -1*x_desired;  // x and -x are the same pose: the nearest one
@@ -190,21 +191,21 @@ int main()
         // At most 0.3 rad from the joints, so that the targets do not run away if something blocks the robot
         q_target = (q_target + SAMPLING_TIME*q_dot.cwiseMax(-1.5).cwiseMin(1.5))
                        .cwiseMax((q.array() - 0.3).matrix()).cwiseMin((q.array() + 0.3).matrix());
-        mi.set_joint_target_positions(arm.joint_names, q_target);
+        sim.set_joint_target_positions(arm.joint_names, q_target);
 
         // The sensor measures the force that the last link exerts on the paddle, in the frame of the sensor
-        const DQ force = mi.get_wrench("flange").P();
+        const DQ force = sim.get_wrench("flange").P();
         // In the world, that force holds the paddle and pushes the box (the inertia of the paddle is small)
-        const DQ r = mi.get_site_pose("flange").P();
+        const DQ r = sim.get_site_pose("flange").P();
         const DQ box_force = r*force*conj(r) - PADDLE_MASS*GRAVITY*k_;
         push += (1 - std::exp(-2*M_PI*CUTOFF*elapsed_time))*(std::hypot(box_force.q(1), box_force.q(2)) - push);
 
-        mi.plot("force sensor: x, y, z (N)", force.vec3());
-        mi.plot("push force, friction of the box (N)", Vector2d(push, FLOOR_FRICTION*BOX_MASS*GRAVITY));
+        sim.plot("force sensor: x, y, z (N)", force.vec3());
+        sim.plot("push force, friction of the box (N)", Vector2d(push, FLOOR_FRICTION*BOX_MASS*GRAVITY));
 
         if (t >= next_print_time)
         {
-            const DQ box_position = (conj(x_base)*mi.get_body_pose("box")).translation();  // seen from the robot
+            const DQ box_position = (conj(x_base)*sim.get_body_pose("box")).translation();  // seen from the robot
             std::cout << "t = " << t << "  force sensor: (" << force.q(1) << ", " << force.q(2) << ", " << force.q(3)
                       << ") N  push force: " << push << " N  y of the box: "
                       << box_position.q(2) << " m" << std::endl;
@@ -212,6 +213,6 @@ int main()
         }
         clock.update_and_sleep();
     }
-    mi.stop_simulation();
+    sim.stop_simulation();
     return 0;
 }

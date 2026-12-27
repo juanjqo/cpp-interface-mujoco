@@ -12,8 +12,8 @@ G1 model of [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco) 
 [its license](../cmake/third_party/unitree_mujoco/LICENSE)). It is not a product of Unitree Robotics.
 
 The model of the [UMIRobot](https://github.com/mmmarinho/umirobot), of Murilo Marques Marinho, is under the GPL-3.0-or-later (see
-[its license](../robots/models/umirobot/LICENSE)). Only the library `dqrobotics-interface-mujoco-umirobot` contains it, and its
-files are installed in `share/dqrobotics-interface-mujoco/models/umirobot`, with the license.
+[its license](../robots/models/umirobot/LICENSE)). Only the library `mujoco_stage_umirobot` contains it, and its
+files are installed in `share/mujoco_stage/models/umirobot`, with the license.
 
 The [assets](scene_builder.md#assets), and the laboratory, the Christmas scene and the solar system of the examples, were made for this
 project, with the scripts of `tools/laboratory`, `tools/christmas` and `tools/solar_system`, and have its license. Suzanne is the monkey of [Blender](https://www.blender.org).
@@ -28,6 +28,6 @@ The [realistic images](gui.md#realistic-images), if the library was built with t
 [Filament](https://github.com/google/filament) (Apache-2.0), through the library `libmujoco_filament.so` of the official release
 of MuJoCo, which is installed with this one, with its license and the notices of its dependencies.
 
-The installation includes the licenses, in `share/doc/dqrobotics-interface-mujoco`: those of this library, and those
+The installation includes the licenses, in `share/doc/mujoco_stage`: those of this library, and those
 of MuJoCo and of the libraries built into it (`third_party/`: libccd, LodePNG, MarchingCubeCpp, miniz, Qhull,
 tinyobjloader and TinyXML-2), of the libraries and the font of the GUI, and of the G1 model.

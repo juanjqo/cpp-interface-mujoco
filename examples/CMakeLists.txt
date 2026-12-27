@@ -1,4 +1,4 @@
-# Built from the top-level CMakeLists.txt (DQ_MUJOCO_BUILD_EXAMPLES=ON)
+# Built from the top-level CMakeLists.txt (MUJOCO_STAGE_BUILD_EXAMPLES=ON)
 
 # Copy the models next to the executables, so the examples can be run from the build directory
 add_custom_target(copy_example_models
@@ -11,7 +11,7 @@ set(EXAMPLES
     solar_system
     tennis_racket
 )
-# Examples that use the robots library (DQ_MUJOCO_BUILD_ROBOTS=ON)
+# Examples that use the robots library (MUJOCO_STAGE_BUILD_ROBOTS=ON)
 set(ROBOT_EXAMPLES
     joint_control
     site_poses
@@ -30,27 +30,27 @@ set(ROBOT_EXAMPLES
     christmas
     realistic_images
 )
-if(DQ_MUJOCO_BUILD_GUI)
+if(MUJOCO_STAGE_BUILD_GUI)
     list(APPEND ROBOT_EXAMPLES gui)
 endif()
-if(DQ_MUJOCO_BUILD_ROBOTS)
+if(MUJOCO_STAGE_BUILD_ROBOTS)
     list(APPEND EXAMPLES ${ROBOT_EXAMPLES})
 endif()
 
-# With the UMIRobot (DQ_MUJOCO_BUILD_UMIROBOT=ON), whose model is under the GPL
-if(TARGET dqrobotics_extensions::interface-mujoco-umirobot)
+# With the UMIRobot (MUJOCO_STAGE_BUILD_UMIROBOT=ON), whose model is under the GPL
+if(TARGET mujoco_stage::umirobot)
     list(APPEND EXAMPLES laboratory)
 endif()
 
 foreach(example IN LISTS EXAMPLES)
     add_executable(${example} ${example}.cpp)
     if(example IN_LIST ROBOT_EXAMPLES)
-        target_link_libraries(${example} PRIVATE dqrobotics_extensions::interface-mujoco-generic-robots)
+        target_link_libraries(${example} PRIVATE mujoco_stage::generic_robots)
     else()
-        target_link_libraries(${example} PRIVATE dqrobotics_extensions::interface-mujoco)
+        target_link_libraries(${example} PRIVATE mujoco_stage::mujoco_stage)
     endif()
     if(example STREQUAL "laboratory")
-        target_link_libraries(${example} PRIVATE dqrobotics_extensions::interface-mujoco-umirobot)
+        target_link_libraries(${example} PRIVATE mujoco_stage::umirobot)
     endif()
     # The examples pace their loops with a sas Clock
     target_link_libraries(${example} PRIVATE marinholab::sas::core)

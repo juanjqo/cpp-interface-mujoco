@@ -1,6 +1,6 @@
 <mujoco model="embedded scene">
   <!--
-    Embedded into the tests with dq_mujoco_embed_model (see tests/CMakeLists.txt), to check that
+    Embedded into the tests with mujoco_stage_embed_model (see tests/CMakeLists.txt), to check that
     <include> files, meshes under meshdir and binary files are found in memory.
   -->
   <compiler meshdir="meshes"/>

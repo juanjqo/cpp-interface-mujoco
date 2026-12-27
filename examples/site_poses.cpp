@@ -18,8 +18,8 @@ The model is embedded in the robots library (GenericManipulatorRobot), so the ex
 directory.
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/robots/GenericManipulatorRobot.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
@@ -27,7 +27,8 @@ directory.
 #include <iostream>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
+using namespace mujoco_stage::robots;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
 
@@ -47,43 +48,43 @@ int main()
 {
     std::signal(SIGINT, sig_int_handler);
 
-    const DQ_MujocoRobotDescription robot = GenericManipulatorRobot::description();
+    const RobotDescription robot = GenericManipulatorRobot::description();
 
-    DQ_MujocoInterface mi;
-    mi.load_model(robot.model);
-    mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
+    Simulator sim;
+    sim.load_model(robot.model);
+    sim.set_panel_visible(Simulator::PANEL::MESSAGES, false);  // this example has no messages
 
     const std::vector<std::string>& jointnames = robot.joint_names;
 
-    mi.reset_simulation(robot.home_keyframe);  // q = (0, 0.5, 1.2, 0, 1.0, 0)
-    const VectorXd q_home = mi.get_joint_positions(jointnames);
+    sim.reset_simulation(robot.home_keyframe);  // q = (0, 0.5, 1.2, 0, 1.0, 0)
+    const VectorXd q_home = sim.get_joint_positions(jointnames);
 
     // The simulation runs in real time in its own thread, and the window is drawn automatically
-    mi.start_simulation();
+    sim.start_simulation();
 
     // Control loop at 500 Hz
     Clock clock(0.002);
     clock.init();
     double next_print_time = 0.0;
-    while (!mi.should_close_window() && !kill_this_process)
+    while (!sim.should_close_window() && !kill_this_process)
     {
-        const double t = mi.get_simulation_time();
+        const double t = sim.get_simulation_time();
 
         // Target: a circle of radius 0.2 m at height 0.4 m, rotating about a moving axis
         DQ axis = (i_*cos(t) + j_*sin(t)).normalize();
         DQ r = cos(M_PI/8) + axis*sin(M_PI/8);
         DQ p = 0.4*i_ + 0.2*cos(t)*j_ + (0.4 + 0.2*sin(t))*k_;
-        mi.set_site_pose("target", r + 0.5*E_*p*r);
+        sim.set_site_pose("target", r + 0.5*E_*p*r);
 
         // Arm: sweep the base joint back and forth
         VectorXd q_ref = q_home;
         q_ref(0) = 0.8 * sin(0.5 * t);
-        mi.set_joint_target_positions(jointnames, q_ref);
+        sim.set_joint_target_positions(jointnames, q_ref);
 
         if (t >= next_print_time)
         {
-            DQ x_target = mi.get_site_pose("target");
-            DQ x_effector = mi.get_site_pose(robot.end_effector_sites.at(0));
+            DQ x_target = sim.get_site_pose("target");
+            DQ x_effector = sim.get_site_pose(robot.end_effector_sites.at(0));
             VectorXd p_target = x_target.translation().vec3();
             VectorXd p_effector = x_effector.translation().vec3();
 
@@ -96,6 +97,6 @@ int main()
 
         clock.update_and_sleep();
     }
-    mi.stop_simulation();
+    sim.stop_simulation();
     return 0;
 }

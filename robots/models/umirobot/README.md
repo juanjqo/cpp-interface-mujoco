@@ -65,7 +65,7 @@ Changes:
 - The bodies follow the DH parameters (see above), and the site `end_effector` (DH frame 5) was added.
 - The 210 convex collision meshes of the URDF are not included: the model has no collisions.
 - `link5_navy.obj` decimated from 17808 to 4000 triangles (the other meshes are kept as they are, with normals), with
-  `tools/decimate_meshes.py` of [cpp-interface-mujoco-robots](https://github.com/juanjqo/cpp-interface-mujoco-robots).
+  `tools/decimate_meshes.py` of [mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots).
 - Actuators (not in the URDF): position actuators within the torque limits of the joints, 1 N·m for joints 1 to 3 (a
   standard hobby servo: the URDF has 1000 N·m, the default of CoppeliaSim) and 0.324 N·m for joints 4 and 5 (from the
   URDF), with a stiffness of 10 and 2 N·m/rad. `armature` (the inertia of the motors through their gears) and
@@ -80,7 +80,7 @@ These files are released under the [GNU General Public License v3.0 or later](LI
 Marques Marinho (the UMIRobot, its URDF and meshes), and Copyright (C) 2026 Juan Jose Quiroz Omana (this MJCF model).
 
 This applies to the files in this directory, and to the library that has them inside,
-`dqrobotics_extensions::interface-mujoco-umirobot`: a program that links it and is distributed has to follow the GPL. The
+`mujoco_stage::umirobot`: a program that links it and is distributed has to follow the GPL. The
 other libraries of mujoco_stage do not have them, and are under the LGPL-3.0-or-later.
 
 The printable mechanical files of the UMIRobot on Thingiverse (not used here) are under CC BY-NC-ND 4.0, as stated on

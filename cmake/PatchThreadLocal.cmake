@@ -1,7 +1,7 @@
 # Patches ImGuizmo and ImOGuizmo after FetchContent downloads them (see dependencies.cmake): their
-# state is in global variables, but each DQ_MujocoInterface draws its GUI in its own viewer thread,
+# state is in global variables, but each Simulator draws its GUI in its own viewer thread,
 # at the same time as the others. The variables become per thread, as the current ImGui context
-# (dq_mujoco_imconfig.h).
+# (mujoco_stage_imconfig.h).
 #   cmake -DLIBRARY=<ImGuizmo|ImOGuizmo> -DFILE=<source file> -P PatchThreadLocal.cmake
 if(LIBRARY STREQUAL "ImGuizmo")
     set(global "static Context gContext")               # its context

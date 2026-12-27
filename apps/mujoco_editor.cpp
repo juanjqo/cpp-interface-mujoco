@@ -5,15 +5,15 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 */
 
-// An editor of MuJoCo models: opens a model in the window of the interface, to add sites, sensors, cameras and objects,
+// An editor of MuJoCo models: opens a model in the window of the simulator, to add sites, sensors, cameras and objects,
 // place them and save it.
 //
 //   mujoco_editor [model.xml | recording.mjrec]
 //
-// It also replays the recordings of DQ_MujocoInterface::start_state_recording().
+// It also replays the recordings of Simulator::start_state_recording().
 
-#include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h>
-#include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h>
+#include <mujoco_stage/Simulator.h>
+#include <mujoco_stage/SceneBuilder.h>
 #include <chrono>
 #include <cstdlib>
 #include <exception>
@@ -22,7 +22,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <string>
 #include <thread>
 
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
 
 /// Where the recent files and the favorite folders are kept, in the folder of the user for that. Empty if there is none.
 static std::string history_file()
@@ -57,21 +57,21 @@ int main(int argc, char** argv)
     }
     try
     {
-        DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "mujoco_editor");
-        mi.set_editor_enabled(true);
-        mi.set_file_history(history_file());
+        Simulator sim(Simulator::DISPLAY::WINDOW, "mujoco_editor");
+        sim.set_editor_enabled(true);
+        sim.set_file_history(history_file());
         if (file.empty())
         {
-            DQ_MujocoSceneBuilder scene("scene");
+            SceneBuilder scene("scene");
             scene.add_floor();
-            mi.load_model(scene.build());
+            sim.load_model(scene.build());
         }
         else if (std::filesystem::path(file).extension() == ".mjrec")
-            mi.load_state_recording(file);
+            sim.load_state_recording(file);
         else
-            mi.load_model(file);
+            sim.load_model(file);
         // The simulation is paused, so that the model is edited as it starts: play it to try it, and reset it
-        while (!mi.should_close_window())
+        while (!sim.should_close_window())
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     catch (const std::exception& e)

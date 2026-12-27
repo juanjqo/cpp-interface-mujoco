@@ -25,4 +25,4 @@ python3 light.py OUT                         # room_light.png, amber_light.png, 
 python3 compact.py OUT/*.obj                 # smaller files
 ```
 
-The objects of `DQ_MujocoSceneBuilder::add_asset()` are made with the same maps (`assets.py` and `assets_textures.py`).
+The objects of `SceneBuilder::add_asset()` are made with the same maps (`assets.py` and `assets_textures.py`).

@@ -5,28 +5,28 @@ Copyright (C) 2026 Juan Jose Quiroz Omana
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 */
 
-#include <dqrobotics_extensions/interfaces/mujoco/robots/UMIRobot.h>
+#include <mujoco_stage/robots/UMIRobot.h>
 #include <dqrobotics/utils/DQ_Constants.h>
 
-namespace DQ_robotics_extensions
-{
-
-// Generated from models/umirobot by dq_mujoco_embed_model (see robots/CMakeLists.txt): umirobot.xml, with
+// Generated from models/umirobot by mujoco_stage_embed_model (see robots/CMakeLists.txt): umirobot.xml, with
 // umirobot_metal.xml and the robot that both include (umirobot_robot.xml) as more assets
-namespace embedded_models
+namespace mujoco_stage::embedded_models
 {
-DQ_MujocoModel umirobot();
+Model umirobot();
 }
+
+namespace mujoco_stage::robots
+{
 
 /**
  * @brief The MuJoCo model of the UMIRobot and the names needed to use it.
  * @param finish FINISH::PLASTIC (default) or FINISH::METAL.
  * @return The description. Its model is embedded in the library, so no files are needed.
  */
-DQ_MujocoRobotDescription UMIRobot::description(const FINISH& finish)
+RobotDescription UMIRobot::description(const FINISH& finish)
 {
     const std::string metal_file = "umirobot_metal.xml";
-    DQ_MujocoRobotDescription robot;
+    RobotDescription robot;
     robot.model = embedded_models::umirobot();
     if (finish == FINISH::METAL)
     {

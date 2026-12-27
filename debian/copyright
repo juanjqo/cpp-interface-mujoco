@@ -15,7 +15,7 @@ Comment: The binary package also contains MuJoCo
  time, and the Roboto font from ImGui's sources (Apache-2.0). The model of the
  generic humanoid has the data of the Unitree G1 model of unitree_mujoco
  (https://github.com/unitreerobotics/unitree_mujoco, BSD-3-Clause). Their
- licenses are installed in /usr/share/doc/dqrobotics-interface-mujoco/third_party/.
+ licenses are installed in /usr/share/doc/mujoco_stage/third_party/.
 
 Files: *
 Copyright: 2025-2026 Juan Jose Quiroz Omana
@@ -26,8 +26,8 @@ Copyright: 2020-2023 Murilo Marques Marinho
            2026 Juan Jose Quiroz Omana
 License: GPL-3.0+
 Comment: The UMIRobot (https://github.com/mmmarinho/umirobot). The library
- libdqrobotics-interface-mujoco-umirobot.so has these files inside, and they
- are in /usr/share/dqrobotics-interface-mujoco/models/umirobot.
+ libmujoco_stage_umirobot.so has these files inside, and they
+ are in /usr/share/mujoco_stage/models/umirobot.
 
 License: LGPL-3.0+
  This package is free software; you can redistribute it and/or modify it

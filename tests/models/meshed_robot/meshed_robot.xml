@@ -1,6 +1,6 @@
 <mujoco model="meshed robot">
   <!--
-    A robot with files, as the robots of cpp-interface-mujoco-robots, to test them in scenes (see
+    A robot with files, as the robots of mujoco_stage_robots, to test them in scenes (see
     tests/CMakeLists.txt): a 2-joint arm with a mesh (under meshdir), a textured material (under
     texturedir), an <include> file, and a skybox texture that scenes do not use.
   -->

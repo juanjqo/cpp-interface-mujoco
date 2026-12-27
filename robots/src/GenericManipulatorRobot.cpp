@@ -5,25 +5,25 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 */
 
-#include <dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h>
+#include <mujoco_stage/robots/GenericManipulatorRobot.h>
 #include <dqrobotics/utils/DQ_Constants.h>
 
-namespace DQ_robotics_extensions
+// Generated from models/generic_manipulator by mujoco_stage_embed_model (see robots/CMakeLists.txt)
+namespace mujoco_stage::embedded_models
 {
-
-// Generated from models/generic_manipulator by dq_mujoco_embed_model (see robots/CMakeLists.txt)
-namespace embedded_models
-{
-DQ_MujocoModel generic_manipulator();
+Model generic_manipulator();
 }
+
+namespace mujoco_stage::robots
+{
 
 /**
  * @brief The MuJoCo model of the generic manipulator and the names needed to use it.
  * @return The description. Its model is embedded in the library, so no files are needed.
  */
-DQ_MujocoRobotDescription GenericManipulatorRobot::description()
+RobotDescription GenericManipulatorRobot::description()
 {
-    DQ_MujocoRobotDescription robot;
+    RobotDescription robot;
     robot.model = embedded_models::generic_manipulator();
     robot.floating_base = "";  // fixed base
     robot.joint_names = {"joint1", "joint2", "joint3", "joint4", "joint5", "joint6"};

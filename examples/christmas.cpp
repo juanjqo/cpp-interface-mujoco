@@ -16,7 +16,7 @@ MuJoCo), and they push the floor with their feet. The sled slides on its runners
 is held to its seat by a weld (its seat belt), and its joints are driven by torques.
 
 The bodies of the reindeer, the hat and the sled are meshes added to the bodies of the robots (or to the sled) with
-DQ_MujocoSceneBuilder, which also sets their materials. The forest is a model, christmas_scene/forest.xml. What the builder does
+SceneBuilder, which also sets their materials. The forest is a model, christmas_scene/forest.xml. What the builder does
 not have (the ropes, the sky, the glow of the lights and the colors of the materials of the robots) is added to the XML of the
 scene before it is loaded. The files of christmas_scene were made with the scripts of tools/christmas.
 
@@ -24,10 +24,10 @@ The window is drawn with the realistic images (Filament), if they are available.
 ./christmas classic uses the renderer of MuJoCo.
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/SceneBuilder.h"
+#include "mujoco_stage/robots/GenericHumanoidRobot.h"
+#include "mujoco_stage/robots/GenericQuadrupedRobot.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
@@ -42,12 +42,13 @@ The window is drawn with the realistic images (Filament), if they are available.
 #include <vector>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
+using namespace mujoco_stage::robots;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
-using BODY = DQ_MujocoSceneBuilder::BODY;
-using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
-using PANEL = DQ_MujocoInterface::PANEL;
+using BODY = SceneBuilder::BODY;
+using MATERIAL = SceneBuilder::MATERIAL;
+using PANEL = Simulator::PANEL;
 
 /*********************************************
  * SIGNAL HANDLER
@@ -100,7 +101,7 @@ static DQ on_the_path(const double& meters, const double& left, const double& he
 class Decorator
 {
 public:
-    Decorator(DQ_MujocoSceneBuilder& scene, const std::string& body, const DQ& x = DQ(1)): scene_(scene), body_(body), x_(x) {}
+    Decorator(SceneBuilder& scene, const std::string& body, const DQ& x = DQ(1)): scene_(scene), body_(body), x_(x) {}
 
     void add(const std::string& mesh, const Vector4d& color, const double& metallic, const double& roughness)
     {
@@ -108,7 +109,7 @@ public:
         scene_.set_material(full_name(mesh), metallic, roughness);
     }
 
-    void add(const std::string& mesh, const Vector4d& color, const DQ_MujocoSceneBuilder::MATERIAL& material)
+    void add(const std::string& mesh, const Vector4d& color, const SceneBuilder::MATERIAL& material)
     {
         add_mesh(mesh, color);
         scene_.set_material(full_name(mesh), material);
@@ -125,7 +126,7 @@ private:
         scene_.set_collisions(full_name(mesh), false);
     }
 
-    DQ_MujocoSceneBuilder& scene_;
+    SceneBuilder& scene_;
     std::string body_;
     DQ x_;
 };
@@ -134,11 +135,11 @@ struct Reindeer
 {
     std::string name;
     double meters, left;  // where it starts, on the path: ahead of the sled, and at the left
-    DQ_MujocoRobotDescription robot;
+    RobotDescription robot;
 };
 
 /// A quadruped with the body of a reindeer over its trunk
-static void add_reindeer(DQ_MujocoSceneBuilder& scene, Reindeer& reindeer)
+static void add_reindeer(SceneBuilder& scene, Reindeer& reindeer)
 {
     const std::string prefix = reindeer.name + "_";
     reindeer.robot = scene.add_robot(GenericQuadrupedRobot::description(), prefix,
@@ -172,7 +173,7 @@ static void add_reindeer(DQ_MujocoSceneBuilder& scene, Reindeer& reindeer)
 }
 
 /// A hat of cloth, from the point of view of the head
-static void add_hat(DQ_MujocoSceneBuilder& scene, const std::string& body, const DQ& head)
+static void add_hat(SceneBuilder& scene, const std::string& body, const DQ& head)
 {
     Decorator hat(scene, body, pose(DQ(1), head));
     hat.add("hat_cloth", RED, 0, 0.9);
@@ -183,7 +184,7 @@ static void add_hat(DQ_MujocoSceneBuilder& scene, const std::string& body, const
 constexpr double DECK_HEIGHT = 0.22;     // of the sled, in meters
 constexpr double RUNNER_RADIUS = 0.02;
 
-static void add_sled(DQ_MujocoSceneBuilder& scene)
+static void add_sled(SceneBuilder& scene)
 {
     scene.add_box("sled", on_the_path(0, 0, DECK_HEIGHT), {0.60, 0.27, 0.015}, BODY::FREE, {0.05, 0.03, 0.02, 1}, 6);
     scene.set_collisions("sled", false);
@@ -307,11 +308,11 @@ static std::string rope(const std::string& name, const std::string& site, const 
 class Trot
 {
 public:
-    Trot(DQ_MujocoInterface& mi, const Reindeer& reindeer, const double& phase): mi_(mi), reindeer_(reindeer), phase_(phase) {}
+    Trot(Simulator& sim, const Reindeer& reindeer, const double& phase): sim_(sim), reindeer_(reindeer), phase_(phase) {}
 
     void update(const double& t, const DQ& sled)
     {
-        const DQ x = mi_.get_base_pose(reindeer_.robot.floating_base);
+        const DQ x = sim_.get_base_pose(reindeer_.robot.floating_base);
         const VectorXd p = x.translation().vec3(), p_sled = sled.translation().vec3();
         const VectorXd forward = (x.P()*i_*conj(x.P())).vec3();
         const double angle = std::atan2(p(1), p(0));
@@ -348,14 +349,14 @@ public:
             q(2*leg) = -knee/2 + std::atan2(-foot_x, -foot_z);
             q(2*leg + 1) = knee;
         }
-        mi_.set_joint_target_positions(reindeer_.robot.joint_names, q);
+        sim_.set_joint_target_positions(reindeer_.robot.joint_names, q);
     }
 
 private:
     static constexpr double STEP = 0.14, LIFT = 0.05, HEIGHT = 0.24;  // in meters
     static constexpr double PERIOD = 0.36, STANCE = 0.55;             // in seconds, and a fraction of the period
 
-    DQ_MujocoInterface& mi_;
+    Simulator& sim_;
     Reindeer reindeer_;
     double phase_;
 };
@@ -364,14 +365,14 @@ private:
 class Rider
 {
 public:
-    Rider(DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& robot): mi_(mi), robot_(robot) {}
+    Rider(Simulator& sim, const RobotDescription& robot): sim_(sim), robot_(robot) {}
 
     /// Seats it, and fastens its belt
     void sit(const DQ& sled)
     {
-        mi_.set_base_pose(robot_.floating_base, sled*pose(DQ(1), -0.02*i_ + 0.45*k_));
-        mi_.set_joint_positions(robot_.joint_names, posture(0));
-        mi_.set_weld_enabled("seat_belt", true);
+        sim_.set_base_pose(robot_.floating_base, sled*pose(DQ(1), -0.02*i_ + 0.45*k_));
+        sim_.set_joint_positions(robot_.joint_names, posture(0));
+        sim_.set_weld_enabled("seat_belt", true);
     }
 
     void update(const double& t)
@@ -380,7 +381,7 @@ public:
         kp.head(15).setConstant(200.0);  // the legs and the waist
         kd.head(15).setConstant(5.0);
         const VectorXd zero = VectorXd::Zero(29);
-        mi_.set_joint_motor_commands(robot_.joint_names, posture(t), zero, zero, kp, kd);
+        sim_.set_joint_motor_commands(robot_.joint_names, posture(t), zero, zero, kp, kd);
     }
 
 private:
@@ -407,15 +408,15 @@ private:
         return q;
     }
 
-    DQ_MujocoInterface& mi_;
-    DQ_MujocoRobotDescription robot_;
+    Simulator& sim_;
+    RobotDescription robot_;
 };
 
 /// Snowflakes around the sled. They are only moved, without physics
 class Snow
 {
 public:
-    static void add(DQ_MujocoSceneBuilder& scene)
+    static void add(SceneBuilder& scene)
     {
         for (int n = 0; n < SNOWFLAKES; n++)
         {
@@ -425,7 +426,7 @@ public:
         }
     }
 
-    explicit Snow(DQ_MujocoInterface& mi): mi_(mi)
+    explicit Snow(Simulator& sim): sim_(sim)
     {
         std::mt19937 generator(12);
         std::uniform_real_distribution<double> random(0, 1);
@@ -447,7 +448,7 @@ public:
             const double x = inside(f.x + 0.15*std::sin(t + f.phase), c(0));
             const double y = inside(f.y + 0.15*std::cos(0.8*t + f.phase), c(1));
             const double z = HEIGHT - std::fmod(HEIGHT - f.z + f.speed*t, HEIGHT);
-            mi_.set_body_pose(name(n), pose(DQ(1), x*i_ + y*j_ + z*k_));
+            sim_.set_body_pose(name(n), pose(DQ(1), x*i_ + y*j_ + z*k_));
         }
     }
 
@@ -456,7 +457,7 @@ private:
     struct Flake { double x, y, z, speed, phase; };
     static std::string name(const int& n) { return "snowflake_" + std::to_string(n + 1); }
 
-    DQ_MujocoInterface& mi_;
+    Simulator& sim_;
     std::vector<Flake> flakes_;
 };
 
@@ -465,31 +466,31 @@ private:
 class Cameraman
 {
 public:
-    explicit Cameraman(DQ_MujocoInterface& mi): mi_(mi) {}
+    explicit Cameraman(Simulator& sim): sim_(sim) {}
 
     void update(const double& t, const DQ& center)
     {
         if (!following_)
             return;
-        const auto view = mi_.get_camera_view();
+        const auto view = sim_.get_camera_view();
         if (shown_ && (view.target != view_.target || view.distance != view_.distance || view.azimuth != view_.azimuth
                        || view.elevation != view_.elevation))
         {
             following_ = false;
-            mi_.set_camera_tracking("Comet_trunk");  // from here on, only its position
+            sim_.set_camera_tracking("Comet_trunk");  // from here on, only its position
             return;
         }
         const VectorXd c = center.vec3();
         const double angle = 180/M_PI*std::atan2(c(1), c(0));
         // Towards the tree and the sled, sometimes more from the front, and sometimes more from the side
-        mi_.set_camera_view({c(0)*i_ + c(1)*j_ + 0.95*k_, 5.5, angle + 180 + 30 + 25*std::sin(0.25*t), -8});
-        view_ = mi_.get_camera_view();
+        sim_.set_camera_view({c(0)*i_ + c(1)*j_ + 0.95*k_, 5.5, angle + 180 + 30 + 25*std::sin(0.25*t), -8});
+        view_ = sim_.get_camera_view();
         shown_ = true;
     }
 
 private:
-    DQ_MujocoInterface& mi_;
-    DQ_MujocoInterface::CameraView view_;
+    Simulator& sim_;
+    Simulator::CameraView view_;
     bool following_ = true, shown_ = false;
 };
 
@@ -508,12 +509,12 @@ int main(int argc, char** argv)
         //----------------------------------------------------------------------------------------
         // The scene
         //----------------------------------------------------------------------------------------
-        DQ_MujocoSceneBuilder scene("christmas");
+        SceneBuilder scene("christmas");
         scene.add_floor("floor");  // flat: the sled and the reindeer touch it, just under the snow
         scene.set_texture("floor", "");
         scene.set_color("floor", {0.86, 0.89, 0.95, 1});
         scene.set_material("floor", 0, 0.62);
-        DQ_MujocoSceneBuilder::SkyImages sky;
+        SceneBuilder::SkyImages sky;
         sky.right = SCENE + "sky_right.png";
         sky.left = SCENE + "sky_left.png";
         sky.up = SCENE + "sky_up.png";
@@ -537,7 +538,7 @@ int main(int argc, char** argv)
             add_reindeer(scene, r);
         Snow::add(scene);
 
-        DQ_MujocoModel model = scene.build();
+        Model model = scene.build();
         std::string ropes = "<tendon>\n";
         auto tie = [&](const std::string& site, const DQ& p, const std::string& other_site, const DQ& other_p) {
             ropes += rope("rope_" + site, site, other_site, (p - other_p).vec4().norm() + 0.01);
@@ -585,57 +586,57 @@ int main(int argc, char** argv)
             set_fur(model.xml, r.name + "_joint", "0.13 0.06 0.028 1");
         }
 
-        DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 960);
-        mi.load_model(model);
-        mi.set_site_frame_view(false);
+        Simulator sim(Simulator::DISPLAY::WINDOW, "", 1600, 960);
+        sim.load_model(model);
+        sim.set_site_frame_view(false);
         for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,
                                   PANEL::PROFILER, PANEL::PLOTS, PANEL::MESSAGES})
-            mi.set_panel_visible(panel, false);
-        if (!classic && DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT))
+            sim.set_panel_visible(panel, false);
+        if (!classic && Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
         {
-            mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::REALISTIC);
-            mi.set_image_renderer(DQ_MujocoInterface::RENDERER::FILAMENT);
+            sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);
+            sim.set_image_renderer(Simulator::RENDERER::FILAMENT);
         }
 
         //----------------------------------------------------------------------------------------
         // The controllers
         //----------------------------------------------------------------------------------------
-        Rider rider(mi, humanoid);
-        Snow snow(mi);
-        Cameraman cameraman(mi);
+        Rider rider(sim, humanoid);
+        Snow snow(sim);
+        Cameraman cameraman(sim);
         std::vector<Trot> trots;
         for (std::size_t n = 0; n < reindeer.size(); n++)
-            trots.emplace_back(mi, reindeer[n], 0.37*static_cast<double>(n));
+            trots.emplace_back(sim, reindeer[n], 0.37*static_cast<double>(n));
         auto start = [&]() {
-            mi.reset_simulation("home");
-            rider.sit(mi.get_base_pose("sled"));
+            sim.reset_simulation("home");
+            rider.sit(sim.get_base_pose("sled"));
         };
         auto update = [&](const double& t) {
-            const DQ sled = mi.get_base_pose("sled");
+            const DQ sled = sim.get_base_pose("sled");
             for (Trot& trot : trots)
                 trot.update(t, sled);
             rider.update(t);
-            const DQ center = 0.5*(sled.translation() + mi.get_base_pose("Rudolph_trunk").translation());
+            const DQ center = 0.5*(sled.translation() + sim.get_base_pose("Rudolph_trunk").translation());
             snow.update(t, center);
             cameraman.update(t, center);
         };
         start();
         update(0);  // the first commands, before the start: the first image can take a while (Filament)
 
-        mi.start_simulation();
+        sim.start_simulation();
         double previous_time = 0;
         Clock clock(SAMPLING_TIME);
         clock.init();
-        while (!mi.should_close_window() && !kill_this_process)
+        while (!sim.should_close_window() && !kill_this_process)
         {
-            const double t = mi.get_simulation_time();
+            const double t = sim.get_simulation_time();
             if (t < previous_time)  // the simulation was reset (e.g., in the GUI)
                 start();
             previous_time = t;
             update(t);
             clock.update_and_sleep();
         }
-        mi.stop_simulation();
+        sim.stop_simulation();
     }
     catch (const std::exception& e)
     {

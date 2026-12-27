@@ -1,13 +1,13 @@
 # Scene builder
 
-`DQ_MujocoSceneBuilder` builds a scene in code. Everything is posed with unit dual quaternions, and `build()` returns
-a `DQ_MujocoModel` for `load_model()` (its `xml` can also be saved to a file):
+`SceneBuilder` builds a scene in code. Everything is posed with unit dual quaternions, and `build()` returns
+a `Model` for `load_model()` (its `xml` can also be saved to a file):
 
 ```cpp
-#include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h>
-using BODY = DQ_MujocoSceneBuilder::BODY;
+#include <mujoco_stage/SceneBuilder.h>
+using BODY = SceneBuilder::BODY;
 
-DQ_MujocoSceneBuilder scene("pick and place");
+SceneBuilder scene("pick and place");
 scene.set_timestep(0.002);                                     // physics options belong to the scene
 scene.add_floor();
 scene.add_light("sun", 3*k_, -1.0*k_, true);                   // position, direction, directional
@@ -20,8 +20,8 @@ auto arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_", x_arm
 auto dog = scene.add_robot(GenericQuadrupedRobot::description(), "dog_", x_dog);
 // arm.joint_names = {"arm_joint1", ...}, dog.floating_base = "dog_trunk", ...
 
-mi.load_model(scene.build());
-mi.reset_simulation("home");   // every robot at its home configuration, where it was placed
+sim.load_model(scene.build());
+sim.reset_simulation("home");   // every robot at its home configuration, where it was placed
 ```
 
 - **Robots** are added with a prefix (not empty) for all their names, so a robot can be added several times. `add_robot()`
@@ -62,7 +62,7 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
   | `BODY` | Moved by | Use |
   |---|---|---|
   | `FIXED` (default) | Nothing: welded to the world, or to the body that carries it | Tables, walls, tools |
-  | `KINEMATIC` | Your program, with `mi.set_body_pose(name, x)` (about 2 µs, also while running) | Moving obstacles, platforms, targets that collide |
+  | `KINEMATIC` | Your program, with `sim.set_body_pose(name, x)` (about 2 µs, also while running) | Moving obstacles, platforms, targets that collide |
   | `FREE` | The physics: it falls, collides and can be pushed | Objects to push, grasp or throw (floating bases: `get_base_pose`, `set_base_twist`, ...) |
 
   Kinematic objects are MuJoCo mocap bodies: gravity and contacts do not move them, but they push `FREE` objects and
@@ -111,8 +111,8 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
   ```cpp
   scene.add_weld("grasp", "arm_link6", "crate");  // disabled at first, and after a reset
   ...
-  mi.set_weld_enabled("grasp", true);             // the arm holds the crate as it is now, also at a distance
-  mi.set_weld_enabled("grasp", false);            // and releases it
+  sim.set_weld_enabled("grasp", true);             // the arm holds the crate as it is now, also at a distance
+  sim.set_weld_enabled("grasp", false);            // and releases it
   ```
   It is a bit soft, as all the constraints of MuJoCo: an object can move about 1 mm when the arm accelerates. The object
   does not become part of the robot: `get_center_of_mass()` and `get_joint_gravity_forces()` do not include it.
@@ -121,7 +121,7 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
   of both, so a slippery object would not slide on a normal floor. If both were set with it, the greatest is used.
 - **Materials:** `scene.set_material("crate", metallic, roughness)` sets what an object, a body of a robot, a site or the floor
   looks made of, in the [realistic images](gui.md#realistic-images) and in the view mode `REALISTIC`. There is also a list of them, e.g.,
-  `scene.set_material("crate", DQ_MujocoSceneBuilder::MATERIAL::BRUSHED_METAL)`. `CRYSTAL` is for glass or clear acrylic: it also
+  `scene.set_material("crate", SceneBuilder::MATERIAL::BRUSHED_METAL)`. `CRYSTAL` is for glass or clear acrylic: it also
   makes the object transparent, in all the views, and `set_color()` changes how much. `GOLD` also changes its color.
 - **Images:** `scene.set_texture("table", "wood.png", {2, 1})` puts a PNG image on an object, a body of a robot, a site or the
   floor, here twice along one side. It is seen in all the views. The object becomes white, to see the image as it is, and
@@ -142,7 +142,7 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
 - **Sky:** six square PNG images of the same size, one for each side of a cube seen from its center (a sky box, or cube map):
 
   ```cpp
-  DQ_MujocoSceneBuilder::SkyImages images;
+  SceneBuilder::SkyImages images;
   images.right = "right.png";  // towards -x
   images.left = "left.png";    // towards +x
   images.up = "up.png";        // towards +z
@@ -156,7 +156,7 @@ mi.reset_simulation("home");   // every robot at its home configuration, where i
   views: it does not light the objects.
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
-- **Robots with meshes and textures** (e.g., those of cpp-interface-mujoco-robots) must have their files in the
+- **Robots with meshes and textures** (e.g., those of mujoco_stage_robots) must have their files in the
   assets of their model (`add_robot_from_file()` reads them). The scene keeps them, and those of `add_mesh()`, `set_texture()`, its maps,
   `set_sky()` and `add_terrain()`, under `robot_assets/`, with the hash of their content in the name, so a file used several times is
   stored once. `build()` returns them in its `assets`: to save the scene, write the `xml` and each asset at its path,
@@ -188,7 +188,7 @@ scene.add_asset("chair", "chair", x_chair, BODY::FIXED);                 // it w
 | `environment_laboratory` | An empty room of 7 x 6 x 3.2 m, with its floor and its lights: see below | `FIXED` |
 | `environment_warehouse_a` | A hall of 16 x 12 x 6 m, with racks along a wall, its floor and its lights: see below | `FIXED` |
 
-- `DQ_MujocoSceneBuilder::get_asset_names()` returns their names. In the [editor](gui.md#adding-and-changing-objects), they are in
+- `SceneBuilder::get_asset_names()` returns their names. In the [editor](gui.md#adding-and-changing-objects), they are in
   **Add > Asset** and **Add > Environment**.
 - Each one is an MJCF file of the folder `assets`, with a body named `object`: a new file there is a new asset.
 
@@ -202,11 +202,11 @@ is an empty laboratory, with the light of the sun through its window, and a ware
 ![A warehouse with walls of white blocks and blue-green panels, blue and orange racks with boxes on pallets, and a floor of concrete with yellow lines](images/environment_warehouse_a.jpg)
 
 ```cpp
-DQ_MujocoSceneBuilder scene;
+SceneBuilder scene;
 scene.add_asset("laboratory", "environment_laboratory");     // its center is at the origin of the world
 scene.add_robot(robot, "arm_");
-mi.load_model(scene.build());
-mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::REALISTIC);  // see is_renderer_available()
+sim.load_model(scene.build());
+sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);  // see is_renderer_available()
 ```
 
 - It is made for the [realistic images](gui.md#realistic-images). In the other views it has simple lights.
@@ -222,7 +222,7 @@ mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::REALISTIC);  // see is_renderer_
 What is in the scene can be renamed, copied and changed, also in a loaded scene with `edit_scene()`:
 
 ```cpp
-using SHAPE = DQ_MujocoSceneBuilder::SITE_SHAPE;
+using SHAPE = SceneBuilder::SITE_SHAPE;
 
 scene.rename("box", "crate");
 const std::string copy = scene.duplicate("crate", x_copy);  // "crate_2". Also a whole robot, by its root body
@@ -235,9 +235,9 @@ scene.set_body("crate", BODY::KINEMATIC);                   // in edit_scene(), 
 - The last four are for objects with one geometry, as those of `add_box()`. A body with joints, or with several geometries, is
   not one of them.
 - If two elements of different types have the same name, the last argument chooses one:
-  `scene.remove("target", DQ_MujocoSceneBuilder::ELEMENT::SITE)`.
-- To move or change a site, a camera or a light of a loaded scene, `mi.set_site_properties()`, `mi.set_camera_properties()` and
-  `mi.set_light_properties()` are faster: they do not recompile it.
+  `scene.remove("target", SceneBuilder::ELEMENT::SITE)`.
+- To move or change a site, a camera or a light of a loaded scene, `sim.set_site_properties()`, `sim.set_camera_properties()` and
+  `sim.set_light_properties()` are faster: they do not recompile it.
 
 ## Editing a scene while it runs
 
@@ -245,21 +245,21 @@ scene.set_body("crate", BODY::KINEMATIC);                   // in edit_scene(), 
 kept: the scene changes without a reset, and new objects and robots start at their home configuration.
 
 ```cpp
-mi.start_simulation();
+sim.start_simulation();
 ...
-mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+sim.edit_scene([&](SceneBuilder& scene) {
     scene.add_sphere("ball_2", x, 0.04, BODY::FREE);
     scene.remove("ball_1");                                     // objects, sites, lights, the floor
     scene.add_robot(GenericManipulatorRobot::description(), "arm2_", x_arm2);
 });
-mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("arm2_base"); });  // a robot, by its root body
+sim.edit_scene([](SceneBuilder& scene) { scene.remove("arm2_base"); });  // a robot, by its root body
 ```
 
 - It works with any loaded model (from a file, from memory, or built), and keeps its "home" keyframe up to date.
 - Edits are checked before they are applied: if one makes the scene invalid (e.g., a name already in use), or the
   function throws, the scene is left unchanged and the exception is rethrown.
 - An edit recompiles the whole scene: about 10 ms with the scenes made of primitive shapes, but much longer with large
-  meshes (e.g., about 260 ms to add a Unitree Z1 of cpp-interface-mujoco-robots to a running scene, and about 190 ms to
+  meshes (e.g., about 260 ms to add a Unitree Z1 of mujoco_stage_robots to a running scene, and about 190 ms to
   add a ball to a scene with three of them). A real-time simulation keeps running: it waits while the model is recompiled (most of that time) and then
   catches up. The commands, the site poses set with `set_site_pose()`, the camera and the reference frames are kept.
 - Something that was removed can be added again with the same name or prefix, also in the same edit. It is new: it starts

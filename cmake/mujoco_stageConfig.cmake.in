@@ -1,0 +1,13 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Eigen3)
+find_dependency(mujoco)
+find_dependency(marinholab_sas_core)
+
+include("${CMAKE_CURRENT_LIST_DIR}/mujoco_stageTargets.cmake")
+
+# mujoco_stage_embed_model(): embeds a MuJoCo model (XML and assets) in a target, as a C++ function
+include("${CMAKE_CURRENT_LIST_DIR}/MujocoStageEmbedModel.cmake")
+
+check_required_components(mujoco_stage)

@@ -10,20 +10,20 @@ Copyright (c) 2016-2024 HangZhou YuShu TECHNOLOGY CO.,LTD. ("Unitree Robotics")
 See cmake/third_party/unitree_mujoco/LICENSE
 */
 
-#include <dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h>
+#include <mujoco_stage/robots/GenericHumanoidRobot.h>
 #include <dqrobotics/utils/DQ_Constants.h>
 #include <Eigen/Geometry>
 #include <array>
 #include <cmath>
 
-namespace DQ_robotics_extensions
+// Generated from models/generic_humanoid by mujoco_stage_embed_model (see robots/CMakeLists.txt)
+namespace mujoco_stage::embedded_models
 {
-
-// Generated from models/generic_humanoid by dq_mujoco_embed_model (see robots/CMakeLists.txt)
-namespace embedded_models
-{
-DQ_MujocoModel generic_humanoid();
+Model generic_humanoid();
 }
+
+namespace mujoco_stage::robots
+{
 
 namespace
 {
@@ -120,9 +120,9 @@ DQ_SerialManipulatorDH serial_manipulator(const std::vector<Joint>& joints, cons
  * @brief The MuJoCo model of the generic humanoid and the names needed to use it.
  * @return The description. Its model is embedded in the library, so no files are needed.
  */
-DQ_MujocoRobotDescription GenericHumanoidRobot::description()
+RobotDescription GenericHumanoidRobot::description()
 {
-    DQ_MujocoRobotDescription robot;
+    RobotDescription robot;
     robot.model = embedded_models::generic_humanoid();
     robot.floating_base = "pelvis";
     robot.joint_names = {

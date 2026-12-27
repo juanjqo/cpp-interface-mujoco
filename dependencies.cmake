@@ -38,7 +38,7 @@ endif()
 
 # Dear ImGui (docking branch), for the GUI of the viewer. It is built into this library (see
 # CMakeLists.txt) and not installed. It has no CMakeLists.txt, so FetchContent only downloads it.
-if(DQ_MUJOCO_BUILD_GUI)
+if(MUJOCO_STAGE_BUILD_GUI)
     set(IMGUI_VERSION "1.93.0-docking")
     FetchContent_Declare(
         imgui
@@ -72,7 +72,7 @@ if(DQ_MUJOCO_BUILD_GUI)
     FetchContent_MakeAvailable(imoguizmo)
 
     # ImPlot, the charts of the Plots panel. It has no CMakeLists.txt. Its context is per thread, as that of ImGui
-    # (dq_mujoco_imconfig.h).
+    # (mujoco_stage_imconfig.h).
     set(IMPLOT_VERSION "1.1")
     FetchContent_Declare(
         implot
@@ -96,7 +96,7 @@ if(UNIX AND NOT APPLE)
     find_package(OpenGL COMPONENTS EGL)
     if(OpenGL_EGL_FOUND)
         list(APPEND TOOL_LIBS OpenGL::EGL)
-        set(DQ_MUJOCO_HAS_EGL ON)
+        set(MUJOCO_STAGE_HAS_EGL ON)
         message(STATUS "EGL found: cameras can be rendered in HEADLESS mode")
     else()
         message(STATUS "EGL not found: cameras need WINDOW mode")

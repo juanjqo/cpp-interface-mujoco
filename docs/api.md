@@ -5,10 +5,10 @@ The documentation of each class and method, with all its details, is at
 
 | Method | Description |
 |---|---|
-| `DQ_MujocoInterface(rendering, title, width, height)` | All arguments are optional (default: a 1280x920 window titled with the model name and the version of the library) |
+| `Simulator(rendering, title, width, height)` | All arguments are optional (default: a 1280x920 window titled with the model name and the version of the library) |
 | `load_model(xml)` | Load an MJCF file and open the viewer window (unless headless). Can be called again to switch models |
-| `load_model(model)` | Same, from a `DQ_MujocoModel` held in memory (e.g., `GenericQuadrupedRobot::description().model` or `DQ_MujocoSceneBuilder::build()`) |
-| `edit_scene(edit)` | Edit the loaded scene with a `DQ_MujocoSceneBuilder` (add/remove objects, lights, sites, robots), also while it runs; the state is kept |
+| `load_model(model)` | Same, from a `Model` held in memory (e.g., `GenericQuadrupedRobot::description().model` or `SceneBuilder::build()`) |
+| `edit_scene(edit)` | Edit the loaded scene with a `SceneBuilder` (add/remove objects, lights, sites, robots), also while it runs; the state is kept |
 | `save_model(file)` | Save the loaded scene, with its changes, in an MJCF file, and its meshes and textures next to it (see [Editor](gui.md#editor)) |
 | `get_recent_files()` / `clear_recent_files()`, `set_favorite_folder(folder, flag)` / `get_favorite_folders()`, `set_file_history(file)` | The files opened or saved last, and the favorite folders, of the [File menu](gui.md#editor) / keep them in a file for the next time |
 | `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
@@ -16,7 +16,7 @@ The documentation of each class and method, with all its details, is at
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
 | `get_version()` | (static) Version of the library (major.minor.patch), defined in `CMakeLists.txt` |
 | `get_simulation_time()` | Simulation time in seconds |
-| `set_integrator(integrator)` / `get_integrator()` | [How MuJoCo computes each step](simulation.md#integrator): `DQ_MujocoSceneBuilder::INTEGRATOR::EULER`, `RK4`, `IMPLICIT` or `IMPLICITFAST` |
+| `set_integrator(integrator)` / `get_integrator()` | [How MuJoCo computes each step](simulation.md#integrator): `SceneBuilder::INTEGRATOR::EULER`, `RK4`, `IMPLICIT` or `IMPLICITFAST` |
 | `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless) |
 | `close_window()` | Close the window, as its close button |
 | `undo()` / `redo()` | Undo or redo the last change of the scene made in the GUI; `false` if there is none (see [Undo and redo](gui.md#undo-and-redo)) |
@@ -85,11 +85,11 @@ The documentation of each class and method, with all its details, is at
 | `is_renderer_available(renderer)` | (static) Whether the library and the computer have it |
 | `start_recording(file, fps, area)` / `stop_recording()` / `is_recording()` | Record the window in a video (`.mp4` or `.gif`, with ffmpeg) / complete it / whether it is being recorded |
 
-`DQ_MujocoSceneBuilder`:
+`SceneBuilder`:
 
 | Method | Description |
 |---|---|
-| `DQ_MujocoSceneBuilder(name)` | An empty scene with a sky and a headlight (timestep 0.002 s, `IMPLICITFAST` integrator) |
+| `SceneBuilder(name)` | An empty scene with a sky and a headlight (timestep 0.002 s, `IMPLICITFAST` integrator) |
 | `set_timestep(dt)` / `set_integrator(integrator)` / `set_gravity(g)` | Physics options of the scene. The gravity is a pure quaternion (default: `-9.81*k_`), and `DQ(0)` removes it |
 | `add_floor(name)` | An infinite checkered floor at z = 0 |
 | `set_sky(images)` | The sky: six PNG images around the scene, instead of the blue gradient |
@@ -123,4 +123,4 @@ The documentation of each class and method, with all its details, is at
 | `rename(name, new_name, type)` | Rename a body, a site, a camera or a light, wherever the scene uses it |
 | `duplicate(name, x, type)` | Add a copy of an object, a robot, a site, a camera or a light at `x`; returns its name |
 | `set_shape(name, shape, size)` / `set_mass(name, mass)` / `set_body(name, body)` | Change an object with one geometry: its shape and size / mass / whether it is `FIXED`, `KINEMATIC` or `FREE` |
-| `build()` | The scene as a `DQ_MujocoModel`, with a "home" keyframe |
+| `build()` | The scene as a `Model`, with a "home" keyframe |

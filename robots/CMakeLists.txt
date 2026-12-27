@@ -1,4 +1,4 @@
-# Built from the top-level CMakeLists.txt (DQ_MUJOCO_BUILD_ROBOTS=ON)
+# Built from the top-level CMakeLists.txt (MUJOCO_STAGE_BUILD_ROBOTS=ON)
 #
 # The generic robots library: generic robot models, built from primitive shapes and embedded in the
 # library (no files needed at runtime), each with a description class (e.g.,
@@ -6,17 +6,17 @@
 #
 # The UMIRobot is in its own library, at the end of this file, because its model is under the GPL.
 #
-# Models of other real robots (e.g., the Unitree B1 and Z1) are in cpp-interface-mujoco-robots
-# (https://github.com/juanjqo/cpp-interface-mujoco-robots), a package built on this library.
+# Models of other real robots (e.g., the Unitree B1 and Z1) are in mujoco_stage_robots
+# (https://github.com/juanjqo/mujoco_stage_robots), a package built on this library.
 #
 # To add a generic robot:
 #   1. put its model in models/<robot>/ (main XML directly in that directory, assets below it)
-#   2. embed it with dq_mujoco_embed_model() below
+#   2. embed it with mujoco_stage_embed_model() below
 #   3. add include/.../robots/<Robot>Robot.h and src/<Robot>Robot.cpp, which fill the description
 
-include(${PROJECT_SOURCE_DIR}/cmake/DQMujocoEmbedModel.cmake)
+include(${PROJECT_SOURCE_DIR}/cmake/MujocoStageEmbedModel.cmake)
 
-set(ROBOTS_TARGET ${PROJECT_NAME}-generic-robots)
+set(ROBOTS_TARGET ${PROJECT_NAME}_generic_robots)
 
 add_library(${ROBOTS_TARGET}
     src/GenericManipulatorRobot.cpp
@@ -24,25 +24,25 @@ add_library(${ROBOTS_TARGET}
     src/GenericHumanoidRobot.cpp
     src/GenericDifferentialRobot.cpp
 )
-add_library(dqrobotics_extensions::interface-mujoco-generic-robots ALIAS ${ROBOTS_TARGET})
-set_target_properties(${ROBOTS_TARGET} PROPERTIES EXPORT_NAME interface-mujoco-generic-robots)
+add_library(mujoco_stage::generic_robots ALIAS ${ROBOTS_TARGET})
+set_target_properties(${ROBOTS_TARGET} PROPERTIES EXPORT_NAME generic_robots)
 
-dq_mujoco_embed_model(${ROBOTS_TARGET}
+mujoco_stage_embed_model(${ROBOTS_TARGET}
     FUNCTION  generic_manipulator
     DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/generic_manipulator
     MAIN      generic_manipulator.xml
 )
-dq_mujoco_embed_model(${ROBOTS_TARGET}
+mujoco_stage_embed_model(${ROBOTS_TARGET}
     FUNCTION  generic_quadruped
     DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/generic_quadruped
     MAIN      generic_quadruped.xml
 )
-dq_mujoco_embed_model(${ROBOTS_TARGET}
+mujoco_stage_embed_model(${ROBOTS_TARGET}
     FUNCTION  generic_humanoid
     DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/generic_humanoid
     MAIN      generic_humanoid.xml
 )
-dq_mujoco_embed_model(${ROBOTS_TARGET}
+mujoco_stage_embed_model(${ROBOTS_TARGET}
     FUNCTION  generic_differential
     DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/generic_differential
     MAIN      generic_differential.xml
@@ -52,7 +52,7 @@ target_include_directories(${ROBOTS_TARGET} PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-# Public: the descriptions are loaded with DQ_MujocoInterface
+# Public: the descriptions are loaded with Simulator
 target_link_libraries(${ROBOTS_TARGET} PUBLIC ${PROJECT_NAME})
 
 if(APPLE)
@@ -73,18 +73,18 @@ install(FILES ${PROJECT_SOURCE_DIR}/cmake/third_party/unitree_mujoco/LICENSE
         DESTINATION ${CMAKE_INSTALL_DOCDIR}/third_party/unitree_mujoco)
 
 #---------------------------------------------------------------------------------------------------
-# The UMIRobot: dqrobotics_extensions::interface-mujoco-umirobot. Its model is under the
+# The UMIRobot: mujoco_stage::umirobot. Its model is under the
 # GPL-3.0-or-later (models/umirobot/LICENSE), so it is not in the library of the generic robots:
 # only the programs that link this one have to follow that license
 #---------------------------------------------------------------------------------------------------
-if(DQ_MUJOCO_BUILD_UMIROBOT)
-    set(UMIROBOT_TARGET ${PROJECT_NAME}-umirobot)
+if(MUJOCO_STAGE_BUILD_UMIROBOT)
+    set(UMIROBOT_TARGET ${PROJECT_NAME}_umirobot)
     set(UMIROBOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/models/umirobot)
     add_library(${UMIROBOT_TARGET} src/UMIRobot.cpp)
-    add_library(dqrobotics_extensions::interface-mujoco-umirobot ALIAS ${UMIROBOT_TARGET})
-    set_target_properties(${UMIROBOT_TARGET} PROPERTIES EXPORT_NAME interface-mujoco-umirobot)
+    add_library(mujoco_stage::umirobot ALIAS ${UMIROBOT_TARGET})
+    set_target_properties(${UMIROBOT_TARGET} PROPERTIES EXPORT_NAME umirobot)
     file(GLOB umirobot_meshes RELATIVE ${UMIROBOT_DIR} CONFIGURE_DEPENDS ${UMIROBOT_DIR}/assets/*.obj)
-    dq_mujoco_embed_model(${UMIROBOT_TARGET}
+    mujoco_stage_embed_model(${UMIROBOT_TARGET}
         FUNCTION  umirobot
         DIRECTORY ${UMIROBOT_DIR}
         MAIN      umirobot.xml
@@ -106,8 +106,8 @@ if(DQ_MUJOCO_BUILD_UMIROBOT)
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     )
-    install(FILES include/dqrobotics_extensions/interfaces/mujoco/robots/UMIRobot.h
-            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dqrobotics_extensions/interfaces/mujoco/robots)
+    install(FILES include/mujoco_stage/robots/UMIRobot.h
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mujoco_stage/robots)
     # The files too, with their license, for the programs that load a scene from a file (e.g., sas_robot_driver_mujoco)
     install(DIRECTORY ${UMIROBOT_DIR} DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}/models)
 endif()

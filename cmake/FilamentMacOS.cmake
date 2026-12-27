@@ -11,7 +11,7 @@ function(filament_run)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
     if(NOT result EQUAL 0)
         list(JOIN ARGN " " command)
-        message(FATAL_ERROR "DQ_MUJOCO_BUILD_FILAMENT: \"${command}\" failed:\n${output}")
+        message(FATAL_ERROR "MUJOCO_STAGE_BUILD_FILAMENT: \"${command}\" failed:\n${output}")
     endif()
 endfunction()
 
@@ -35,7 +35,7 @@ if(NOT EXISTS ${FILAMENT_EXTRACTED_DIR}/${FILAMENT_HASH})  # only the first time
         RESULT_VARIABLE FILAMENT_COPY_RESULT)
     execute_process(COMMAND hdiutil detach ${FILAMENT_MOUNT_DIR} -force OUTPUT_QUIET)
     if(NOT FILAMENT_ASSETS_RESULT EQUAL 0 OR NOT FILAMENT_COPY_RESULT EQUAL 0)
-        message(FATAL_ERROR "DQ_MUJOCO_BUILD_FILAMENT: ${FILAMENT_IMAGE} does not have the files expected.")
+        message(FATAL_ERROR "MUJOCO_STAGE_BUILD_FILAMENT: ${FILAMENT_IMAGE} does not have the files expected.")
     endif()
 
     set(FILAMENT_DYLIB ${FILAMENT_EXTRACTED_DIR}/libmujoco_filament.dylib)

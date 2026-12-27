@@ -40,8 +40,8 @@ Its time is faster too: DAYS_PER_SECOND.
 Run it from the directory that contains the folder solar_system_scene (the build copies it next to the executable).
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/SceneBuilder.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <array>
@@ -56,11 +56,11 @@ Run it from the directory that contains the folder solar_system_scene (the build
 #include <vector>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
-using BODY = DQ_MujocoSceneBuilder::BODY;
-using RF = DQ_MujocoInterface::REFERENCE_FRAME;
+using BODY = SceneBuilder::BODY;
+using RF = Simulator::REFERENCE_FRAME;
 
 /*********************************************
  * SIGNAL HANDLER
@@ -194,12 +194,12 @@ static void set_moon_inertia(std::string& xml)
     xml.replace(value, xml.find('"', value) - value, text.str());
 }
 
-static DQ_MujocoModel build_scene()
+static Model build_scene()
 {
-    DQ_MujocoSceneBuilder scene("sun_earth_moon");
+    SceneBuilder scene("sun_earth_moon");
     scene.set_gravity(DQ(0));  // that of the surface of the Earth: here, the attraction is computed
 
-    DQ_MujocoSceneBuilder::SkyImages sky;
+    SceneBuilder::SkyImages sky;
     sky.right = IMAGES + "sky_right.png";
     sky.left = IMAGES + "sky_left.png";
     sky.up = IMAGES + "sky_up.png";
@@ -232,7 +232,7 @@ static DQ_MujocoModel build_scene()
 class Gravitation
 {
 public:
-    explicit Gravitation(DQ_MujocoInterface& mi): mi_(mi) {}
+    explicit Gravitation(Simulator& sim): sim_(sim) {}
 
     /// Puts the bodies in their places, with their velocities
     void start()
@@ -255,7 +255,7 @@ public:
     {
         std::array<DQ, 3> x, forces = {DQ(0), DQ(0), DQ(0)};
         for (std::size_t a = 0; a < x.size(); a++)
-            x[a] = mi_.get_base_pose(NAMES[a]);
+            x[a] = sim_.get_base_pose(NAMES[a]);
         for (std::size_t a = 0; a < x.size(); a++)
             for (std::size_t b = 0; b < a; b++)
             {
@@ -269,15 +269,15 @@ public:
         {
             const DQ r = x[a].P();
             const DQ torque = NAMES[a] == "moon" ? torque_of_the_moon() : DQ(0);
-            mi_.set_external_wrench(NAMES[a], conj(r)*forces[a]*r + E_*torque);
+            sim_.set_external_wrench(NAMES[a], conj(r)*forces[a]*r + E_*torque);
         }
     }
 
     /// The Moon that is seen, turned as the real one
     void draw_moon()
     {
-        const DQ p_earth = position("earth"), p = position("moon") - p_earth, r = mi_.get_base_pose("moon").P();
-        mi_.set_body_pose("moon_drawn", r + 0.5*E_*(p_earth + MOON_DISTANCE_SCALE*p)*r);
+        const DQ p_earth = position("earth"), p = position("moon") - p_earth, r = sim_.get_base_pose("moon").P();
+        sim_.set_body_pose("moon_drawn", r + 0.5*E_*(p_earth + MOON_DISTANCE_SCALE*p)*r);
     }
 
     /// How far the Moon is from looking exactly at the Earth, in degrees, about its axis. The side that looks at it is -x, where
@@ -303,7 +303,7 @@ private:
     /// The position of the Earth, in the frame of the Moon
     Vector3d earth_from_moon() const
     {
-        const DQ r = mi_.get_base_pose("moon").P();
+        const DQ r = sim_.get_base_pose("moon").P();
         return (conj(r)*(position("earth") - position("moon"))*r).vec3();
     }
 
@@ -315,16 +315,16 @@ private:
         return torque(0)*i_ + torque(1)*j_ + torque(2)*k_;
     }
 
-    DQ position(const std::string& body) const { return mi_.get_base_pose(body).translation(); }
+    DQ position(const std::string& body) const { return sim_.get_base_pose(body).translation(); }
 
     /// The velocity v is given in the world. The body turns about its z axis
     void set_state(const std::string& body, const DQ& r, const DQ& p, const DQ& v, const double& angular_speed)
     {
-        mi_.set_base_pose(body, r + 0.5*E_*p*r);
-        mi_.set_base_twist(body, angular_speed*k_ + E_*(conj(r)*v*r), RF::BODY_FRAME);
+        sim_.set_base_pose(body, r + 0.5*E_*p*r);
+        sim_.set_base_twist(body, angular_speed*k_ + E_*(conj(r)*v*r), RF::BODY_FRAME);
     }
 
-    DQ_MujocoInterface& mi_;
+    Simulator& sim_;
 };
 
 /// Measures how long a body takes to go around another one, with respect to the stars
@@ -377,43 +377,43 @@ int main(int argc, char** argv)
     }
     try
     {
-        DQ_MujocoModel model = build_scene();
+        Model model = build_scene();
         light_the_scene(model.xml);
         set_moon_inertia(model.xml);
 
-        DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 960);
-        mi.load_model(model);
-        using PANEL = DQ_MujocoInterface::PANEL;
+        Simulator sim(Simulator::DISPLAY::WINDOW, "", 1600, 960);
+        sim.load_model(model);
+        using PANEL = Simulator::PANEL;
         for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,
                                   PANEL::PROFILER, PANEL::PLOTS})
-            mi.set_panel_visible(panel, false);
-        if (!classic && DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT))
+            sim.set_panel_visible(panel, false);
+        if (!classic && Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
         {
-            mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::REALISTIC);
-            mi.set_image_renderer(DQ_MujocoInterface::RENDERER::FILAMENT);
+            sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);
+            sim.set_image_renderer(Simulator::RENDERER::FILAMENT);
         }
-        mi.set_view_option(DQ_MujocoInterface::VIEW_OPTION::HAZE, false);
-        DQ_MujocoInterface::CameraView view;
+        sim.set_view_option(Simulator::VIEW_OPTION::HAZE, false);
+        Simulator::CameraView view;
         view.target = -5*j_;  // the near side of the orbit looks larger
         view.distance = 29;
         view.azimuth = 90;
         view.elevation = -32;
-        mi.set_camera_view(view);
+        sim.set_camera_view(view);
 
-        Gravitation gravitation(mi);
+        Gravitation gravitation(sim);
         gravitation.start();
 
         // A bit less than a turn of the Earth, and some turns of the Moon
-        mi.add_trail_trajectory("orbit_of_the_earth", "earth", DQ_MujocoInterface::TRAIL_SOURCE::BODY, 900);
-        mi.set_trajectory_style("orbit_of_the_earth", {0.25, 0.55, 1.0, 1}, 2);
-        mi.set_trail_length("orbit_of_the_earth", 900, 0.1);
-        mi.add_trail_trajectory("orbit_of_the_moon", "moon_drawn", DQ_MujocoInterface::TRAIL_SOURCE::BODY, 700);
-        mi.set_trajectory_style("orbit_of_the_moon", {0.75, 0.75, 0.70, 1}, 1);
-        mi.set_trail_length("orbit_of_the_moon", 700, 0.05);
+        sim.add_trail_trajectory("orbit_of_the_earth", "earth", Simulator::TRAIL_SOURCE::BODY, 900);
+        sim.set_trajectory_style("orbit_of_the_earth", {0.25, 0.55, 1.0, 1}, 2);
+        sim.set_trail_length("orbit_of_the_earth", 900, 0.1);
+        sim.add_trail_trajectory("orbit_of_the_moon", "moon_drawn", Simulator::TRAIL_SOURCE::BODY, 700);
+        sim.set_trajectory_style("orbit_of_the_moon", {0.75, 0.75, 0.70, 1}, 1);
+        sim.set_trail_length("orbit_of_the_moon", 700, 0.05);
 
         auto log = [&](const std::string& text) {
             std::cout << text << std::endl;
-            mi.log_message(text);
+            sim.log_message(text);
         };
         auto days_text = [](const double& days) {
             std::ostringstream text;
@@ -430,24 +430,24 @@ int main(int argc, char** argv)
         const double timestep = 0.002;
         Clock clock(timestep);
         clock.init();
-        while (!mi.should_close_window() && !kill_this_process)
+        while (!sim.should_close_window() && !kill_this_process)
         {
-            const double t = mi.get_simulation_time();
+            const double t = sim.get_simulation_time();
             if (t < previous_time)  // it was reset in the GUI
             {
                 gravitation.start();
-                mi.clear_trails();
+                sim.clear_trails();
                 year = month = Period();
                 libration = 0;
             }
             previous_time = t;
 
             gravitation.apply();
-            mi.trigger_next_simulation_step();
+            sim.trigger_next_simulation_step();
             gravitation.draw_moon();
             libration = std::max(libration, std::abs(gravitation.libration()));
 
-            const double days = DAYS_PER_SECOND*mi.get_simulation_time();
+            const double days = DAYS_PER_SECOND*sim.get_simulation_time();
             if (month.update(days, gravitation.moon_from_earth()))
                 log("Turn " + std::to_string(month.turns()) + " of the Moon. A month: " + days_text(month.average()) + " (real: "
                     + days_text(REAL_MONTH) + ")");

@@ -39,10 +39,10 @@ when it runs again.
 No model file is needed.
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/SceneBuilder.h"
+#include "mujoco_stage/robots/GenericManipulatorRobot.h"
+#include "mujoco_stage/robots/GenericQuadrupedRobot.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
@@ -50,10 +50,11 @@ No model file is needed.
 #include <iostream>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
+using namespace mujoco_stage::robots;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
-using BODY = DQ_MujocoSceneBuilder::BODY;
+using BODY = SceneBuilder::BODY;
 
 /*********************************************
  * SIGNAL HANDLER
@@ -76,16 +77,16 @@ int main()
 {
     std::signal(SIGINT, sig_int_handler);
 
-    if (!DQ_MujocoInterface::is_gui_available())
+    if (!Simulator::is_gui_available())
     {
-        std::cerr << "This build of the library has no GUI (DQ_MUJOCO_BUILD_GUI=OFF)." << std::endl;
+        std::cerr << "This build of the library has no GUI (MUJOCO_STAGE_BUILD_GUI=OFF)." << std::endl;
         return 1;
     }
 
     //--------------------------------------------------------------------------------------------
     // Build the scene
     //--------------------------------------------------------------------------------------------
-    DQ_MujocoSceneBuilder scene("gui example");
+    SceneBuilder scene("gui example");
     scene.add_floor();
     scene.add_light("sun", 3*k_, DQ(0, 0.36, 0, -1), true);
     scene.add_box("table", translation(0.6, 0, 0.2), {0.25, 0.25, 0.2}, BODY::FIXED, {0.55, 0.4, 0.3, 1});
@@ -97,47 +98,47 @@ int main()
     const auto dog = scene.add_robot(GenericQuadrupedRobot::description(), "dog_",
                                      r_dog + 0.5*E_*(-0.7*j_)*r_dog);
     scene.add_rangefinder("range", translation(0.6, 0, 1.2)*i_);  // above the table, its z axis down
-    scene.add_camera("overview", DQ_MujocoSceneBuilder::look_at(1.6*i_ + 1.2*j_ + 1.1*k_, 0.2*i_ - 0.2*j_ + 0.2*k_));
+    scene.add_camera("overview", SceneBuilder::look_at(1.6*i_ + 1.2*j_ + 1.1*k_, 0.2*i_ - 0.2*j_ + 0.2*k_));
 
     //--------------------------------------------------------------------------------------------
     // Show it with the GUI, and run it in real time
     //--------------------------------------------------------------------------------------------
-    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 960);
-    mi.load_model(scene.build());
-    mi.reset_simulation("home");  // every robot at its home configuration, where it was placed
-    mi.set_site_frame_view(false);
-    mi.start_simulation();
+    Simulator sim(Simulator::DISPLAY::WINDOW, "", 1600, 960);
+    sim.load_model(scene.build());
+    sim.reset_simulation("home");  // every robot at its home configuration, where it was placed
+    sim.set_site_frame_view(false);
+    sim.start_simulation();
 
-    const VectorXd q_arm_home = mi.get_joint_positions(arm.joint_names);
-    mi.log_message("The arm and the quadruped are moving");
+    const VectorXd q_arm_home = sim.get_joint_positions(arm.joint_names);
+    sim.log_message("The arm and the quadruped are moving");
     bool crate_on_table = true;
     Clock clock(0.002);  // control loop at 500 Hz
     clock.init();
-    while (!mi.should_close_window() && !kill_this_process)
+    while (!sim.should_close_window() && !kill_this_process)
     {
-        const double t = mi.get_simulation_time();
+        const double t = sim.get_simulation_time();
 
         // The arm sweeps its first two joints; the quadruped rocks its trunk
         VectorXd q_arm = q_arm_home;
         q_arm(0) = 0.8*sin(0.5*t);
         q_arm(1) = q_arm_home(1) + 0.3*sin(0.7*t);
-        mi.set_joint_target_positions(arm.joint_names, q_arm);
-        mi.plot("tracking error of the arm (rad)", q_arm - mi.get_joint_positions(arm.joint_names));
+        sim.set_joint_target_positions(arm.joint_names, q_arm);
+        sim.plot("tracking error of the arm (rad)", q_arm - sim.get_joint_positions(arm.joint_names));
         const double front_hip = 0.6 + 0.25*sin(2.0*t);
         const double rear_hip  = 0.6 - 0.25*sin(2.0*t);
         VectorXd q_dog(8);
         q_dog << front_hip, -2.0*front_hip, front_hip, -2.0*front_hip,
                  rear_hip,  -2.0*rear_hip,  rear_hip,  -2.0*rear_hip;
-        mi.set_joint_target_positions(dog.joint_names, q_dog);
+        sim.set_joint_target_positions(dog.joint_names, q_dog);
 
         // A message when something happens, not in each iteration
-        const bool on_table = mi.get_body_pose("crate").translation().q(3) > 0.4;
+        const bool on_table = sim.get_body_pose("crate").translation().q(3) > 0.4;
         if (crate_on_table && !on_table)
-            mi.log_message("The crate fell off the table", DQ_MujocoInterface::MESSAGE::WARNING);
+            sim.log_message("The crate fell off the table", Simulator::MESSAGE::WARNING);
         crate_on_table = on_table;
 
         clock.update_and_sleep();
     }
-    mi.stop_simulation();
+    sim.stop_simulation();
     return 0;
 }

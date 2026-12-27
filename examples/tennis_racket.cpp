@@ -24,7 +24,7 @@ The integrator matters here: RK4, with set_integrator(). The other ones are bett
 freely slowly changes with them (17% in one minute, in a similar case).
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
+#include "mujoco_stage/Simulator.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
@@ -37,10 +37,10 @@ freely slowly changes with them (17% in one minute, in a similar case).
 #include <vector>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
-using RF = DQ_MujocoInterface::REFERENCE_FRAME;
+using RF = Simulator::REFERENCE_FRAME;
 
 /*********************************************
  * SIGNAL HANDLER
@@ -121,7 +121,7 @@ static std::string body(const Racket& racket)
     return xml.str();
 }
 
-static DQ_MujocoModel build_scene()
+static Model build_scene()
 {
     std::ostringstream xml;
     xml << "<mujoco model=\"tennis_racket\">\n<compiler angle=\"radian\"/>\n"
@@ -144,7 +144,7 @@ static DQ_MujocoModel build_scene()
     for (const Racket& racket : RACKETS)
         xml << body(racket);
     xml << "</worldbody>\n</mujoco>\n";
-    DQ_MujocoModel model;
+    Model model;
     model.name = "tennis_racket.xml";
     model.xml = xml.str();
     return model;
@@ -190,42 +190,42 @@ int main()
     std::signal(SIGINT, sig_int_handler);
     try
     {
-        DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 960);
-        mi.load_model(build_scene());
-        mi.set_integrator(DQ_MujocoSceneBuilder::INTEGRATOR::RK4);
-        using PANEL = DQ_MujocoInterface::PANEL;
+        Simulator sim(Simulator::DISPLAY::WINDOW, "", 1600, 960);
+        sim.load_model(build_scene());
+        sim.set_integrator(SceneBuilder::INTEGRATOR::RK4);
+        using PANEL = Simulator::PANEL;
         for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION, PANEL::PROFILER})
-            mi.set_panel_visible(panel, false);
-        if (DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT))
+            sim.set_panel_visible(panel, false);
+        if (Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
         {
-            mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::REALISTIC);
-            mi.set_image_renderer(DQ_MujocoInterface::RENDERER::FILAMENT);
+            sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);
+            sim.set_image_renderer(Simulator::RENDERER::FILAMENT);
         }
-        DQ_MujocoInterface::CameraView view;
+        Simulator::CameraView view;
         view.target = 0.10*k_;
         view.distance = 1.55;
         view.azimuth = 90;
         view.elevation = -12;
-        mi.set_camera_view(view);
+        sim.set_camera_view(view);
 
         // The names, over the rackets
         for (const Racket& racket : RACKETS)
         {
             const std::string name = racket.name + " inertia";
-            mi.add_reference_frame(name, 0.001, 0.001);  // too small to be seen
-            mi.set_reference_frame_pose(name, 1 + 0.5*E_*(racket.p + 0.52*k_));
+            sim.add_reference_frame(name, 0.001, 0.001);  // too small to be seen
+            sim.set_reference_frame_pose(name, 1 + 0.5*E_*(racket.p + 0.52*k_));
         }
 
         auto start = [&]() {
             for (const Racket& racket : RACKETS)
             {
                 const Vector3d w = initial_velocity(racket);
-                mi.set_base_twist(racket.name, w(0)*i_ + w(1)*j_ + w(2)*k_, RF::BODY_FRAME);
+                sim.set_base_twist(racket.name, w(0)*i_ + w(1)*j_ + w(2)*k_, RF::BODY_FRAME);
             }
         };
         auto log = [&](const std::string& text) {
             std::cout << text << std::endl;
-            mi.log_message(text);
+            sim.log_message(text);
         };
         auto seconds = [](const double& t) {
             std::ostringstream text;
@@ -243,22 +243,22 @@ int main()
         double previous_time = 0;
         Clock clock(TIMESTEP);
         clock.init();
-        while (!mi.should_close_window() && !kill_this_process)
+        while (!sim.should_close_window() && !kill_this_process)
         {
-            if (mi.get_simulation_time() < previous_time)  // it was reset in the GUI
+            if (sim.get_simulation_time() < previous_time)  // it was reset in the GUI
             {
                 start();
                 flips.assign(RACKETS.size(), 0);
                 previous.setConstant(SPEED);
             }
-            mi.trigger_next_simulation_step();
-            const double t = previous_time = mi.get_simulation_time();
+            sim.trigger_next_simulation_step();
+            const double t = previous_time = sim.get_simulation_time();
 
             VectorXd speeds(static_cast<int>(RACKETS.size()));
             for (std::size_t k = 0; k < RACKETS.size(); k++)
             {
                 const int n = static_cast<int>(k);
-                speeds(n) = mi.get_base_twist(RACKETS[k].name, RF::BODY_FRAME).P().vec3().dot(RACKETS[k].axis);
+                speeds(n) = sim.get_base_twist(RACKETS[k].name, RF::BODY_FRAME).P().vec3().dot(RACKETS[k].axis);
                 if (speeds(n)*previous(n) >= 0)
                     continue;
                 const double when = t - TIMESTEP*speeds(n)/(speeds(n) - previous(n));  // between the last two steps
@@ -273,7 +273,7 @@ int main()
                         + " (the equations of Euler: " + seconds(theory) + ")");
             }
             previous = speeds;
-            mi.plot("speed about the axis (rad/s). Inertia: 0 smallest, 1 intermediate, 2 largest", speeds);
+            sim.plot("speed about the axis (rad/s). Inertia: 0 smallest, 1 intermediate, 2 largest", speeds);
             clock.update_and_sleep();
         }
     }
