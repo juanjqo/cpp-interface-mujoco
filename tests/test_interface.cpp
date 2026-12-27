@@ -1615,7 +1615,7 @@ namespace mujoco_stage::embedded_models
 Model meshed_robot();
 }
 
-// A robot with files, as the robots of cpp-interface-mujoco-robots: a 2-joint arm with a mesh, a
+// A robot with files, as the robots of mujoco_stage_robots: a 2-joint arm with a mesh, a
 // textured material, an <include> file, and a skybox texture that scenes do not use
 static RobotDescription meshed_robot()
 {

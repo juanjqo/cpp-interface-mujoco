@@ -30,7 +30,7 @@
 # or, to use the UMIRobot (its model is under the GPL-3.0-or-later):
 #   target_link_libraries(my_app PRIVATE mujoco_stage::umirobot)
 # The package also provides mujoco_stage_embed_model(), to embed models in a target. Models of other real
-# robots are in cpp-interface-mujoco-robots (https://github.com/juanjqo/cpp-interface-mujoco-robots).
+# robots are in mujoco_stage_robots (https://github.com/juanjqo/mujoco_stage_robots).
 #---------------------------------------------------------------------------------------------------
 
 cmake_minimum_required(VERSION 3.22...3.28)
@@ -324,7 +324,7 @@ write_basic_package_version_file(
     COMPATIBILITY SameMajorVersion
 )
 # The package also provides mujoco_stage_embed_model(), to embed models in other libraries (e.g., the
-# robots of cpp-interface-mujoco-robots) and programs
+# robots of mujoco_stage_robots) and programs
 install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake

@@ -71,7 +71,7 @@ meshes, textures and `<include>` files) into a C++ function that returns a `Mode
 in [`robots/CMakeLists.txt`](../robots/CMakeLists.txt). Configure with `-DMUJOCO_STAGE_BUILD_ROBOTS=OFF` to skip the library.
 
 **Models of real robots** (e.g., the Unitree B1 and Z1, with their meshes) are in
-[cpp-interface-mujoco-robots](https://github.com/juanjqo/cpp-interface-mujoco-robots): a package built on this one, with
+[mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots): a package built on this one, with
 the same kind of classes (description and kinematics) and the models next to them.
 
 **Your own models** can be embedded the same way: the installed package provides `mujoco_stage_embed_model()`.

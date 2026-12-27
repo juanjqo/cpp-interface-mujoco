@@ -156,7 +156,7 @@ sim.reset_simulation("home");   // every robot at its home configuration, where 
   views: it does not light the objects.
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
-- **Robots with meshes and textures** (e.g., those of cpp-interface-mujoco-robots) must have their files in the
+- **Robots with meshes and textures** (e.g., those of mujoco_stage_robots) must have their files in the
   assets of their model (`add_robot_from_file()` reads them). The scene keeps them, and those of `add_mesh()`, `set_texture()`, its maps,
   `set_sky()` and `add_terrain()`, under `robot_assets/`, with the hash of their content in the name, so a file used several times is
   stored once. `build()` returns them in its `assets`: to save the scene, write the `xml` and each asset at its path,
@@ -259,7 +259,7 @@ sim.edit_scene([](SceneBuilder& scene) { scene.remove("arm2_base"); });  // a ro
 - Edits are checked before they are applied: if one makes the scene invalid (e.g., a name already in use), or the
   function throws, the scene is left unchanged and the exception is rethrown.
 - An edit recompiles the whole scene: about 10 ms with the scenes made of primitive shapes, but much longer with large
-  meshes (e.g., about 260 ms to add a Unitree Z1 of cpp-interface-mujoco-robots to a running scene, and about 190 ms to
+  meshes (e.g., about 260 ms to add a Unitree Z1 of mujoco_stage_robots to a running scene, and about 190 ms to
   add a ball to a scene with three of them). A real-time simulation keeps running: it waits while the model is recompiled (most of that time) and then
   catches up. The commands, the site poses set with `set_site_pose()`, the camera and the reference frames are kept.
 - Something that was removed can be added again with the same name or prefix, also in the same edit. It is new: it starts

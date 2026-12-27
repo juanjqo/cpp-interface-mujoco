@@ -6,8 +6,8 @@
 #
 # The UMIRobot is in its own library, at the end of this file, because its model is under the GPL.
 #
-# Models of other real robots (e.g., the Unitree B1 and Z1) are in cpp-interface-mujoco-robots
-# (https://github.com/juanjqo/cpp-interface-mujoco-robots), a package built on this library.
+# Models of other real robots (e.g., the Unitree B1 and Z1) are in mujoco_stage_robots
+# (https://github.com/juanjqo/mujoco_stage_robots), a package built on this library.
 #
 # To add a generic robot:
 #   1. put its model in models/<robot>/ (main XML directly in that directory, assets below it)

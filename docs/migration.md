@@ -33,6 +33,14 @@ The robots are now in a namespace of their own: a program with `using namespace 
 | `dq_mujoco_embed_model()` | `mujoco_stage_embed_model()` |
 | `DQ_MUJOCO_BUILD_...` (options of the build) | `MUJOCO_STAGE_BUILD_...` |
 
+The models of real robots, `cpp-interface-mujoco-robots`, are now `mujoco_stage_robots`, also from its version 2.0:
+
+| 1.x | 2.0 |
+|---|---|
+| `find_package(dqrobotics-interface-mujoco-robots)` | `find_package(mujoco_stage_robots)` |
+| `dqrobotics_extensions::interface-mujoco-robots` | `mujoco_stage_robots::mujoco_stage_robots` |
+| `UnitreeZ1Robot`, `UR3eRobot`, ... | `mujoco_stage::robots::UnitreeZ1Robot`, ... |
+
 ## Installed files
 
 | 1.x | 2.0 |
@@ -41,7 +49,7 @@ The robots are now in a namespace of their own: a program with `using namespace 
 | `share/dqrobotics-interface-mujoco/models/umirobot` | `share/mujoco_stage/models/umirobot` |
 
 Installing 2.0 does not remove the files of 1.x, except with the Debian package. Remove them, so that no program is built
-with them by mistake, and build and install again the libraries that use them (e.g., cpp-interface-mujoco-robots). With the
+with them by mistake, and build and install again the libraries that use them (e.g., mujoco_stage_robots). With the
 default folder, `/usr/local`:
 
 ```shell
@@ -56,14 +64,16 @@ sudo rm -r /usr/local/include/dqrobotics_extensions/interfaces/mujoco /usr/local
 In the folder of a program that is in a git repository, without changes to commit:
 
 ```shell
-git grep -lE 'DQ_Mujoco|DQ_robotics_extensions|dqrobotics_extensions|interface-mujoco|dq_mujoco|DQ_MUJOCO' | xargs perl -pi -e '
+git grep -lE 'DQ_Mujoco|interfaces/mujoco|interface-mujoco|dq_mujoco|DQ_MUJOCO' | xargs perl -pi -e '
     s{dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface}{mujoco_stage/Simulator}g;
     s{dqrobotics_extensions/interfaces/mujoco/(DQ_Mujoco)?}{mujoco_stage/}g;
     s{dqrobotics_extensions::interface-mujoco-generic-robots}{mujoco_stage::generic_robots}g;
     s{dqrobotics_extensions::interface-mujoco-umirobot}{mujoco_stage::umirobot}g;
+    s{dqrobotics_extensions::interface-mujoco-robots}{mujoco_stage_robots::mujoco_stage_robots}g;
     s{dqrobotics_extensions::interface-mujoco(?!-)}{mujoco_stage::mujoco_stage}g;
-    s{dqrobotics-interface-mujoco(?!-robots)( +1\.[0-9.]+)?}{"mujoco_stage" . ($1 ? " 2.0" : "")}ge;
-    s{DQ_robotics_extensions::(Generic\w+Robot|UMIRobot)}{mujoco_stage::robots::$1}g;
+    s{dqrobotics-interface-mujoco-robots( +1\.[0-9.]+)?}{"mujoco_stage_robots" . ($1 ? " 2.0" : "")}ge;
+    s{dqrobotics-interface-mujoco( +1\.[0-9.]+)?}{"mujoco_stage" . ($1 ? " 2.0" : "")}ge;
+    s{DQ_robotics_extensions::(\w+Robot)}{mujoco_stage::robots::$1}g;
     s{DQ_robotics_extensions}{mujoco_stage}g;
     s{DQ_MujocoInterface}{Simulator}g;
     s{DQ_Mujoco(?=[A-Z])}{}g;
@@ -71,5 +81,9 @@ git grep -lE 'DQ_Mujoco|DQ_robotics_extensions|dqrobotics_extensions|interface-m
     s{DQ_MUJOCO_BUILD_}{MUJOCO_STAGE_BUILD_}g;
 '
 ```
+
+Other libraries also use the namespace `DQ_robotics_extensions` (e.g., those of the constraints of the robots), and theirs
+does not change. The command leaves out the files that do not use this library, but it changes the namespace of everything in
+the files that use both.
 
 Then check the changes with `git diff`, and add `using namespace mujoco_stage::robots;` where the program needs it.

@@ -34,7 +34,7 @@ Programs that use the library can be written in C++17.
 - **GUI and editor**: inspect and move the robots, plot signals, record videos, and edit models with `mujoco_editor`
 - **Drawing and measuring**: frames, trajectories, centers of mass, contacts, distances and support polygons
 - **Robots library**: generic arms, quadrupeds, humanoids and mobile bases, with their DQ Robotics kinematics,
-  and the [UMIRobot](docs/robots.md#umirobot) (GPL). Models of other real robots are in [cpp-interface-mujoco-robots](https://github.com/juanjqo/cpp-interface-mujoco-robots)
+  and the [UMIRobot](docs/robots.md#umirobot) (GPL). Models of other real robots are in [mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots)
 
 [Realistic images](docs/gui.md#realistic-images), also while the simulation runs (the [laboratory](examples/laboratory.cpp)
 example):
