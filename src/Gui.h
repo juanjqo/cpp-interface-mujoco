@@ -820,6 +820,8 @@ private:
 
     int logo_ = -1;  // the logo of the About window, in the texture of the fonts (-1: not there yet)
     bool reset_layout_ = true;
+    unsigned int library_node_ = 0;  // the place of the library in the layout, while its height follows that of the window
+    float library_height_ = 0;       // the one that it was given
     char filter_[128] = "";
     // What the Scene panel shows, besides the bodies
     bool show_tree_joints_ = true, show_tree_sites_ = true, show_tree_cameras_ = true, show_tree_lights_ = true;
@@ -870,6 +872,7 @@ private:
     double replay_drag_ = 0;       // where the slider of the replay bar is while it is dragged
     bool replay_dragged_ = false;
     void _dock_layout(const unsigned int& dockspace_id);
+    void _fit_library();
     void _scene_panel(const Frame& frame);
     void _select(const mjModel* m, const int& type, const int& id);  // in a panel
     // A row of the Scene panel, with its icon and its menu. Returns whether its children are shown

@@ -1437,6 +1437,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
         _dock_layout(dockspace_id);
         reset_layout_ = false;
     }
+    _fit_library();
     // A panel can be docked beside the 3D view, but not over it
     ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(),
                                  ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
@@ -2161,6 +2162,33 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     ImGui::DockBuilderDockWindow("Messages", below_view);
     ImGui::DockBuilderDockWindow("Library", below_view);
     ImGui::DockBuilderFinish(dockspace_id);
+    library_node_ = below_view;
+    library_height_ = ImGui::DockBuilderGetNode(below_view)->SizeRef.y;
+}
+
+/**
+ * @brief _fit_library gives the library a share of the height of the window, also when the window is maximized: ImGui keeps the
+ *        pixels of the panels, and gives the rest to the 3D view. It stops when the user changes the height, until the layout is reset.
+ */
+void MujocoGui::_fit_library()
+{
+    if (library_node_ == 0 || !show_library_)
+        return;
+    ImGuiDockNode* node = ImGui::DockBuilderGetNode(library_node_);
+    const ImGuiDockNode* parent = node ? node->ParentNode : nullptr;
+    // The user moved the panels, or the line between them and the 3D view
+    if (!parent || parent->SplitAxis != ImGuiAxis_Y || !parent->ChildNodes[0]->HasCentralNodeChild
+        || std::abs(node->SizeRef.y - library_height_) >= 1)
+    {
+        library_node_ = 0;
+        return;
+    }
+    const ImGuiWindow* library = ImGui::FindWindowByName("Library");
+    if (!library || library->DockId != library_node_)
+        return;  // it is not there yet, or it is elsewhere
+    // With the plots open, the 3D view still has more than half of what they leave
+    library_height_ = std::floor(std::max(1.0f, std::min(0.35f * ImGui::GetMainViewport()->WorkSize.y, 0.45f * parent->Size.y)));
+    node->SizeRef.y = library_height_;
 }
 
 void MujocoGui::_shortcuts(const Frame& frame)

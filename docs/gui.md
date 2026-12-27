@@ -151,7 +151,8 @@ floor or a table. On a wall, or on the side of a table, it is put in front of it
 environments have only one place, so they can be dropped anywhere in the 3D view. A program does the same with the pose of
 `add_asset()`, `add_robot()` or `add_model_from_file()`, in `edit_scene()`.
 
-In the [editor](#editor), the panel is open from the start, below the 3D view and beside **Messages**. In other programs, open it
+In the [editor](#editor), the panel is open from the start, below the 3D view and beside **Messages**. It grows with the window, e.g.,
+when it is maximized, until you change its height; **View > Reset layout** makes it follow the window again. In other programs, open it
 with **View > Library** or **Add > From the library**, or from the code, after `load_model()`:
 
 ```cpp
