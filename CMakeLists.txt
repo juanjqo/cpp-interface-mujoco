@@ -200,6 +200,7 @@ if(MUJOCO_STAGE_BUILD_GUI)
     set(GUI_SOURCES
         src/Gui.cpp
         src/OpenUrl.cpp
+        src/Thumbnails.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/generated/mujoco_stage_gui_font.cpp
     )
     # The font of the GUI (Roboto, in ImGui's sources)

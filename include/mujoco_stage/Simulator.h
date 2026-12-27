@@ -245,7 +245,8 @@ public:
         PROFILER,
         PLOTS,
         NAVIGATION_GIZMO,
-        MESSAGES
+        MESSAGES,
+        LIBRARY  ///< the objects of SceneBuilder::add_asset(), with an image. Only an editor shows it at first
     };
 
     /**

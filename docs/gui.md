@@ -21,7 +21,8 @@ contact forces, frames, labels, groups, ...). The **Profiler** shows what takes 
 (collisions, constraints, solver and the rest), the average, the standard deviation and the slowest step of the last 10 s
 (the average is also a line in the chart), and the number of contacts,
 constraints and solver iterations. It measures the physics, not the program. **Plots** draws joints, sensors and signals
-of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). The panels can be moved, docked elsewhere
+of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). **Library** has
+the objects that can be added, with their images (see [Library](#library)). The panels can be moved, docked elsewhere
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
 [Cameras](sensors_and_cameras.md#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About mujoco_stage), and
@@ -86,6 +87,8 @@ replaces that of the scene.
 [Environments](scene_builder.md#environments)). It is placed at the origin, and replaces the floor and the lights of the scene. Choose
 the view mode **Realistic** to see its light.
 
+All of them are also in the [Library](#library) panel, with their images.
+
 The floor is in the Scene panel, under `world`: click it to select it, and press **Del** to delete it.
 
 **Add > Robot or model** adds to the scene all the bodies of a MuJoCo file (MJCF, `.xml`), e.g., a robot of
@@ -122,6 +125,21 @@ What was added in the window can be deleted (Del) and changed, but not what the 
 can be using it. Each of these changes recompiles the scene as
 `edit_scene()` does, so with large meshes the simulation stops for some tenths of a second. They are lost when the
 program ends, unless they are saved in a file (see [Editor](#editor)).
+
+## Library
+
+The **Library** panel shows the assets and the environments with an image of each one. Double-click one to add it to the scene, as the
+**Add** menu does. A click selects it, and if the panel is wide enough, it says at its right what it is and its size. Choose a
+category at the left, or search by name or by description (e.g., `oak`).
+
+In the [editor](#editor), the panel is open from the start, below the 3D view and beside **Messages**. In other programs, open it
+with **View > Library** or **Add > From the library**, or from the code, after `load_model()`:
+
+```cpp
+sim.set_panel_visible(Simulator::PANEL::LIBRARY, true);
+```
+
+The images are rendered the first time that they are seen, in their own thread: neither the simulation nor the window wait for them.
 
 ## Undo and redo
 

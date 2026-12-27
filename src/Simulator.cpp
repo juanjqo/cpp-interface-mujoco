@@ -28,6 +28,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "Logo.h"
 #ifdef MUJOCO_STAGE_HAS_GUI
 #include "Gui.h"
+#include "Thumbnails.h"
 #endif
 #include <set>
 #include <unordered_map>
@@ -489,6 +490,8 @@ public:
     std::atomic<bool> gui_enabled_{Simulator::is_gui_available()};
 #ifdef MUJOCO_STAGE_HAS_GUI
     std::unique_ptr<MujocoGui> gui_;
+    std::unique_ptr<ThumbnailRenderer> thumbnails_;  // of the Library panel. Changed with viewer_mutex_
+    bool thumbnails_failed_ = false;
     MujocoGui::State gui_state_;  // only used by the viewer thread
     MujocoGui::StepTimes step_times_;  // of the steps since the last frame, protected by physics_mutex_
 #endif
@@ -780,6 +783,7 @@ public:
         _free_visualization();
 #ifdef MUJOCO_STAGE_HAS_GUI
         gui_.reset();  // the OpenGL context is current in this thread (_free_visualization())
+        thumbnails_.reset();
 #endif
 
         // close the window, and GLFW if this is the last simulator using it
@@ -2588,7 +2592,8 @@ public:
                                              _gui_trajectories(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
-                                             _gui_replay(), image_renderer_ == RENDERER::FILAMENT});
+                                             _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
+                                             thumbnails_.get()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -5125,9 +5130,25 @@ public:
         const float framebuffer_scale = screen_width_ > 0
                                         ? static_cast<float>(framebuffer_width_) / screen_width_ : 1.0f;
         auto gui = std::make_unique<MujocoGui>(scale_x / std::max(1.0f, framebuffer_scale), messages_, file_history_);
+        gui->set_editor(editor_enabled_);
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         gui_ = std::move(gui);
         signals_.set_enabled(gui_enabled_);
+    }
+
+    /**
+     * @brief _create_thumbnail_renderer creates what renders the images of the Library panel, the first time that the panel is
+     *        shown. Main thread only (GLFW creates its hidden window).
+     */
+    void _create_thumbnail_renderer()
+    {
+        if (thumbnails_ || thumbnails_failed_ || !gui_->wants_thumbnails())
+            return;
+        thumbnails_failed_ = true;  // tried once, if it throws
+        auto thumbnails = std::make_unique<ThumbnailRenderer>();
+        thumbnails_failed_ = false;
+        std::lock_guard<std::mutex> lock(viewer_mutex_);
+        thumbnails_ = std::move(thumbnails);
     }
 
     /**
@@ -5173,6 +5194,7 @@ public:
             _run_gui_capture(gui_->take_capture_request());
             _run_scene_edits();
             _run_file_request(gui_->take_file_request());
+            _create_thumbnail_renderer();
             // The cameras of the windows that were opened or closed. If the program turned the shadows off
             // (e.g., without a GPU), they are rendered in the fast way too.
             std::map<std::string, bool> windows;
@@ -10599,6 +10621,8 @@ bool Simulator::is_gui_enabled() const
  * should_close_window(). A program that controls a robot can save its scene with File > Save, or with save_model(),
  * without it.
  *
+ * An editor also shows the Library panel at first (see PANEL::LIBRARY).
+ *
  * @throws std::runtime_error If flag is true and the library has no GUI (see is_gui_available())
  */
 void Simulator::set_editor_enabled(const bool& flag)
@@ -10609,6 +10633,10 @@ void Simulator::set_editor_enabled(const bool& flag)
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (!impl_->preview_view_chosen_)
         impl_->preview_view_ = flag;
+#ifdef MUJOCO_STAGE_HAS_GUI
+    if (impl_->gui_)
+        impl_->gui_->set_editor(flag);
+#endif
 }
 
 /**

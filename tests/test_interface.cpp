@@ -8225,6 +8225,54 @@ static void gui_functions_in_window()
     CHECK(mi.should_close_window());
 }
 
+// The Library panel, whose images are rendered in their own thread while the scene is drawn and changed
+static void library_panel_in_window()
+{
+    using PANEL = Simulator::PANEL;
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    SceneBuilder scene("library");
+    scene.add_floor();
+    const Model model = scene.build();
+    {
+        // In a program, it is closed until it is asked for
+        Simulator mi;
+        mi.load_model(model);
+        CHECK(!mi.is_panel_visible(PANEL::LIBRARY));
+        mi.reset_panels();
+        CHECK(!mi.is_panel_visible(PANEL::LIBRARY));
+        mi.set_panel_visible(PANEL::LIBRARY, true);
+        CHECK(mi.is_panel_visible(PANEL::LIBRARY));
+        show_for(mi, 0.5);
+        mi.edit_scene([](SceneBuilder& s) { s.add_asset("chair", "chair"); });
+        mi.set_panel_visible(PANEL::LIBRARY, false);
+        show_for(mi, 0.1);
+        mi.set_panel_visible(PANEL::LIBRARY, true);
+        show_for(mi, 0.5);
+        mi.load_model(model);  // the images are kept
+        CHECK(mi.is_panel_visible(PANEL::LIBRARY));
+        show_for(mi, 0.1);
+        for (const auto& message : mi.get_messages())
+            CHECK(message.type == Simulator::MESSAGE::INFO);
+    }
+    {
+        // In an editor, it is open from the start
+        Simulator mi;
+        mi.set_editor_enabled(true);
+        mi.load_model(model);
+        CHECK(mi.is_panel_visible(PANEL::LIBRARY));
+        mi.set_panel_visible(PANEL::LIBRARY, false);
+        mi.reset_panels();
+        CHECK(mi.is_panel_visible(PANEL::LIBRARY));
+        mi.set_editor_enabled(false);
+        CHECK(!mi.is_panel_visible(PANEL::LIBRARY));
+        mi.set_editor_enabled(true);
+        show_for(mi, 0.05);
+    }  // it ends while the images are being rendered
+    CHECK(glfw_errors == 0);
+}
+
 // What each mode draws, seen in the images of the 3D view: whether they change when an object is moved
 static void view_modes_in_window()
 {
@@ -8615,6 +8663,7 @@ int main(int argc, char** argv)
         {"large_scene_in_window", large_scene_in_window},
         {"window_functions_without_window", window_functions_without_window},
         {"gui_functions_in_window", gui_functions_in_window},
+        {"library_panel_in_window", library_panel_in_window},
     };
 
     std::vector<std::string> selected;

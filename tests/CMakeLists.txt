@@ -208,6 +208,7 @@ set(TESTS
     large_scene_in_window
     window_functions_without_window
     gui_functions_in_window
+    library_panel_in_window
 )
 if(TARGET mujoco_stage::umirobot)
     list(APPEND TESTS umirobot)
@@ -256,6 +257,7 @@ set_tests_properties(
     replay_in_window
     large_scene_in_window
     gui_functions_in_window
+    library_panel_in_window
     PROPERTIES LABELS window
 )
 

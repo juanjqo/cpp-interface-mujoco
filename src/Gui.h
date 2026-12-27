@@ -34,6 +34,7 @@ namespace mujoco_stage
 {
 
 class CameraRenderer;
+class ThumbnailRenderer;
 
 /**
  * @brief MujocoGui draws the GUI of the viewer (Dear ImGui): docked panels around the 3D view
@@ -183,6 +184,7 @@ public:
         bool preview_floor;        // the model has no floor, so one of those is drawn
         Replay replay;
         bool filament;  // the images are rendered with Filament (set_image_renderer())
+        ThumbnailRenderer* thumbnails;  // the images of the Library panel (nullptr: see wants_thumbnails())
     };
 
     /**
@@ -428,6 +430,8 @@ public:
     // The cameras whose windows are open (true: they show the depth), for the renderer of the cameras.
     // False if they did not change since the last call.
     bool take_camera_windows(std::map<std::string, bool>& windows);
+    // The Library panel needs a ThumbnailRenderer, which only the main thread can create
+    bool wants_thumbnails() const { return wants_thumbnails_; }
 
     // Viewer thread, with the OpenGL context current and the viewer lock held
     /**
@@ -461,6 +465,7 @@ public:
     void deselect();
     bool& panel(const Simulator::PANEL& panel);  // whether it is shown
     void reset_panels();
+    void set_editor(const bool& flag);  // whether the Library panel is shown at first, and with reset_panels()
     // The Plots panel. The signals of the program are hidden instead of removed, since their samples keep coming.
     void add_plot(const mjModel* m, const PlotSource::Kind& kind, const int& object);
     void remove_plot(const std::string& name);
@@ -676,6 +681,25 @@ private:
     bool show_profiler_ = true;
     bool show_about_ = false;
 
+    // The Library panel
+    struct LibraryItem
+    {
+        std::string asset;        // of SceneBuilder::get_asset_names()
+        std::string label;
+        std::string description;
+        int category = 0;         // in LIBRARY_CATEGORIES
+        unsigned int texture = 0;  // of OpenGL (0: no image yet)
+        double size[3] = {0, 0, 0};
+    };
+    std::vector<LibraryItem> library_;  // filled when the panel is shown
+    bool show_library_ = false;
+    bool library_by_default_ = false;
+    bool library_in_front_ = false;     // it was already put in front of the panels with which it shares its place
+    std::atomic<bool> wants_thumbnails_{false};
+    int library_category_ = 0;
+    std::string library_selection_;     // the asset
+    char library_search_[128] = "";
+
     // The Profiler panel: a point each PROFILER_PERIOD seconds with steps, for the last PROFILER_TIME
     // seconds. The time does not advance without steps (e.g., paused).
     struct ProfilerPoint
@@ -821,6 +845,7 @@ private:
     void _add_sensor_menu(const Frame& frame, const int& body);
     void _add_light_menu(const Frame& frame, const int& body);
     void _add_asset_menu(const mjvCamera& cam, const bool& environments = false);  // or all but them
+    void _add_asset(const mjvCamera& cam, const std::string& asset);
     void _add_object_menu(const mjvCamera& cam);
     bool _was_added(const mjModel* m, const int& type, const int& id) const;
     void _remove_selection(const mjModel* m);
@@ -835,6 +860,10 @@ private:
     void _joint_plot_menu(const mjModel* m, const int& joint);
     void _plots_panel(const Frame& frame);
     void _messages_panel();
+    void _library_panel(const Frame& frame);
+    void _library_grid(const Frame& frame, const bool& with_tooltips);
+    void _library_details(const Frame& frame);
+    void _update_library(ThumbnailRenderer* thumbnails);
     void _unread_messages();
     void _plots_bar(const Frame& frame);
     void _add_plot_menu(const mjModel* m);

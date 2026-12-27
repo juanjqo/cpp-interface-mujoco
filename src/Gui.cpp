@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "Logo.h"
 #include "OpenUrl.h"
 #include "SceneBuilderImpl.h"
+#include "Thumbnails.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -960,6 +961,9 @@ MujocoGui::~MujocoGui()
         for (const auto& [name, window] : camera_windows_)
             if (window.texture)
                 glDeleteTextures(1, &window.texture);
+        for (const LibraryItem& item : library_)
+            if (item.texture)
+                glDeleteTextures(1, &item.texture);
     }
     ImPlot::DestroyContext(plot_context_);
     ImGui::DestroyContext(context_);
@@ -1415,6 +1419,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _profiler_panel(frame);
     _plots_panel(frame);
     _messages_panel();
+    _library_panel(frame);
     _about_window();
     _file_windows(frame);
     _finish_object_edit();
@@ -1577,6 +1582,7 @@ bool& MujocoGui::panel(const Simulator::PANEL& panel)
     case PANEL::PROFILER:      return show_profiler_;
     case PANEL::PLOTS:         return show_plots_;
     case PANEL::MESSAGES:      return show_messages_;
+    case PANEL::LIBRARY:       return show_library_;
     case PANEL::NAVIGATION_GIZMO: break;
     }
     return show_navigation_;
@@ -1586,8 +1592,15 @@ void MujocoGui::reset_panels()
 {
     show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = show_profiler_ = true;
     show_messages_ = true;
+    show_library_ = library_by_default_;
+    library_in_front_ = false;
     reset_layout_ = true;
     camera_windows_moved_ = true;
+}
+
+void MujocoGui::set_editor(const bool& flag)
+{
+    library_by_default_ = show_library_ = flag;
 }
 
 void MujocoGui::select_site(const mjModel* m, const int& site)
@@ -2057,10 +2070,10 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, plots_height, nullptr, &center);
     const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, left_ratio, nullptr, &center);
     const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, right_ratio, nullptr, &center);
-    // The messages, below the 3D view: the panels of the sides keep their height, and the plots have their own place. A few
-    // lines fit. The place of the plots is not in the center anymore.
+    // The messages and the library, below the 3D view: the panels of the sides keep their height, and the plots have their own
+    // place. A few lines fit, or a row of images. The place of the plots is not in the center anymore.
     const float center_height = std::max(1.0f, viewport->WorkSize.y * (1 - plots_height));
-    const float messages_height = std::clamp(10.5f * ImGui::GetFontSize() / center_height, 0.2f, 0.45f);
+    const float messages_height = std::clamp((show_library_ ? 15.0f : 10.5f) * ImGui::GetFontSize() / center_height, 0.2f, 0.45f);
     const ImGuiID below_view = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, messages_height, nullptr, &center);
     ImGuiID left_top = left;
     const ImGuiID left_bottom = ImGui::DockBuilderSplitNode(left_top, ImGuiDir_Down, 0.45f, nullptr, &left_top);
@@ -2074,6 +2087,7 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     ImGui::DockBuilderDockWindow("Profiler", right_bottom);
     ImGui::DockBuilderDockWindow("Plots", bottom);
     ImGui::DockBuilderDockWindow("Messages", below_view);
+    ImGui::DockBuilderDockWindow("Library", below_view);
     ImGui::DockBuilderFinish(dockspace_id);
 }
 
@@ -3366,6 +3380,12 @@ void MujocoGui::_menu_bar(const Frame& frame)
     {
         // On the selected body, or that of the selected object
         const int body = std::max(0, object_.id >= 0 ? object_body(m, object_.type, object_.id) : selected_body_);
+        if (ImGui::MenuItem("From the library..."))
+        {
+            show_library_ = true;
+            library_in_front_ = false;
+        }
+        ImGui::SetItemTooltip("The assets and the environments, with an image");
         if (ImGui::BeginMenu("Site (no physics)"))
         {
             _add_site_menu(m, frame.cam, body);
@@ -3426,6 +3446,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::MenuItem("Plots", nullptr, &show_plots_);
         if (ImGui::MenuItem("Messages", nullptr, &show_messages_))
             open_messages_ = show_messages_;
+        ImGui::MenuItem("Library", nullptr, &show_library_);
         if (ImGui::BeginMenu("Camera windows", m->ncam > 0))
         {
             for (int i = 0; i < m->ncam; i++)
@@ -4172,6 +4193,21 @@ void MujocoGui::_add_object_menu(const mjvCamera& cam)
         }
 }
 
+namespace
+{
+const std::string ENVIRONMENT_PREFIX = "environment_";  // of the names of the objects of the library
+const std::string FLOOR_PREFIX = "floor_";
+constexpr const char* LIBRARY_CATEGORIES[] = {"All", "Objects", "Floors", "Environments"};
+
+/// Suzanne gold, for suzanne_gold
+std::string asset_label(std::string text)
+{
+    std::replace(text.begin(), text.end(), '_', ' ');
+    text[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
+    return text;
+}
+}  // namespace
+
 /**
  * @brief _add_asset_menu shows the objects of the library. Those whose names start with the same word (e.g., floor_oak and
  *        floor_concrete) are in a menu.
@@ -4179,46 +4215,47 @@ void MujocoGui::_add_object_menu(const mjvCamera& cam)
 void MujocoGui::_add_asset_menu(const mjvCamera& cam, const bool& environments)
 {
     // By the first word of their names: floor_oak is in Floor. Those of the environments follow environment_
-    static const std::string prefix = "environment_";
     static const std::array<std::map<std::string, std::vector<std::string>>, 2> all_groups = [] {
         std::array<std::map<std::string, std::vector<std::string>>, 2> found;
         for (const std::string& asset : SceneBuilder::get_asset_names())
         {
-            const bool is_environment = asset.rfind(prefix, 0) == 0;
-            const std::string label = is_environment ? asset.substr(prefix.size()) : asset;
+            const bool is_environment = asset.rfind(ENVIRONMENT_PREFIX, 0) == 0;
+            const std::string label = is_environment ? asset.substr(ENVIRONMENT_PREFIX.size()) : asset;
             found[is_environment][label.substr(0, label.find('_'))].push_back(label);
         }
         return found;
     }();
-    auto label_of = [](std::string text) {
-        std::replace(text.begin(), text.end(), '_', ' ');
-        text[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
-        return text;
-    };
     auto add_item = [&](const std::string& asset, const std::string& label) {
-        if (!ImGui::MenuItem(label.c_str()))
-            return;
-        SceneEdit edit;
-        edit.action = SceneEdit::Action::ADD_ASSET;
-        const bool is_floor = !environments && asset.rfind("floor_", 0) == 0;
-        edit.type = is_floor ? mjOBJ_GEOM : mjOBJ_BODY;
-        edit.asset = environments ? prefix + asset : asset;
-        edit.name = is_floor ? "floor" : asset;
-        mju_copy3(edit.pos, cam.lookat);
-        _request_edit(edit);
+        if (ImGui::MenuItem(label.c_str()))
+            _add_asset(cam, environments ? ENVIRONMENT_PREFIX + asset : asset);
     };
     for (const auto& [group, assets] : all_groups[environments])
     {
         // An environment with a letter, e.g., warehouse_a, is one of several
         if (assets.size() == 1 && (!environments || assets[0] == group))
-            add_item(assets[0], label_of(assets[0]));
-        else if (ImGui::BeginMenu(label_of(group).c_str()))
+            add_item(assets[0], asset_label(assets[0]));
+        else if (ImGui::BeginMenu(asset_label(group).c_str()))
         {
             for (const std::string& asset : assets)
-                add_item(asset, label_of(asset.substr(std::min(asset.size() - 1, group.size() + 1))));
+                add_item(asset, asset_label(asset.substr(std::min(asset.size() - 1, group.size() + 1))));
             ImGui::EndMenu();
         }
     }
+}
+
+/**
+ * @brief _add_asset adds an object of the library where the camera looks.
+ */
+void MujocoGui::_add_asset(const mjvCamera& cam, const std::string& asset)
+{
+    SceneEdit edit;
+    edit.action = SceneEdit::Action::ADD_ASSET;
+    const bool is_floor = asset.rfind(FLOOR_PREFIX, 0) == 0;
+    edit.type = is_floor ? mjOBJ_GEOM : mjOBJ_BODY;
+    edit.asset = asset;
+    edit.name = is_floor ? "floor" : asset.rfind(ENVIRONMENT_PREFIX, 0) == 0 ? asset.substr(ENVIRONMENT_PREFIX.size()) : asset;
+    mju_copy3(edit.pos, cam.lookat);
+    _request_edit(edit);
 }
 
 void MujocoGui::_select(const mjModel* m, const int& type, const int& id)
@@ -7115,6 +7152,221 @@ void MujocoGui::_messages_panel()
             seen_message_ = entries_.back().id;
     }
     ImGui::End();
+}
+
+/**
+ * @brief _library_panel shows the objects of SceneBuilder::add_asset() with their images, to add them to the scene: their
+ *        categories, the images, and what the selected one is.
+ */
+void MujocoGui::_library_panel(const Frame& frame)
+{
+    if (!show_library_)
+    {
+        library_in_front_ = false;
+        return;
+    }
+    const float em = ImGui::GetFontSize();
+    ImGui::SetNextWindowSize(ImVec2(50, 18) * em, ImGuiCond_FirstUseEver);  // if it is not docked
+    if (!std::exchange(library_in_front_, true))
+        ImGui::SetNextWindowFocus();
+    if (ImGui::Begin("Library", &show_library_, ImGuiWindowFlags_NoFocusOnAppearing))
+    {
+        _update_library(frame.thumbnails);
+        // What fits: a narrow panel only has the images, and chooses the category in a list
+        const float width = ImGui::GetContentRegionAvail().x;
+        const bool with_categories = width > 32 * em, with_details = width > 48 * em;
+        if (with_categories)
+        {
+            if (ImGui::BeginChild("##categories", ImVec2(8 * em, 0)))
+                for (int i = 0; i < IM_ARRAYSIZE(LIBRARY_CATEGORIES); i++)
+                    if (ImGui::Selectable(LIBRARY_CATEGORIES[i], i == library_category_))
+                        library_category_ = i;
+            ImGui::EndChild();
+            ImGui::SameLine();
+        }
+        const float details_width = with_details ? 17 * em + ImGui::GetStyle().ItemSpacing.x : 0;
+        if (ImGui::BeginChild("##objects", ImVec2(ImGui::GetContentRegionAvail().x - details_width, 0)))
+        {
+            if (!with_categories)
+            {
+                ImGui::SetNextItemWidth(8 * em);
+                ImGui::Combo("##category", &library_category_, LIBRARY_CATEGORIES, IM_ARRAYSIZE(LIBRARY_CATEGORIES));
+                ImGui::SameLine();
+            }
+            ImGui::SetNextItemWidth(std::min(18 * em, ImGui::GetContentRegionAvail().x));
+            ImGui::InputTextWithHint("##search", "Search", library_search_, sizeof(library_search_));
+            if (ImGui::BeginChild("##grid"))
+                _library_grid(frame, !with_details);
+            ImGui::EndChild();
+        }
+        ImGui::EndChild();
+        if (with_details)
+        {
+            ImGui::SameLine();
+            if (ImGui::BeginChild("##details"))
+                _library_details(frame);
+            ImGui::EndChild();
+        }
+    }
+    ImGui::End();
+}
+
+/**
+ * @brief _update_library lists the objects the first time, and copies the new images to their textures.
+ */
+void MujocoGui::_update_library(ThumbnailRenderer* thumbnails)
+{
+    if (library_.empty())
+    {
+        for (const std::string& asset : SceneBuilder::get_asset_names())
+        {
+            const bool is_environment = asset.rfind(ENVIRONMENT_PREFIX, 0) == 0;
+            LibraryItem item;
+            item.asset = asset;
+            item.label = asset_label(is_environment ? asset.substr(ENVIRONMENT_PREFIX.size()) : asset);
+            item.description = asset_description(asset);
+            item.category = is_environment ? 3 : asset.rfind(FLOOR_PREFIX, 0) == 0 ? 2 : 1;
+            library_.push_back(std::move(item));
+        }
+        std::stable_sort(library_.begin(), library_.end(),
+                         [](const LibraryItem& a, const LibraryItem& b) { return a.category < b.category; });
+    }
+    if (!thumbnails)
+    {
+        wants_thumbnails_ = true;
+        return;
+    }
+    for (const Thumbnail& image : thumbnails->take_finished())
+        for (LibraryItem& item : library_)
+        {
+            if (item.asset != image.asset)
+                continue;
+            std::copy(image.size, image.size + 3, item.size);
+            if (image.rgb.empty() || item.texture)
+                continue;
+            GLint previous_texture, previous_alignment;
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
+            glGetIntegerv(GL_UNPACK_ALIGNMENT, &previous_alignment);
+            glGenTextures(1, &item.texture);
+            glBindTexture(GL_TEXTURE_2D, item.texture);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, Thumbnail::WIDTH, Thumbnail::HEIGHT, 0, GL_RGB, GL_UNSIGNED_BYTE,
+                         image.rgb.data());
+            glPixelStorei(GL_UNPACK_ALIGNMENT, previous_alignment);
+            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture));
+        }
+}
+
+/**
+ * @brief _library_grid draws the images of the category that match the search. A click selects one, and a double click adds it.
+ * @param with_tooltips Say there what each one is, if the panel has no place for _library_details().
+ */
+void MujocoGui::_library_grid(const Frame& frame, const bool& with_tooltips)
+{
+    const float em = ImGui::GetFontSize();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float line = ImGui::GetTextLineHeight(), padding = 0.25f * em;
+    const ImVec2 space = ImGui::GetContentRegionAvail();
+    // A whole row always fits. In a low panel, without the names, which are also in the tooltips
+    const float name_height = space.y < 3.5f * em + line + 3 * padding ? 0 : line + padding;
+    const float image_height = std::clamp(space.y - name_height - 2 * padding, 2.5f * em, 7.0f * em);
+    const ImVec2 image_size(image_height * Thumbnail::WIDTH / Thumbnail::HEIGHT, image_height);
+    const ImVec2 cell(image_size.x + 2 * padding, image_size.y + name_height + 2 * padding);
+    const int columns = std::max(1, static_cast<int>((space.x + style.ItemSpacing.x) / (cell.x + style.ItemSpacing.x)));
+    const std::string search = lower_case(library_search_);
+    int shown = 0;
+    for (const LibraryItem& item : library_)
+    {
+        if ((library_category_ != 0 && item.category != library_category_)
+            || (lower_case(item.label).find(search) == std::string::npos
+                && lower_case(item.description).find(search) == std::string::npos))
+            continue;
+        if (shown++ % columns != 0)
+            ImGui::SameLine();
+        const ImVec2 corner = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton(item.asset.c_str(), cell))
+            library_selection_ = item.asset;
+        if (!ImGui::IsItemVisible())
+            continue;
+        const bool hovered = ImGui::IsItemHovered();
+        if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+            _add_asset(frame.cam, item.asset);
+        if (with_tooltips && ImGui::BeginItemTooltip())
+        {
+            ImGui::PushTextWrapPos(24 * em);
+            ImGui::TextUnformatted(item.label.c_str());
+            ImGui::TextDisabled("%s", item.description.c_str());
+            ImGui::TextDisabled("Double-click to add it");
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+        if (frame.thumbnails)
+            frame.thumbnails->request(item.asset);  // the first time
+
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float rounding = style.FrameRounding;
+        if (item.asset == library_selection_ || hovered)
+            draw->AddRectFilled(corner, corner + cell,
+                                ImGui::GetColorU32(item.asset == library_selection_ ? ImGuiCol_Header : ImGuiCol_FrameBgHovered),
+                                rounding);
+        const ImVec2 image = corner + ImVec2(padding, padding);
+        if (item.texture)
+            draw->AddImageRounded(static_cast<ImTextureID>(item.texture), image, image + image_size, ImVec2(0, 0), ImVec2(1, 1),
+                                  IM_COL32_WHITE, rounding);
+        else
+            draw->AddRectFilled(image, image + image_size, ImGui::GetColorU32(ImGuiCol_FrameBg), rounding);
+        if (name_height == 0)
+            continue;
+        const float text_width = ImGui::CalcTextSize(item.label.c_str()).x;
+        const float text_x = image.x + std::max(0.0f, 0.5f * (image_size.x - text_width));
+        const ImVec2 text(text_x, image.y + image_size.y + padding);
+        ImGui::RenderTextEllipsis(draw, text, ImVec2(image.x + image_size.x, text.y + line), image.x + image_size.x,
+                                  item.label.c_str(), nullptr, nullptr);
+    }
+    if (shown == 0)
+        ImGui::TextDisabled("Nothing matches the search");
+}
+
+/**
+ * @brief _library_details says what the selected object is, and adds it.
+ */
+void MujocoGui::_library_details(const Frame& frame)
+{
+    const auto item = std::find_if(library_.begin(), library_.end(),
+                                   [this](const LibraryItem& i) { return i.asset == library_selection_; });
+    if (item == library_.end())
+    {
+        ImGui::TextDisabled("Select an object to see what it is,");
+        ImGui::TextDisabled("or double-click it to add it");
+        return;
+    }
+    // The button is always seen: the text can be longer than the panel
+    if (ImGui::BeginChild("##text", ImVec2(0, -ImGui::GetFrameHeightWithSpacing())))
+    {
+        ImGui::TextUnformatted(item->label.c_str());
+        ImGui::TextDisabled("%s", item->asset.c_str());
+        ImGui::SetItemTooltip("Its name for SceneBuilder::add_asset()");
+        ImGui::Spacing();
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextUnformatted(item->description.c_str());
+        if (item->category == 1 && item->size[2] > 0)
+            ImGui::TextDisabled("Size: %.2f x %.2f x %.2f m", item->size[0], item->size[1], item->size[2]);
+        else if (item->category == 2)
+            ImGui::TextDisabled("It replaces the floor of the scene");
+        else if (item->category == 3)
+            ImGui::TextDisabled("It replaces the floor and the lights of the scene");
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::EndChild();
+    ImGui::PushStyleColor(ImGuiCol_Button, color(ACCENT, 0.55f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color(ACCENT, 0.75f));
+    if (ImGui::Button("Add", ImVec2(7 * ImGui::GetFontSize(), 0)))
+        _add_asset(frame.cam, item->asset);
+    ImGui::PopStyleColor(2);
 }
 
 void MujocoGui::_plots_panel(const Frame& frame)
