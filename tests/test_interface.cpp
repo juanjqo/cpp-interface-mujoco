@@ -31,6 +31,7 @@ ffmpeg (it is skipped without it).
 #include "mujoco_stage/robots/UMIRobot.h"
 #endif
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
+#include "HandCursor.h"  // internal: the cursor that moves the camera
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
 #include "Placement.h"  // internal: where an object is dropped
@@ -8147,6 +8148,26 @@ static void library_folders()
     CHECK(other.get_favorite_folders().size() == 1);
 }
 
+// The cursor while the mouse moves the camera
+static void hand_cursor()
+{
+    for (const int size : {24, 32, 48})
+    {
+        const std::vector<unsigned char> image = closed_hand_image(size);
+        CHECK(image.size() == static_cast<std::size_t>(4*size*size));
+        auto pixel = [&](const double& x, const double& y, const int& channel) {
+            return static_cast<int>(image[4*(static_cast<int>(y*size)*size + static_cast<int>(x*size)) + channel]);
+        };
+        CHECK(pixel(0.5, 0.6, 0) == 255 && pixel(0.5, 0.6, 3) == 255);  // white inside
+        for (const double x : {0.0, 0.99})
+            for (const double y : {0.0, 0.99})
+                CHECK(pixel(x, y, 3) == 0);  // nothing around it
+        for (int k = 0; k < size; k++)  // it is not cut
+            CHECK(image[4*k + 3] == 0 && image[4*(k*size) + 3] == 0 && image[4*(k*size + size - 1) + 3] == 0
+                  && image[4*((size - 1)*size + k) + 3] == 0);
+    }
+}
+
 // The robots that a program adds to the Library panel
 static void library_robots()
 {
@@ -8169,9 +8190,12 @@ static void library_robots_in_window()
     if (!Simulator::is_gui_available())
         return;
     glfwSetErrorCallback(count_glfw_error);
-    const std::map<std::string, RobotDescription> all = {
+    std::map<std::string, RobotDescription> all = {
         {"Arm", robots::GenericManipulatorRobot::description()}, {"Quadruped", robots::GenericQuadrupedRobot::description()},
         {"Humanoid", robots::GenericHumanoidRobot::description()}, {"Base", robots::GenericDifferentialRobot::description()}};
+#ifdef HAS_UMIROBOT
+    all["UMIRobot"] = robots::UMIRobot::description();
+#endif
     Simulator mi;
     for (const auto& [name, robot] : all)
         mi.add_library_robot(name, robot);
@@ -8993,6 +9017,7 @@ int main(int argc, char** argv)
         {"recent_files", recent_files},
         {"library_folders", library_folders},
         {"library_robots", library_robots},
+        {"hand_cursor", hand_cursor},
         {"library_robots_in_window", library_robots_in_window},
         {"place_dropped_objects", place_dropped_objects},
         {"trails_of_a_replay", trails_of_a_replay},

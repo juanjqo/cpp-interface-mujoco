@@ -345,6 +345,11 @@ if(MUJOCO_STAGE_BUILD_EDITOR AND MUJOCO_STAGE_BUILD_GUI)
     if(MUJOCO_STAGE_BUILD_ROBOTS)  # for its Library panel
         target_link_libraries(mujoco_stage_editor PRIVATE mujoco_stage::generic_robots)
         target_compile_definitions(mujoco_stage_editor PRIVATE HAS_GENERIC_ROBOTS)
+        # The model of the UMIRobot is under the GPL-3.0-or-later: so is this program with it, when it is distributed
+        if(MUJOCO_STAGE_BUILD_UMIROBOT)
+            target_link_libraries(mujoco_stage_editor PRIVATE mujoco_stage::umirobot)
+            target_compile_definitions(mujoco_stage_editor PRIVATE HAS_UMIROBOT)
+        endif()
     endif()
     # Finds the library when both are installed
     file(RELATIVE_PATH LIBRARY_FROM_BIN ${CMAKE_INSTALL_FULL_BINDIR} ${CMAKE_INSTALL_FULL_LIBDIR})

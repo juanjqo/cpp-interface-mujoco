@@ -20,6 +20,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "ElementValues.h"
 #include "Signals.h"
 #include "FileHistory.h"
+#include "HandCursor.h"
 #include "Messages.h"
 #include "Placement.h"
 #include "Preview.h"
@@ -262,6 +263,27 @@ public:
         button_middle_ = (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS);
         button_right_ = (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS);
         glfwGetCursorPos(window, &lastx_, &lasty_);
+        _set_hand_cursor(window, button_right_);
+    }
+
+    // A closed hand while the right button moves the camera, as if it held the scene. Main thread
+    void _set_hand_cursor(GLFWwindow* window, const bool& flag) {
+        if (flag == hand_cursor_shown_)
+            return;
+        if (flag && !hand_cursor_)
+        {
+            int size = 24;
+#ifndef __APPLE__  // there, the size of a cursor is in points
+            float scale_x = 1, scale_y = 1;
+            glfwGetWindowContentScale(window, &scale_x, &scale_y);
+            size = std::clamp(static_cast<int>(std::lround(24*scale_x)), 24, 96);
+#endif
+            std::vector<unsigned char> pixels = closed_hand_image(size);
+            const GLFWimage image = {size, size, pixels.data()};
+            hand_cursor_ = glfwCreateCursor(&image, size/2, size/2);
+        }
+        glfwSetCursor(window, flag ? hand_cursor_ : nullptr);  // nullptr: the arrow
+        hand_cursor_shown_ = flag;
     }
 
     // Mouse move handler
@@ -643,6 +665,8 @@ public:
     bool button_left_ = false;
     bool button_middle_ = false;
     bool button_right_ = false;
+    GLFWcursor* hand_cursor_ = nullptr;  // made the first time that it is shown
+    bool hand_cursor_shown_ = false;
     double lastx_{0};
     double lasty_{0};
 
@@ -791,6 +815,7 @@ public:
 
         // close the window, and GLFW if this is the last simulator using it
         if (window_) glfwDestroyWindow(window_);
+        if (hand_cursor_) glfwDestroyCursor(hand_cursor_);
         _release_glfw();
 
         //free MuJoCo model and data

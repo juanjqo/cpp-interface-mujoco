@@ -156,7 +156,7 @@ The documentation of all the classes and methods is at
 
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana. Licensed under the [LGPL-3.0-or-later](LICENSE), which supplements
 the [GPL-3.0](COPYING). The model of the UMIRobot, which is in a library of its own, is under the
-[GPL-3.0-or-later](robots/models/umirobot/LICENSE).
+[GPL-3.0-or-later](robots/models/umirobot/LICENSE), and so is `mujoco_stage_editor` when it is distributed with it.
 
 This project uses [MuJoCo](https://github.com/google-deepmind/mujoco),
 [DQ Robotics](https://github.com/dqrobotics/cpp) and other libraries: see

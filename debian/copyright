@@ -27,7 +27,9 @@ Copyright: 2020-2023 Murilo Marques Marinho
 License: GPL-3.0+
 Comment: The UMIRobot (https://github.com/mmmarinho/umirobot). The library
  libmujoco_stage_umirobot.so has these files inside, and they
- are in /usr/share/mujoco_stage/models/umirobot.
+ are in /usr/share/mujoco_stage/models/umirobot. The program
+ mujoco_stage_editor links that library, so it is distributed under
+ the GPL-3.0+.
 
 License: LGPL-3.0+
  This package is free software; you can redistribute it and/or modify it

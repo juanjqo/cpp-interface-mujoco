@@ -98,7 +98,9 @@ sim.load_model(mujoco_stage::embedded_models::my_robot());
 The [UMIRobot](https://mmmarinho.github.io/UMIRobot/), the open-{software, hardware} low-cost robotic manipulator for education of
 Murilo M. Marinho, has a library of its own, because its model is under the
 [GPL-3.0-or-later](../robots/models/umirobot/LICENSE): a program that links it and is distributed has to follow that license. The
-other libraries of this project do not contain it, and are under the LGPL-3.0-or-later. `-DMUJOCO_STAGE_BUILD_UMIROBOT=OFF` skips it.
+other libraries of this project do not contain it, and are under the LGPL-3.0-or-later. The program
+[`mujoco_stage_editor`](gui.md#editor) links it, to show it in its Library panel, so it follows the GPL when it is distributed.
+`-DMUJOCO_STAGE_BUILD_UMIROBOT=OFF` skips it, also in the editor.
 
 ```cmake
 target_link_libraries(${YOUR_LIBRARY} PRIVATE mujoco_stage::umirobot)

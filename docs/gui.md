@@ -30,6 +30,11 @@ the status bar shows the simulation time, the real-time factor, the time to comp
 [integrator](simulation.md#integrator), and the frame rate (place the mouse over each one to see what it is). On its right are the name of the
 model, and the version and the author of the library (a click opens About), as far as they fit.
 
+## Moving the camera with the mouse
+
+Drag in the 3D view with the left button to rotate the camera, and with the right button to move it: the cursor is a closed hand
+while the button is held. With Shift, it moves in the horizontal plane. The wheel, or a drag with the middle button, zooms.
+
 ## Moving bodies with the mouse
 
 **Ctrl + drag** in the 3D view interacts with the selected body, as in MuJoCo's simulate (MuJoCo's perturbation):
@@ -148,7 +153,7 @@ The images are rendered the first time that they are seen, in their own thread: 
 
 ### Robots
 
-`mujoco_stage_editor` has the [generic robots](robots.md) in the category **Robots**. Another program adds the robots that it wants,
+`mujoco_stage_editor` has the [generic robots](robots.md) and the [UMIRobot](robots.md#umirobot) in the category **Robots**. Another program adds the robots that it wants,
 such as those of the robots library, of [mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots), or its own:
 
 ```cpp
