@@ -16,8 +16,9 @@
 
   The bodies follow the DH parameters of the UMIRobot (umirobot_control/commons/_umirobot_csim_robot.py of
   https://github.com/mmmarinho/umirobot), so that the pose of the site end_effector is their forward kinematics,
-  with the reference frame at joint 1: 1 + 0.5*E_*(-0.015469*i_ + 0.00323*j_ + 0.059873*k_) rotated by
-  (0.99863, 0, 0, -0.0523359). The meshes are placed in them as in the URDF of the UMIRobot at q = 0.
+  with the reference frame at joint 1: 1 + 0.5*E_*(-0.015722*i_ + 0.001595*j_ + 0.059873*k_). The meshes are placed in them as in
+  the URDF of the UMIRobot at q = 0. In the URDF, all the robot is turned -6 degrees about z: here it is turned back, so that
+  the sides of the base are along the axes, and the arm is along x at q = 0.
 -->
 <mujoco model="umirobot">
   <compiler angle="radian" meshdir="assets" autolimits="true"/>
@@ -66,11 +67,11 @@
   <worldbody>
     <!-- The base (link 1), fixed, at the origin of the robot -->
     <body name="UMIRobot_link_1" childclass="umirobot">
-      <geom class="visual" mesh="link1_black" material="black"/>
-      <geom class="visual" mesh="link1_blue" material="blue"/>
-      <geom class="visual" mesh="link1_white" material="white"/>
+      <geom class="visual" mesh="link1_black" material="black" quat="0.99863 0 0 0.0523359"/>
+      <geom class="visual" mesh="link1_blue" material="blue" quat="0.99863 0 0 0.0523359"/>
+      <geom class="visual" mesh="link1_white" material="white" quat="0.99863 0 0 0.0523359"/>
       <!-- DH frame 0, at joint 1 -->
-      <body name="UMIRobot_link_2" pos="-0.015469 0.00323 0.059873" quat="0.99863 0 0 -0.0523359">
+      <body name="UMIRobot_link_2" pos="-0.015722 0.001595 0.059873">
         <inertial pos="0.011697 -0.000989 0.022514" quat="0.506366 0.500018 -0.499859 0.493676" mass="0.0857661"
           diaginertia="4.54356e-05 4.18803e-05 3.27812e-05"/>
         <joint name="UMIRobot_joint_1" class="servo"/>

@@ -38,11 +38,10 @@ that the pose of the site `end_effector` is their forward kinematics, with q in 
 | α | -90° | 180° | 90° | -90° | 0 |
 
 with the reference frame at joint 1 (`UMIRobot_reference_frame` of the URDF, which the CoppeliaSim scene gives to the
-kinematics): in DQ Robotics,
+kinematics, without its turn: see [Changes](#source)): in DQ Robotics,
 
 ```cpp
-const DQ r = DQ(0.99863, 0, 0, -0.0523359).normalize();   // -6 degrees about z
-robot.set_reference_frame(r + 0.5*E_*(-0.015469*i_ + 0.00323*j_ + 0.059873*k_)*r);
+robot.set_reference_frame(1 + 0.5*E_*(-0.015722*i_ + 0.001595*j_ + 0.059873*k_));
 ```
 
 The meshes are placed in the bodies as in the URDF at q = 0. The URDF (CAD) differs slightly from the DH parameters (up
@@ -62,6 +61,8 @@ Made from [mmmarinho/umirobot](https://github.com/mmmarinho/umirobot), commit
 
 Changes:
 
+- In the URDF, all the robot is turned -6 degrees about z. Here it is turned back, so that the sides of the base are along the
+  axes and the arm is along x at q = 0. To compare it with the original, turn the base -6 degrees.
 - The bodies follow the DH parameters (see above), and the site `end_effector` (DH frame 5) was added.
 - The 210 convex collision meshes of the URDF are not included: the model has no collisions.
 - `link5_navy.obj` decimated from 17808 to 4000 triangles (the other meshes are kept as they are, with normals), with
