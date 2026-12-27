@@ -1,0 +1,35 @@
+<!-- A closed cardboard box: 0.4 x 0.3 x 0.25 m, 1.5 kg -->
+<mujoco model="cardboard_box_medium">
+  <default>
+    <default class="visual">
+      <geom type="mesh" contype="0" conaffinity="0" group="2" mass="0"/>
+    </default>
+    <default class="collision">
+      <geom group="3" rgba="0.5 0.6 0.8 0.3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="cardboard_color" type="2d" file="files/cardboard_color.png" colorspace="sRGB"/>
+    <texture name="cardboard_normal" type="2d" file="files/cardboard_normal.png" colorspace="linear"/>
+    <material name="cardboard" metallic="0" roughness="0.85">
+      <layer role="rgb" texture="cardboard_color"/>
+      <layer role="normal" texture="cardboard_normal"/>
+    </material>
+    <material name="tape" rgba="0.62 0.43 0.24 1" metallic="0" roughness="0.3"/>
+    <material name="ink" rgba="0.12 0.09 0.07 1" metallic="0" roughness="0.8"/>
+    <mesh name="cardboard_box_medium" file="files/cardboard_box_medium.obj" inertia="shell"/>
+    <mesh name="cardboard_box_medium_tape" file="files/cardboard_box_medium_tape.obj" inertia="shell"/>
+    <mesh name="cardboard_box_medium_ink" file="files/cardboard_box_medium_ink.obj" inertia="shell"/>
+  </asset>
+
+  <worldbody>
+    <body name="object">
+      <freejoint/>
+      <geom class="visual" mesh="cardboard_box_medium" material="cardboard"/>
+      <geom class="visual" mesh="cardboard_box_medium_tape" material="tape"/>
+      <geom class="visual" mesh="cardboard_box_medium_ink" material="ink"/>
+      <geom class="collision" type="box" size="0.2 0.15 0.125" pos="0 0 0.125" mass="1.5"/>
+    </body>
+  </worldbody>
+</mujoco>

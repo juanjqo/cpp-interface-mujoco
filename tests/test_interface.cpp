@@ -54,6 +54,7 @@ ffmpeg (it is skipped without it).
 #include <map>
 #include <random>
 #include <thread>
+#include <tuple>
 
 using namespace DQ_robotics;
 using namespace mujoco_stage;
@@ -1227,6 +1228,23 @@ static void generic_manipulator_description()
     CHECK_NEAR(p(2), 1.26);
 }
 
+// A directory for the files of a test, deleted with it
+struct TestDirectory
+{
+    const std::filesystem::path path;
+    explicit TestDirectory(const std::string& name) : path(std::filesystem::temp_directory_path() / name)
+    {
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directories(path);
+    }
+    ~TestDirectory() { std::filesystem::remove_all(path); }
+    std::string write(const std::string& name, const std::string& content) const
+    {
+        std::ofstream(path / name, std::ios::binary) << content;
+        return (path / name).string();
+    }
+};
+
 static void scene_builder_assets()
 {
     using BODY = SceneBuilder::BODY;
@@ -1259,6 +1277,42 @@ static void scene_builder_assets()
             std::cerr << name << " moved " << moved << " m and tilted " << tilt << " rad" << std::endl;
         CHECK(moved < 0.02 && tilt < 0.09);
     }
+
+    // The cardboard boxes have the size and the mass of the documentation, and can be stacked
+    const std::vector<std::tuple<std::string, double, double>> boxes = {  // from below: height and mass
+        {"extra_large", 0.6, 8}, {"large", 0.4, 4}, {"medium", 0.25, 1.5}, {"small", 0.1, 0.3}};
+    SceneBuilder stack;
+    stack.add_floor();
+    double top = 0;
+    for (const auto& [size, box_height, mass] : boxes)
+    {
+        stack.add_asset(size, "cardboard_box_" + size, 1 + 0.5*E_*(top*k_));
+        top += box_height;
+    }
+    const Model stacked = stack.build();
+    mi.load_model(stacked);
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    top = 0;
+    for (const auto& [size, box_height, mass] : boxes)
+    {
+        const VectorXd p = translation(mi.get_body_pose(size)).vec3();
+        CHECK(std::abs(p(2) - top) < 0.005 && p.head(2).norm() < 0.005);
+        top += box_height;
+    }
+    const TestDirectory directory("mujoco_stage_test_cardboard_boxes");
+    std::ofstream(directory.path / "scene.xml") << stacked.xml;
+    for (const auto& [name, content] : stacked.assets)
+    {
+        std::filesystem::create_directories((directory.path / name).parent_path());
+        std::ofstream(directory.path / name, std::ios::binary).write(reinterpret_cast<const char*>(content.data()), content.size());
+    }
+    char error[500] = "";
+    mjModel* m = mj_loadXML((directory.path / "scene.xml").string().c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    for (const auto& [size, box_height, mass] : boxes)
+        CHECK_NEAR(m->body_mass[mj_name2id(m, mjOBJ_BODY, size.c_str())], mass);
+    mj_deleteModel(m);
 
     // The kind of body, by default and chosen. On a table, what is free stays on it
     SceneBuilder other;
@@ -3000,23 +3054,6 @@ static void scene_builder_robot_with_meshes()
     }
     std::filesystem::remove_all(directory);
 }
-
-// A directory for the files of a test, deleted with it
-struct TestDirectory
-{
-    const std::filesystem::path path;
-    explicit TestDirectory(const std::string& name) : path(std::filesystem::temp_directory_path() / name)
-    {
-        std::filesystem::remove_all(path);
-        std::filesystem::create_directories(path);
-    }
-    ~TestDirectory() { std::filesystem::remove_all(path); }
-    std::string write(const std::string& name, const std::string& content) const
-    {
-        std::ofstream(path / name, std::ios::binary) << content;
-        return (path / name).string();
-    }
-};
 
 // An OBJ file with a tetrahedron of the given size
 static std::string tetrahedron_file(const std::string& size)

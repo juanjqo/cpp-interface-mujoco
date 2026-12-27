@@ -27,8 +27,8 @@ Programs that use the library can be written in C++17.
   model in a file or in memory
 - **Sensors and cameras**: IMUs, force/torque and touch sensors, rangefinders, and images with depth
 - **Scene builder**: floors, terrains, lights, objects, meshes and robots placed in code, also while the simulation runs
-- **[Assets](docs/scene_builder.md#assets)**: tables, chairs, shelves, floors, glassware, a laboratory, a warehouse and more, ready to use in the code and
-  in the editor
+- **[Assets](docs/scene_builder.md#assets)**: tables, chairs, shelves, cardboard boxes, floors, glassware, a laboratory, a warehouse and more, ready to use
+  in the code and in the editor
 - **[Realistic images](docs/gui.md#realistic-images)** with [Filament](https://github.com/google/filament)
 - **Record and replay**: keep a simulation in a file, and see it again from any instant and point of view, or export it to CSV
 - **GUI and editor**: inspect and move the robots, plot signals, record videos, and edit models with `mujoco_stage_editor`
