@@ -30,7 +30,8 @@ struct Thumbnail
 
     std::string object;              // one of SceneBuilder::get_asset_names(), or the absolute path of a model
     std::vector<unsigned char> rgb;  // rows from top to bottom. Empty if it could not be rendered
-    double size[3] = {0, 0, 0};      // of the box around it, in meters. Zero for an infinite floor, or if it was not loaded
+    // The box around it, in meters, from its origin. Zero for an infinite floor, or if it was not loaded
+    double low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
 };
 
 /**
@@ -40,7 +41,7 @@ struct ModelDetails
 {
     std::string file;
     std::string error;  // why it cannot be added (empty: it can)
-    double size[3] = {0, 0, 0};
+    double low[3] = {0, 0, 0}, high[3] = {0, 0, 0};  // the box around it, from its origin
     int bodies = 0, dof = 0, actuators = 0;
 };
 

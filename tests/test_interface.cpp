@@ -33,6 +33,7 @@ ffmpeg (it is skipped without it).
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
+#include "Placement.h"  // internal: where an object is dropped
 #include "Preview.h"  // internal: the light and the floor that are only drawn
 #include "Signals.h"  // internal: the samples of the plots
 #include "Thumbnails.h"  // internal: the images of the Library panel
@@ -8109,6 +8110,79 @@ static void library_folders()
     CHECK(other.get_favorite_folders().size() == 1);
 }
 
+// Where an object that is dragged from the Library panel is placed
+static void place_dropped_objects()
+{
+    const std::string xml = "<mujoco><worldbody>@FLOOR@<geom name='box' type='box' size='0.5 0.5 0.5' pos='0 0 0.5'/>"
+                            "<geom type='sphere' size='0.3' pos='3 0 0.3' group='3'/>"
+                            "<geom type='box' size='1 1 0.1' pos='-5 0 2.1'/></worldbody></mujoco>";
+    using ModelPtr = std::unique_ptr<mjModel, decltype(&mj_deleteModel)>;
+    using DataPtr = std::unique_ptr<mjData, decltype(&mj_deleteData)>;
+    auto load = [&](const std::string& floor) {
+        std::string text = xml;
+        text.replace(text.find("@FLOOR@"), 7, floor);
+        char error[500] = "";
+        mjSpec* spec = mj_parseXMLString(text.c_str(), nullptr, error, sizeof(error));
+        mjModel* m = spec ? mj_compile(spec, nullptr) : nullptr;
+        mj_deleteSpec(spec);
+        return ModelPtr(m, mj_deleteModel);
+    };
+    mjvOption option;
+    mjv_defaultOption(&option);
+    using Point = std::array<mjtNum, 3>;
+    const Point low = {-0.1, -0.2, 0}, high = {0.1, 0.2, 0.4};
+    for (const std::string floor : {"<geom type='plane' size='0 0 1'/>", ""})  // without one, the ground is z = 0
+    {
+        const ModelPtr m = load(floor);
+        CHECK(m != nullptr);
+        if (!m)
+            return;
+        const DataPtr d(mj_makeData(m.get()), mj_deleteData);
+        mj_forward(m.get(), d.get());
+        Point pos = {0, 0, 0};
+        auto place = [&](const Point& start, Point ray, const Point& box_low) {
+            mju_normalize3(ray.data());
+            return place_on_scene(m.get(), d.get(), option.geomgroup, start.data(), ray.data(), box_low.data(), high.data(),
+                                  pos.data());
+        };
+        auto is_at = [&](const Point& expected) { return mju_dist3(pos.data(), expected.data()) < 1e-6; };
+        CHECK(place({1.23412, 2, 5}, {0, 0, -1}, low) && is_at({1.234, 2, 0}));
+        CHECK(place({1, 2, 5}, {0, 0, -1}, {-0.1, -0.2, -0.3}) && is_at({1, 2, 0.3}));  // its origin is not at its base
+        CHECK(place({1, 2, 5}, {0, 0, -1}, {-0.1, -0.2, 0.3}) && is_at({1, 2, 0}));     // it is above the floor in its file
+        CHECK(place({2, 0, 3}, {-2, 0, -2}, low) && is_at({0, 0, 1}));                  // on the box
+        CHECK(place({4, 0.2, 0.5}, {-1, 0, 0}, low) && is_at({0.61, 0.2, 0}));          // in front of a side of it
+        CHECK(place({0, -4, 0.5}, {0, 1, 0}, low) && is_at({0, -0.71, 0}));
+        CHECK(place({-5, 0, 1}, {0, 0, 1}, low) && is_at({-5, 0, 0}));                  // a ceiling: below it
+        CHECK(place({3, 0, 5}, {0, 0, -1}, low) && is_at({3, 0, 0}));                   // the sphere is not seen
+        CHECK(!place({2, 2, 1}, {0, 0, 1}, low));                                       // the sky
+        CHECK(!place({2, 2, 1}, {1, 0, -0.001}, low));                                  // too far
+    }
+
+    // The ray of a point of the view
+    mjvScene view;
+    mjv_defaultScene(&view);
+    for (mjvGLCamera& camera : view.camera)
+    {
+        camera = mjvGLCamera();
+        camera.pos[2] = 2;
+        camera.forward[0] = 1;
+        camera.up[2] = 1;
+        camera.frustum_bottom = -0.1f;
+        camera.frustum_top = 0.1f;
+        camera.frustum_near = 0.1f;
+        camera.frustum_far = 10;
+    }
+    Point start, ray;
+    ray_of_view(view, 0.5, 0.5, 2, start.data(), ray.data());
+    CHECK(std::abs(ray[0] - 1) < 1e-6 && std::abs(start[2] - 2) < 1e-6);
+    ray_of_view(view, 1, 0, 2, start.data(), ray.data());  // the bottom-right corner
+    CHECK(std::abs(ray[1] / ray[0] + 2) < 1e-5 && std::abs(ray[2] / ray[0] + 1) < 1e-5);
+    for (mjvGLCamera& camera : view.camera)
+        camera.orthographic = 1;
+    ray_of_view(view, 1, 0, 2, start.data(), ray.data());
+    CHECK(std::abs(ray[0] - 1) < 1e-6 && std::abs(start[1] + 0.2) < 1e-6 && std::abs(start[2] - 1.9) < 1e-6);
+}
+
 static void recording_from_several_threads()
 {
     // The program plots, draws, writes messages and commands from its threads
@@ -8411,7 +8485,7 @@ static void library_folders_in_window()
     CHECK(images[hand].rgb.size() == 3u * Thumbnail::WIDTH * Thumbnail::HEIGHT);
     CHECK(images[broken].rgb.empty() && !details[broken].error.empty());
     CHECK(details[hand].error.empty() && details[hand].bodies == 1 && details[hand].dof == 1 && details[hand].actuators == 0);
-    CHECK(std::abs(details[hand].size[0] - 0.2) < 1e-6 && std::abs(details[hand].size[2] - 0.6) < 1e-6);
+    CHECK(std::abs(details[hand].high[0] - 0.1) < 1e-6 && std::abs(details[hand].low[2] + 0.3) < 1e-6);
     // Only once, until the folder is read again
     images.clear();
     details.clear();
@@ -8805,6 +8879,7 @@ int main(int argc, char** argv)
         {"replay_in_real_time", replay_in_real_time},
         {"recent_files", recent_files},
         {"library_folders", library_folders},
+        {"place_dropped_objects", place_dropped_objects},
         {"trails_of_a_replay", trails_of_a_replay},
         {"recording_from_several_threads", recording_from_several_threads},
         {"replay_in_window", replay_in_window},

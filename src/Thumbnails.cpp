@@ -162,8 +162,8 @@ ModelDetails details_of(const std::string& file)
         mjv_defaultOption(&option);
         mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
         box_of_what_is_drawn(m, d.get(), option, low, high);
-        for (int k = 0; k < 3; k++)
-            details.size[k] = high[k] - low[k];
+        mju_copy3(details.low, low);
+        mju_copy3(details.high, high);
         if (details.bodies == 0)
             details.error = "It has no bodies.";
     }
@@ -277,8 +277,8 @@ void render(const std::string& object, Thumbnail& result)
     mjv_defaultCamera(&camera);
     mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
     const bool has_box = box_of_what_is_drawn(m, d.get(), option, low, high);
-    for (int k = 0; k < 3; k++)
-        result.size[k] = high[k] - low[k];
+    mju_copy3(result.low, low);
+    mju_copy3(result.high, high);
     place_camera(m, object, has_box, low, high, camera);
 
     const int width = SAMPLES * Thumbnail::WIDTH, height = SAMPLES * Thumbnail::HEIGHT;

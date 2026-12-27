@@ -132,6 +132,11 @@ The **Library** panel shows the assets and the environments with an image of eac
 **Add** menu does. A click selects it, and if the panel is wide enough, it says at its right what it is and its size. Choose a
 category at the left, or search by name or by description (e.g., `oak`).
 
+Or drag one to the 3D view, to choose its place: a box shows where it would be. It rests on what is under the cursor, such as the
+floor or a table. On a wall, or on the side of a table, it is put in front of it. Press Esc to cancel it. The floors and the
+environments have only one place, so they can be dropped anywhere in the 3D view. A program does the same with the pose of
+`add_asset()` or `add_model_from_file()`, in `edit_scene()`.
+
 In the [editor](#editor), the panel is open from the start, below the 3D view and beside **Messages**. In other programs, open it
 with **View > Library** or **Add > From the library**, or from the code, after `load_model()`:
 

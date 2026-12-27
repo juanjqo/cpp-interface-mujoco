@@ -271,6 +271,15 @@ public:
     };
 
     /**
+     * @brief An object that is dragged from the Library panel is on the 3D view: where would it be? (place_on_scene())
+     */
+    struct DropQuery
+    {
+        Pick pick;
+        mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};  // the box around the object
+    };
+
+    /**
      * @brief The mouse interaction with the selected body in the 3D view, in the last frame, for
      *        MuJoCo's perturbation (mjv_initPerturb(), mjv_movePerturb()): Ctrl + left drag rotates
      *        the body, Ctrl + right drag moves it (with Shift: in the horizontal plane).
@@ -489,6 +498,8 @@ public:
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
+    bool take_drop_query(DropQuery& query);  // of the last frame, if any. The answer is set_drop_place()
+    void set_drop_place(const mjvCamera& cam, const mjtNum* pos);  // nullptr: there is no place for it there
     // The site that is drawn under a click, in front of a point (nullptr: none), or -1. mjv_select() ignores the sites
     static int pick_site(const mjModel* m, const mjData* d, const mjvOption& opt, const mjvScene& scn, const Pick& pick,
                          const mjtNum* point);
@@ -698,8 +709,21 @@ private:
     struct LibraryImage
     {
         unsigned int texture = 0;  // of OpenGL (0: it could not be rendered)
-        double size[3] = {0, 0, 0};
+        double low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
     };
+    struct LibraryDrag  // to the 3D view
+    {
+        std::string object;  // empty: nothing is dragged
+        std::string label, file;
+        bool on_view = false, dropped = false;
+        Pick pick;
+        bool has_box = false;
+        mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
+        bool ask = false;     // take_drop_query()
+        bool placed = false;  // pos is where it would be
+        mjtNum pos[3] = {0, 0, 0};
+    };
+    LibraryDrag library_drag_;
     struct LibrarySource  // a folder (Simulator::add_library_folder())
     {
         std::string folder, name;
@@ -869,7 +893,7 @@ private:
     void _add_sensor_menu(const Frame& frame, const int& body);
     void _add_light_menu(const Frame& frame, const int& body);
     void _add_asset_menu(const mjvCamera& cam, const bool& environments = false);  // or all but them
-    void _add_asset(const mjvCamera& cam, const std::string& asset);
+    void _add_asset(const mjvCamera& cam, const std::string& asset, const mjtNum* pos = nullptr);
     void _add_object_menu(const mjvCamera& cam);
     bool _was_added(const mjModel* m, const int& type, const int& id) const;
     void _remove_selection(const mjModel* m);
@@ -891,7 +915,11 @@ private:
     void _library_details(const Frame& frame);
     void _update_library(ThumbnailRenderer* thumbnails);
     void _update_library_folders(ThumbnailRenderer* thumbnails);
-    void _add_library_item(const mjvCamera& cam, const LibraryItem& item, const std::string& file = "");
+    void _add_library_item(const mjvCamera& cam, const LibraryItem& item, const std::string& file = "",
+                           const mjtNum* pos = nullptr);
+    void _library_drag_source(const Frame& frame, const LibraryItem& item);
+    void _update_library_drag(const Frame& frame, const float view_rect[4]);
+    void _drop_overlay(const float view_rect[4], const float view[16], const float projection[16]);
     void _unread_messages();
     void _plots_bar(const Frame& frame);
     void _add_plot_menu(const mjModel* m);

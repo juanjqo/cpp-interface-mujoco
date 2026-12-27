@@ -92,6 +92,7 @@ add_library(${PROJECT_NAME}
     src/FileHistory.cpp
     src/LibraryFolder.cpp
     src/Messages.cpp
+    src/Placement.cpp
     src/Preview.cpp
     src/Recording.cpp
     src/Signals.cpp

@@ -21,6 +21,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "Signals.h"
 #include "FileHistory.h"
 #include "Messages.h"
+#include "Placement.h"
 #include "Preview.h"
 #include "Recording.h"
 #include "SupportPolygon.h"
@@ -2619,6 +2620,19 @@ public:
                         gui->select_site(m_, site);
                     else
                         gui->select_body(body, local_point);
+                }
+                // Where an object that is dragged from the Library panel would be
+                MujocoGui::DropQuery drop;
+                if (gui->take_drop_query(drop))
+                {
+                    mjtNum start[3], ray[3], pos[3];
+                    ray_of_view(scn_, drop.pick.relx, drop.pick.rely, drop.pick.aspect_ratio, start, ray);
+                    bool placed = false;
+                    {
+                        std::lock_guard<std::mutex> physics_lock(physics_mutex_);
+                        placed = place_on_scene(m_, d_, view_options.geomgroup, start, ray, drop.low, drop.high, pos);
+                    }
+                    gui->set_drop_place(cam_, placed ? pos : nullptr);
                 }
                 _perturb(gui->perturb_input());
                 _gizmo(gui->gizmo_input());

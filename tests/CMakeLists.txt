@@ -197,6 +197,7 @@ set(TESTS
     replay_in_real_time
     recent_files
     library_folders
+    place_dropped_objects
     trails_of_a_replay
     recording_from_several_threads
     replay_in_window
