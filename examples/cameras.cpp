@@ -32,11 +32,17 @@ driver can publish them as they are, when their count changes, stamped with thei
 #include <fstream>
 #include <iostream>
 
-using namespace DQ_robotics;
-using namespace mujoco_stage;
-using namespace mujoco_stage::robots;
-using namespace Eigen;
+using DQ_robotics::DQ;
+using DQ_robotics::i_;
+using DQ_robotics::j_;
+using DQ_robotics::k_;
+using DQ_robotics::E_;
+using Eigen::VectorXd;
 using marinholab::sas::core::Clock;
+using mujoco_stage::RobotDescription;
+using mujoco_stage::SceneBuilder;
+using mujoco_stage::Simulator;
+using mujoco_stage::robots::GenericQuadrupedRobot;
 using BODY = SceneBuilder::BODY;
 
 /*********************************************

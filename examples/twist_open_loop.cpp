@@ -37,10 +37,12 @@ Run it from the directory that contains floating_box.xml (the build copies it ne
 #include <csignal>
 #include <iostream>
 
-using namespace DQ_robotics;
-using namespace mujoco_stage;
-using namespace Eigen;
+using DQ_robotics::DQ;
+using DQ_robotics::i_;
+using DQ_robotics::k_;
+using DQ_robotics::E_;
 using marinholab::sas::core::Clock;
+using mujoco_stage::Simulator;
 
 /*********************************************
  * SIGNAL HANDLER

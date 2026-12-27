@@ -26,11 +26,17 @@ The model of the UMIRobot is under the GPL-3.0-or-later, and so is this program 
 #include <csignal>
 #include <iostream>
 
-using namespace DQ_robotics;
-using namespace mujoco_stage;
-using namespace mujoco_stage::robots;
-using namespace Eigen;
+using DQ_robotics::DQ;
+using DQ_robotics::i_;
+using DQ_robotics::j_;
+using DQ_robotics::k_;
+using DQ_robotics::E_;
+using Eigen::VectorXd;
 using marinholab::sas::core::Clock;
+using mujoco_stage::RobotDescription;
+using mujoco_stage::SceneBuilder;
+using mujoco_stage::Simulator;
+using mujoco_stage::robots::UMIRobot;
 using RENDERER = Simulator::RENDERER;
 
 static std::atomic_bool kill_this_process(false);

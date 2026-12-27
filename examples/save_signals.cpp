@@ -22,10 +22,16 @@ See record_and_replay for an example that also shows the recording again in the 
 #include <cmath>
 #include <iostream>
 
-using namespace DQ_robotics;
-using namespace mujoco_stage;
-using namespace mujoco_stage::robots;
-using namespace Eigen;
+using DQ_robotics::DQ;
+using DQ_robotics::DQ_Kinematics;
+using DQ_robotics::DQ_SerialManipulatorDH;
+using DQ_robotics::j_;
+using DQ_robotics::k_;
+using Eigen::MatrixXd;
+using Eigen::VectorXd;
+using mujoco_stage::RobotDescription;
+using mujoco_stage::Simulator;
+using mujoco_stage::robots::GenericManipulatorRobot;
 
 
 int main()

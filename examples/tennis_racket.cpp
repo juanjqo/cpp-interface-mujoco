@@ -36,10 +36,17 @@ freely slowly changes with them (17% in one minute, in a similar case).
 #include <utility>
 #include <vector>
 
-using namespace DQ_robotics;
-using namespace mujoco_stage;
-using namespace Eigen;
+using DQ_robotics::DQ;
+using DQ_robotics::i_;
+using DQ_robotics::j_;
+using DQ_robotics::k_;
+using DQ_robotics::E_;
+using Eigen::Vector3d;
+using Eigen::VectorXd;
 using marinholab::sas::core::Clock;
+using mujoco_stage::Model;
+using mujoco_stage::SceneBuilder;
+using mujoco_stage::Simulator;
 using RF = Simulator::REFERENCE_FRAME;
 
 /*********************************************

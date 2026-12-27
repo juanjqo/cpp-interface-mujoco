@@ -55,10 +55,17 @@ Run it from the directory that contains the folder solar_system_scene (the build
 #include <string>
 #include <vector>
 
-using namespace DQ_robotics;
-using namespace mujoco_stage;
-using namespace Eigen;
+using DQ_robotics::DQ;
+using DQ_robotics::i_;
+using DQ_robotics::j_;
+using DQ_robotics::k_;
+using DQ_robotics::E_;
+using Eigen::Vector3d;
+using Eigen::Vector4d;
 using marinholab::sas::core::Clock;
+using mujoco_stage::Model;
+using mujoco_stage::SceneBuilder;
+using mujoco_stage::Simulator;
 using BODY = SceneBuilder::BODY;
 using RF = Simulator::REFERENCE_FRAME;
 

@@ -91,10 +91,11 @@ target_link_libraries(${YOUR_LIBRARY} PRIVATE
 #include <mujoco_stage/robots/GenericManipulatorRobot.h>
 #include <marinholab/sas/core/sas_clock.hpp>
 
-using namespace DQ_robotics;           // DQ, i_, j_, k_, E_, ...
-using namespace mujoco_stage;          // Simulator, RobotDescription
-using namespace mujoco_stage::robots;  // GenericManipulatorRobot
-using namespace Eigen;
+using DQ_robotics::DQ;
+using Eigen::VectorXd;
+using mujoco_stage::RobotDescription;
+using mujoco_stage::Simulator;
+using mujoco_stage::robots::GenericManipulatorRobot;
 
 int main()
 {
