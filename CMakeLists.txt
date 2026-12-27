@@ -43,7 +43,7 @@ endif()
 
 project(dqrobotics-interface-mujoco
         VERSION 1.15.3
-        DESCRIPTION "An unofficial DQ Robotics interface for C++20 to interact with Mujoco."
+        DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
         HOMEPAGE_URL "https://github.com/juanjqo/cpp-interface-mujoco"
         LANGUAGES CXX)
 

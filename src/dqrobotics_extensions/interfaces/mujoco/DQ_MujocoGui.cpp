@@ -7350,7 +7350,7 @@ void MujocoGui::_about_window()
         ImGui::SameLine(0, 14 * content_scale_);
         ImGui::BeginGroup();
         ImGui::TextColored(color(ACCENT), "cpp-interface-mujoco %s", DQ_MUJOCO_VERSION);
-        ImGui::TextUnformatted("An unofficial DQ Robotics interface for C++20 to interact with MuJoCo.\n"
+        ImGui::TextUnformatted("A C++ toolkit for MuJoCo to build scenes, and simulate and visualize robots.\n"
                                "It uses DQ Robotics but is not part of it.");
         link("https://github.com/juanjqo/cpp-interface-mujoco");
         ImGui::Spacing();

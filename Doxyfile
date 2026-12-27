@@ -16,7 +16,7 @@
 # Project
 #---------------------------------------------------------------------------
 PROJECT_NAME           = "cpp-interface-mujoco"
-PROJECT_BRIEF          = "An unofficial DQ Robotics interface for C++20 to interact with MuJoCo"
+PROJECT_BRIEF          = "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
 # The workflow sets it to the version in CMakeLists.txt (empty in local builds)
 PROJECT_NUMBER         = $(PROJECT_VERSION)
 PROJECT_LOGO           = docs/images/logo_small.svg

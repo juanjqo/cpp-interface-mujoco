@@ -11,7 +11,9 @@
 
 ![The demo example in the viewer, with the GUI: a humanoid, two manipulators, two quadrupeds and a mobile manipulator in a warehouse, drawn with Filament, with their trails, a floating window with the camera of the hand of the mobile manipulator, and plots of the errors of the controllers](docs/images/demo.gif)
 
-An unofficial C++20 interface between [DQ Robotics](https://dqrobotics.github.io) and [MuJoCo](https://mujoco.org), with [Dear ImGui](https://github.com/ocornut/imgui).
+A C++ toolkit for [MuJoCo](https://mujoco.org) to build scenes, simulate and control robots in real time, and visualize,
+record and replay simulations, with a GUI based on [Dear ImGui](https://github.com/ocornut/imgui). Poses are represented
+as unit dual quaternions, using [DQ Robotics](https://dqrobotics.github.io).
 
 Programs that use the library can be written in C++17.
 

@@ -38,10 +38,11 @@ Provides: ${mujoco:Provides}
 Recommends: libvulkan1,
  mesa-vulkan-drivers | vulkan-icd
 Suggests: ffmpeg
-Description: Unofficial DQ Robotics interface for C++20 to interact with MuJoCo
- cpp-interface-mujoco connects DQ Robotics (C++20) to MuJoCo: it loads and
- builds scenes, runs the simulation in real time, and reads and commands
- joints, bodies and cameras with dual quaternions.
+Description: C++ toolkit for MuJoCo: scenes, robot simulation and visualization
+ cpp-interface-mujoco is a C++ toolkit for MuJoCo to build scenes, simulate
+ and control robots in real time, and visualize, record and replay
+ simulations, with a GUI based on Dear ImGui. Poses are represented as unit
+ dual quaternions, using DQ Robotics.
  .
  This package ships the libraries, their headers and the CMake package
  dqrobotics-interface-mujoco, with dq_mujoco_embed_model() and the targets
