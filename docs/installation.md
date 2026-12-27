@@ -45,6 +45,19 @@ git clone https://github.com/juanjqo/mujoco_stage.git
 cd ~/git/mujoco_stage
 ```
 
+## Build script
+
+`build.sh` configures and builds everything in the folder `build`, on Linux and macOS. Its other options are those of CMake, below,
+which are kept for the next time:
+
+```shell
+./build.sh           # the library, the editor, the examples and the tests
+./build.sh --test    # and run the tests
+./build.sh -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=$HOME/opt
+```
+
+It does the steps 1 and 2 of the next sections (and 3, with `--test`). Then install it, as in the step 4.
+
 ## Sudo users
 
 ```shell

@@ -19,8 +19,8 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "Distance.h"
 #include "ElementValues.h"
 #include "Signals.h"
+#include "Cursors.h"
 #include "FileHistory.h"
-#include "HandCursor.h"
 #include "Messages.h"
 #include "Placement.h"
 #include "Preview.h"
@@ -263,27 +263,42 @@ public:
         button_middle_ = (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS);
         button_right_ = (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS);
         glfwGetCursorPos(window, &lastx_, &lasty_);
-        _set_hand_cursor(window, button_right_);
+        pressx_ = lastx_;
+        pressy_ = lasty_;
+        // The left button also selects, with a click: it has its cursor when it drags. See mouse_move()
+        if (button_right_)
+            _set_cursor(window, CURSOR::HAND);
+        else if (!button_left_ || cursor_ == CURSOR::HAND)
+            _set_cursor(window, CURSOR::ARROW);
     }
 
-    // A closed hand while the right button moves the camera, as if it held the scene. Main thread
-    void _set_hand_cursor(GLFWwindow* window, const bool& flag) {
-        if (flag == hand_cursor_shown_)
+    enum class CURSOR { ARROW, HAND, ROTATION };
+
+    // A closed hand while the right button moves the camera, as if it held the scene, and two curved arrows while the left one
+    // rotates it. Main thread
+    void _set_cursor(GLFWwindow* window, const CURSOR& cursor) {
+        if (cursor == cursor_)
             return;
-        if (flag && !hand_cursor_)
+        GLFWcursor* shown = nullptr;  // the arrow of the system
+        if (cursor != CURSOR::ARROW)
         {
-            int size = 24;
+            GLFWcursor*& made = cursor == CURSOR::HAND ? hand_cursor_ : rotation_cursor_;
+            if (!made)
+            {
+                int size = 24;
 #ifndef __APPLE__  // there, the size of a cursor is in points
-            float scale_x = 1, scale_y = 1;
-            glfwGetWindowContentScale(window, &scale_x, &scale_y);
-            size = std::clamp(static_cast<int>(std::lround(24*scale_x)), 24, 96);
+                float scale_x = 1, scale_y = 1;
+                glfwGetWindowContentScale(window, &scale_x, &scale_y);
+                size = std::clamp(static_cast<int>(std::lround(24*scale_x)), 24, 96);
 #endif
-            std::vector<unsigned char> pixels = closed_hand_image(size);
-            const GLFWimage image = {size, size, pixels.data()};
-            hand_cursor_ = glfwCreateCursor(&image, size/2, size/2);
+                std::vector<unsigned char> pixels = cursor == CURSOR::HAND ? closed_hand_image(size) : rotation_image(size);
+                const GLFWimage image = {size, size, pixels.data()};
+                made = glfwCreateCursor(&image, size/2, size/2);
+            }
+            shown = made;
         }
-        glfwSetCursor(window, flag ? hand_cursor_ : nullptr);  // nullptr: the arrow
-        hand_cursor_shown_ = flag;
+        glfwSetCursor(window, shown);
+        cursor_ = cursor;
     }
 
     // Mouse move handler
@@ -294,6 +309,9 @@ public:
 #endif
         if (!button_left_ && !button_middle_ && !button_right_)
             return;
+        constexpr double DRAG_THRESHOLD = 6;  // as that of the GUI: less than this is a click
+        if (button_left_ && !button_right_ && std::hypot(xpos - pressx_, ypos - pressy_) >= DRAG_THRESHOLD)
+            _set_cursor(window, CURSOR::ROTATION);
         double dx = xpos - lastx_;
         double dy = ypos - lasty_;
         lastx_ = xpos;
@@ -665,8 +683,10 @@ public:
     bool button_left_ = false;
     bool button_middle_ = false;
     bool button_right_ = false;
-    GLFWcursor* hand_cursor_ = nullptr;  // made the first time that it is shown
-    bool hand_cursor_shown_ = false;
+    double pressx_ = 0, pressy_ = 0;  // where the last button was pressed or released
+    CURSOR cursor_ = CURSOR::ARROW;
+    GLFWcursor* hand_cursor_ = nullptr;  // each one is made the first time that it is shown
+    GLFWcursor* rotation_cursor_ = nullptr;
     double lastx_{0};
     double lasty_{0};
 
@@ -816,6 +836,7 @@ public:
         // close the window, and GLFW if this is the last simulator using it
         if (window_) glfwDestroyWindow(window_);
         if (hand_cursor_) glfwDestroyCursor(hand_cursor_);
+        if (rotation_cursor_) glfwDestroyCursor(rotation_cursor_);
         _release_glfw();
 
         //free MuJoCo model and data

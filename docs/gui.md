@@ -32,8 +32,9 @@ model, and the version and the author of the library (a click opens About), as f
 
 ## Moving the camera with the mouse
 
-Drag in the 3D view with the left button to rotate the camera, and with the right button to move it: the cursor is a closed hand
-while the button is held. With Shift, it moves in the horizontal plane. The wheel, or a drag with the middle button, zooms.
+Drag in the 3D view with the left button to rotate the camera, and with the right button to move it. The cursor shows it: two
+curved arrows, or a closed hand. With Shift, the right button moves it in the horizontal
+plane. The wheel, or a drag with the middle button, zooms.
 
 ## Moving bodies with the mouse
 

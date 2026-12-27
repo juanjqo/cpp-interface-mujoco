@@ -198,7 +198,7 @@ set(TESTS
     recent_files
     library_folders
     library_robots
-    hand_cursor
+    camera_cursors
     place_dropped_objects
     trails_of_a_replay
     recording_from_several_threads

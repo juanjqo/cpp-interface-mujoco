@@ -39,8 +39,11 @@ function(mujoco_stage_embed_model target)
     # Lists cannot be passed through -D, so the assets are separated by "|"
     string(REPLACE ";" "|" assets "${ARG_ASSETS}")
 
+    # The stamp is always written, and the source only if it changes. Otherwise, files with a new date and the same content (e.g.,
+    # after changing the branch) would be embedded again in each build, or compiled again
     add_custom_command(
-        OUTPUT ${output}
+        OUTPUT ${output}.stamp
+        BYPRODUCTS ${output}
         COMMAND ${CMAKE_COMMAND}
                 -DOUTPUT=${output}
                 -DFUNCTION=${ARG_FUNCTION}
@@ -52,7 +55,7 @@ function(mujoco_stage_embed_model target)
         COMMENT "Embedding the MuJoCo model ${ARG_MAIN} (${ARG_FUNCTION})"
         VERBATIM
     )
-    target_sources(${target} PRIVATE ${output})
+    target_sources(${target} PRIVATE ${output} ${output}.stamp)
 endfunction()
 
 else()
@@ -116,5 +119,6 @@ ${assets_code}    return model;
 # Only touch the output when it changes, to avoid needless recompilation
 file(COPY_FILE ${OUTPUT}.tmp ${OUTPUT} ONLY_IF_DIFFERENT)
 file(REMOVE ${OUTPUT}.tmp)
+file(TOUCH ${OUTPUT}.stamp)
 
 endif()

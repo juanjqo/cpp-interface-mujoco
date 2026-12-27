@@ -62,8 +62,7 @@ Clone and install
 ```shell
 git clone https://github.com/juanjqo/mujoco_stage.git
 cd mujoco_stage
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # downloads MuJoCo: the first build takes a few minutes
-cmake --build build -j$(nproc)
+./build.sh   # downloads MuJoCo: the first build takes a few minutes
 sudo cmake --install build && sudo ldconfig
 ```
 
