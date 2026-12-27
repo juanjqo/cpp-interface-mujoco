@@ -37,10 +37,18 @@ side with the mouse. `mujoco_editor dodge_ball.mjrec` also opens the file.
 #include <thread>
 #include <vector>
 
-using namespace DQ_robotics;
-using namespace mujoco_stage;
-using namespace mujoco_stage::robots;
-using namespace Eigen;
+using DQ_robotics::DQ;
+using DQ_robotics::i_;
+using DQ_robotics::j_;
+using DQ_robotics::k_;
+using DQ_robotics::E_;
+using Eigen::Vector4d;
+using Eigen::VectorXd;
+using mujoco_stage::Model;
+using mujoco_stage::RobotDescription;
+using mujoco_stage::SceneBuilder;
+using mujoco_stage::Simulator;
+using mujoco_stage::robots::GenericHumanoidRobot;
 using BODY = SceneBuilder::BODY;
 using PANEL = Simulator::PANEL;
 

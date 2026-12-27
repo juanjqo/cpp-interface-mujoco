@@ -19,8 +19,8 @@ updated to be built with 2.0. The last version with the previous names is
 | `DQ_MujocoRobotDescription` | `mujoco_stage::RobotDescription` |
 | `GenericManipulatorRobot`, `UMIRobot`, ... | `mujoco_stage::robots::GenericManipulatorRobot`, ... |
 
-The robots are now in a namespace of their own: a program with `using namespace mujoco_stage;` also needs
-`using namespace mujoco_stage::robots;` to use them by their short names.
+The robots are now in a namespace of their own. To use the names without their namespace, declare each one, e.g.,
+`using mujoco_stage::Simulator;` and `using mujoco_stage::robots::UMIRobot;`.
 
 ## CMake
 
@@ -86,4 +86,5 @@ Other libraries also use the namespace `DQ_robotics_extensions` (e.g., those of 
 does not change. The command leaves out the files that do not use this library, but it changes the namespace of everything in
 the files that use both.
 
-Then check the changes with `git diff`, and add `using namespace mujoco_stage::robots;` where the program needs it.
+Then check the changes with `git diff`. A program that had `using namespace DQ_robotics_extensions;` also needs a declaration
+for each robot that it uses, e.g., `using mujoco_stage::robots::UMIRobot;`.

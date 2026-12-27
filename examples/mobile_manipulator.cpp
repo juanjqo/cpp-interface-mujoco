@@ -36,11 +36,23 @@ No model file is needed.
 #include <memory>
 #include <vector>
 
-using namespace DQ_robotics;
-using namespace mujoco_stage;
-using namespace mujoco_stage::robots;
-using namespace Eigen;
+using DQ_robotics::DQ;
+using DQ_robotics::DQ_DifferentialDriveRobot;
+using DQ_robotics::DQ_HolonomicBase;
+using DQ_robotics::DQ_SerialManipulatorDH;
+using DQ_robotics::DQ_WholeBody;
+using DQ_robotics::i_;
+using DQ_robotics::j_;
+using DQ_robotics::k_;
+using DQ_robotics::E_;
+using Eigen::MatrixXd;
+using Eigen::VectorXd;
 using marinholab::sas::core::Clock;
+using mujoco_stage::RobotDescription;
+using mujoco_stage::SceneBuilder;
+using mujoco_stage::Simulator;
+using mujoco_stage::robots::GenericDifferentialRobot;
+using mujoco_stage::robots::GenericManipulatorRobot;
 using TRAIL_SOURCE = Simulator::TRAIL_SOURCE;
 
 /*********************************************

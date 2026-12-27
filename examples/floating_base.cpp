@@ -30,11 +30,15 @@ The model is embedded in the robots library, so the example runs from any direct
 #include <csignal>
 #include <iostream>
 
-using namespace DQ_robotics;
-using namespace mujoco_stage;
-using namespace mujoco_stage::robots;
-using namespace Eigen;
+using DQ_robotics::DQ;
+using DQ_robotics::j_;
+using DQ_robotics::k_;
+using DQ_robotics::E_;
+using Eigen::VectorXd;
 using marinholab::sas::core::Clock;
+using mujoco_stage::RobotDescription;
+using mujoco_stage::Simulator;
+using mujoco_stage::robots::GenericQuadrupedRobot;
 
 /*********************************************
  * SIGNAL HANDLER

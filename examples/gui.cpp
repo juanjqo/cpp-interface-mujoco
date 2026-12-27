@@ -49,11 +49,17 @@ No model file is needed.
 #include <csignal>
 #include <iostream>
 
-using namespace DQ_robotics;
-using namespace mujoco_stage;
-using namespace mujoco_stage::robots;
-using namespace Eigen;
+using DQ_robotics::DQ;
+using DQ_robotics::i_;
+using DQ_robotics::j_;
+using DQ_robotics::k_;
+using DQ_robotics::E_;
+using Eigen::VectorXd;
 using marinholab::sas::core::Clock;
+using mujoco_stage::SceneBuilder;
+using mujoco_stage::Simulator;
+using mujoco_stage::robots::GenericManipulatorRobot;
+using mujoco_stage::robots::GenericQuadrupedRobot;
 using BODY = SceneBuilder::BODY;
 
 /*********************************************

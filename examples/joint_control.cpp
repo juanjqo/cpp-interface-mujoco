@@ -24,11 +24,11 @@ directory.
 #include <csignal>
 #include <iostream>
 
-using namespace DQ_robotics;
-using namespace mujoco_stage;
-using namespace mujoco_stage::robots;
-using namespace Eigen;
+using Eigen::VectorXd;
 using marinholab::sas::core::Clock;
+using mujoco_stage::RobotDescription;
+using mujoco_stage::Simulator;
+using mujoco_stage::robots::GenericManipulatorRobot;
 
 /*********************************************
  * SIGNAL HANDLER
