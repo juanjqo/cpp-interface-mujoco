@@ -18,8 +18,8 @@ as unit dual quaternions, using [DQ Robotics](https://dqrobotics.github.io).
 Programs that use the library can be written in C++17.
 
 > [!NOTE]
-> This project was called `cpp-interface-mujoco`. Its code keeps the previous names for now: the CMake package
-> `dqrobotics-interface-mujoco`, the namespace `DQ_robotics_extensions` and the classes `DQ_Mujoco...`.
+> This project was called `cpp-interface-mujoco`. Version 2.0 also changes the names in the code: see
+> [how to update your programs](docs/migration.md). The last version with the previous names is `v1.16.0`.
 
 ## Features
 
@@ -77,49 +77,50 @@ cd build/examples && ./demo
 
 ```cmake
 find_package(marinholab_sas_core REQUIRED)
-find_package(dqrobotics-interface-mujoco REQUIRED)
-target_link_libraries(${YOUR_LIBRARY} PRIVATE dqrobotics_extensions::interface-mujoco)
-# for the generic robot models (GenericManipulatorRobot below); it also links the interface
+find_package(mujoco_stage REQUIRED)
+target_link_libraries(${YOUR_LIBRARY} PRIVATE mujoco_stage::mujoco_stage)
+# for the generic robot models (GenericManipulatorRobot below); it also links the library
 target_link_libraries(${YOUR_LIBRARY} PRIVATE
-    dqrobotics_extensions::interface-mujoco-generic-robots
+    mujoco_stage::generic_robots
     marinholab::sas::core
 )
 ```
 
 ```cpp
-#include <dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h>
-#include <dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h>
+#include <mujoco_stage/Simulator.h>
+#include <mujoco_stage/robots/GenericManipulatorRobot.h>
 #include <marinholab/sas/core/sas_clock.hpp>
 
-using namespace DQ_robotics;             // DQ, i_, j_, k_, E_, ...
-using namespace DQ_robotics_extensions;  // DQ_MujocoInterface
+using namespace DQ_robotics;           // DQ, i_, j_, k_, E_, ...
+using namespace mujoco_stage;          // Simulator, RobotDescription
+using namespace mujoco_stage::robots;  // GenericManipulatorRobot
 using namespace Eigen;
 
 int main()
 {
-    const DQ_MujocoRobotDescription robot = GenericManipulatorRobot::description();
+    const RobotDescription robot = GenericManipulatorRobot::description();
 
-    DQ_MujocoInterface mi;
-    mi.load_model(robot.model);  // or, for your own model file: mi.load_model("my_robot.xml")
+    Simulator sim;
+    sim.load_model(robot.model);  // or, for your own model file: sim.load_model("my_robot.xml")
 
     const std::vector<std::string>& joints = robot.joint_names;
-    mi.reset_simulation(robot.home_keyframe);  // initial configuration from a keyframe
-    const VectorXd q_home = mi.get_joint_positions(joints);
+    sim.reset_simulation(robot.home_keyframe);  // initial configuration from a keyframe
+    const VectorXd q_home = sim.get_joint_positions(joints);
 
-    mi.start_simulation();  // the physics runs in real time in its own thread; the window draws itself
+    sim.start_simulation();  // the physics runs in real time in its own thread; the window draws itself
 
     marinholab::sas::core::Clock clock(0.002);  // your control loop: 500 Hz
     clock.init();
-    while (!mi.should_close_window())  // also processes the window events
+    while (!sim.should_close_window())  // also processes the window events
     {
-        VectorXd q = mi.get_joint_positions(joints);
-        VectorXd q_ref = q_home + VectorXd::Constant(joints.size(), 0.2*sin(mi.get_simulation_time()));
-        mi.set_joint_target_positions(joints, q_ref);  // drives the position actuators
+        VectorXd q = sim.get_joint_positions(joints);
+        VectorXd q_ref = q_home + VectorXd::Constant(joints.size(), 0.2*sin(sim.get_simulation_time()));
+        sim.set_joint_target_positions(joints, q_ref);  // drives the position actuators
 
-        DQ x = mi.get_site_pose(robot.end_effector_sites.at(0));  // site pose as a unit dual quaternion
+        DQ x = sim.get_site_pose(robot.end_effector_sites.at(0));  // site pose as a unit dual quaternion
         clock.update_and_sleep();
     }
-    mi.stop_simulation();
+    sim.stop_simulation();
 }
 ```
 
@@ -139,6 +140,7 @@ pacing the loop works too.)
 | [GUI and editor](docs/gui.md) | The panels, moving and adding objects, `mujoco_editor`, plots, screenshots and videos |
 | [Frames, trajectories and measurements](docs/visualization.md) | Reference frames, trails, center of mass, contacts, distances, support polygon |
 | [API summary](docs/api.md) | All the methods in a table |
+| [Updating to version 2.0](docs/migration.md) | The previous names of the code, and the new ones |
 | [Development](docs/development.md) | Running the tests, and building the documentation |
 
 The documentation of all the classes and methods is at

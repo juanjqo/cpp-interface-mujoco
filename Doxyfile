@@ -32,8 +32,8 @@ HTML_OUTPUT            = docs
 INPUT                  = README.md \
                          docs \
                          include \
-                         src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.cpp \
-                         src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.cpp \
+                         src/Simulator.cpp \
+                         src/SceneBuilder.cpp \
                          robots/include \
                          robots/src
 RECURSIVE              = YES

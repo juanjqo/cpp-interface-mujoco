@@ -1,3 +1,9 @@
+libmujoco-stage (26.12.00) noble; urgency=medium
+
+  * Rename the package, which was libdqrobotics-interface-mujoco.
+
+ -- Juan José Quiroz Omaña <juanjqogm@gmail.com>  Sun, 27 Dec 2026 12:00:00 +0000
+
 libdqrobotics-interface-mujoco (26.10.00) noble; urgency=medium
 
   * Initial Debian packaging.

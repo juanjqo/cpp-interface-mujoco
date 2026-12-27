@@ -7,8 +7,8 @@ What can be drawn in the window from the program, and what can be measured in th
 `set_view_mode()` chooses how the window draws the scene, as the buttons of the [GUI](gui.md):
 
 ```cpp
-using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
-mi.set_view_mode(VIEW_MODE::COLLISION);
+using VIEW_MODE = Simulator::VIEW_MODE;
+sim.set_view_mode(VIEW_MODE::COLLISION);
 ```
 
 | Mode | What is drawn |
@@ -32,8 +32,8 @@ does not wait for it. An image takes about 6 ms at 1920x1080 with an NVIDIA RTX 
 second; if the images take longer (e.g., in a 4K window, or without a GPU), it shows the last one, a bit late. Start and end this mode from the main thread:
 
 ```cpp
-if (DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT))
-    mi.set_view_mode(VIEW_MODE::REALISTIC);
+if (Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
+    sim.set_view_mode(VIEW_MODE::REALISTIC);
 ```
 
 The mode only changes the drawing of the window: neither the simulation nor the images of the cameras. It can be set
@@ -45,14 +45,14 @@ before `load_model()`, and it is kept when the scene is edited or another model 
 is shown:
 
 ```cpp
-using VIEW_OPTION = DQ_MujocoInterface::VIEW_OPTION;
+using VIEW_OPTION = Simulator::VIEW_OPTION;
 
-mi.set_view_option(VIEW_OPTION::CONTACT_POINTS, true);
-mi.set_view_option(VIEW_OPTION::SHADOWS, false);                          // also before load_model()
-mi.set_view_frames(DQ_MujocoInterface::VIEW_FRAMES::BODIES);              // the frames of the bodies
-mi.set_view_labels(DQ_MujocoInterface::VIEW_LABELS::JOINTS);              // the names of the joints
-mi.set_view_group(DQ_MujocoInterface::VIEW_GROUP::GEOMETRIES, 3, true);   // usually, the collision geometries
-mi.set_camera_view({0.5*k_, 2.0, 135, -20});                              // 2 m away from (0, 0, 0.5)
+sim.set_view_option(VIEW_OPTION::CONTACT_POINTS, true);
+sim.set_view_option(VIEW_OPTION::SHADOWS, false);                 // also before load_model()
+sim.set_view_frames(Simulator::VIEW_FRAMES::BODIES);              // the frames of the bodies
+sim.set_view_labels(Simulator::VIEW_LABELS::JOINTS);              // the names of the joints
+sim.set_view_group(Simulator::VIEW_GROUP::GEOMETRIES, 3, true);   // usually, the collision geometries
+sim.set_camera_view({0.5*k_, 2.0, 135, -20});                     // 2 m away from (0, 0, 0.5)
 ```
 
 The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`) and `PREVIEW_ENVIRONMENT` are kept when another
@@ -64,12 +64,12 @@ A light is a spotlight, or directional (as the sun). A model also has a headligh
 shadows. The brightness of all of them is that of their colors, and they add up: with many, the white parts look burnt.
 
 ```cpp
-mi.set_light_intensity("lamp", 0.3);    // larger than 0, and up to 1. The default of MuJoCo is 0.7
-mi.set_headlight_intensity(0.6);        // between 0 (off) and 1. The default of MuJoCo is 0.4
+sim.set_light_intensity("lamp", 0.3);    // larger than 0, and up to 1. The default of MuJoCo is 0.7
+sim.set_headlight_intensity(0.6);        // between 0 (off) and 1. The default of MuJoCo is 0.4
 
-auto lamp = mi.get_light_properties("lamp");
+auto lamp = sim.get_light_properties("lamp");
 lamp.color = {1, 0.9, 0.7};             // also its position, direction, shadows, ...
-mi.set_light_properties("lamp", lamp);
+sim.set_light_properties("lamp", lamp);
 ```
 
 The intensity is the largest component of the diffuse color. Changing it keeps the hue, and scales the ambient and specular
@@ -83,7 +83,7 @@ The file of a robot usually has no floor, and often no light: these are in the s
 well, `PREVIEW_ENVIRONMENT` draws what it does not have:
 
 ```cpp
-mi.set_view_option(VIEW_OPTION::PREVIEW_ENVIRONMENT, true);   // also before load_model(). On by default in the editor.
+sim.set_view_option(VIEW_OPTION::PREVIEW_ENVIRONMENT, true);   // also before load_model(). On by default in the editor.
 ```
 
 - **A floor**, if the model has no plane or height field. It is at z = 0, or at the lowest point of the model if a good part of
@@ -106,17 +106,17 @@ the XML: create it at runtime. Reference frames are only drawn, so they don't af
 
 ```cpp
 //                     name         axis length  axis width  opacity  label
-mi.add_reference_frame("x_desired", 0.2,         0.009,      0.5);   // created at the world origin
-mi.add_reference_frame("x");                                         // defaults: 0.1, 0.005, 1.0, true
+sim.add_reference_frame("x_desired", 0.2,         0.009,      0.5);   // created at the world origin
+sim.add_reference_frame("x");                                         // defaults: 0.1, 0.005, 1.0, true
 
-while (!mi.should_close_window())
+while (!sim.should_close_window())
 {
-    mi.set_reference_frame_pose("x_desired", x_desired);             // any unit dual quaternion
-    mi.set_reference_frame_pose("x", mi.get_site_pose("end_effector"));
+    sim.set_reference_frame_pose("x_desired", x_desired);             // any unit dual quaternion
+    sim.set_reference_frame_pose("x", sim.get_site_pose("end_effector"));
     ...
 }
 
-mi.remove_reference_frame("x_desired");
+sim.remove_reference_frame("x_desired");
 ```
 
 The axes are drawn as arrows (x red, y green, z blue) with the name as a label at the origin. Use the opacity to tell
@@ -129,17 +129,17 @@ Draw a path that you know (e.g., the desired one), or the trail that a body, a s
 moves. As the reference frames, they are only drawn in the window.
 
 ```cpp
-using TRAIL_SOURCE = DQ_MujocoInterface::TRAIL_SOURCE;
+using TRAIL_SOURCE = Simulator::TRAIL_SOURCE;
 
-mi.add_trajectory("path", points);                               // std::vector<DQ>, positions in the world
-mi.add_trajectory("plan", other_points, {1, 0, 0, 0.5}, 2.0);    // red, half transparent, 2 pixels wide
+sim.add_trajectory("path", points);                               // std::vector<DQ>, positions in the world
+sim.add_trajectory("plan", other_points, {1, 0, 0, 0.5}, 2.0);    // red, half transparent, 2 pixels wide
 
 // name, what it follows, what that is, max points (default: 500), min distance (default: 0.002 m)
-mi.add_trail_trajectory("x_trail", "end_effector", TRAIL_SOURCE::SITE);
-mi.add_trail_trajectory("d_trail", "x_desired", TRAIL_SOURCE::REFERENCE_FRAME, 2000, 0.005);
+sim.add_trail_trajectory("x_trail", "end_effector", TRAIL_SOURCE::SITE);
+sim.add_trail_trajectory("d_trail", "x_desired", TRAIL_SOURCE::REFERENCE_FRAME, 2000, 0.005);
 
-mi.clear_trajectory("x_trail");                                  // the trail starts again
-mi.remove_trajectory("path");
+sim.clear_trajectory("x_trail");                                  // the trail starts again
+sim.remove_trajectory("path");
 ```
 
 A trail adds a point when what it follows has moved the minimum distance, and keeps the last `max_points`: when it is
@@ -151,9 +151,9 @@ the last two arguments of both functions.
 
 ```cpp
 //                     body      radius  opacity  ground projection  radius of its disc
-mi.add_center_of_mass("pelvis",  0.05,   0.6,     true,              0.03);  // the defaults
-DQ p = mi.get_center_of_mass("pelvis");  // in the world, a pure quaternion
-mi.remove_center_of_mass("pelvis");
+sim.add_center_of_mass("pelvis",  0.05,   0.6,     true,              0.03);  // the defaults
+DQ p = sim.get_center_of_mass("pelvis");  // in the world, a pure quaternion
+sim.remove_center_of_mass("pelvis");
 ```
 
 It is the center of mass of the body and everything attached below it: the floating base gives the whole robot, and the
@@ -168,7 +168,7 @@ there is none), with a disc where it lands. Without its radius, the disc is 0.6 
 ## Contacts
 
 ```cpp
-for (const DQ_MujocoInterface::Contact& c : mi.get_contacts("arm_link6"))
+for (const Simulator::Contact& c : sim.get_contacts("arm_link6"))
     std::cout << c.body << " touches " << c.other_body << " at " << c.point << " with " << c.force << std::endl;
 ```
 
@@ -188,9 +188,9 @@ There can be several between the same two bodies, e.g., one at each corner of a 
 example, to grasp a crate (see [welds](scene_builder.md)) only if the arm touches it:
 
 ```cpp
-for (const auto& c : mi.get_contacts("arm_link6"))
+for (const auto& c : sim.get_contacts("arm_link6"))
     if (c.other_body == "crate")
-        mi.set_weld_enabled("grasp", true);
+        sim.set_weld_enabled("grasp", true);
 ```
 
 They are those of the last step: while the simulation runs, a program that reads them at a lower rate can miss a short
@@ -199,7 +199,7 @@ one.
 ## Distances
 
 ```cpp
-const DQ_MujocoInterface::Distance d = mi.get_distance("arm_base", "table");
+const Simulator::Distance d = sim.get_distance("arm_base", "table");
 std::cout << d.body << " is at " << d.distance << " m from " << d.other_body << std::endl;
 DQ to_the_table = d.other_point - d.point;  // the closest points, in the world (pure quaternions)
 ```
@@ -217,10 +217,10 @@ not supported.
 
 ```cpp
 //                      body      opacity of the area
-mi.add_support_polygon("pelvis",  0.35);  // the default
-std::vector<DQ> vertices = mi.get_support_polygon("pelvis");  // in the world, counterclockwise from above
-double margin = mi.get_stability_margin("pelvis");  // in meters, negative outside the polygon
-mi.remove_support_polygon("pelvis");
+sim.add_support_polygon("pelvis",  0.35);  // the default
+std::vector<DQ> vertices = sim.get_support_polygon("pelvis");  // in the world, counterclockwise from above
+double margin = sim.get_stability_margin("pelvis");  // in meters, negative outside the polygon
+sim.remove_support_polygon("pelvis");
 ```
 
 It is the convex hull, seen from above, of the contacts of the robot with its environment. MuJoCo computes them, so

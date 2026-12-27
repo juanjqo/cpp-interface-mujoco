@@ -12,14 +12,14 @@ Laboratory example: a room made for the realistic images (Filament), with differ
 The model (laboratory_scene/laboratory.xml) was made in Blender (see its README.md), and the program puts a UMIRobot of aluminium
 on the bench. It saves an image, laboratory.png, and shows the room in the window, where the robot moves.
 
-It needs a library built with DQ_MUJOCO_BUILD_FILAMENT (the default), and Vulkan on Linux.
+It needs a library built with MUJOCO_STAGE_BUILD_FILAMENT (the default), and Vulkan on Linux.
 
 The model of the UMIRobot is under the GPL-3.0-or-later, and so is this program if it is distributed built.
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/UMIRobot.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/SceneBuilder.h"
+#include "mujoco_stage/robots/UMIRobot.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
@@ -27,10 +27,11 @@ The model of the UMIRobot is under the GPL-3.0-or-later, and so is this program 
 #include <iostream>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
+using namespace mujoco_stage::robots;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
-using RENDERER = DQ_MujocoInterface::RENDERER;
+using RENDERER = Simulator::RENDERER;
 
 static std::atomic_bool kill_this_process(false);
 
@@ -55,9 +56,9 @@ static VectorXd movement(const double& t)
 int main()
 {
     std::signal(SIGINT, sig_int_handler);
-    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    if (!Simulator::is_renderer_available(RENDERER::FILAMENT))
     {
-        std::cout << "This example needs Filament: a library built with DQ_MUJOCO_BUILD_FILAMENT=ON (the default), and Vulkan "
+        std::cout << "This example needs Filament: a library built with MUJOCO_STAGE_BUILD_FILAMENT=ON (the default), and Vulkan "
                      "on Linux (e.g., sudo apt install mesa-vulkan-drivers)." << std::endl;
         return 0;
     }
@@ -65,10 +66,10 @@ int main()
     //--------------------------------------------------------------------------------------------
     // The laboratory, and a robot on its bench
     //--------------------------------------------------------------------------------------------
-    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 900);
-    mi.load_model("laboratory_scene/laboratory.xml");
-    DQ_MujocoRobotDescription robot;
-    mi.edit_scene([&robot](DQ_MujocoSceneBuilder& scene)
+    Simulator sim(Simulator::DISPLAY::WINDOW, "", 1600, 900);
+    sim.load_model("laboratory_scene/laboratory.xml");
+    RobotDescription robot;
+    sim.edit_scene([&robot](SceneBuilder& scene)
     {
         const DQ r = cos(-0.45) + k_*sin(-0.45);
         const DQ p = -0.22*i_ + 0.55*j_ + 0.902*k_;
@@ -81,31 +82,31 @@ int main()
             scene.set_roughness_map(body, "laboratory_scene/brushed_roughness.png");
         }
     });
-    mi.set_joint_positions(robot.joint_names, movement(0));
-    mi.set_joint_target_positions(robot.joint_names, movement(0));
+    sim.set_joint_positions(robot.joint_names, movement(0));
+    sim.set_joint_target_positions(robot.joint_names, movement(0));
 
     // Only the image: the menu View shows the panels again
-    using PANEL = DQ_MujocoInterface::PANEL;
+    using PANEL = Simulator::PANEL;
     for (const PANEL& panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,
                                PANEL::PROFILER, PANEL::PLOTS, PANEL::NAVIGATION_GIZMO, PANEL::MESSAGES})
-        mi.set_panel_visible(panel, false);
-    mi.set_site_frame_view(false);
-    mi.set_camera_view({-0.55*i_ + 0.74*j_ + 1.05*k_, 1.25, 128, -9});
+        sim.set_panel_visible(panel, false);
+    sim.set_site_frame_view(false);
+    sim.set_camera_view({-0.55*i_ + 0.74*j_ + 1.05*k_, 1.25, 128, -9});
 
-    mi.set_image_renderer(RENDERER::FILAMENT);
-    mi.save_screenshot("laboratory.png");
+    sim.set_image_renderer(RENDERER::FILAMENT);
+    sim.save_screenshot("laboratory.png");
     std::cout << "Saved laboratory.png" << std::endl;
-    mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::REALISTIC);  // the window
+    sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);  // the window
 
     //--------------------------------------------------------------------------------------------
     // The robot moves until the window is closed
     //--------------------------------------------------------------------------------------------
-    mi.start_simulation();
+    sim.start_simulation();
     Clock clock(0.002);
     clock.init();
-    while (!mi.should_close_window() && !kill_this_process)
+    while (!sim.should_close_window() && !kill_this_process)
     {
-        mi.set_joint_target_positions(robot.joint_names, movement(mi.get_simulation_time()));
+        sim.set_joint_target_positions(robot.joint_names, movement(sim.get_simulation_time()));
         clock.update_and_sleep();
     }
 }

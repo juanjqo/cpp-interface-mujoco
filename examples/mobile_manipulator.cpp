@@ -22,10 +22,10 @@ It also draws the desired path, the trails of the hand and of the base, and the 
 No model file is needed.
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericDifferentialRobot.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/SceneBuilder.h"
+#include "mujoco_stage/robots/GenericDifferentialRobot.h"
+#include "mujoco_stage/robots/GenericManipulatorRobot.h"
 #include <dqrobotics/robot_modeling/DQ_WholeBody.h>
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
@@ -37,10 +37,11 @@ No model file is needed.
 #include <vector>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
+using namespace mujoco_stage::robots;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
-using TRAIL_SOURCE = DQ_MujocoInterface::TRAIL_SOURCE;
+using TRAIL_SOURCE = Simulator::TRAIL_SOURCE;
 
 /*********************************************
  * SIGNAL HANDLER
@@ -129,10 +130,10 @@ class MobileManipulator
 public:
     /// @param x_mount Pose of the base of the arm, seen from the mobile base. The configuration of the arm
     ///        at this moment is the folded one, which it keeps when it can
-    MobileManipulator(DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& base,
-                      const DQ_MujocoRobotDescription& arm, const DQ& x_mount)
-        : mi_(mi), base_(base), arm_(arm), wheels_(GenericDifferentialRobot::kinematics()),
-          body_(whole_body(x_mount)), q_folded_(mi.get_joint_positions(arm.joint_names)), q_target_(q_folded_)
+    MobileManipulator(Simulator& sim, const RobotDescription& base,
+                      const RobotDescription& arm, const DQ& x_mount)
+        : sim_(sim), base_(base), arm_(arm), wheels_(GenericDifferentialRobot::kinematics()),
+          body_(whole_body(x_mount)), q_folded_(sim.get_joint_positions(arm.joint_names)), q_target_(q_folded_)
     {
     }
 
@@ -140,17 +141,17 @@ public:
     void restart()
     {
         q_target_ = q_folded_;
-        mi_.set_joint_positions(arm_.joint_names, q_target_);
-        mi_.set_joint_target_positions(arm_.joint_names, q_target_);
+        sim_.set_joint_positions(arm_.joint_names, q_target_);
+        sim_.set_joint_target_positions(arm_.joint_names, q_target_);
     }
 
     /// The configuration: x, y and phi of the base, and the joints of the arm
     VectorXd get_configuration() const
     {
-        const DQ x_base = mi_.get_base_pose(base_.floating_base);
+        const DQ x_base = sim_.get_base_pose(base_.floating_base);
         const DQ p = x_base.translation(), r = x_base.P();
         VectorXd q(9);
-        q << p.q(1), p.q(2), 2*std::atan2(r.q(3), r.q(0)), mi_.get_joint_positions(arm_.joint_names);
+        q << p.q(1), p.q(2), 2*std::atan2(r.q(3), r.q(0)), sim_.get_joint_positions(arm_.joint_names);
         return q;
     }
 
@@ -191,9 +192,9 @@ public:
         limits << 12, 12, VectorXd::Constant(6, 2.0);  // rad/s
         u /= std::max(1.0, u.cwiseQuotient(limits).cwiseAbs().maxCoeff());
 
-        mi_.set_joint_target_velocities(base_.joint_names, u.head(2));
+        sim_.set_joint_target_velocities(base_.joint_names, u.head(2));
         q_target_ = limit_targets(q_target_ + SAMPLING_TIME*u.tail(6), q.tail(6));  // the arm has position actuators
-        mi_.set_joint_target_positions(arm_.joint_names, q_target_);
+        sim_.set_joint_target_positions(arm_.joint_names, q_target_);
     }
 
 private:
@@ -206,8 +207,8 @@ private:
         return body;
     }
 
-    DQ_MujocoInterface& mi_;
-    DQ_MujocoRobotDescription base_, arm_;
+    Simulator& sim_;
+    RobotDescription base_, arm_;
     DQ_DifferentialDriveRobot wheels_;
     DQ_WholeBody body_;
     VectorXd q_folded_;
@@ -222,7 +223,7 @@ int main()
     //--------------------------------------------------------------------------------------------
     // Build the scene
     //--------------------------------------------------------------------------------------------
-    DQ_MujocoSceneBuilder scene("mobile_manipulator");
+    SceneBuilder scene("mobile_manipulator");
     scene.add_floor();
     scene.add_light("sun", 4*k_, DQ(0, 0.36, 0, -1), true);
 
@@ -236,13 +237,13 @@ int main()
                                       pose(r_start, r_start*(-reach*i_)*conj(r_start)));
     const auto arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_", x_mount, base.floating_base);
 
-    DQ_MujocoInterface mi;
-    mi.load_model(scene.build());
-    mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
-    mi.reset_simulation("home");
-    mi.set_joint_positions(arm.joint_names, q_folded);
-    mi.set_joint_target_positions(arm.joint_names, q_folded);
-    mi.set_site_frame_view(false);
+    Simulator sim;
+    sim.load_model(scene.build());
+    sim.set_panel_visible(Simulator::PANEL::MESSAGES, false);  // this example has no messages
+    sim.reset_simulation("home");
+    sim.set_joint_positions(arm.joint_names, q_folded);
+    sim.set_joint_target_positions(arm.joint_names, q_folded);
+    sim.set_site_frame_view(false);
 
     //--------------------------------------------------------------------------------------------
     // The desired path, the trails and the frames of the hand
@@ -250,25 +251,25 @@ int main()
     std::vector<DQ> path;
     for (int i = 0; i <= 200; i++)
         path.push_back(position(2*M_PI*i/200));
-    mi.add_trajectory("path", path, {0.2, 0.8, 1.0, 0.5});
-    mi.add_trail_trajectory("hand trail", arm.end_effector_sites.at(0), TRAIL_SOURCE::SITE, 2000, 0.01,
-                            {1.0, 0.8, 0.1, 1.0});
-    mi.add_trail_trajectory("base trail", base.floating_base, TRAIL_SOURCE::BODY, 2000, 0.01, {0.3, 0.9, 0.3, 0.8});
-    mi.add_reference_frame("desired", 0.18, 0.008, 0.4, false);
-    mi.add_reference_frame("hand", 0.14, 0.005);
-    mi.add_support_polygon(base.floating_base);
+    sim.add_trajectory("path", path, {0.2, 0.8, 1.0, 0.5});
+    sim.add_trail_trajectory("hand trail", arm.end_effector_sites.at(0), TRAIL_SOURCE::SITE, 2000, 0.01,
+                             {1.0, 0.8, 0.1, 1.0});
+    sim.add_trail_trajectory("base trail", base.floating_base, TRAIL_SOURCE::BODY, 2000, 0.01, {0.3, 0.9, 0.3, 0.8});
+    sim.add_reference_frame("desired", 0.18, 0.008, 0.4, false);
+    sim.add_reference_frame("hand", 0.14, 0.005);
+    sim.add_support_polygon(base.floating_base);
 
     //--------------------------------------------------------------------------------------------
     // Run it in real time
     //--------------------------------------------------------------------------------------------
-    MobileManipulator robot(mi, base, arm, x_mount);
-    mi.start_simulation();
+    MobileManipulator robot(sim, base, arm, x_mount);
+    sim.start_simulation();
     double next_print_time = 1.0, previous_time = 0.0;
     Clock clock(SAMPLING_TIME);
     clock.init();
-    while (!mi.should_close_window() && !kill_this_process)
+    while (!sim.should_close_window() && !kill_this_process)
     {
-        const double t = mi.get_simulation_time();
+        const double t = sim.get_simulation_time();
         if (t < previous_time)  // the simulation was reset (e.g., in the GUI): the controller also starts again
         {
             robot.restart();
@@ -280,19 +281,19 @@ int main()
         robot.update(x_desired, desired_pose_derivative(t));
 
         const DQ x_hand = robot.get_hand_pose();
-        mi.set_reference_frame_pose("desired", x_desired);
-        mi.set_reference_frame_pose("hand", x_hand);
+        sim.set_reference_frame_pose("desired", x_desired);
+        sim.set_reference_frame_pose("hand", x_hand);
 
         if (t >= next_print_time)
         {
             std::cout << "t = " << t << "  distance from the hand to its desired position: "
                       << 1000*vec4(x_desired.translation() - x_hand.translation()).norm()
-                      << " mm, stability margin: " << 1000*mi.get_stability_margin(base.floating_base) << " mm"
+                      << " mm, stability margin: " << 1000*sim.get_stability_margin(base.floating_base) << " mm"
                       << std::endl;
             next_print_time += 1.0;
         }
         clock.update_and_sleep();
     }
-    mi.stop_simulation();
+    sim.stop_simulation();
     return 0;
 }

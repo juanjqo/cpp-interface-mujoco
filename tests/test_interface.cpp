@@ -6,7 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 /**
-Tests for DQ_MujocoInterface.
+Tests for Simulator.
 
 Each test is a function registered in tests_. Run all of them with
     ./test_interface
@@ -22,18 +22,18 @@ window_screenshots, window_recording, size_of_the_frames_in_window, plots_in_win
 ffmpeg (it is skipped without it).
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericDifferentialRobot.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/SceneBuilder.h"
+#include "mujoco_stage/robots/GenericDifferentialRobot.h"
+#include "mujoco_stage/robots/GenericHumanoidRobot.h"
+#include "mujoco_stage/robots/GenericManipulatorRobot.h"
 #ifdef HAS_UMIROBOT
-#include "dqrobotics_extensions/interfaces/mujoco/robots/UMIRobot.h"
+#include "mujoco_stage/robots/UMIRobot.h"
 #endif
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
-#include "DQ_MujocoMessages.h"  // internal: the log of the messages
-#include "DQ_MujocoPreview.h"  // internal: the light and the floor that are only drawn
-#include "DQ_MujocoSignals.h"  // internal: the samples of the plots
+#include "mujoco_stage/robots/GenericQuadrupedRobot.h"
+#include "Messages.h"  // internal: the log of the messages
+#include "Preview.h"  // internal: the light and the floor that are only drawn
+#include "Signals.h"  // internal: the samples of the plots
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
@@ -53,12 +53,13 @@ ffmpeg (it is skipped without it).
 #include <thread>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
+using namespace mujoco_stage::robots;
 using namespace Eigen;
 
-static constexpr auto HEADLESS = DQ_MujocoInterface::DISPLAY::HEADLESS;
+static constexpr auto HEADLESS = Simulator::DISPLAY::HEADLESS;
 // The old name of DISPLAY
-static_assert(DQ_MujocoInterface::RENDERING::HEADLESS == HEADLESS);
+static_assert(Simulator::RENDERING::HEADLESS == HEADLESS);
 
 /*********************************************
  * MINIMAL TEST HELPERS
@@ -133,7 +134,7 @@ static void sleep_for(const double& seconds)
  * @brief simulate_for waits until a running simulation advances some time, for what does not depend on real time: a computer
  *        that wakes up the threads late (e.g., a virtual machine) simulates less than what it sleeps. It waits 10 s at most.
  */
-static void simulate_for(const DQ_MujocoInterface& mi, const double& seconds)
+static void simulate_for(const Simulator& mi, const double& seconds)
 {
     const double end = mi.get_simulation_time() + seconds;
     const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -142,7 +143,7 @@ static void simulate_for(const DQ_MujocoInterface& mi, const double& seconds)
 }
 
 // Lets the viewer thread draw for a while, processing the window events as a main loop would
-static void show_for(const DQ_MujocoInterface& mi, const double& seconds)
+static void show_for(const Simulator& mi, const double& seconds)
 {
     const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
     while (std::chrono::steady_clock::now() < end)
@@ -164,7 +165,7 @@ static DQ test_pose()
 
 static void joint_positions_readable_after_set()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     // No simulation step in between: the values must be visible immediately
     mi.set_joint_positions({"hinge", "hinge2"}, vec({0.3, -0.7}));
@@ -175,7 +176,7 @@ static void joint_positions_readable_after_set()
 
 static void size_mismatch_throws()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     const std::vector<std::string> joints = {"hinge", "hinge2"};
     CHECK_THROWS(std::invalid_argument, mi.set_joint_positions(joints, vec({0.1})));
@@ -186,7 +187,7 @@ static void size_mismatch_throws()
 
 static void site_follows_moving_body()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     // "tip" is 0.3 m along the x axis of the arm, which rotates about z at height 0.5
     mi.set_joint_positions({"hinge"}, vec({M_PI/2}));
@@ -198,7 +199,7 @@ static void site_follows_moving_body()
 
 static void set_site_pose_on_worldbody_persists()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     // "world_site" is declared at the body origin, which MuJoCo flags as "same frame as the body"
     const DQ x = test_pose();
@@ -211,7 +212,7 @@ static void set_site_pose_on_worldbody_persists()
 
 static void set_site_pose_on_moving_body()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     mi.set_joint_positions({"hinge"}, vec({0.4}));
     const DQ x = test_pose();
@@ -230,7 +231,7 @@ static void set_site_pose_on_moving_body()
 
 static void joint_force_with_free_joint()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     // "hinge" has joint id 1 but DoF address 6, because the free joint before it has 6 DoFs
     mi.set_joint_target_forces({"hinge"}, vec({3.0}));
@@ -240,7 +241,7 @@ static void joint_force_with_free_joint()
 
 static void actuator_lookup_ignores_tendon_actuators()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     // The first actuator drives tendon 1, and "hinge" is joint 1. The command must reach
     // "hinge_motor", not "tendon_motor" (which would push on hinge2 through the tendon).
@@ -252,7 +253,7 @@ static void actuator_lookup_ignores_tendon_actuators()
 
 static void load_error_includes_mujoco_message()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     try
     {
         mi.load_model("malformed.xml");
@@ -269,7 +270,7 @@ static void load_error_includes_mujoco_message()
 
 static void reset_restores_joints_and_sites()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     const DQ site0 = mi.get_site_pose("world_site");
 
@@ -288,7 +289,7 @@ static void load_model_twice()
 {
     // Windowed, to check that the window and render context are reused for the new model
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.load_model("test_scene.xml");
     mi.get_joint_positions({"hinge"});  // caches the handle of "hinge"
 
@@ -306,13 +307,13 @@ static void destroy_without_loading()
     // Smoke test: the destructor must not free visualization structures that were never
     // initialized. Reading uninitialized memory is undefined behavior, so a regression may not
     // crash every time; run this test under valgrind to check it thoroughly.
-    DQ_MujocoInterface mi;
+    Simulator mi;
 }
 
 static void headless_mode_needs_no_display()
 {
     // CTest runs this test without DISPLAY and WAYLAND_DISPLAY, so opening a window would fail
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     mi.set_joint_target_positions({"hinge2"}, vec({0.5}));
     for (int i = 0; i < 100; i++)
@@ -324,7 +325,7 @@ static void headless_mode_needs_no_display()
 static void reference_frames_api()
 {
     // Works without a model, and in HEADLESS mode (frames are stored, not drawn)
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.add_reference_frame("x_desired", 0.2, 0.01, 0.4, false);
     CHECK_NEAR(pose_error(mi.get_reference_frame_pose("x_desired"), DQ(1)), 0.0);
 
@@ -359,7 +360,7 @@ static void reference_frames_more_than_scene_capacity()
     // 1000 labeled frames need 4000 geoms, more than the scene holds: the extra frames
     // must be skipped without crashing or corrupting the rendering
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.load_model("test_scene.xml");
     for (int i = 0; i < 1000; i++)
     {
@@ -372,12 +373,12 @@ static void reference_frames_more_than_scene_capacity()
     CHECK(glfw_errors == 0);
 }
 
-using TRAIL = DQ_MujocoInterface::TRAIL_SOURCE;
+using TRAIL = Simulator::TRAIL_SOURCE;
 
 static void trajectories_api()
 {
     // Works without a model, and in HEADLESS mode (trajectories are stored, not drawn)
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     const std::vector<DQ> points = {0.1*i_, i_, i_ + 2*j_ - 0.5*k_};
     mi.add_trajectory("path", points, {0, 1, 0, 0.5}, 2.0);
     const std::vector<DQ> stored = mi.get_trajectory("path");
@@ -418,7 +419,7 @@ static void trajectories_api()
 
 static void trail_buffer()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.add_reference_frame("x");
     auto move_to = [&mi](const double& x) { mi.set_reference_frame_pose("x", 1 + 0.5*E_*(x*i_)); };
     mi.add_trail_trajectory("trail", "x", TRAIL::REFERENCE_FRAME, 5, 0.01);
@@ -454,9 +455,9 @@ static void trail_buffer()
 
 static void trails_follow_their_sources()
 {
-    DQ_MujocoInterface mi(HEADLESS);
-    DQ_MujocoSceneBuilder scene("trails");
-    scene.add_sphere("ball", 1 + 0.5*E_*(2*k_), 0.05, DQ_MujocoSceneBuilder::BODY::FREE);
+    Simulator mi(HEADLESS);
+    SceneBuilder scene("trails");
+    scene.add_sphere("ball", 1 + 0.5*E_*(2*k_), 0.05, SceneBuilder::BODY::FREE);
     mi.load_model(scene.build());
     mi.add_trail_trajectory("body", "ball", TRAIL::BODY, 1000, 0.0);
 
@@ -488,10 +489,10 @@ static void trails_follow_their_sources()
 
 static void trails_after_edits_and_loads()
 {
-    DQ_MujocoInterface mi(HEADLESS);
-    DQ_MujocoSceneBuilder scene("trails");
-    scene.add_sphere("a", DQ(1), 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
-    scene.add_sphere("b", 1 + 0.5*E_*j_, 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
+    Simulator mi(HEADLESS);
+    SceneBuilder scene("trails");
+    scene.add_sphere("a", DQ(1), 0.05, SceneBuilder::BODY::KINEMATIC);
+    scene.add_sphere("b", 1 + 0.5*E_*j_, 0.05, SceneBuilder::BODY::KINEMATIC);
     scene.add_site("s", 1 + 0.5*E_*k_);
     mi.load_model(scene.build());
     mi.add_reference_frame("x");
@@ -501,7 +502,7 @@ static void trails_after_edits_and_loads()
     mi.add_trail_trajectory("trail_x", "x", TRAIL::REFERENCE_FRAME);
 
     // "b" has another id after "a" is removed: its trail still follows it
-    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.remove("a"); });
+    mi.edit_scene([](SceneBuilder& s) { s.remove("a"); });
     mi.set_body_pose("b", 1 + 0.5*E_*(3*j_));
     CHECK(mi.get_trajectory("trail_b").size() == 2);
     CHECK_NEAR(mi.get_trajectory("trail_b").back().q(2), 3.0);
@@ -509,8 +510,8 @@ static void trails_after_edits_and_loads()
     CHECK_NEAR(mi.get_trajectory("trail_s").back().q(3), 4.0);
 
     // The trail of "a" stays, but it does not follow a new body with the same name
-    mi.edit_scene([](DQ_MujocoSceneBuilder& s) {
-        s.add_sphere("a", DQ(1), 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC); });
+    mi.edit_scene([](SceneBuilder& s) {
+        s.add_sphere("a", DQ(1), 0.05, SceneBuilder::BODY::KINEMATIC); });
     mi.set_body_pose("a", 1 + 0.5*E_*(5*i_));
     CHECK(mi.get_trajectory("trail_a").size() == 1);
 
@@ -532,7 +533,7 @@ static void trajectories_in_window()
     // More points than the geoms that fit in the scene, and a trail that grows while it is drawn, with
     // and without the GUI
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.load_model("test_scene.xml");
     std::vector<DQ> points;
     for (int i = 0; i < 20000; i++)
@@ -543,7 +544,7 @@ static void trajectories_in_window()
     mi.start_simulation();
     for (const bool gui : {false, true})
     {
-        if (gui && !DQ_MujocoInterface::is_gui_available())
+        if (gui && !Simulator::is_gui_available())
             continue;
         mi.set_gui_enabled(gui);
         for (int i = 0; i < 300; i++)
@@ -558,9 +559,9 @@ static void trajectories_in_window()
 }
 
 // A floating base with a mass of 1 kg at x = -1, and a link with 3 kg at x = 1 that turns about the base
-static DQ_MujocoModel two_masses()
+static Model two_masses()
 {
-    DQ_MujocoModel model;
+    Model model;
     model.name = "two_masses.xml";
     model.xml = R"(<mujoco model="two masses">
       <worldbody>
@@ -580,7 +581,7 @@ static DQ_MujocoModel two_masses()
 
 static void center_of_mass()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(two_masses());
     auto check = [&mi](const std::string& body, const DQ& p) {
         CHECK_NEAR(vec8(mi.get_center_of_mass(body) - p).norm(), 0.0);
@@ -613,14 +614,14 @@ static void center_of_mass()
 
 static void center_of_mass_after_edits_and_loads()
 {
-    DQ_MujocoInterface mi(HEADLESS);
-    DQ_MujocoSceneBuilder scene("masses");
-    scene.add_sphere("a", DQ(1), 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
-    scene.add_sphere("b", 1 + 0.5*E_*j_, 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
+    Simulator mi(HEADLESS);
+    SceneBuilder scene("masses");
+    scene.add_sphere("a", DQ(1), 0.05, SceneBuilder::BODY::KINEMATIC);
+    scene.add_sphere("b", 1 + 0.5*E_*j_, 0.05, SceneBuilder::BODY::KINEMATIC);
     mi.load_model(scene.build());
     mi.add_center_of_mass("a");
     mi.add_center_of_mass("b");
-    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.remove("a"); });
+    mi.edit_scene([](SceneBuilder& s) { s.remove("a"); });
     CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("a"));  // removed with its body
     mi.set_body_pose("b", 1 + 0.5*E_*(3*j_));
     CHECK_NEAR(mi.get_center_of_mass("b").q(2), 3.0);
@@ -634,13 +635,13 @@ static void center_of_mass_after_edits_and_loads()
 static void center_of_mass_in_window()
 {
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.load_model(two_masses());
     mi.set_center_of_mass_view(true);
     mi.start_simulation();
     for (const bool gui : {false, true})
     {
-        if (gui && !DQ_MujocoInterface::is_gui_available())
+        if (gui && !Simulator::is_gui_available())
             continue;
         mi.set_gui_enabled(gui);
         show_for(mi, 0.2);
@@ -654,9 +655,9 @@ static void center_of_mass_in_window()
 
 // A robot with two flat feet, which stands with its center of mass 4 cm in front of its center, and a wall
 // in front of its arm. A box lies on its trunk.
-static DQ_MujocoModel biped()
+static Model biped()
 {
-    DQ_MujocoModel model;
+    Model model;
     model.name = "biped.xml";
     model.xml = R"(<mujoco>
       <worldbody>
@@ -686,7 +687,7 @@ static DQ_MujocoModel biped()
 
 static void support_polygon()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(biped());
     // The vertices, within 2 mm, counterclockwise
     auto check = [&mi](const std::string& body, const std::vector<DQ>& expected) {
@@ -764,8 +765,8 @@ static void support_polygon()
 
 static void support_polygon_of_a_quadruped()
 {
-    const DQ_MujocoRobotDescription robot = GenericQuadrupedRobot::description();
-    DQ_MujocoInterface mi(HEADLESS);
+    const RobotDescription robot = GenericQuadrupedRobot::description();
+    Simulator mi(HEADLESS);
     mi.load_model(robot.model);
     mi.reset_simulation(robot.home_keyframe);
     for (int i = 0; i < 500; i++)
@@ -784,14 +785,14 @@ static void support_polygon_of_a_quadruped()
 
 static void support_polygon_after_edits_and_loads()
 {
-    DQ_MujocoInterface mi(HEADLESS);
-    DQ_MujocoSceneBuilder scene("supports");
-    scene.add_sphere("a", 1 + 0.5*E_*k_, 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
-    scene.add_sphere("b", 1 + 0.5*E_*(j_ + k_), 0.05, DQ_MujocoSceneBuilder::BODY::KINEMATIC);
+    Simulator mi(HEADLESS);
+    SceneBuilder scene("supports");
+    scene.add_sphere("a", 1 + 0.5*E_*k_, 0.05, SceneBuilder::BODY::KINEMATIC);
+    scene.add_sphere("b", 1 + 0.5*E_*(j_ + k_), 0.05, SceneBuilder::BODY::KINEMATIC);
     mi.load_model(scene.build());
     mi.add_support_polygon("a");
     mi.add_support_polygon("b");
-    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.remove("a"); });
+    mi.edit_scene([](SceneBuilder& s) { s.remove("a"); });
     CHECK_THROWS(std::runtime_error, mi.remove_support_polygon("a"));  // removed with its body
     mi.remove_support_polygon("b");  // it was kept
 
@@ -803,12 +804,12 @@ static void support_polygon_after_edits_and_loads()
 static void support_polygon_in_window()
 {
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.load_model(biped());
     mi.start_simulation();
     for (const bool gui : {false, true})
     {
-        if (gui && !DQ_MujocoInterface::is_gui_available())
+        if (gui && !Simulator::is_gui_available())
             continue;
         mi.set_gui_enabled(gui);
         mi.add_support_polygon("pelvis");
@@ -829,10 +830,10 @@ static void support_polygon_in_window()
 static void two_interfaces_at_once()
 {
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoInterface a;
+    Simulator a;
     a.load_model("test_scene.xml");
     {
-        DQ_MujocoInterface b;
+        Simulator b;
         b.load_model("pendulum.xml");
         b.start_simulation();
         show_for(a, 0.1);  // both viewers draw, and b runs in real time
@@ -847,7 +848,7 @@ static void two_interfaces_at_once()
 
 static void base_pose_set_and_get()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("floating_base.xml");
     const DQ x = test_pose();
     mi.set_base_pose("base", x);
@@ -867,7 +868,7 @@ static void base_pose_set_and_get()
 
 static void base_twist_matches_motion()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("floating_base.xml");
     // A rotated base away from the origin, so that mixing up the frames of the free joint
     // velocity (linear: world, angular: body) or forgetting cross(p, w) changes the result
@@ -893,7 +894,7 @@ static void base_twist_reference_frames()
 {
     // Checks the frame conventions stated in the documentation of get/set_base_twist() against
     // one step of the free motion (no gravity, small timestep)
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("floating_base.xml");
     const DQ x0 = test_pose();
     const DQ r0 = x0.P();
@@ -919,7 +920,7 @@ static void base_twist_reference_frames()
 
     // BODY_FRAME: the twist is Ad(conj(x), xi), made of the angular velocity and the velocity of
     // the body origin, both expressed in the body frame
-    using RF = DQ_MujocoInterface::REFERENCE_FRAME;
+    using RF = Simulator::REFERENCE_FRAME;
     const DQ v = 0.2*i_ + 0.1*j_ - 0.4*k_;
     const DQ xi = w + E_*(v + cross(p0, w));
     mi.set_base_pose("base", x0);
@@ -954,7 +955,7 @@ static void base_twist_reference_frames()
 
 static void base_falls_under_gravity()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     // "box" starts at (1, 1, 1) at rest, with nothing below it
     const int steps = 100;
@@ -971,7 +972,7 @@ static void base_falls_under_gravity()
 
 static void joint_methods_reject_free_and_ball_joints()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     CHECK_THROWS(std::invalid_argument, mi.get_joint_positions({"box_free"}));
     CHECK_THROWS(std::invalid_argument, mi.set_joint_positions({"box_free"}, vec({0.1})));
@@ -995,7 +996,7 @@ static void joint_methods_reject_free_and_ball_joints()
 
 static void joint_and_floating_base_names()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     CHECK((mi.get_joint_names() == std::vector<std::string>{"box_free", "hinge", "hinge2"}));
     CHECK((mi.get_joint_names(true) == std::vector<std::string>{"hinge", "hinge2"}));
@@ -1012,7 +1013,7 @@ static void joint_and_floating_base_names()
 
 static void reset_to_keyframe()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("floating_base.xml");
     for (int i = 0; i < 10; i++)
         mi.trigger_next_simulation_step();
@@ -1038,11 +1039,11 @@ static std::vector<unsigned char> bytes(const std::string& text)
     return std::vector<unsigned char>(text.begin(), text.end());
 }
 
-static DQ_MujocoModel in_memory_model()
+static Model in_memory_model()
 {
     // An <include> file and a mesh under meshdir: both must be found in memory. The tests run in
     // tests/models, where neither "parts/" nor "meshes/" exist, so nothing can come from disk.
-    DQ_MujocoModel model;
+    Model model;
     model.name = "in_memory.xml";
     model.xml = R"(<mujoco model="in memory">
                      <compiler meshdir="meshes"/>
@@ -1062,7 +1063,7 @@ static DQ_MujocoModel in_memory_model()
 
 static void load_model_from_memory()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(in_memory_model());
     CHECK(mi.get_joint_names() == std::vector<std::string>{"included_hinge"});
     mi.set_joint_positions({"included_hinge"}, vec({0.4}));
@@ -1077,22 +1078,22 @@ static void load_model_from_memory()
 
 static void load_model_from_memory_errors()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
 
-    DQ_MujocoModel no_name = in_memory_model();
+    Model no_name = in_memory_model();
     no_name.name = "";
     CHECK_THROWS(std::invalid_argument, mi.load_model(no_name));
 
-    DQ_MujocoModel no_xml = in_memory_model();
+    Model no_xml = in_memory_model();
     no_xml.xml = "";
     CHECK_THROWS(std::invalid_argument, mi.load_model(no_xml));
 
-    DQ_MujocoModel clash = in_memory_model();
+    Model clash = in_memory_model();
     clash.assets[clash.name] = bytes("<mujoco/>");
     CHECK_THROWS(std::invalid_argument, mi.load_model(clash));
 
     // A missing asset is reported with MuJoCo's message, which names the file
-    DQ_MujocoModel missing_mesh = in_memory_model();
+    Model missing_mesh = in_memory_model();
     missing_mesh.assets.erase("meshes/tetra.obj");
     try
     {
@@ -1104,20 +1105,20 @@ static void load_model_from_memory_errors()
         CHECK(std::string(e.what()).find("tetra.obj") != std::string::npos);
     }
 
-    // A failed load keeps the interface usable
+    // A failed load keeps the simulator usable
     mi.load_model(in_memory_model());
     CHECK(mi.get_joint_names() == std::vector<std::string>{"included_hinge"});
 }
 
-// Generated from tests/models/embedded by dq_mujoco_embed_model (see tests/CMakeLists.txt)
-namespace DQ_robotics_extensions::embedded_models
+// Generated from tests/models/embedded by mujoco_stage_embed_model (see tests/CMakeLists.txt)
+namespace mujoco_stage::embedded_models
 {
-DQ_MujocoModel embedded_test_scene();
+Model embedded_test_scene();
 }
 
 static void embedded_model_with_assets()
 {
-    const DQ_MujocoModel model = embedded_models::embedded_test_scene();
+    const Model model = embedded_models::embedded_test_scene();
     CHECK(model.name == "scene.xml");
     CHECK(model.assets.size() == 3);
 
@@ -1129,15 +1130,15 @@ static void embedded_model_with_assets()
     CHECK(model.assets.at("data/blob.bin") == blob);
 
     // The include file and the mesh are found in memory
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(model);
     CHECK(mi.get_joint_names() == std::vector<std::string>{"included_hinge"});
 }
 
 static void generic_quadruped_description()
 {
-    const DQ_MujocoRobotDescription robot = GenericQuadrupedRobot::description();
-    DQ_MujocoInterface mi(HEADLESS);
+    const RobotDescription robot = GenericQuadrupedRobot::description();
+    Simulator mi(HEADLESS);
     mi.load_model(robot.model);
     mi.reset_simulation(robot.home_keyframe);
 
@@ -1162,8 +1163,8 @@ static void generic_quadruped_description()
 
 static void generic_humanoid_description()
 {
-    const DQ_MujocoRobotDescription robot = GenericHumanoidRobot::description();
-    DQ_MujocoInterface mi(HEADLESS);
+    const RobotDescription robot = GenericHumanoidRobot::description();
+    Simulator mi(HEADLESS);
     mi.load_model(robot.model);
     mi.reset_simulation(robot.home_keyframe);
 
@@ -1194,8 +1195,8 @@ static void generic_humanoid_description()
 
 static void generic_manipulator_description()
 {
-    const DQ_MujocoRobotDescription robot = GenericManipulatorRobot::description();
-    DQ_MujocoInterface mi(HEADLESS);
+    const RobotDescription robot = GenericManipulatorRobot::description();
+    Simulator mi(HEADLESS);
     mi.load_model(robot.model);
     mi.reset_simulation(robot.home_keyframe);
 
@@ -1225,15 +1226,15 @@ static void generic_manipulator_description()
 
 static void scene_builder_assets()
 {
-    using BODY = DQ_MujocoSceneBuilder::BODY;
-    const std::vector<std::string> names = DQ_MujocoSceneBuilder::get_asset_names();
+    using BODY = SceneBuilder::BODY;
+    const std::vector<std::string> names = SceneBuilder::get_asset_names();
     CHECK(names.size() >= 17);
     CHECK(std::is_sorted(names.begin(), names.end()));
     for (const std::string expected : {"beaker", "chair", "floor_concrete", "floor_oak", "shelf", "stool", "suzanne_gold", "table"})
         CHECK(std::count(names.begin(), names.end(), expected) == 1);
 
     // All together. Each one stays where it was placed, standing on the floor, and two of the same can be added
-    DQ_MujocoSceneBuilder scene;
+    SceneBuilder scene;
     scene.add_asset("ground", "floor_concrete");
     std::map<std::string, DQ> placed;
     for (std::size_t i = 0; i < names.size(); i++)
@@ -1242,7 +1243,7 @@ static void scene_builder_assets()
     placed["chair_two"] = 1 + 0.5*E_*(-3*i_);
     for (const auto& [name, pose] : placed)
         scene.add_asset(name, name == "chair_two" ? "chair" : name, pose);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene.build());
     for (int i = 0; i < 1000; i++)
         mi.trigger_next_simulation_step();
@@ -1257,7 +1258,7 @@ static void scene_builder_assets()
     }
 
     // The kind of body, by default and chosen. On a table, what is free stays on it
-    DQ_MujocoSceneBuilder other;
+    SceneBuilder other;
     other.add_floor();
     other.add_asset("table", "table", 1 + 0.5*E_*(0.5*i_));
     other.add_asset("monkey", "suzanne_gold", 1 + 0.5*E_*(0.5*i_ + 0.75*k_));
@@ -1275,7 +1276,7 @@ static void scene_builder_assets()
     CHECK(std::abs(height("dropped")) < 0.005);
 
     // In a loaded scene, saved, and removed
-    mi.edit_scene([](DQ_MujocoSceneBuilder& edit) {
+    mi.edit_scene([](SceneBuilder& edit) {
         edit.add_asset("shelf", "shelf", 1 + 0.5*E_*(2*j_));
         edit.remove("table");
     });
@@ -1301,8 +1302,8 @@ static void scene_builder_assets()
 // A room with its floor and its lights: what is inside stays there
 static void scene_builder_environments()
 {
-    using BODY = DQ_MujocoSceneBuilder::BODY;
-    const std::vector<std::string> names = DQ_MujocoSceneBuilder::get_asset_names();
+    using BODY = SceneBuilder::BODY;
+    const std::vector<std::string> names = SceneBuilder::get_asset_names();
     // Each one has its light, and room for an object at its center, on its floor
     int environments = 0;
     for (const std::string& name : names)
@@ -1310,10 +1311,10 @@ static void scene_builder_environments()
         if (name.rfind("environment_", 0) != 0)
             continue;
         environments++;
-        DQ_MujocoSceneBuilder alone;
+        SceneBuilder alone;
         alone.add_asset("place", name);
         alone.add_asset("chair", "chair");
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         mi.load_model(alone.build());
         for (int i = 0; i < 500; i++)
             mi.trigger_next_simulation_step();
@@ -1323,19 +1324,19 @@ static void scene_builder_environments()
     CHECK(environments >= 2);
     for (const std::string expected : {"environment_laboratory", "environment_warehouse_a"})
         CHECK(std::count(names.begin(), names.end(), expected) == 1);
-    DQ_MujocoSceneBuilder scene;
+    SceneBuilder scene;
     scene.add_asset("laboratory", "environment_laboratory", 1 + 0.5*E_*(10*i_));
     scene.add_asset("chair", "chair", 1 + 0.5*E_*(10*i_));
     CHECK_THROWS(std::invalid_argument, scene.add_asset("x", "environment_laboratory", DQ(1), BODY::FREE));
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene.build());
     CHECK(mi.get_light_properties("laboratory_sun").directional);
     for (int i = 0; i < 500; i++)
         mi.trigger_next_simulation_step();
     CHECK((translation(mi.get_body_pose("chair")) - 10*i_).vec3().norm() < 0.02);
     // The walls stop what moves
-    mi.edit_scene([](DQ_MujocoSceneBuilder& edit) {
+    mi.edit_scene([](SceneBuilder& edit) {
         edit.add_box("block", 1 + 0.5*E_*(12.5*i_ + 0.1*k_), Vector3d(0.1, 0.1, 0.1), BODY::FREE);
     });
     mi.set_base_twist("block", E_*(20*i_));
@@ -1345,11 +1346,11 @@ static void scene_builder_environments()
     CHECK(x > 7 && x < 13.5);
 
     // Another floor instead of its own, and without the room
-    mi.edit_scene([](DQ_MujocoSceneBuilder& edit) {
+    mi.edit_scene([](SceneBuilder& edit) {
         edit.remove("laboratory_floor");
         edit.add_asset("floor", "floor_oak");
     });
-    mi.edit_scene([](DQ_MujocoSceneBuilder& edit) { edit.remove("laboratory"); });
+    mi.edit_scene([](SceneBuilder& edit) { edit.remove("laboratory"); });
     CHECK_THROWS(std::invalid_argument, mi.get_light_properties("laboratory_sun"));
     CHECK_THROWS(std::runtime_error, mi.get_body_pose("laboratory"));
     mi.get_body_pose("chair");
@@ -1359,11 +1360,11 @@ static void generic_manipulator_kinematics()
 {
     // The DQ Robotics model must agree with the MuJoCo model: fkm(q) is the pose of the
     // end_effector site, for q in the order of joint_names
-    const DQ_MujocoRobotDescription robot = GenericManipulatorRobot::description();
+    const RobotDescription robot = GenericManipulatorRobot::description();
     DQ_SerialManipulatorDH arm = GenericManipulatorRobot::kinematics();
     CHECK(arm.get_dim_configuration_space() == static_cast<int>(robot.joint_names.size()));
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(robot.model);
     const std::string& effector = robot.end_effector_sites.at(0);
 
@@ -1404,9 +1405,9 @@ static void umirobot()
     };
     for (const auto& finish : {UMIRobot::FINISH::PLASTIC, UMIRobot::FINISH::METAL})
     {
-        const DQ_MujocoRobotDescription robot = UMIRobot::description(finish);
+        const RobotDescription robot = UMIRobot::description(finish);
         CHECK(robot.joint_names.size() == 5 && arm.get_dim_configuration_space() == 5);
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         mi.load_model(robot.model);
         mi.reset_simulation(robot.home_keyframe);
         const std::string& effector = robot.end_effector_sites.at(0);
@@ -1424,10 +1425,10 @@ static void umirobot()
         }
 
         // Its actuators move it, and it can be placed in a scene
-        DQ_MujocoSceneBuilder scene;
+        SceneBuilder scene;
         const DQ x = 1 + 0.5*E_*(0.3*i_ + 0.5*k_);
-        const DQ_MujocoRobotDescription placed = scene.add_robot(robot, "umi_", x);
-        DQ_MujocoInterface other(HEADLESS);
+        const RobotDescription placed = scene.add_robot(robot, "umi_", x);
+        Simulator other(HEADLESS);
         other.load_model(scene.build());
         const VectorXd target = vec({0.3, 0.4, -0.3, 0.5, 0.2});
         other.set_joint_target_positions(placed.joint_names, target);
@@ -1444,12 +1445,12 @@ static void generic_humanoid_kinematics()
 {
     // The DQ Robotics limbs must agree with the MuJoCo model, for any pose of the base and configuration: the
     // legs in the frame of the pelvis, and the arms in that of the torso
-    const DQ_MujocoRobotDescription robot = GenericHumanoidRobot::description();
+    const RobotDescription robot = GenericHumanoidRobot::description();
     std::vector<DQ_SerialManipulatorDH> limbs = GenericHumanoidRobot::kinematics();
     CHECK(limbs.size() == robot.end_effector_sites.size());
     const std::vector<int> first_joints = {0, 6, 15, 22}, dofs = {6, 6, 7, 7};
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(robot.model);
     std::mt19937 generator(7);
     std::uniform_real_distribution<double> uniform(-1.0, 1.0);
@@ -1483,8 +1484,8 @@ static void generic_humanoid_kinematics()
 
 static void generic_differential_description()
 {
-    const DQ_MujocoRobotDescription robot = GenericDifferentialRobot::description();
-    DQ_MujocoInterface mi(HEADLESS);
+    const RobotDescription robot = GenericDifferentialRobot::description();
+    Simulator mi(HEADLESS);
     mi.load_model(robot.model);
     mi.reset_simulation(robot.home_keyframe);
 
@@ -1505,9 +1506,9 @@ static void generic_differential_description()
 
 static void generic_differential_kinematics()
 {
-    const DQ_MujocoRobotDescription robot = GenericDifferentialRobot::description();
+    const RobotDescription robot = GenericDifferentialRobot::description();
     const DQ_DifferentialDriveRobot kinematics = GenericDifferentialRobot::kinematics();
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(robot.model);
 
     // The pose of the base on the floor
@@ -1545,11 +1546,11 @@ static void generic_quadruped_kinematics()
 {
     // The DQ Robotics legs must agree with the MuJoCo model: x_trunk * legs[i].fkm(q_leg) is the
     // pose of foot i, for any trunk pose and leg configuration
-    const DQ_MujocoRobotDescription robot = GenericQuadrupedRobot::description();
+    const RobotDescription robot = GenericQuadrupedRobot::description();
     std::vector<DQ_SerialManipulatorDH> legs = GenericQuadrupedRobot::kinematics();
     CHECK(legs.size() == robot.end_effector_sites.size());
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(robot.model);
 
     // x and -x are the same pose
@@ -1608,17 +1609,17 @@ static void generic_quadruped_kinematics()
  * ROBOTS WITH FILES (MESHES, TEXTURES, INCLUDE FILES)
  * *******************************************/
 
-// Generated from tests/models/meshed_robot by dq_mujoco_embed_model (see tests/CMakeLists.txt)
-namespace DQ_robotics_extensions::embedded_models
+// Generated from tests/models/meshed_robot by mujoco_stage_embed_model (see tests/CMakeLists.txt)
+namespace mujoco_stage::embedded_models
 {
-DQ_MujocoModel meshed_robot();
+Model meshed_robot();
 }
 
 // A robot with files, as the robots of cpp-interface-mujoco-robots: a 2-joint arm with a mesh, a
 // textured material, an <include> file, and a skybox texture that scenes do not use
-static DQ_MujocoRobotDescription meshed_robot()
+static RobotDescription meshed_robot()
 {
-    DQ_MujocoRobotDescription robot;
+    RobotDescription robot;
     robot.model = embedded_models::meshed_robot();
     robot.joint_names = {"shoulder", "elbow"};
     robot.home_keyframe = "home";
@@ -1627,9 +1628,9 @@ static DQ_MujocoRobotDescription meshed_robot()
 }
 
 // Another model with the same files (as a variant of a robot, e.g., with other actuators)
-static DQ_MujocoRobotDescription meshed_robot_variant()
+static RobotDescription meshed_robot_variant()
 {
-    DQ_MujocoRobotDescription robot = meshed_robot();
+    RobotDescription robot = meshed_robot();
     robot.model.name = "meshed_robot_variant.xml";
     for (std::size_t i = robot.model.xml.find("kp=\"50\""); i != std::string::npos;
          i = robot.model.xml.find("kp=\"50\"", i))
@@ -1645,28 +1646,28 @@ static VectorXd meshed_robot_q_home()
 // The pose of the end effector of the robot alone, at home
 static DQ meshed_robot_end_effector_at_home()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(meshed_robot().model);
     mi.reset_simulation("home");
     return mi.get_site_pose("end_effector");
 }
 
 // A robot placed at x is at home, where it was placed
-static void check_placed_at_home(const DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& robot, const DQ& x)
+static void check_placed_at_home(const Simulator& mi, const RobotDescription& robot, const DQ& x)
 {
     CHECK_NEAR((mi.get_joint_positions(robot.joint_names) - meshed_robot_q_home()).norm(), 0.0);
     CHECK(pose_error(mi.get_site_pose(robot.end_effector_sites.at(0)), x*meshed_robot_end_effector_at_home()) < 1e-9);
 }
 
-using BODY = DQ_MujocoSceneBuilder::BODY;
+using BODY = SceneBuilder::BODY;
 
 // A scene with every kind of element: two quadrupeds (one rotated), an arm, a floor, a light, a
 // fixed table, a free ball and a target site
 struct TestScene
 {
-    DQ_MujocoSceneBuilder builder{"test scene"};
+    SceneBuilder builder{"test scene"};
     DQ x_dog1, x_dog2, x_arm;
-    DQ_MujocoRobotDescription dog1, dog2, arm;
+    RobotDescription dog1, dog2, arm;
     TestScene()
     {
         const DQ r = cos(M_PI/4) + k_*sin(M_PI/4);  // 90 degrees about z
@@ -1694,7 +1695,7 @@ static void scene_builder_build()
     CHECK(scene.arm.home_keyframe == "home");
     CHECK(scene.arm.model.xml.empty());
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene.builder.build());
     CHECK((mi.get_floating_base_names() == std::vector<std::string>{"ball", "dog1_trunk", "dog2_trunk"}));
     CHECK(mi.get_joint_names(true).size() == 8 + 8 + 6);
@@ -1743,13 +1744,13 @@ static void scene_builder_exact_numbers()
     const DQ x_arm = r + 0.5*E_*(0.123456789*i_ + M_PI*j_ + M_E*k_)*r;
     const DQ x_box = r.conj() + 0.5*E_*(M_SQRT2*i_)*r.conj();
     const DQ x_ball = r + 0.5*E_*(1.0/3.0*i_ + 1.0*k_)*r;
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.set_gravity({0, 0, 0});
     builder.add_box("box", x_box, {0.1, 0.1, 0.1});
     builder.add_sphere("ball", x_ball, 0.05, BODY::FREE);
-    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_", x_arm);
+    const RobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_", x_arm);
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.reset_simulation("home");
     CHECK(pose_error(mi.get_body_pose("box"), x_box) < 1e-14);
@@ -1763,15 +1764,15 @@ static void scene_builder_exact_numbers()
 
 static void scene_builder_options_and_errors()
 {
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.set_timestep(0.001);
     builder.set_gravity({0, 0, 0});
     builder.add_sphere("ball", 1 + 0.5*E_*(1.0*k_), 0.1, BODY::FREE);
 
     // build() does not change the builder: it can be built again, and changed
-    const DQ_MujocoModel model = builder.build();
+    const Model model = builder.build();
     CHECK(model.xml == builder.build().xml);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(model);
     for (int i = 0; i < 100; i++)
         mi.trigger_next_simulation_step();
@@ -1779,8 +1780,8 @@ static void scene_builder_options_and_errors()
     CHECK_NEAR(mi.get_base_pose("ball").translation().q(3), 1.0);  // no gravity
 
     // The gravity, as a pure quaternion, three numbers or a vector: the ball falls g*t^2/2 (and a bit more: the steps are finite)
-    const auto acceleration = [](DQ_MujocoSceneBuilder& scene) {
-        DQ_MujocoInterface falling(HEADLESS);
+    const auto acceleration = [](SceneBuilder& scene) {
+        Simulator falling(HEADLESS);
         falling.load_model(scene.build());
         for (int i = 0; i < 100; i++)
             falling.trigger_next_simulation_step();
@@ -1812,10 +1813,10 @@ static void scene_builder_options_and_errors()
     CHECK_THROWS(std::invalid_argument, builder.remove("unknown"));
     builder.add_robot(GenericQuadrupedRobot::description(), "dog_");
     CHECK_THROWS(std::invalid_argument, builder.add_robot(GenericQuadrupedRobot::description(), "dog_"));  // names in use
-    DQ_MujocoRobotDescription no_key = GenericQuadrupedRobot::description();
+    RobotDescription no_key = GenericQuadrupedRobot::description();
     no_key.home_keyframe = "unknown";
     CHECK_THROWS(std::invalid_argument, builder.add_robot(no_key, "dog2_"));
-    DQ_MujocoRobotDescription missing_files = meshed_robot();
+    RobotDescription missing_files = meshed_robot();
     missing_files.model.assets.clear();
     CHECK_THROWS(std::runtime_error, builder.add_robot(missing_files, "meshed_"));  // its mesh
     CHECK_THROWS(std::invalid_argument, builder.add_robot(GenericQuadrupedRobot::description(), ""));  // no prefix
@@ -1828,11 +1829,11 @@ static void scene_builder_options_and_errors()
 
 static void edit_scene_while_running()
 {
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     builder.add_robot(GenericQuadrupedRobot::description(), "dog_");
     builder.add_site("target", 1 + 0.5*E_*(1.0*k_));
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.reset_simulation("home");
     mi.start_simulation();
@@ -1844,7 +1845,7 @@ static void edit_scene_while_running()
     const double t_before = mi.get_simulation_time();
     const DQ x_trunk_before = mi.get_base_pose("dog_trunk");
     const auto edit_start = std::chrono::steady_clock::now();
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.add_sphere("ball", 1 + 0.5*E_*(1.0*i_ + 1.0*k_), 0.05, BODY::FREE);
         scene.add_robot(GenericManipulatorRobot::description(), "arm_", 1 + 0.5*E_*(-1.0*i_));
     });
@@ -1866,11 +1867,11 @@ static void edit_scene_while_running()
     CHECK(mi.get_base_pose("dog_trunk").translation().q(3) > 0.2);  // the quadruped still stands
 
     // Invalid edits, and edits that throw, leave the scene as it was and the simulation running
-    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& scene) {
         scene.add_sphere("ball2", DQ(1), 0.05);
         scene.add_box("ball", DQ(1), {0.1, 0.1, 0.1});  // name in use
     }));
-    CHECK_THROWS(std::logic_error, mi.edit_scene([](DQ_MujocoSceneBuilder&) {
+    CHECK_THROWS(std::logic_error, mi.edit_scene([](SceneBuilder&) {
         throw std::logic_error("user error");
     }));
     CHECK(mi.is_simulation_running());
@@ -1886,7 +1887,7 @@ static void edit_scene_while_running()
     CHECK(exact_before_a_step(reset, trunk_error));
 
     // Removing a site, and a robot by its root body (its joints and actuators go with it)
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.remove("target");
         scene.remove("arm_base");
     });
@@ -1896,7 +1897,7 @@ static void edit_scene_while_running()
     CHECK(exact_before_a_step(reset, trunk_error));
 
     // A new timestep restarts the physics thread with the new period: still real time
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_timestep(0.001); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.set_timestep(0.001); });
     CHECK(mi.is_simulation_running());
     const double t0 = mi.get_simulation_time();
     sleep_for(0.6);
@@ -1909,12 +1910,12 @@ static void edit_scene_while_running()
 static void edit_scene_of_a_model_file()
 {
     // Models loaded from a file can be edited too (stepped mode)
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     mi.set_joint_positions({"hinge"}, vec({0.4}));
     mi.trigger_next_simulation_step();
     const double t = mi.get_simulation_time();
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.set_gravity({0, 0, 0});
         scene.add_box("crate", 1 + 0.5*E_*(2.0*i_ + 1.0*k_), {0.1, 0.1, 0.1}, BODY::FREE);
     });
@@ -1928,29 +1929,29 @@ static void edit_scene_of_a_model_file()
 static void edit_scene_with_window()
 {
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.load_model(GenericQuadrupedRobot::description().model);
     mi.reset_simulation("home");
     mi.set_camera_tracking("trunk");
     mi.add_reference_frame("x");
     mi.start_simulation();
     show_for(mi, 0.2);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.add_sphere("ball", 1 + 0.5*E_*(0.5*i_ + 1.0*k_), 0.05, BODY::FREE, {1, 0, 0, 1});
         scene.add_light("lamp", 2*k_);
     });
     show_for(mi, 0.2);
     // A new texture: the GPU context is rebuilt
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_floor("floor2"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.add_floor("floor2"); });
     show_for(mi, 0.2);
     // New meshes too
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.add_robot(meshed_robot(), "arm2_", 1 + 0.5*E_*(-1.0*i_));
     });
     show_for(mi, 0.2);
     // Removing the tracked body falls back to the free camera
     mi.set_camera_tracking("ball");
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("ball"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("ball"); });
     show_for(mi, 0.2);
     CHECK(mi.is_simulation_running());
     CHECK(glfw_errors == 0);
@@ -1962,9 +1963,9 @@ static void edit_scene_with_window()
 
 // A model with sensors in its XML: a 2 kg weight hanging from a hinge under a force/torque sensor, a
 // 1 kg ball with an IMU, a 3 kg crate on a touch pad, and a rangefinder 0.5 m above the floor
-static DQ_MujocoModel sensors_model()
+static Model sensors_model()
 {
-    DQ_MujocoModel model;
+    Model model;
     model.name = "sensors.xml";
     model.xml = R"(<mujoco>
       <worldbody>
@@ -2018,7 +2019,7 @@ static double error_of(const DQ& a)
 
 static void sensors_of_a_model()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(sensors_model());
     CHECK((mi.get_sensor_names() == std::vector<std::string>{"ft_force", "ft_torque", "ft_turned_force",
                                                               "ft_turned_torque", "imu_quat", "imu_gyro",
@@ -2065,7 +2066,7 @@ static void sensors_of_a_model()
 
 static void scene_builder_sensors()
 {
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     // An IMU on a crate, turned 90 degrees about x
     builder.add_box("crate", 1 + 0.5*E_*(0.1*k_), {0.1, 0.1, 0.1}, BODY::FREE, {0.6, 0.4, 0.2, 1}, 3.0);
@@ -2082,11 +2083,11 @@ static void scene_builder_sensors()
     // A rangefinder in the world, 1 m above the floor, looking down
     builder.add_rangefinder("ranger", i_ + 0.5*E_*(-1.0*i_ + 1.0*k_)*i_);
     // A quadruped, with the IMU of its model, and an arm with a force/torque sensor at its wrist
-    const DQ_MujocoRobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_",
-                                                            1 + 0.5*E_*(2.0*j_));
+    const RobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_",
+                                                   1 + 0.5*E_*(2.0*j_));
     CHECK(dog.imu_site == "dog_imu");
-    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
-                                                            1 + 0.5*E_*(-2.0*j_));
+    const RobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                   1 + 0.5*E_*(-2.0*j_));
     builder.add_force_torque_sensor("arm_wrist", DQ(1), "arm_link6");
 
     // Errors
@@ -2096,7 +2097,7 @@ static void scene_builder_sensors()
     CHECK_THROWS(std::invalid_argument, builder.add_touch_sensor("touch2", DQ(1), {0.1, 0, 0.1}));
     CHECK_THROWS(std::invalid_argument, builder.add_rangefinder("ranger", DQ(1)));               // name in use
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.reset_simulation("home");
     for (int i = 0; i < 1000; i++)
@@ -2142,14 +2143,14 @@ static void edit_scene_sensors_while_running()
 {
     // Sensors added while the simulation runs: an IMU on the trunk of a quadruped, and touch sensors
     // on its feet
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
-    const DQ_MujocoRobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_");
-    DQ_MujocoInterface mi(HEADLESS);
+    const RobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_");
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.reset_simulation("home");
     mi.start_simulation();
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([&](SceneBuilder& scene) {
         scene.add_imu("trunk_imu", DQ(1), dog.floating_base);
         for (const std::string leg : {"FL", "FR", "RL", "RR"})
             scene.add_touch_sensor(leg + "_touch", 1 + 0.5*E_*(-0.15*k_), {0.04, 0.04, 0.04},  // at the foot
@@ -2176,7 +2177,7 @@ static void edit_scene_sensors_while_running()
 // field of view; a red box whose front face is 1.8 m away, in the middle of the image; and a green box
 // above it, in the upper part of the image. No floor: the background is the sky.
 // An arm, a crate in front of it (without touching it), and a weld between them
-static void add_grasp(DQ_MujocoSceneBuilder& builder)
+static void add_grasp(SceneBuilder& builder)
 {
     builder.add_floor();
     builder.add_robot(GenericManipulatorRobot::description(), "arm_");
@@ -2193,14 +2194,14 @@ static std::vector<std::string> grasp_joints()
 }
 
 // The pose of a body in the frame of another one
-static DQ relative_pose(const DQ_MujocoInterface& mi, const std::string& body, const std::string& other_body)
+static DQ relative_pose(const Simulator& mi, const std::string& body, const std::string& other_body)
 {
     return conj(mi.get_body_pose(body))*mi.get_body_pose(other_body);
 }
 
 static void weld_grasp_and_release()
 {
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     add_grasp(builder);
     builder.add_weld("pin", "world", "crate");
     CHECK_THROWS(std::invalid_argument, builder.add_weld("grasp", "arm_link5", "crate"));  // name in use
@@ -2209,7 +2210,7 @@ static void weld_grasp_and_release()
     CHECK_THROWS(std::invalid_argument, builder.add_weld("w", "", "crate"));
     CHECK_THROWS(std::invalid_argument, builder.add_weld("w", "crate", "crate"));
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.reset_simulation("home");
     CHECK((mi.get_weld_names() == std::vector<std::string>{"grasp", "pin"}));
@@ -2263,12 +2264,12 @@ static void weld_grasp_and_release()
 static void weld_while_running()
 {
     // A kinematic hand lifts a crate and leaves it, in real time
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     builder.add_box("hand", 1 + 0.5*E_*(0.2*k_), {0.05, 0.05, 0.01}, BODY::KINEMATIC);
     builder.add_box("crate", 1 + 0.5*E_*(0.05*k_), {0.05, 0.05, 0.05}, BODY::FREE, {1, 0, 0, 1}, 1.0);
     builder.add_weld("grasp", "hand", "crate");
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.start_simulation();
     simulate_for(mi, 0.05);
@@ -2289,9 +2290,9 @@ static void weld_while_running()
 
 static void weld_after_edits()
 {
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     add_grasp(builder);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.reset_simulation("home");
     auto steps = [&](const int& n) {
@@ -2308,22 +2309,22 @@ static void weld_after_edits()
     };
 
     // An edit keeps it, also after one that fails, and if its id changes
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.add_sphere("ball", 1 + 0.5*E_*(-1.0*i_ + 0.1*k_), 0.05, BODY::FREE);
         scene.add_weld("other", "ball", "world");
     });
     CHECK(!mi.is_weld_enabled("other"));
     check_held();
-    CHECK_THROWS(std::runtime_error, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    CHECK_THROWS(std::runtime_error, mi.edit_scene([](SceneBuilder& scene) {
         scene.remove("grasp");
         throw std::runtime_error("cancelled");
     }));
     check_held();
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_site("s", DQ(1)); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.add_site("s", DQ(1)); });
     check_held();
 
     // One that is removed and added again is new
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.remove("grasp");
         scene.add_weld("grasp", "arm_link6", "crate");
     });
@@ -2332,12 +2333,12 @@ static void weld_after_edits()
 
     // It goes with its body, and its name can be used again
     mi.set_weld_enabled("grasp", true);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.remove("crate");
         scene.add_weld("grasp", "arm_link6", "ball");
     });
     CHECK(!mi.is_weld_enabled("grasp"));
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("arm_base"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("arm_base"); });
     CHECK((mi.get_weld_names() == std::vector<std::string>{"other"}));
 }
 
@@ -2345,7 +2346,7 @@ static void weld_of_a_model()
 {
     // Welds of the XML, enabled from the start: one with a relative pose and an anchor, and one of sites, which
     // brings its body from 10 cm away. Without gravity, since the weld with an anchor is soft
-    DQ_MujocoModel model;
+    Model model;
     model.name = "welds.xml";
     model.xml = R"(<mujoco>
       <option gravity="0 0 0"/>
@@ -2362,7 +2363,7 @@ static void weld_of_a_model()
         <connect name="not_a_weld" body1="c" anchor="0 0 0" active="false"/>
       </equality>
     </mujoco>)";
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(model);
     CHECK((mi.get_weld_names() == std::vector<std::string>{"pin", "pair", "hang"}));
     CHECK_THROWS(std::runtime_error, mi.set_weld_enabled("not_a_weld", false));
@@ -2394,7 +2395,7 @@ static void weld_of_a_model()
     check_at(1 + 0.5*E_*(1.0*k_));
 }
 
-static DQ total_force(const std::vector<DQ_MujocoInterface::Contact>& contacts)
+static DQ total_force(const std::vector<Simulator::Contact>& contacts)
 {
     DQ force(0);
     for (const auto& c : contacts)
@@ -2409,7 +2410,7 @@ static void contacts()
     const double angle = 20*M_PI/180, g = 9.81;
     const DQ r = cos(angle/2) + j_*sin(angle/2);
     const Vector4d gray(0.7, 0.7, 0.7, 1);
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     builder.add_box("low", 1 + 0.5*E_*(0.1*k_), {0.1, 0.1, 0.1}, BODY::FREE, gray, 1.5);
     builder.add_box("handle", 1 + 0.5*E_*(0.12*i_), {0.02, 0.02, 0.02}, BODY::FIXED, gray, 0.5, "low");
@@ -2417,7 +2418,7 @@ static void contacts()
     builder.add_sphere("ball", 1 + 0.5*E_*(2.0*j_ + 50.0*k_), 0.05, BODY::FREE);
     builder.add_box("slope", r + 0.5*E_*(3.0*j_ + 1.0*k_)*r, {0.5, 0.5, 0.05});
     builder.add_box("crate", (r + 0.5*E_*(3.0*j_ + 1.0*k_)*r)*(1 + 0.5*E_*(0.1*k_)), {0.05, 0.05, 0.05}, BODY::FREE, gray, 1.0);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     for (int i = 0; i < 500; i++)
         mi.trigger_next_simulation_step();
@@ -2482,12 +2483,12 @@ static void contacts()
 static void contacts_of_robots()
 {
     // The feet of a quadruped hold its weight, and an arm touches a crate, which it then grasps
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
-    const DQ_MujocoRobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_");
-    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
-                                                            1 + 0.5*E_*(2.0*j_));
-    DQ_MujocoInterface mi(HEADLESS);
+    const RobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_");
+    const RobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                   1 + 0.5*E_*(2.0*j_));
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.reset_simulation("home");
     for (int i = 0; i < 1500; i++)
@@ -2509,7 +2510,7 @@ static void contacts_of_robots()
     CHECK(mi.get_contacts("arm_link6").empty());
     mi.start_simulation();
     const DQ x_crate = 1 + 0.5*E_*(mi.get_body_pose("arm_link6").translation() - 0.05*k_);
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([&](SceneBuilder& scene) {
         scene.remove(dog.floating_base);
         scene.add_box("crate", x_crate, {0.05, 0.05, 0.05}, BODY::KINEMATIC);
     });
@@ -2525,7 +2526,7 @@ static void distances()
 {
     const Vector4d gray(0.7, 0.7, 0.7, 1);
     auto at = [](const double& x, const double& y, const double& z) { return 1 + 0.5*E_*(x*i_ + y*j_ + z*k_); };
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     builder.add_plane("wall", at(5, 0, 0)*(cos(M_PI/4) - j_*sin(M_PI/4)));  // its normal is -x
     builder.add_box("box", at(0, 0, 1), {0.1, 0.2, 0.05}, BODY::KINEMATIC);
@@ -2534,7 +2535,7 @@ static void distances()
     builder.add_capsule("rod", at(0, 2, 1), 0.05, 0.4, BODY::KINEMATIC);
     builder.add_box("ghost", at(0.5, 0, 1), {0.1, 0.1, 0.1}, BODY::KINEMATIC);
     builder.set_collisions("ghost", false);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
 
     auto check = [&](const std::string& body, const std::string& other_body, const double& distance) {
@@ -2589,7 +2590,7 @@ static void distances()
     CHECK_THROWS(std::runtime_error, mi.get_distance("box", "ghost"));  // it does not collide
     CHECK_THROWS(std::runtime_error, mi.get_distance("wall", "world"));  // planes
 
-    DQ_MujocoModel terrain;
+    Model terrain;
     terrain.name = "terrain.xml";
     terrain.xml = R"(<mujoco>
       <asset><hfield name="h" nrow="2" ncol="2" size="1 1 0.1 0.1" elevation="0 0 0 1"/></asset>
@@ -2603,10 +2604,10 @@ static void distances()
 static void distances_of_robots()
 {
     // A table that comes up to an arm in real time and stops before it touches it
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
-    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_");
-    DQ_MujocoInterface mi(HEADLESS);
+    const RobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_");
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.reset_simulation("home");
     mi.start_simulation();
@@ -2614,7 +2615,7 @@ static void distances_of_robots()
     CHECK(self.distance > 0 && self.other_body == "arm_link2");
     // After an edit while it runs, with other ids
     const DQ p = mi.get_body_pose("arm_link6").translation();
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([&](SceneBuilder& scene) {
         scene.add_box("table", 1 + 0.5*E_*(p - 0.4*k_), {0.1, 0.1, 0.02}, BODY::KINEMATIC);
     });
     const double start = mi.get_distance("arm_base", "table").distance;
@@ -2633,13 +2634,13 @@ static void distances_of_robots()
     mi.stop_simulation();
 }
 
-static void add_camera_test_objects(DQ_MujocoSceneBuilder& builder)
+static void add_camera_test_objects(SceneBuilder& builder)
 {
     builder.add_box("red", 1 + 0.5*E_*(2.0*i_ + 1.0*k_), {0.2, 0.2, 0.2}, BODY::FIXED, {1, 0, 0, 1});
     builder.add_box("green", 1 + 0.5*E_*(2.0*i_ + 1.7*k_), {0.2, 0.2, 0.15}, BODY::FIXED, {0, 1, 0, 1});
 }
 
-static std::array<int, 3> pixel(const DQ_MujocoInterface::CameraImage& image, const int& row, const int& col)
+static std::array<int, 3> pixel(const Simulator::CameraImage& image, const int& row, const int& col)
 {
     const int k = 3*(image.width*row + col);
     return {image.rgb.at(k), image.rgb.at(k + 1), image.rgb.at(k + 2)};
@@ -2656,8 +2657,8 @@ static bool is_green(const std::array<int, 3>& p)
 }
 
 // Waits until the camera has rendered images up to count (the camera thread renders them)
-static DQ_MujocoInterface::CameraImage wait_for_image(const DQ_MujocoInterface& mi, const std::string& camera,
-                                                      const std::uint64_t& count)
+static Simulator::CameraImage wait_for_image(const Simulator& mi, const std::string& camera,
+                                             const std::uint64_t& count)
 {
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (std::chrono::steady_clock::now() < end)
@@ -2672,7 +2673,7 @@ static DQ_MujocoInterface::CameraImage wait_for_image(const DQ_MujocoInterface& 
 }
 
 // The image of the test objects, from the camera 1 m above the ground at x = x_camera
-static void check_test_image(const DQ_MujocoInterface::CameraImage& image, const double& x_camera = 0.0)
+static void check_test_image(const Simulator::CameraImage& image, const double& x_camera = 0.0)
 {
     CHECK(image.width == 160 && image.height == 120);
     CHECK(image.rgb.size() == 3*160*120);
@@ -2693,20 +2694,20 @@ static void check_test_image(const DQ_MujocoInterface::CameraImage& image, const
 static void cameras_headless()
 {
     // look_at: the camera looks along the -z axis of its pose
-    const DQ x_camera = DQ_MujocoSceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_);
+    const DQ x_camera = SceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_);
     CHECK(error_of(x_camera.P()*(-1.0*k_)*conj(x_camera.P()) - 1.0*i_) < 1e-9);
     CHECK(error_of(x_camera.P()*j_*conj(x_camera.P()) - 1.0*k_) < 1e-9);  // up in the image
     CHECK(error_of(x_camera.translation() - 1.0*k_) < 1e-9);
-    CHECK_THROWS(std::invalid_argument, DQ_MujocoSceneBuilder::look_at(1.0*k_, 1.0*k_));
-    CHECK_THROWS(std::invalid_argument, DQ_MujocoSceneBuilder::look_at(DQ(0), 2.0*k_));  // up along the sight
+    CHECK_THROWS(std::invalid_argument, SceneBuilder::look_at(1.0*k_, 1.0*k_));
+    CHECK_THROWS(std::invalid_argument, SceneBuilder::look_at(DQ(0), 2.0*k_));  // up along the sight
 
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     add_camera_test_objects(builder);
     builder.add_camera("cam", x_camera, "", 60, 160, 120);
     CHECK_THROWS(std::invalid_argument, builder.add_camera("cam", x_camera));                 // name in use
     CHECK_THROWS(std::invalid_argument, builder.add_camera("cam2", x_camera, "", 0));         // field of view
     CHECK_THROWS(std::invalid_argument, builder.add_camera("cam2", x_camera, "unknown"));
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     CHECK(mi.get_camera_names() == std::vector<std::string>{"cam"});
 
@@ -2724,7 +2725,7 @@ static void cameras_headless()
     CHECK_NEAR(image.time, 0.0);
 
     // RGB only, and the FAST quality
-    mi.start_camera("cam", 100.0, false, DQ_MujocoInterface::CAMERA_QUALITY::FAST);  // the count continues
+    mi.start_camera("cam", 100.0, false, Simulator::CAMERA_QUALITY::FAST);  // the count continues
     const auto fast = wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2);
     CHECK(fast.depth.empty());
     check_test_image(fast);
@@ -2733,7 +2734,7 @@ static void cameras_headless()
     CHECK_THROWS(std::runtime_error, mi.get_camera_image("cam"));
 
     // A camera of an MJCF model, without a resolution (640x480)
-    DQ_MujocoModel model;
+    Model model;
     model.name = "camera.xml";
     model.xml = R"(<mujoco>
       <worldbody>
@@ -2751,12 +2752,12 @@ static void cameras_headless()
 static void cameras_while_running()
 {
     // A camera on a kinematic rig, and a camera fixed in the world, while the simulation runs
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     add_camera_test_objects(builder);
     builder.add_box("rig", 1 + 0.5*E_*(1.0*k_), {0.02, 0.02, 0.02}, BODY::KINEMATIC);
-    builder.add_camera("cam", DQ_MujocoSceneBuilder::look_at(DQ(0), 1.0*i_), "rig", 60, 160, 120);
-    builder.add_camera("world_cam", DQ_MujocoSceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_), "", 60, 160, 120);
-    DQ_MujocoInterface mi(HEADLESS);
+    builder.add_camera("cam", SceneBuilder::look_at(DQ(0), 1.0*i_), "rig", 60, 160, 120);
+    builder.add_camera("world_cam", SceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_), "", 60, 160, 120);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.start_simulation();
     const auto start = std::chrono::steady_clock::now();
@@ -2786,7 +2787,7 @@ static void cameras_while_running()
 
     // Edits keep the cameras: a blue box in front (and a floor, whose texture rebuilds the GPU
     // resources of the cameras)
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.add_box("blue", 1 + 0.5*E_*(1.0*i_ + 1.0*k_), {0.1, 0.1, 0.1}, BODY::FIXED, {0, 0, 1, 1});
         scene.add_floor();
     });
@@ -2796,7 +2797,7 @@ static void cameras_while_running()
     CHECK(std::abs(after.depth.at(160*60 + 80) - 1.9) < 0.01);  // the blue box, 0.9 + 1 m away
 
     // A camera removed from the scene is stopped
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("cam"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("cam"); });
     CHECK_THROWS(std::runtime_error, mi.get_camera_image("cam"));
     CHECK(mi.get_camera_names() == std::vector<std::string>{"world_cam"});
     mi.stop_simulation();
@@ -2806,17 +2807,17 @@ static void camera_in_window_mode()
 {
     // In WINDOW mode the camera thread has its own context (a hidden window), next to the viewer's
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     add_camera_test_objects(builder);
-    builder.add_camera("cam", DQ_MujocoSceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_), "", 60, 160, 120);
-    DQ_MujocoInterface mi;
+    builder.add_camera("cam", SceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_), "", 60, 160, 120);
+    Simulator mi;
     mi.load_model(builder.build());
     mi.start_simulation();
     mi.start_camera("cam", 30.0, true);
     show_for(mi, 0.5);
     check_test_image(wait_for_image(mi, "cam", 5));
     // An edit that rebuilds the GPU resources of both the viewer and the camera
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_floor(); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.add_floor(); });
     show_for(mi, 0.3);
     check_test_image(wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2));
     CHECK(mi.is_simulation_running());
@@ -2824,10 +2825,10 @@ static void camera_in_window_mode()
 }
 
 // A robot that is only a tetrahedron of the given size (a mesh) with a material
-static DQ_MujocoRobotDescription tetrahedron_robot(const double& size, const std::string& material_xml)
+static RobotDescription tetrahedron_robot(const double& size, const std::string& material_xml)
 {
     const std::string a = std::to_string(size);
-    DQ_MujocoRobotDescription robot;
+    RobotDescription robot;
     robot.model.xml = "<mujoco><asset>" + material_xml + "<mesh name='mesh' vertex='-" + a + " -" + a + " -" + a
                       + "  " + a + " -" + a + " -" + a + "  0 " + a + " -" + a + "  0 0 " + a + "'/></asset>"
                       "<worldbody><body name='base'><geom type='mesh' mesh='mesh' material='material'/></body>"
@@ -2837,8 +2838,8 @@ static DQ_MujocoRobotDescription tetrahedron_robot(const double& size, const std
 
 static void camera_after_a_failed_edit()
 {
-    // The interface goes back to its previous model, and the camera too
-    DQ_MujocoModel model;
+    // The simulator goes back to its previous model, and the camera too
+    Model model;
     model.name = "tendon.xml";
     model.xml = R"(<mujoco><worldbody>
         <camera name="cam" pos="0 -2 1" xyaxes="1 0 0 0 0 1"/>
@@ -2846,13 +2847,13 @@ static void camera_after_a_failed_edit()
         <light pos="0 -2 1" dir="0 1 0"/>
         <site name="s1"/><site name="s2" pos="1 0 0"/>
         </worldbody><tendon><spatial name="t"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>)";
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(model);
     mi.start_camera("cam", 100.0);
     wait_for_image(mi, "cam", 2);
     for (int i = 0; i < 3; i++)
     {
-        CHECK_THROWS(std::exception, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("s1"); }));
+        CHECK_THROWS(std::exception, mi.edit_scene([](SceneBuilder& scene) { scene.remove("s1"); }));
         const auto image = wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 3);
         CHECK(is_red(pixel(image, image.height/2, image.width/2)));
     }
@@ -2867,22 +2868,22 @@ static void cameras_after_replacing_assets()
                               "<material name='material' texture='texture'/>";
     const DQ x_a = 1 + 0.5*E_*(2.0*i_ + 1.0*k_);
     const DQ x_b = 1 + 0.5*E_*(2.0*i_ + 1.0*j_ + 1.0*k_);  // to the left in the image
-    auto count_pixels = [](const DQ_MujocoInterface::CameraImage& image, auto&& is_color) {
+    auto count_pixels = [](const Simulator::CameraImage& image, auto&& is_color) {
         int count = 0;
         for (int row = 0; row < image.height; row++)
             for (int col = 0; col < image.width; col++)
                 count += is_color(pixel(image, row, col));
         return count;
     };
-    auto next_image = [](const DQ_MujocoInterface& mi) {
+    auto next_image = [](const Simulator& mi) {
         return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2);
     };
 
-    DQ_MujocoSceneBuilder builder;
-    builder.add_camera("cam", DQ_MujocoSceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_), "", 60, 160, 120);
+    SceneBuilder builder;
+    builder.add_camera("cam", SceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_), "", 60, 160, 120);
     builder.add_robot(tetrahedron_robot(0.1, red), "a_", x_a);
     builder.add_robot(tetrahedron_robot(0.3, green), "b_", x_b);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.start_camera("cam", 100.0);
     const auto image = next_image(mi);
@@ -2891,7 +2892,7 @@ static void cameras_after_replacing_assets()
     CHECK(small_red > 20 && all_green > 200);
 
     // A mesh replaced by a larger one (3 times, 9 times the area)
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([&](SceneBuilder& scene) {
         scene.remove("a_base");
         scene.add_robot(tetrahedron_robot(0.3, red), "a_", x_a);
     });
@@ -2900,7 +2901,7 @@ static void cameras_after_replacing_assets()
     CHECK(std::abs(count_pixels(replaced, is_green) - all_green) < 0.05*all_green);
 
     // The material of the other robot gets another id: it keeps its texture
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("a_base"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("a_base"); });
     const auto removed = next_image(mi);
     CHECK(count_pixels(removed, is_red) == 0);
     CHECK(std::abs(count_pixels(removed, is_green) - all_green) < 0.05*all_green);
@@ -2910,19 +2911,19 @@ static void scene_builder_mounted_robot()
 {
     // An arm mounted on the back of a quadruped: it is at home where it was mounted, and it moves with
     // the trunk
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
-    const DQ_MujocoRobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_");
+    const RobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_");
     const DQ x_mount = 1 + 0.5*E_*(0.04*k_);  // on top of the trunk
-    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
-                                                            x_mount, dog.floating_base);
+    const RobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                   x_mount, dog.floating_base);
     CHECK_THROWS(std::invalid_argument, builder.add_robot(GenericManipulatorRobot::description(), "arm2_",
                                                           DQ(1), "unknown"));
     // A floating base cannot be mounted on a body
     CHECK_THROWS(std::invalid_argument, builder.add_robot(GenericQuadrupedRobot::description(), "dog2_",
                                                           DQ(1), dog.floating_base));
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     CHECK((mi.get_floating_base_names() == std::vector<std::string>{"dog_trunk"}));
     mi.reset_simulation("home");
@@ -2954,27 +2955,27 @@ static void scene_builder_robot_with_meshes()
 {
     // Two copies of a robot and a variant (another XML with the same files): the files are stored
     // once, and the skybox texture of the robot, which the scene does not use, is left out
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     const DQ r = cos(M_PI/4) + k_*sin(M_PI/4);  // 90 degrees about z
     const std::vector<DQ> poses = {1 + 0.5*E_*(0.5*j_), r + 0.5*E_*(-0.5*j_)*r, 1 + 0.5*E_*(1.0*i_)};
-    const std::vector<DQ_MujocoRobotDescription> robots = {builder.add_robot(meshed_robot(), "a_", poses.at(0)),
-                                                           builder.add_robot(meshed_robot(), "b_", poses.at(1)),
-                                                           builder.add_robot(meshed_robot_variant(), "c_", poses.at(2))};
+    const std::vector<RobotDescription> robots = {builder.add_robot(meshed_robot(), "a_", poses.at(0)),
+                                                  builder.add_robot(meshed_robot(), "b_", poses.at(1)),
+                                                  builder.add_robot(meshed_robot_variant(), "c_", poses.at(2))};
     CHECK(robots.at(1).end_effector_sites == std::vector<std::string>{"b_end_effector"});
 
     // A robot whose files are missing is not added
-    DQ_MujocoRobotDescription broken = meshed_robot();
+    RobotDescription broken = meshed_robot();
     broken.model.assets.erase("meshes/link.obj");
     CHECK_THROWS(std::runtime_error, builder.add_robot(broken, "d_"));
 
-    const DQ_MujocoModel model = builder.build();
+    const Model model = builder.build();
     CHECK(model.assets.size() == 2);  // the mesh and the texture of the material
     for (const auto& [path, content] : model.assets)
         CHECK(path.rfind("robot_assets/", 0) == 0 && model.xml.find(path) != std::string::npos);
 
     // The scene loads from memory, and from files: the xml and each asset at its path
-    const std::filesystem::path directory = std::filesystem::temp_directory_path() / "dq_mujoco_test_meshes";
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / "mujoco_stage_test_meshes";
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory / "robot_assets");
     std::ofstream(directory / "scene.xml") << model.xml;
@@ -2984,7 +2985,7 @@ static void scene_builder_robot_with_meshes()
 
     for (const bool& from_files : {false, true})
     {
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         if (from_files)
             mi.load_model((directory / "scene.xml").string());
         else
@@ -3024,7 +3025,7 @@ static std::string tetrahedron_file(const std::string& size)
 static void save_model()
 {
     // A model with another one attached. Each one has its own mesh, in files with the same name
-    const TestDirectory folder("dq_mujoco_test_save_model");
+    const TestDirectory folder("mujoco_stage_test_save_model");
     std::filesystem::create_directories(folder.path / "arm" / "meshes");
     std::filesystem::create_directories(folder.path / "saved");
     folder.write("part.obj", tetrahedron_file("0.1"));
@@ -3044,7 +3045,7 @@ static void save_model()
         </mujoco>)");
     const std::string saved = (folder.path / "saved" / "model.xml").string();
 
-    auto check_same = [](DQ_MujocoInterface& a, DQ_MujocoInterface& b) {
+    auto check_same = [](Simulator& a, Simulator& b) {
         a.reset_simulation("up");
         b.reset_simulation("up");
         for (int i = 0; i < 100; i++)
@@ -3062,13 +3063,13 @@ static void save_model()
             CHECK(error_of(a.get_body_pose(name) - b.get_body_pose(name)) < 1E-9);
         }
     };
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     CHECK_THROWS(std::runtime_error, mi.save_model(saved));  // there is no model
     mi.load_model(original);
     mi.save_model((folder.path / "saved" / "model").string());  // ".xml" is added
     CHECK(std::filesystem::exists(saved));
     {
-        DQ_MujocoInterface copy(HEADLESS);
+        Simulator copy(HEADLESS);
         copy.load_model(saved);
         check_same(mi, copy);
         // The center of mass of a tetrahedron is at a quarter of its size, along each axis
@@ -3080,7 +3081,7 @@ static void save_model()
     }
 
     // With changes, over the same file, and next to the original, whose files stay as they are
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.add_site("point", 1 + 0.5*E_*(0.1*k_));
         scene.attach_site("point", 1 + 0.5*E_*(0.1*k_), "arm_link");
         scene.add_box("box", 1 + 0.5*E_*(3*i_ + k_), {0.1, 0.1, 0.1});
@@ -3090,7 +3091,7 @@ static void save_model()
     mi.save_model(edited);
     for (const auto& file : {saved, edited})
     {
-        DQ_MujocoInterface copy(HEADLESS);
+        Simulator copy(HEADLESS);
         copy.load_model(file);
         check_same(mi, copy);
         CHECK(error_of(copy.get_body_pose("box") - mi.get_body_pose("box")) < 1E-9);
@@ -3110,15 +3111,15 @@ static void save_model()
 static void save_model_from_memory()
 {
     // A scene of the scene builder, with a robot with a mesh and a texture
-    const TestDirectory folder("dq_mujoco_test_save_scene");
-    DQ_MujocoSceneBuilder builder("scene");
+    const TestDirectory folder("mujoco_stage_test_save_scene");
+    SceneBuilder builder("scene");
     builder.add_floor();
     const auto robot = builder.add_robot(meshed_robot(), "a_");
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.save_model((folder.path / "scene.xml").string());
 
-    DQ_MujocoInterface copy(HEADLESS);
+    Simulator copy(HEADLESS);
     copy.load_model((folder.path / "scene.xml").string());
     CHECK(copy.get_joint_names(true) == mi.get_joint_names(true));
     copy.reset_simulation("home");
@@ -3128,8 +3129,8 @@ static void save_model_from_memory()
 static void failed_edits_keep_the_simulation()
 {
     // MuJoCo finds that the tendon has lost its site only when it changes the simulation
-    const TestDirectory folder("dq_mujoco_test_failed_edits");
-    DQ_MujocoInterface mi(HEADLESS);
+    const TestDirectory folder("mujoco_stage_test_failed_edits");
+    Simulator mi(HEADLESS);
     mi.load_model(folder.write("tendon.xml", R"(<mujoco><worldbody>
         <body name="a" pos="0 0 1"><freejoint/><geom size="0.1"/><site name="s1"/><site name="s2" pos="0.1 0 0"/></body>
         <body name="b" pos="1 0 1"><freejoint/><geom size="0.1"/><site name="s3"/></body>
@@ -3138,12 +3139,12 @@ static void failed_edits_keep_the_simulation()
         mi.trigger_next_simulation_step();
     const double time = mi.get_simulation_time();
     const DQ x = mi.get_body_pose("a");
-    CHECK_THROWS(std::exception, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("s1"); }));
+    CHECK_THROWS(std::exception, mi.edit_scene([](SceneBuilder& scene) { scene.remove("s1"); }));
     CHECK(mi.get_simulation_time() == time);
     CHECK(error_of(mi.get_body_pose("a") - x) < 1E-12);
     mi.trigger_next_simulation_step();
     CHECK(mi.get_simulation_time() > time);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("s2"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("s2"); });
     mi.get_site_pose("s1");
     CHECK_THROWS(std::exception, mi.get_site_pose("s2"));
 }
@@ -3153,12 +3154,12 @@ static void scene_builder_robot_from_file()
     // The same scene with a robot from a file (with an <include> file, a mesh and a texture) and from memory
     const DQ r = cos(M_PI/4) + k_*sin(M_PI/4);  // 90 degrees about z
     const DQ x = r + 0.5*E_*(-0.5*j_)*r;
-    DQ_MujocoSceneBuilder from_file;
-    const DQ_MujocoRobotDescription robot = from_file.add_robot_from_file("meshed_robot/meshed_robot.xml", "a_", x);
+    SceneBuilder from_file;
+    const RobotDescription robot = from_file.add_robot_from_file("meshed_robot/meshed_robot.xml", "a_", x);
     CHECK(robot.joint_names == (std::vector<std::string>{"a_shoulder", "a_elbow"}));
     CHECK(robot.floating_base.empty() && robot.home_keyframe == "home");
     CHECK(robot.gripper_joint_names.empty() && robot.end_effector_sites.empty() && robot.imu_site.empty());
-    DQ_MujocoSceneBuilder from_memory;
+    SceneBuilder from_memory;
     from_memory.add_robot(meshed_robot(), "a_", x);
     CHECK(from_file.build().xml == from_memory.build().xml);
     CHECK(from_file.build().assets == from_memory.build().assets);
@@ -3167,7 +3168,7 @@ static void scene_builder_robot_from_file()
     from_file.add_box("table", 1 + 0.5*E_*(2.0*i_), {0.2, 0.2, 0.2});
     from_file.add_robot_from_file(std::filesystem::absolute("meshed_robot/meshed_robot.xml").string(), "b_",
                                   1 + 0.5*E_*(0.2*k_), "table");
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(from_file.build());
     CHECK(vec8(mi.get_body_pose("b_base") - (1 + 0.5*E_*(2.0*i_ + 0.3*k_))).norm() < 1e-9);
 
@@ -3188,12 +3189,12 @@ static void scene_builder_robot_from_file()
 static void scene_builder_robot_from_file_with_several()
 {
     const std::string file = "two_robots/two_robots.xml";
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     CHECK_THROWS(std::invalid_argument, builder.add_robot_from_file(file, "a_"));  // which one?
     CHECK_THROWS(std::invalid_argument, builder.add_robot_from_file(file, "a_", DQ(1), "", "link"));  // not a root
-    const DQ_MujocoRobotDescription arm = builder.add_robot_from_file(file, "a_", DQ(1), "", "arm");
+    const RobotDescription arm = builder.add_robot_from_file(file, "a_", DQ(1), "", "arm");
     const DQ x = 1 + 0.5*E_*(3.0*j_);
-    const DQ_MujocoRobotDescription floating = builder.add_robot_from_file(file, "f_", x, "", "floating");
+    const RobotDescription floating = builder.add_robot_from_file(file, "f_", x, "", "floating");
     CHECK_THROWS(std::invalid_argument, builder.add_robot_from_file(file, "g_", x, "a_link", "floating"));  // mounted
 
     // In the order of the actuators, each one once; without actuators, all of them
@@ -3203,15 +3204,15 @@ static void scene_builder_robot_from_file_with_several()
     CHECK(floating.floating_base == "f_floating");
 
     // Only them, with the mesh of the attached hand
-    const DQ_MujocoModel model = builder.build();
+    const Model model = builder.build();
     CHECK(model.assets.size() == 1);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(model);
     CHECK(mi.get_floating_base_names() == std::vector<std::string>{"f_floating"});
     CHECK_THROWS(std::runtime_error, mi.get_body_pose("a_crate"));
 
     // At home as in the file, with the same masses, and held there by the commands of its unnamed actuators
-    DQ_MujocoInterface alone(HEADLESS);
+    Simulator alone(HEADLESS);
     alone.load_model(file);
     mi.reset_simulation("home");
     alone.reset_simulation("home");
@@ -3228,7 +3229,7 @@ static void scene_builder_robot_from_file_with_several()
 
     // And added to a running scene
     mi.start_simulation();
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([&](SceneBuilder& scene) {
         scene.add_robot_from_file(file, "b_", 1 + 0.5*E_*(-2.0*j_), "", "arm");
     });
     mi.stop_simulation();
@@ -3241,11 +3242,11 @@ static void scene_builder_model_from_file()
     const std::string file = "two_robots/two_robots.xml";
     const DQ r = cos(M_PI/4) + k_*sin(M_PI/4);
     const DQ x = r + 0.5*E_*(3.0*j_)*r;
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor("floor");
     CHECK(builder.add_model_from_file(file, "a_", x) == (std::vector<std::string>{"a_arm", "a_floating", "a_crate"}));
     builder.add_model_from_file(file, "b_", 1 + 0.5*E_*(-3.0*j_));
-    DQ_MujocoInterface mi(HEADLESS), alone(HEADLESS);
+    Simulator mi(HEADLESS), alone(HEADLESS);
     mi.load_model(builder.build());
     alone.load_model(file);
     auto check_home = [&]() {
@@ -3261,11 +3262,11 @@ static void scene_builder_model_from_file()
     CHECK((mi.get_joint_forces({"a_lift", "a_roll"}) - alone.get_joint_forces({"lift", "roll"})).norm() < 1e-9);
 
     // In a loaded scene it starts at home, and it is saved with its files
-    mi.load_model(DQ_MujocoSceneBuilder("scene").build());
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.add_model_from_file(file, "a_", x); });
+    mi.load_model(SceneBuilder("scene").build());
+    mi.edit_scene([&](SceneBuilder& scene) { scene.add_model_from_file(file, "a_", x); });
     alone.reset_simulation("home");
     CHECK(vec8(mi.get_body_pose("a_crate") - x*alone.get_body_pose("crate")).norm() < 1e-9);
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "dq_mujoco_model_from_file";
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "mujoco_stage_model_from_file";
     std::filesystem::remove_all(folder);
     std::filesystem::create_directories(folder);
     mi.save_model((folder / "saved.xml").string());
@@ -3284,7 +3285,7 @@ static void scene_builder_model_from_file()
         <contact><pair name="pair" geom1="ground" geom2="ball"/></contact>
         <sensor><framepos name="tip" objtype="site" objname="tip"/><framepos name="mark" objtype="site" objname="mark"/></sensor>
         </mujoco>)";
-    DQ_MujocoSceneBuilder objects;
+    SceneBuilder objects;
     const std::vector<std::string> names = objects.add_model_from_file((folder / "objects.xml").string(), "o_", x);
     CHECK(names == (std::vector<std::string>{"o_one", "o_body", "o_body_2", "o_body_3"}));
     const std::string xml = objects.build().xml;
@@ -3312,14 +3313,14 @@ static void edit_scene_robot_with_meshes()
 {
     // Robots with files added to a running scene
     {
-        DQ_MujocoSceneBuilder builder;
+        SceneBuilder builder;
         builder.add_floor();
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         mi.load_model(builder.build());
         mi.start_simulation();
 
         // An edit that fails leaves the scene as it was
-        CHECK_THROWS(std::runtime_error, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        CHECK_THROWS(std::runtime_error, mi.edit_scene([](SceneBuilder& scene) {
             scene.add_robot(meshed_robot(), "a_");
             throw std::runtime_error("cancelled");
         }));
@@ -3327,11 +3328,11 @@ static void edit_scene_robot_with_meshes()
 
         const DQ x_a = 1 + 0.5*E_*(0.5*j_);
         const DQ x_b = 1 + 0.5*E_*(-0.5*j_);
-        DQ_MujocoRobotDescription a, b;
-        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        RobotDescription a, b;
+        mi.edit_scene([&](SceneBuilder& scene) {
             a = scene.add_robot(meshed_robot(), "a_", x_a);
         });
-        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {  // shares the files of the first one
+        mi.edit_scene([&](SceneBuilder& scene) {  // shares the files of the first one
             b = scene.add_robot(meshed_robot_variant(), "b_", x_b);
         });
         simulate_for(mi, 0.5);
@@ -3347,11 +3348,11 @@ static void edit_scene_robot_with_meshes()
 
     // A robot with files added to a model loaded from a file (which has no virtual file system)
     {
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         mi.load_model("test_scene.xml");
         const DQ x = 1 + 0.5*E_*(2.0*i_);
-        DQ_MujocoRobotDescription robot;
-        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        RobotDescription robot;
+        mi.edit_scene([&](SceneBuilder& scene) {
             robot = scene.add_robot(meshed_robot(), "arm_", x);
         });
         mi.reset_simulation("home");
@@ -3362,12 +3363,12 @@ static void edit_scene_robot_with_meshes()
 static void sites_on_bodies()
 {
     // Sites with several shapes on the links of an arm: they move with it, and have no physics
-    using SHAPE = DQ_MujocoSceneBuilder::SITE_SHAPE;
+    using SHAPE = SceneBuilder::SITE_SHAPE;
     const Vector4d blue(0.2, 0.6, 1, 0.4);
     const DQ x_site = 1 + 0.5*E_*(0.05*i_ + 0.1*k_);
-    DQ_MujocoSceneBuilder builder;
-    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_");
-    const DQ_MujocoModel without_sites = builder.build();
+    SceneBuilder builder;
+    const RobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_");
+    const Model without_sites = builder.build();
     builder.add_site("sphere", x_site, 0.05, blue, "arm_link3");
     builder.add_site("capsule", x_site, SHAPE::CAPSULE, {0.05, 0.1, 0}, blue, "arm_link3");
     builder.add_site("cylinder", x_site, SHAPE::CYLINDER, {0.05, 0.1, 0}, blue, "arm_link3");
@@ -3380,7 +3381,7 @@ static void sites_on_bodies()
     CHECK_THROWS(std::invalid_argument, builder.attach_site("no_site", x_site));
     CHECK_THROWS(std::invalid_argument, builder.attach_site("sphere", x_site, "no_body"));
 
-    DQ_MujocoInterface mi(HEADLESS), other(HEADLESS);
+    Simulator mi(HEADLESS), other(HEADLESS);
     mi.load_model(builder.build());
     other.load_model(without_sites);
     VectorXd q(6);
@@ -3393,10 +3394,10 @@ static void sites_on_bodies()
     CHECK(pose_error(mi.get_site_pose("box"), x_site) < 1e-9);
 
     // Another body carries it from then on, with its sensors. The pose given with set_site_pose() is not kept
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) { scene.add_imu("imu", x_site, "arm_link3"); });
+    mi.edit_scene([&](SceneBuilder& scene) { scene.add_imu("imu", x_site, "arm_link3"); });
     mi.set_site_pose("sphere", DQ(1));
     mi.set_site_pose("capsule", DQ(1));
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([&](SceneBuilder& scene) {
         scene.attach_site("sphere", x_site, "arm_link6");
         scene.attach_site("imu", x_site, "arm_link6");
         scene.attach_site("wide box", x_site);
@@ -3414,9 +3415,9 @@ static void sites_on_bodies()
 
 static void lights_on_bodies()
 {
-    using Edit = std::function<void(DQ_MujocoSceneBuilder&)>;
+    using Edit = std::function<void(SceneBuilder&)>;
     auto xml = [](const Edit& edit) {
-        DQ_MujocoSceneBuilder builder;
+        SceneBuilder builder;
         builder.add_robot(GenericManipulatorRobot::description(), "arm_");
         edit(builder);
         std::string text = builder.build().xml;
@@ -3435,7 +3436,7 @@ static void lights_on_bodies()
     CHECK(xml([&](auto& b) { b.add_light("lamp", p_1, i_, true, "arm_link3"); })
           != xml([&](auto& b) { b.add_light("lamp", p_1, i_, true); }));
 
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_robot(GenericManipulatorRobot::description(), "arm_");
     builder.add_light("lamp", p_1);
     const std::string before = builder.build().xml;
@@ -3446,7 +3447,7 @@ static void lights_on_bodies()
     CHECK_THROWS(std::invalid_argument, builder.attach_light("lamp", p_1, DQ(0)));
     CHECK_THROWS(std::invalid_argument, builder.attach_light("lamp", p_1, i_, "no_body"));
     CHECK(builder.build().xml == before);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
 }
 
@@ -3455,9 +3456,9 @@ static void sensors_on_other_bodies()
     // A camera or a sensor moved to another body is the same as one added there
     const DQ x_1 = 1 + 0.5*E_*(0.05*i_ + 0.1*k_);
     const DQ x_2 = i_*(1 + 0.5*E_*(0.2*j_));
-    using Edit = std::function<void(DQ_MujocoSceneBuilder&)>;
+    using Edit = std::function<void(SceneBuilder&)>;
     auto xml = [](const Edit& edit) {
-        DQ_MujocoSceneBuilder builder;
+        SceneBuilder builder;
         builder.add_robot(GenericManipulatorRobot::description(), "arm_");
         edit(builder);
         std::string text = builder.build().xml;
@@ -3479,7 +3480,7 @@ static void sensors_on_other_bodies()
     CHECK(xml([&](auto& b) { b.add_rangefinder("range", x_1, "arm_link6"); b.attach_site("range", x_2); })
           == xml([&](auto& b) { b.add_rangefinder("range", x_2); }));
 
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     builder.add_robot(GenericManipulatorRobot::description(), "arm_");
     builder.add_camera("eye", x_1, "arm_link3");
@@ -3491,7 +3492,7 @@ static void sensors_on_other_bodies()
     CHECK_THROWS(std::invalid_argument, builder.attach_site("wrist", x_1));  // the world has no parent
     // On the world, 0.7 m above the floor and looking down
     builder.attach_site("range", i_ + 0.5*E_*(1.0*i_ + 0.7*k_)*i_);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     CHECK(std::abs(mi.get_range("range") - 0.7) < 1e-6);
     CHECK(error_of(mi.get_wrench("wrist")) > 1);  // it still measures
@@ -3503,14 +3504,14 @@ static void remove_and_add_again()
     // that they can be added again with the same names, and the scene can be saved and loaded
     const DQ x_1 = 1 + 0.5*E_*(0.5*j_);
     const DQ x_2 = 1 + 0.5*E_*(-0.5*j_);
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     builder.add_robot(meshed_robot(), "a_", x_1);
     builder.add_robot(GenericQuadrupedRobot::description(), "dog_", 1 + 0.5*E_*(2.0*i_));
     CHECK(builder.build().assets.size() == 2);
     for (const char* name : {"floor", "a_base", "dog_trunk"})
         builder.remove(name);
-    const DQ_MujocoModel empty = builder.build();
+    const Model empty = builder.build();
     CHECK(empty.assets.empty());
     CHECK(empty.xml.find("a_link") == std::string::npos);
     CHECK(empty.xml.find("floor_texture") == std::string::npos);
@@ -3518,11 +3519,11 @@ static void remove_and_add_again()
     for (int i = 0; i < 2; i++)
     {
         builder.add_floor();
-        const DQ_MujocoRobotDescription a = builder.add_robot(meshed_robot(), "a_", x_2);
+        const RobotDescription a = builder.add_robot(meshed_robot(), "a_", x_2);
         builder.add_robot(GenericQuadrupedRobot::description(), "dog_", 1 + 0.5*E_*(2.0*i_));
-        const DQ_MujocoModel model = builder.build();
+        const Model model = builder.build();
         CHECK(model.assets.size() == 2);
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         mi.load_model(model);
         mi.reset_simulation("home");
         check_placed_at_home(mi, a, x_2);
@@ -3531,12 +3532,12 @@ static void remove_and_add_again()
     }
 
     // The files of a robot are kept while another one uses them
-    DQ_MujocoSceneBuilder two;
+    SceneBuilder two;
     two.add_robot(meshed_robot(), "a_", x_1);
-    const DQ_MujocoRobotDescription b = two.add_robot(meshed_robot(), "b_", x_2);
+    const RobotDescription b = two.add_robot(meshed_robot(), "b_", x_2);
     two.remove("a_base");
     CHECK(two.build().assets.size() == 2);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(two.build());
     mi.reset_simulation("home");
     check_placed_at_home(mi, b, x_2);
@@ -3545,15 +3546,15 @@ static void remove_and_add_again()
     // commands and harness of the old one, and the other robot is not affected
     for (const bool& in_one_edit : {true, false})
     {
-        DQ_MujocoRobotDescription a;
-        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) { a = scene.add_robot(meshed_robot(), "a_", x_1); });
+        RobotDescription a;
+        mi.edit_scene([&](SceneBuilder& scene) { a = scene.add_robot(meshed_robot(), "a_", x_1); });
         check_placed_at_home(mi, a, x_1);
         mi.set_joint_positions(a.joint_names, vec({1.0, 1.0}));
         mi.set_joint_target_positions(a.joint_names, vec({1.0, 1.0}));
         mi.set_joint_positions(b.joint_names, vec({0.7, 0.2}));
         mi.add_harness("a_forearm", 3.0*k_, 1.0, 100.0, 10.0);
-        auto add = [&](DQ_MujocoSceneBuilder& scene) { a = scene.add_robot(meshed_robot(), "a_", x_1); };
-        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        auto add = [&](SceneBuilder& scene) { a = scene.add_robot(meshed_robot(), "a_", x_1); };
+        mi.edit_scene([&](SceneBuilder& scene) {
             scene.remove("a_base");
             if (in_one_edit)
                 add(scene);
@@ -3566,7 +3567,7 @@ static void remove_and_add_again()
         for (int i = 0; i < 500; i++)
             mi.trigger_next_simulation_step();
         CHECK((mi.get_joint_positions(a.joint_names) - meshed_robot_q_home()).norm() < 0.05);
-        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("a_base"); });
+        mi.edit_scene([](SceneBuilder& scene) { scene.remove("a_base"); });
     }
 }
 
@@ -3606,14 +3607,14 @@ static std::string box_file(const Vector3d& size, const bool& stl)
 
 static void scene_builder_meshes()
 {
-    const TestDirectory directory("dq_mujoco_test_add_mesh");
+    const TestDirectory directory("mujoco_stage_test_add_mesh");
     const Vector4d gray(0.7, 0.7, 0.7, 1);
     const std::string obj = directory.write("box.obj", box_file({100, 200, 50}, false));  // in millimeters
     const std::string stl = directory.write("box.stl", box_file({0.1, 0.2, 0.05}, true));
     std::filesystem::create_directories(directory.path / "other");
     const std::string other = directory.write("other/box.stl", box_file({0.3, 0.3, 0.3}, true));  // the same name
 
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     const DQ r = cos(0.4) + k_*sin(0.4);
     const DQ x_a = r + 0.5*E_*(0.5*i_ + 0.02*k_)*r;
@@ -3621,8 +3622,8 @@ static void scene_builder_meshes()
     builder.add_mesh("a2", 1 + 0.5*E_*(-1.0*i_ + 0.02*k_), obj, BODY::FREE, gray, 0.4, 0.001);
     builder.add_mesh("b", 1 + 0.5*E_*(2.0*i_ + 0.02*k_), stl, BODY::FREE, gray, 0.4);
     builder.add_mesh("c", 1 + 0.5*E_*(4.0*i_), other);
-    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
-                                                            1 + 0.5*E_*(2.0*j_));
+    const RobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                   1 + 0.5*E_*(2.0*j_));
     const DQ x_tool = 1 + 0.5*E_*(0.05*k_);
     builder.add_mesh("tool", x_tool, stl, BODY::FIXED, gray, 0.1, 0.5, "arm_link6");
     CHECK(builder.build().assets.size() == 3);  // each file once
@@ -3648,9 +3649,9 @@ static void scene_builder_meshes()
     CHECK(builder.build().assets.size() == 3);
 
     // The files are not needed anymore
-    const DQ_MujocoModel model = builder.build();
+    const Model model = builder.build();
     std::filesystem::remove_all(directory.path);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(model);
 
     // The pose is that of the frame of the file, not that of the center of the mesh
@@ -3691,13 +3692,13 @@ static std::string png_file()
 
 static void scene_builder_textures()
 {
-    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
-    using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
-    const TestDirectory directory("dq_mujoco_test_textures");
+    using ELEMENT = SceneBuilder::ELEMENT;
+    using MATERIAL = SceneBuilder::MATERIAL;
+    const TestDirectory directory("mujoco_stage_test_textures");
     const std::string wood = directory.write("wood.png", png_file());
     const std::string upper = directory.write("UPPER.PNG", png_file() + " ");  // other content: it is another image
     const Vector4d red(1, 0, 0, 1), glass(0.2, 0.4, 0.6, 1);
-    DQ_MujocoSceneBuilder scene;
+    SceneBuilder scene;
     scene.add_floor("floor");
     scene.add_robot(GenericManipulatorRobot::description(), "arm_");
     const std::vector<std::string> boxes = {"box", "tinted", "plain", "glass", "tried", "clear", "gold", "was_gold", "clear_gold"};
@@ -3746,7 +3747,7 @@ static void scene_builder_textures()
 
     const std::filesystem::path folder = directory.path / "scene";
     std::filesystem::create_directories(folder);
-    const DQ_MujocoModel model = scene.build();
+    const Model model = scene.build();
     std::ofstream(folder / "scene.xml") << model.xml;
     for (const auto& [name, content] : model.assets)
     {
@@ -3850,13 +3851,13 @@ static std::string png_pixel(const int& r, const int& g, const int& b)
 // The relief and the roughness maps
 static void scene_builder_maps()
 {
-    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
-    const TestDirectory directory("dq_mujoco_test_maps");
+    using ELEMENT = SceneBuilder::ELEMENT;
+    const TestDirectory directory("mujoco_stage_test_maps");
     const std::string wood = directory.write("wood.png", png_file());
     const std::string relief = directory.write("relief.png", png_pixel(204, 128, 230));
     const std::string rough = directory.write("rough.png", png_pixel(90, 90, 90));
     const Vector4d red(1, 0, 0, 1);
-    DQ_MujocoSceneBuilder scene;
+    SceneBuilder scene;
     scene.add_floor("floor");
     const std::vector<std::string> boxes = {"all", "alone", "image", "removed", "kept"};
     for (std::size_t i = 0; i < boxes.size(); i++)
@@ -3886,10 +3887,10 @@ static void scene_builder_maps()
     CHECK_THROWS(std::runtime_error, scene.set_normal_map("all", directory.write("bad.png", "this is not an image")));
     CHECK_THROWS(std::invalid_argument, scene.set_texture_repeat("removed", {2, 2}));
 
-    // Also after editing the scene in the interface
-    DQ_MujocoInterface mi(HEADLESS);
+    // Also after editing the scene in the simulator
+    Simulator mi(HEADLESS);
     mi.load_model(scene.build());
-    mi.edit_scene([](DQ_MujocoSceneBuilder& edited) { edited.set_texture_repeat("all", {6, 1}); });
+    mi.edit_scene([](SceneBuilder& edited) { edited.set_texture_repeat("all", {6, 1}); });
     const std::string file = (directory.path / "saved.xml").string();
     mi.save_model(file);
     char error[500] = "";
@@ -3941,7 +3942,7 @@ struct TestSky
     const std::vector<Side> sides = {{"right", -1*i_, k_, {255, 0, 0}}, {"left", i_, k_, {0, 255, 0}},
                                      {"up", k_, j_, {0, 0, 255}},       {"down", -1*k_, -1*j_, {255, 255, 0}},
                                      {"front", -1*j_, k_, {255, 0, 255}}, {"back", j_, k_, {0, 255, 255}}};
-    DQ_MujocoSceneBuilder::SkyImages images;
+    SceneBuilder::SkyImages images;
 
     explicit TestSky(const TestDirectory& directory)
     {
@@ -3965,11 +3966,11 @@ struct TestSky
 
 static void scene_builder_sky()
 {
-    const TestDirectory directory("dq_mujoco_test_sky");
+    const TestDirectory directory("mujoco_stage_test_sky");
     const TestSky sky(directory);
-    DQ_MujocoSceneBuilder scene;
+    SceneBuilder scene;
     scene.add_box("box", DQ(1), {0.1, 0.1, 0.1});
-    const DQ_MujocoModel without = scene.build();
+    const Model without = scene.build();
     CHECK(without.assets.empty());
 
     // What is wrong changes nothing
@@ -3992,9 +3993,9 @@ static void scene_builder_sky()
     CHECK(scene.build().assets.size() == 1);
 
     // In a loaded scene, and saved
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene.build());
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& s) { s.set_sky(sky.images); });
+    mi.edit_scene([&](SceneBuilder& s) { s.set_sky(sky.images); });
     const std::filesystem::path folder = directory.path / "saved";
     std::filesystem::create_directories(folder);
     mi.save_model((folder / "scene.xml").string());
@@ -4018,23 +4019,23 @@ static void scene_builder_sky()
 static void edit_scene_textures()
 {
     // In a scene built in memory, one loaded from a file, and one with folders for its files. Then, saved and loaded
-    const TestDirectory directory("dq_mujoco_test_edit_texture");
+    const TestDirectory directory("mujoco_stage_test_edit_texture");
     const std::string wood = directory.write("wood.png", png_file());
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     for (int i = 0; i < 3; i++)
     {
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         if (i == 0)
             mi.load_model(builder.build());
         else
             mi.load_model(i == 1 ? "test_scene.xml" : "meshed_robot/meshed_robot.xml");
-        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        mi.edit_scene([&](SceneBuilder& scene) {
             scene.add_box("table", 1 + 0.5*E_*(5.0*i_ + 1.0*k_), {0.1, 0.1, 0.1});
             scene.set_texture("table", wood);
         });
-        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_texture_repeat("table", {5, 5}); });
-        CHECK_THROWS(std::runtime_error, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_texture("table", "no.png"); }));
+        mi.edit_scene([](SceneBuilder& scene) { scene.set_texture_repeat("table", {5, 5}); });
+        CHECK_THROWS(std::runtime_error, mi.edit_scene([](SceneBuilder& scene) { scene.set_texture("table", "no.png"); }));
         const std::filesystem::path folder = directory.path / std::to_string(i);
         std::filesystem::create_directories(folder);
         mi.save_model((folder / "saved.xml").string());
@@ -4048,7 +4049,7 @@ static void edit_scene_textures()
         mj_deleteModel(m);
         // The saved scene can be edited again, without the first file
         mi.load_model((folder / "saved.xml").string());
-        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        mi.edit_scene([](SceneBuilder& scene) {
             scene.set_texture_repeat("table", {1, 1});
             scene.set_texture("table", "");
         });
@@ -4058,47 +4059,47 @@ static void edit_scene_textures()
 static void edit_scene_floor()
 {
     // The floor is added to a loaded scene and removed, also by its type, with its texture and its material
-    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
-    DQ_MujocoSceneBuilder builder;
+    using ELEMENT = SceneBuilder::ELEMENT;
+    SceneBuilder builder;
     builder.add_sphere("ball", 1 + 0.5*E_*(0.12*k_), 0.1, BODY::FREE);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     auto fall = [&]() {
         for (int i = 0; i < 500; i++)
             mi.trigger_next_simulation_step();
         return mi.get_base_pose("ball").translation().q(3);
     };
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_floor(); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.add_floor(); });
     CHECK(std::abs(fall() - 0.1) < 0.005);
-    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("floor", ELEMENT::SITE); }));
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("floor", ELEMENT::BODY); });
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& scene) { scene.remove("floor", ELEMENT::SITE); }));
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("floor", ELEMENT::BODY); });
     CHECK(fall() < 0);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.add_floor();  // the names are free
         scene.remove("floor");
         scene.add_floor();
     });
     mi.reset_simulation("home");
     CHECK(std::abs(fall() - 0.1) < 0.005);
-    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("other", ELEMENT::BODY); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& scene) { scene.remove("other", ELEMENT::BODY); }));
 }
 
 static void edit_scene_meshes()
 {
-    const TestDirectory directory("dq_mujoco_test_edit_mesh");
+    const TestDirectory directory("mujoco_stage_test_edit_mesh");
     const std::string stl = directory.write("box.stl", box_file({0.1, 0.1, 0.1}, true));
     auto add = [&](const std::string& name) {
-        return [&stl, name](DQ_MujocoSceneBuilder& scene) {
+        return [&stl, name](SceneBuilder& scene) {
             scene.add_mesh(name, 1 + 0.5*E_*(5.0*i_ + (name == "a" ? 0.0 : 1.0)*j_ + 1.0*k_), stl, BODY::FREE);
         };
     };
 
     // While it runs, in a scene built in memory, one loaded from a file, and one with a meshdir
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     for (int i = 0; i < 3; i++)
     {
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         if (i == 0)
             mi.load_model(builder.build());
         else if (i == 1)
@@ -4107,13 +4108,13 @@ static void edit_scene_meshes()
             mi.load_model("meshed_robot/meshed_robot.xml");
         mi.start_simulation();
         mi.edit_scene(add("a"));
-        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_collisions("a", false); });
-        CHECK_THROWS(std::runtime_error, mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        mi.edit_scene([](SceneBuilder& scene) { scene.set_collisions("a", false); });
+        CHECK_THROWS(std::runtime_error, mi.edit_scene([&](SceneBuilder& scene) {
             add("b")(scene);
             throw std::runtime_error("cancelled");
         }));
         CHECK_THROWS(std::runtime_error, mi.get_base_pose("b"));
-        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("a"); });
+        mi.edit_scene([](SceneBuilder& scene) { scene.remove("a"); });
         mi.edit_scene(add("a"));
         mi.edit_scene(add("b"));  // shares the mesh
         simulate_for(mi, 0.1);
@@ -4123,10 +4124,10 @@ static void edit_scene_meshes()
     }
 }
 
-static DQ_MujocoModel platform_scene()
+static Model platform_scene()
 {
     // A kinematic platform at height 0.5, a ball above it, and a fixed wall
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     builder.add_box("platform", 1 + 0.5*E_*(0.5*k_), {0.2, 0.2, 0.02}, BODY::KINEMATIC);
     builder.add_sphere("ball", 1 + 0.5*E_*(0.8*k_), 0.05, BODY::FREE, {1, 0, 0, 1}, 0.1);
@@ -4136,7 +4137,7 @@ static DQ_MujocoModel platform_scene()
 
 static void kinematic_body()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(platform_scene());
     const DQ x0 = 1 + 0.5*E_*(0.5*k_);
 
@@ -4178,7 +4179,7 @@ static void kinematic_body()
 
     // A moved kinematic body keeps its pose through an edit, and new kinematic bodies start at
     // their pose
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.add_box("lift", 1 + 0.5*E_*(-1.0*i_ + 0.3*k_), {0.1, 0.1, 0.1}, BODY::KINEMATIC);
     });
     CHECK_NEAR(pose_error(mi.get_body_pose("platform"), x), 0.0);
@@ -4197,19 +4198,19 @@ static void kinematic_body()
 static void scene_builder_collisions()
 {
     // Without collisions, the ball falls through the platform to the floor
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     builder.add_box("platform", 1 + 0.5*E_*(0.5*k_), {0.2, 0.2, 0.02}, BODY::KINEMATIC);
     builder.add_sphere("ball", 1 + 0.5*E_*(0.8*k_), 0.05, BODY::FREE, {1, 0, 0, 1}, 0.1);
     builder.set_collisions("platform", false);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     for (int i = 0; i < 1000; i++)
         mi.trigger_next_simulation_step();
     CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - 0.05) < 0.005);
 
     // With them again (here, while the scene is edited), it rests on the platform
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_collisions("platform", true); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.set_collisions("platform", true); });
     mi.set_base_pose("ball", 1 + 0.5*E_*(0.8*k_));
     for (int i = 0; i < 1000; i++)
         mi.trigger_next_simulation_step();
@@ -4224,15 +4225,15 @@ static void scene_builder_objects_on_bodies()
     // A bin made of a base and two walls, which moves as a single body with the mass of the three
     const Vector4d gray(0.7, 0.7, 0.7, 1);
     const DQ x_left = 1 + 0.5*E_*(0.1*j_ + 0.05*k_), x_right = 1 + 0.5*E_*(-0.1*j_ + 0.05*k_);
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     builder.add_box("bin", 1 + 0.5*E_*(0.5*k_), {0.1, 0.1, 0.005}, BODY::FREE, gray, 0.2);
     builder.add_box("left", x_left, {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.3, "bin");
     builder.add_box("right", x_right, {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
     builder.add_sphere("knob", 1 + 0.5*E_*(0.05*k_), 0.01, BODY::FIXED, gray, 0.0, "left");  // on another one
     // A tool on the last link of an arm
-    const DQ_MujocoRobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
-                                                            1 + 0.5*E_*(1.0*i_));
+    const RobotDescription arm = builder.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                   1 + 0.5*E_*(1.0*i_));
     const DQ x_tool = 1 + 0.5*E_*(0.1*k_);
     builder.add_cylinder("tool", x_tool, 0.01, 0.05, BODY::FIXED, gray, 0.5, "arm_link6");
 
@@ -4245,7 +4246,7 @@ static void scene_builder_objects_on_bodies()
     builder.add_site("x_site", DQ(1));
     builder.add_box("x", 1 + 0.5*E_*(5.0*i_), {0.1, 0.1, 0.1});
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     CHECK((mi.get_floating_base_names() == std::vector<std::string>{"bin"}));
     mi.reset_simulation("home");
@@ -4261,7 +4262,7 @@ static void scene_builder_objects_on_bodies()
 
     // The bin rests on the floor, with a ball inside that its walls hold
     mi.reset_simulation("home");
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.add_sphere("ball", 1 + 0.5*E_*(0.56*k_), 0.03, BODY::FREE, {1, 0, 0, 1}, 0.05);
     });
     mi.set_base_twist("ball", E_*(0.5*j_));
@@ -4275,12 +4276,12 @@ static void scene_builder_objects_on_bodies()
     // The tool moves with the arm, which feels its weight
     CHECK_NEAR(pose_error(mi.get_body_pose("tool"), mi.get_body_pose("arm_link6")*x_tool), 0.0);
     mi.reset_simulation("home");
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("tool"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("tool"); });
     CHECK((mi.get_joint_gravity_forces(arm.joint_names) - g_tool).norm() > 0.5);
     CHECK_THROWS(std::runtime_error, mi.get_body_pose("tool"));
 
     // Removing the bin removes what is on it, and the names can be used again
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([&](SceneBuilder& scene) {
         scene.remove("bin");
         scene.add_box("left", 1 + 0.5*E_*(3.0*i_), {0.1, 0.1, 0.1});
     });
@@ -4292,7 +4293,7 @@ static void scene_builder_object_on_a_body_with_a_class()
 {
     // An object on a body whose default class disables the collisions and has a type and a friction: the
     // object does not take them, also after writing and reading the XML
-    DQ_MujocoRobotDescription robot;
+    RobotDescription robot;
     robot.model.name = "stand.xml";
     robot.model.xml = R"(<mujoco>
       <default><default class="visual">
@@ -4309,12 +4310,12 @@ static void scene_builder_object_on_a_body_with_a_class()
     </mujoco>)";
     robot.joint_names = {"slide"};
     robot.home_keyframe = "home";
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_floor();
     builder.add_robot(robot, "stand_");
     builder.add_box("tray", 1 + 0.5*E_*(0.1*k_), {0.2, 0.2, 0.02}, BODY::FIXED, {0.7, 0.7, 0.7, 1}, 0.5, "stand_arm");
     builder.add_box("crate", 1 + 0.5*E_*(0.7*k_), {0.05, 0.05, 0.05}, BODY::FREE, {1, 0, 0, 1}, 0.1);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     mi.reset_simulation("home");
     for (int i = 0; i < 1000; i++)
@@ -4328,7 +4329,7 @@ static void scene_builder_friction()
     // the others stay
     const double angle = 20*M_PI/180;
     const DQ r = cos(angle/2) + j_*sin(angle/2);  // downhill along x
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_box("slope", r, {5, 5, 0.05});
     auto on_the_slope = [&](const double& y) { return r*(1 + 0.5*E_*(y*j_ + 0.1*k_)); };
     int i = 0;
@@ -4336,7 +4337,7 @@ static void scene_builder_friction()
         builder.add_box(name, on_the_slope(0.5*i++), {0.05, 0.05, 0.05}, BODY::FREE);
     builder.set_friction("slippery", 0.05);
     builder.set_friction("rough", 2.0);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     auto slid = [&](const std::string& name, const double& seconds) {
         mi.reset_simulation("home");
@@ -4351,19 +4352,19 @@ static void scene_builder_friction()
     CHECK(slid("rough", 1.0) < 0.01);
 
     // On a slippery slope, all slide but the rough one (the greatest of both that were set)
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.set_friction("slope", 0.05); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.set_friction("slope", 0.05); });
     CHECK(std::abs(slid("normal", 1.0) - distance) < 0.05*distance);
     CHECK(slid("rough", 1.0) < 0.01);
 
     // The floor, which is not a body, with a robot whose casters have no friction, whatever the floor
-    DQ_MujocoSceneBuilder scene;
+    SceneBuilder scene;
     scene.add_floor();
     scene.set_friction("floor", 0.05);
     scene.add_box("crate", 1 + 0.5*E_*(2.0*j_ + 0.05*k_), {0.05, 0.05, 0.05}, BODY::FREE);
-    const DQ_MujocoRobotDescription base = scene.add_robot(GenericDifferentialRobot::description(), "base_");
+    const RobotDescription base = scene.add_robot(GenericDifferentialRobot::description(), "base_");
     mi.load_model(scene.build());
     mi.reset_simulation("home");
-    mi.set_base_twist("crate", E_*(1.0*i_), DQ_MujocoInterface::REFERENCE_FRAME::BODY_FRAME);
+    mi.set_base_twist("crate", E_*(1.0*i_), Simulator::REFERENCE_FRAME::BODY_FRAME);
     const DQ p_base = mi.get_base_pose(base.floating_base).translation();
     mi.set_joint_target_velocities(base.joint_names, vec({5, 5}));
     for (int k = 0; k < 1000; k++)
@@ -4381,7 +4382,7 @@ static void scene_builder_planes()
 {
     // A floor at height 1 and a wall at x = 1 that stops a ball, whose drawn size does not matter
     const DQ r_wall = cos(M_PI/4) - j_*sin(M_PI/4);  // its normal is -x
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_plane("ground", 1 + 0.5*E_*(1.0*k_));
     builder.add_plane("wall", r_wall + 0.5*E_*(1.0*i_ + 1.5*k_)*r_wall, {0.1, 0.1}, BODY::KINEMATIC, {0.3, 0.5, 0.8, 0.5});
     builder.add_sphere("ball", 1 + 0.5*E_*(3.0*j_ + 1.05*k_), 0.05, BODY::FREE);
@@ -4391,9 +4392,9 @@ static void scene_builder_planes()
     CHECK_THROWS(std::invalid_argument, builder.add_plane("p", 2*DQ(1)));
     CHECK_THROWS(std::invalid_argument, builder.add_plane("wall", DQ(1)));  // name in use
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
-    mi.set_base_twist("ball", E_*(2.0*i_), DQ_MujocoInterface::REFERENCE_FRAME::BODY_FRAME);
+    mi.set_base_twist("ball", E_*(2.0*i_), Simulator::REFERENCE_FRAME::BODY_FRAME);
     double x_max = 0;
     for (int i = 0; i < 1000; i++)
     {
@@ -4412,7 +4413,7 @@ static void scene_builder_planes()
     for (int i = 0; i < 100; i++)
         mi.trigger_next_simulation_step();
     CHECK(mi.get_base_pose("ball").translation().q(1) < -2.045);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("ground"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("ground"); });
     for (int i = 0; i < 500; i++)
         mi.trigger_next_simulation_step();
     CHECK(mi.get_base_pose("ball").translation().q(3) < 0);  // it falls
@@ -4432,7 +4433,7 @@ static void scene_builder_terrain()
         return (resolution*i - 1.5)*i_ + (resolution*j - 0.5)*j_;
     };
 
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_terrain("terrain", x, heights, resolution);
     const std::vector<std::pair<int, int>> indexes = {{1, 1}, {29, 1}, {1, 9}, {29, 9}, {7, 4}, {20, 6}};
     for (std::size_t k = 0; k < indexes.size(); k++)
@@ -4447,7 +4448,7 @@ static void scene_builder_terrain()
     CHECK_THROWS(std::invalid_argument, builder.add_terrain("t", x, infinite, resolution));
     CHECK(builder.build().assets.size() == 1);
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     for (std::size_t k = 0; k < indexes.size(); k++)
         CHECK_NEAR(mi.get_range("range" + std::to_string(k)), 2 - heights(indexes.at(k).first, indexes.at(k).second));
@@ -4456,7 +4457,7 @@ static void scene_builder_terrain()
     MatrixXd valley(21, 5);
     for (int i = 0; i < valley.rows(); i++)
         valley.row(i).setConstant(0.5*std::abs(0.1*i - 1.2));
-    DQ_MujocoSceneBuilder valley_scene;
+    SceneBuilder valley_scene;
     valley_scene.add_terrain("valley", DQ(1), valley, 0.1);
     valley_scene.add_sphere("ball", 1 + 0.5*E_*(-0.6*i_ + 0.6*k_), 0.05, BODY::FREE);
     valley_scene.set_friction("valley", 0.8);
@@ -4471,21 +4472,21 @@ static void scene_builder_terrain()
 
     // Replaced by a flat one while it runs, which has another file. Without it, the ball falls
     mi.start_simulation();
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.remove("valley");
         scene.add_terrain("valley", 1 + 0.5*E_*(-0.5*k_), MatrixXd::Constant(9, 9, 0.2), 0.5);
         CHECK(scene.build().assets.size() == 1);
     });
     simulate_for(mi, 1.0);
     CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - (-0.3 + 0.05)) < 0.005);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("valley"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("valley"); });
     simulate_for(mi, 0.5);
     CHECK(mi.get_base_pose("ball").translation().q(3) < -0.5);
 }
 
 static void kinematic_body_while_running()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(platform_scene());
     mi.start_simulation();
 
@@ -4510,7 +4511,7 @@ static void camera_tracking()
 {
     // Windowed, so that the tracking camera is actually used by the renderer
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.load_model("floating_base.xml");
     mi.set_camera_tracking("base");
     mi.set_base_pose("base", 1 + 0.5*E_*(5.0*i_ + 3.0*j_ + 2.0*k_));
@@ -4529,7 +4530,7 @@ static void camera_tracking()
 
 static void real_time_simulation()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     CHECK(!mi.is_simulation_running());
     CHECK_NEAR(mi.get_real_time_factor(), 0.0);
@@ -4574,7 +4575,7 @@ static void real_time_simulation()
 
 static void commands_and_teleports_while_running()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     mi.start_simulation();
 
@@ -4611,7 +4612,7 @@ static void commands_and_teleports_while_running()
 
 static void motor_commands()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     const double kp = 10.0;
     const double kd = 2.0;
@@ -4659,9 +4660,9 @@ static void motor_commands()
 static void edit_scene_keeps_commands()
 {
     // A motor command holds its joint after edits, also those that change the ids of the actuators
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     builder.add_robot(GenericManipulatorRobot::description(), "first_", 1 + 0.5*E_*(3.0*i_));
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(builder.build());
     const std::vector<std::string> first = mi.get_joint_names(true);
     CHECK(!first.empty());
@@ -4671,7 +4672,7 @@ static void edit_scene_keeps_commands()
     for (int i = 0; i < 20; i++)
         mi.trigger_next_simulation_step();
     CHECK(mi.get_joint_positions({"hinge"})(0) < 0.4);  // still moving
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_site("new_site", 1 + 0.5*E_*(1.0*k_)); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.add_site("new_site", 1 + 0.5*E_*(1.0*k_)); });
     for (int i = 0; i < 1000; i++)
         mi.trigger_next_simulation_step();
     CHECK(std::abs(mi.get_joint_positions({"hinge"})(0) - 0.5) < 1e-3);
@@ -4691,7 +4692,7 @@ static void edit_scene_keeps_commands()
             mi.start_simulation();
             sleep_for(0.02);
             mi.set_joint_target_positions(second, target);
-            mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+            mi.edit_scene([&](SceneBuilder& scene) {
                 if (remove_first && i == 0)
                     scene.remove("first_base");
                 else
@@ -4704,12 +4705,12 @@ static void edit_scene_keeps_commands()
         }
 }
 
-static double box_height(DQ_MujocoInterface& mi)
+static double box_height(Simulator& mi)
 {
     return mi.get_base_pose("box").translation().q(3);
 }
 
-static void step(DQ_MujocoInterface& mi, const int& steps)
+static void step(Simulator& mi, const int& steps)
 {
     for (int i = 0; i < steps; i++)
         mi.trigger_next_simulation_step();
@@ -4719,7 +4720,7 @@ static void pose_conventions()
 {
     // The methods that get and set poses and twists compute the coefficients of the dual quaternions
     // directly: they must be those of the operations of DQ Robotics
-    DQ_MujocoModel model;
+    Model model;
     model.name = "poses.xml";
     model.xml = R"(<mujoco>
                      <option gravity="0 0 0"/>
@@ -4734,12 +4735,12 @@ static void pose_conventions()
                      </worldbody>
                      <sensor><framequat objtype="site" objname="imu"/></sensor>
                    </mujoco>)";
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(model);
     const DQ r_site = 0.5 - 0.5*i_ + 0.5*j_ + 0.5*k_;
     const DQ x_site = r_site + 0.5*E_*(0.1*i_ - 0.2*j_ + 0.3*k_)*r_site;
     const DQ axes[] = {i_, j_, k_, (1.0*i_ - 2.0*j_ + 2.0*k_)*(1.0/3.0)};
-    using RF = DQ_MujocoInterface::REFERENCE_FRAME;
+    using RF = Simulator::REFERENCE_FRAME;
     // x and -x are the same pose
     auto same_pose_error = [](const DQ& a, const DQ& b) { return std::min(pose_error(a, b), pose_error(a, -1*b)); };
     for (const DQ& axis : axes)
@@ -4792,7 +4793,7 @@ static void pose_conventions()
 
 static void harness()
 {
-    using HARNESS_TYPE = DQ_MujocoInterface::HARNESS_TYPE;
+    using HARNESS_TYPE = Simulator::HARNESS_TYPE;
     // The box (1 kg) is at (1, 1, 1), right below the anchor. It hangs where the tension equals its
     // weight: at a distance of length + 9.81/stiffness from the anchor.
     const DQ anchor = i_ + j_ + 3.0*k_;
@@ -4800,7 +4801,7 @@ static void harness()
     const double damping = 20.0;
     auto height_at_rest = [&](const double& length) { return 3.0 - (length + 9.81/stiffness); };
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     mi.add_harness("box", anchor, 1.0, stiffness, damping);
     step(mi, 2000);
@@ -4831,7 +4832,7 @@ static void harness()
 
     // When it is slack (longer than the distance to the anchor), a rope does nothing, and a spring
     // pushes the box away from the anchor
-    DQ_MujocoInterface free(HEADLESS), rope(HEADLESS), spring(HEADLESS);
+    Simulator free(HEADLESS), rope(HEADLESS), spring(HEADLESS);
     free.load_model("test_scene.xml");
     rope.load_model("test_scene.xml");
     spring.load_model("test_scene.xml");
@@ -4845,7 +4846,7 @@ static void harness()
 
     // The harness pulls on the origin of the body: a horizontal rod, with its center of mass 0.2 m
     // away from its origin, ends up hanging below its origin, and its origin below the anchor
-    DQ_MujocoModel rod;
+    Model rod;
     rod.name = "rod.xml";
     rod.xml = R"(<mujoco model="rod">
                    <worldbody>
@@ -4855,7 +4856,7 @@ static void harness()
                      </body>
                    </worldbody>
                  </mujoco>)";
-    DQ_MujocoInterface hanging(HEADLESS);
+    Simulator hanging(HEADLESS);
     hanging.load_model(rod);
     hanging.add_harness("rod", 3.0*k_, 0.5, stiffness, damping);
     step(hanging, 20000);
@@ -4866,7 +4867,7 @@ static void harness()
     CHECK(axis(2) < -0.99);
 
     // Attached at its other end, the rod hangs the other way: that end below the anchor
-    DQ_MujocoInterface upside_down(HEADLESS);
+    Simulator upside_down(HEADLESS);
     upside_down.load_model(rod);
     upside_down.add_harness("rod", 3.0*k_, 0.5, stiffness, damping, HARNESS_TYPE::ROPE, 0.4*i_);
     step(upside_down, 20000);
@@ -4898,15 +4899,15 @@ static void harness_swing()
 {
     // A quadruped hanging from a rope attached above its trunk, pushed sideways and turned: with
     // swing damping it stops, and without it, it keeps swinging, but not more and more
-    DQ_MujocoSceneBuilder builder;
-    const DQ_MujocoRobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_",
-                                                            1 + 0.5*E_*(2.0*k_));
-    const DQ_MujocoModel model = builder.build();
-    using HARNESS_TYPE = DQ_MujocoInterface::HARNESS_TYPE;
+    SceneBuilder builder;
+    const RobotDescription dog = builder.add_robot(GenericQuadrupedRobot::description(), "dog_",
+                                                   1 + 0.5*E_*(2.0*k_));
+    const Model model = builder.build();
+    using HARNESS_TYPE = Simulator::HARNESS_TYPE;
     for (const HARNESS_TYPE& type : {HARNESS_TYPE::ROPE, HARNESS_TYPE::SPRING})
         for (const double& swing_damping : {0.0, 0.5})
         {
-            DQ_MujocoInterface mi(HEADLESS);
+            Simulator mi(HEADLESS);
             mi.load_model(model);
             mi.reset_simulation("home");
             mi.add_harness(dog.floating_base, 4.0*k_, 1.5, 2000.0, 200.0, type, 0.1*k_, swing_damping);
@@ -4941,14 +4942,14 @@ static void harness_swing()
         }
 
     // A slack rope does not slow the robot down
-    DQ_MujocoInterface free(HEADLESS), slack(HEADLESS);
-    for (DQ_MujocoInterface* mi : {&free, &slack})
+    Simulator free(HEADLESS), slack(HEADLESS);
+    for (Simulator* mi : {&free, &slack})
     {
         mi->load_model(model);
         mi->reset_simulation("home");
     }
     slack.add_harness(dog.floating_base, 4.0*k_, 5.0, 2000.0, 200.0, HARNESS_TYPE::ROPE, DQ(0), 10.0);
-    for (DQ_MujocoInterface* mi : {&free, &slack})
+    for (Simulator* mi : {&free, &slack})
     {
         mi->set_base_twist(dog.floating_base, 1.0*k_ + E_*(1.0*i_));
         step(*mi, 100);
@@ -4962,13 +4963,13 @@ static void harness_with_unstable_simulation()
 {
     // MuJoCo resets an unstable simulation by itself, during the step, and clears the external
     // forces: the wrench of the harness must not stay in the body afterwards
-    DQ_MujocoModel model;
+    Model model;
     model.name = "unstable.xml";
     model.xml = "<mujoco><option gravity='0 0 0'/><worldbody>"
                 "<body name='ball' pos='0 0 1'><freejoint/><geom size='0.1' mass='1'/></body>"
                 "<body pos='3 0 0'><joint name='slide' type='slide'/><geom size='0.1' mass='1'/></body>"
                 "</worldbody></mujoco>";
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(model);
     mi.add_harness("ball", 3.0*k_, 1.0, 50.0, 20.0);
     for (int i = 0; i < 10; i++)
@@ -4993,7 +4994,7 @@ static void harness_with_unstable_simulation()
 static void harness_while_running()
 {
     const DQ anchor = i_ + j_ + 3.0*k_;
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     mi.start_simulation();
     mi.add_harness("box", anchor, 1.0, 200.0, 20.0);
@@ -5007,7 +5008,7 @@ static void harness_while_running()
 
 static void joint_gravity_forces()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("pendulum.xml");
 
     // The pole is a capsule (length 0.5, radius 0.02, density 1000) with its center of mass 0.25
@@ -5026,7 +5027,7 @@ static void joint_gravity_forces()
     CHECK_NEAR(mi.get_joint_velocities({"pendulum_joint"})(0), 0.0);
 
     // Used as the feedforward force of the motors, g(q) holds an arm still
-    DQ_MujocoModel arm;
+    Model arm;
     arm.name = "two_link_arm.xml";
     arm.xml = R"(<mujoco model="two link arm">
                    <worldbody>
@@ -5068,7 +5069,7 @@ static void joint_gravity_forces()
 static void joint_dynamics()
 {
     // The pendulum: the inertia of its capsule (a cylinder and two half spheres) about the joint
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("pendulum.xml");
     const double r = 0.02, l = 0.5;
     const double cylinder = 1000.0*M_PI*r*r*l, sphere = 1000.0*4.0/3.0*M_PI*r*r*r;
@@ -5078,7 +5079,7 @@ static void joint_dynamics()
     CHECK_NEAR(M_pendulum(0, 0), inertia + (cylinder + sphere)*0.25*0.25);
 
     // An arm with three joints, one of them with armature, in motion
-    DQ_MujocoModel arm;
+    Model arm;
     arm.name = "arm.xml";
     arm.xml = R"(<mujoco model="arm">
                    <worldbody>
@@ -5140,7 +5141,7 @@ static void joint_dynamics()
     CHECK(mi.get_mass_matrix({}).size() == 0 && mi.get_joint_bias_forces({}).size() == 0);
 
     // The joints of a humanoid, while it runs in real time, and after its scene changes
-    DQ_MujocoSceneBuilder scene("scene");
+    SceneBuilder scene("scene");
     scene.add_floor("floor");
     const auto humanoid = scene.add_robot(GenericHumanoidRobot::description(), "humanoid_");
     mi.load_model(scene.build());
@@ -5148,8 +5149,8 @@ static void joint_dynamics()
     for (int i = 0; i < 100; i++)
     {
         if (i == 50)
-            mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.add_robot(GenericManipulatorRobot::description(), "arm_",
-                                                                     1 + 0.5*E_*(2*i_)); });
+            mi.edit_scene([](SceneBuilder& s) { s.add_robot(GenericManipulatorRobot::description(), "arm_",
+                                                            1 + 0.5*E_*(2*i_)); });
         const MatrixXd M_humanoid = mi.get_mass_matrix(humanoid.joint_names);
         CHECK(M_humanoid.rows() == 29 && M_humanoid.llt().info() == Success);
         CHECK(mi.get_joint_bias_forces(humanoid.joint_names).allFinite());
@@ -5162,14 +5163,14 @@ static void joint_dynamics()
     mi.load_model("test_scene.xml");
     CHECK_THROWS(std::invalid_argument, mi.get_mass_matrix({"box_free"}));
     CHECK_THROWS(std::invalid_argument, mi.get_joint_bias_forces({"box_free"}));
-    DQ_MujocoInterface empty(HEADLESS);
+    Simulator empty(HEADLESS);
     CHECK_THROWS(std::runtime_error, empty.get_mass_matrix({}));
     CHECK_THROWS(std::runtime_error, empty.get_joint_bias_forces({}));
 }
 
 static void motor_commands_while_running()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     mi.start_simulation();
 
@@ -5196,7 +5197,7 @@ static void viewer_draws_in_both_modes()
     // The window is drawn by the viewer thread, both when stepping by hand and in real time
     glfwSetErrorCallback(count_glfw_error);
     {
-        DQ_MujocoInterface mi;
+        Simulator mi;
         mi.set_gui_enabled(false);  // only the 3D view (gui_in_window_mode() tests the GUI)
         mi.load_model("floating_base.xml");
         mi.add_reference_frame("x");
@@ -5228,16 +5229,16 @@ static void viewer_draws_in_both_modes()
 
 static void version()
 {
-    CHECK(DQ_MujocoInterface::get_version() == EXPECTED_VERSION);  // that of CMakeLists.txt
+    CHECK(Simulator::get_version() == EXPECTED_VERSION);  // that of CMakeLists.txt
 }
 
 static void gui_api()
 {
     // The GUI is enabled by default, if the library has it. In HEADLESS mode it has no effect. Without the GUI,
     // enabling it throws.
-    DQ_MujocoInterface mi(HEADLESS);
-    CHECK(mi.is_gui_enabled() == DQ_MujocoInterface::is_gui_available());
-    if (DQ_MujocoInterface::is_gui_available())
+    Simulator mi(HEADLESS);
+    CHECK(mi.is_gui_enabled() == Simulator::is_gui_available());
+    if (Simulator::is_gui_available())
     {
         mi.load_model("test_scene.xml");
         mi.trigger_next_simulation_step();
@@ -5251,7 +5252,7 @@ static void gui_api()
         mi.set_editor_enabled(false);
         CHECK(!mi.is_editor_enabled() && mi.is_gui_enabled());
         // It shows the preview environment, unless the program chooses
-        using OPTION = DQ_MujocoInterface::VIEW_OPTION;
+        using OPTION = Simulator::VIEW_OPTION;
         CHECK(!mi.get_view_option(OPTION::PREVIEW_ENVIRONMENT));
         mi.set_editor_enabled(true);
         CHECK(mi.get_view_option(OPTION::PREVIEW_ENVIRONMENT));
@@ -5273,7 +5274,7 @@ static void gui_api()
  * SCREENSHOTS AND VIDEOS
  * *******************************************/
 
-using CAPTURE_AREA = DQ_MujocoInterface::CAPTURE_AREA;
+using CAPTURE_AREA = Simulator::CAPTURE_AREA;
 
 static std::string read_binary(const std::filesystem::path& path)
 {
@@ -5298,28 +5299,28 @@ static std::array<int, 2> png_size(const std::filesystem::path& path)
 // An empty folder for the files of a test
 static std::filesystem::path empty_folder(const std::string& name)
 {
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("dq_mujoco_" + name);
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("mujoco_stage_" + name);
     std::filesystem::remove_all(folder);
     std::filesystem::create_directories(folder);
     return folder;
 }
 
-using RENDERER = DQ_MujocoInterface::RENDERER;
+using RENDERER = Simulator::RENDERER;
 
 // The cameras in HEADLESS mode need EGL, which macOS does not have
 #ifdef __APPLE__
-constexpr auto CAMERAS_DISPLAY = DQ_MujocoInterface::DISPLAY::WINDOW;
+constexpr auto CAMERAS_DISPLAY = Simulator::DISPLAY::WINDOW;
 #else
-constexpr auto CAMERAS_DISPLAY = DQ_MujocoInterface::DISPLAY::HEADLESS;
+constexpr auto CAMERAS_DISPLAY = Simulator::DISPLAY::HEADLESS;
 #endif
 
 static void scene_builder_materials()
 {
-    DQ_MujocoSceneBuilder scene("scene");
+    SceneBuilder scene("scene");
     scene.add_floor("floor");
     scene.add_robot(GenericManipulatorRobot::description(), "arm_");
-    scene.add_box("box", 1 + E_*0.5*(1*i_ + 0.1*k_), {0.1, 0.1, 0.1}, DQ_MujocoSceneBuilder::BODY::FREE, {1, 0, 0, 1});
-    scene.add_box("gray", 1 + E_*0.5*(2*i_ + 0.1*k_), {0.1, 0.1, 0.1}, DQ_MujocoSceneBuilder::BODY::FREE,
+    scene.add_box("box", 1 + E_*0.5*(1*i_ + 0.1*k_), {0.1, 0.1, 0.1}, SceneBuilder::BODY::FREE, {1, 0, 0, 1});
+    scene.add_box("gray", 1 + E_*0.5*(2*i_ + 0.1*k_), {0.1, 0.1, 0.1}, SceneBuilder::BODY::FREE,
                   {0.5, 0.5, 0.5, 1});  // the default color of MuJoCo, which takes that of the material
     scene.set_material("box", 1, 0.25);
     scene.set_material("box", 0.5, 0.75);  // the last one is used
@@ -5331,11 +5332,11 @@ static void scene_builder_materials()
     CHECK_THROWS(std::invalid_argument, scene.set_material("box", -0.1, 0.5));
     CHECK_THROWS(std::invalid_argument, scene.set_material("box", 0, 1.1));
     CHECK_THROWS(std::invalid_argument, scene.set_material("box", std::nan(""), 0.5));
-    using MATERIAL = DQ_MujocoSceneBuilder::MATERIAL;
+    using MATERIAL = SceneBuilder::MATERIAL;
     scene.set_material("arm_link3", MATERIAL::POLISHED_METAL);
     CHECK_THROWS(std::invalid_argument, scene.set_material("unknown", MATERIAL::RUBBER));
     // The sites, also one with the name of a body
-    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
+    using ELEMENT = SceneBuilder::ELEMENT;
     scene.add_site("mark", 1 + E_*0.5*(1*k_), 0.1, {0, 1, 0, 1});
     scene.add_site("box", 1 + E_*0.5*(2*k_), 0.1);
     scene.set_material("mark", MATERIAL::BRUSHED_METAL);
@@ -5383,7 +5384,7 @@ static void scene_builder_colors()
 {
     // The bodies of a robot, whose geometries have no name, all their geometries or only one
     const std::string file = "two_robots/two_robots.xml";
-    DQ_MujocoSceneBuilder scene("scene");
+    SceneBuilder scene("scene");
     scene.add_floor("floor");
     scene.add_model_from_file(file, "a_");
     scene.add_robot(GenericManipulatorRobot::description(), "arm_");  // with materials
@@ -5400,7 +5401,7 @@ static void scene_builder_colors()
     CHECK_THROWS(std::invalid_argument, scene.set_color("a_link", {0, 0, 1.1, 1}));
 
     const std::filesystem::path folder = empty_folder("scene_builder_colors");
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene.build());
     mi.save_model((folder / "scene.xml").string());
     char error[500] = "";
@@ -5435,7 +5436,7 @@ static bool soon(const std::function<bool()>& condition)
 }
 
 // The mean of each color of an image
-static Vector3d mean_color(const DQ_MujocoInterface::CameraImage& image)
+static Vector3d mean_color(const Simulator::CameraImage& image)
 {
     Vector3d mean(0, 0, 0);
     for (std::size_t i = 0; i < image.rgb.size(); i++)
@@ -5443,21 +5444,21 @@ static Vector3d mean_color(const DQ_MujocoInterface::CameraImage& image)
     return mean*3/static_cast<double>(image.rgb.size());
 }
 
-static DQ_MujocoSceneBuilder renderer_scene()
+static SceneBuilder renderer_scene()
 {
-    DQ_MujocoSceneBuilder scene("scene");
+    SceneBuilder scene("scene");
     scene.add_floor("floor");
     scene.add_light("light", 3*k_, DQ(0, 0.3, 0, -1), true);
-    scene.add_box("box", 1 + E_*0.5*(0.5*k_), {0.5, 0.5, 0.5}, DQ_MujocoSceneBuilder::BODY::KINEMATIC, {1, 0, 0, 1});
+    scene.add_box("box", 1 + E_*0.5*(0.5*k_), {0.5, 0.5, 0.5}, SceneBuilder::BODY::KINEMATIC, {1, 0, 0, 1});
     // Its width is not a multiple of 4
-    scene.add_camera("camera", DQ_MujocoSceneBuilder::look_at(-2*i_ + 1*k_, 0.5*k_), "", 45, 321, 241);
+    scene.add_camera("camera", SceneBuilder::look_at(-2*i_ + 1*k_, 0.5*k_), "", 45, 321, 241);
     return scene;
 }
 
 // Filament adds a noise that is not seen, different in each image, unless the model turns it off
-static DQ_MujocoModel renderer_model()
+static Model renderer_model()
 {
-    DQ_MujocoModel model = renderer_scene().build();
+    Model model = renderer_scene().build();
     const std::size_t end = model.xml.rfind("</mujoco>");
     CHECK(end != std::string::npos);
     model.xml.insert(end, "<custom><text name=\"filament.dithering.type\" data=\"none\"/></custom>");
@@ -5473,19 +5474,19 @@ static void ktx_textures_warning()
           <geom type="box" size="0.5 0.5 0.5"/>
           <camera name="camera" pos="-1.5 0 0" xyaxes="0 -1 0 0 0 1" resolution="64 64"/>
         </worldbody></mujoco>)";
-    DQ_MujocoInterface mi(CAMERAS_DISPLAY);
-    mi.load_model(DQ_MujocoModel{"ktx.xml", xml, {{"around.ktx", std::vector<unsigned char>(256, 'k')}}});
+    Simulator mi(CAMERAS_DISPLAY);
+    mi.load_model(Model{"ktx.xml", xml, {{"around.ktx", std::vector<unsigned char>(256, 'k')}}});
     mi.start_camera("camera", 100);
     CHECK(soon([&]() { return mi.get_camera_image("camera").count >= 1; }));
     const auto messages = mi.get_messages();
-    if (DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    if (Simulator::is_renderer_available(RENDERER::FILAMENT))
     {
         CHECK(messages.empty());
     }
     else
     {
         CHECK(messages.size() == 1);
-        CHECK(messages.back().type == DQ_MujocoInterface::MESSAGE::WARNING);
+        CHECK(messages.back().type == Simulator::MESSAGE::WARNING);
     }
     // The other warnings are still there
     mju_warning("another one");
@@ -5495,7 +5496,7 @@ static void ktx_textures_warning()
 // The light around the scene: a white object lit only by it is neither brown nor black, unless the model configures it
 static void realistic_light()
 {
-    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    if (!Simulator::is_renderer_available(RENDERER::FILAMENT))
     {
         std::cout << "SKIPPED: Filament is not available" << std::endl;
         return;
@@ -5509,9 +5510,9 @@ static void realistic_light()
               <geom type="box" size="0.5 0.5 0.5" material="white"/>
               <camera name="camera" pos="-1.5 0 0" xyaxes="0 -1 0 0 0 1" resolution="64 64"/>
             </worldbody></mujoco>)";
-        DQ_MujocoInterface mi(CAMERAS_DISPLAY);
+        Simulator mi(CAMERAS_DISPLAY);
         mi.set_image_renderer(RENDERER::FILAMENT);
-        mi.load_model(DQ_MujocoModel{"light.xml", xml, {}});
+        mi.load_model(Model{"light.xml", xml, {}});
         mi.start_camera("camera", 100);
         CHECK(soon([&]() { return mi.get_camera_image("camera").count >= 2; }));
         const auto image = mi.get_camera_image("camera");
@@ -5528,12 +5529,12 @@ static void realistic_light()
 // The relief is lit as a surface that is really tilted, in every shape
 static void realistic_relief()
 {
-    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    if (!Simulator::is_renderer_available(RENDERER::FILAMENT))
     {
         std::cout << "SKIPPED: Filament is not available" << std::endl;
         return;
     }
-    const TestDirectory directory("dq_mujoco_test_relief");
+    const TestDirectory directory("mujoco_stage_test_relief");
     // The direction of the surface, tilted to the right of the image and to its top
     for (const auto& [x, y] : {std::pair(0.6, 0.0), std::pair(0.0, 0.6)})
     {
@@ -5541,7 +5542,7 @@ static void realistic_relief()
         const std::string relief = directory.write("relief.png", png_pixel(byte(x), byte(y), byte(0.8)));
         const DQ tilt = std::cos(std::asin(0.6)/2) + std::sin(std::asin(0.6)/2)*(-y*i_ + x*j_)*(1/0.6);
         const Vector4d gray(0.4, 0.4, 0.4, 1);
-        DQ_MujocoSceneBuilder scene;
+        SceneBuilder scene;
         scene.add_floor("floor");
         scene.set_texture("floor", "");
         scene.set_color("floor", gray);
@@ -5559,7 +5560,7 @@ static void realistic_relief()
         }
         scene.add_light("light", -2*i_ - 1*j_ + 3*k_, DQ(0, 0.5, 0.3, -0.8), true);
         scene.add_camera("camera", 1 + 0.5*E_*(8*k_), "", 20, 640, 160);
-        DQ_MujocoInterface mi(CAMERAS_DISPLAY);
+        Simulator mi(CAMERAS_DISPLAY);
         mi.set_image_renderer(RENDERER::FILAMENT);
         mi.load_model(scene.build());
         mi.start_camera("camera", 100);
@@ -5581,18 +5582,18 @@ static void realistic_relief()
 // Each image of the sky is seen where it must be, and as in its file, with both renderers
 static void sky_images()
 {
-    const TestDirectory directory("dq_mujoco_test_sky_images");
+    const TestDirectory directory("mujoco_stage_test_sky_images");
     const TestSky sky(directory);
-    DQ_MujocoSceneBuilder scene;
+    SceneBuilder scene;
     scene.set_sky(sky.images);
     scene.add_box("box", 1 + 0.5*E_*(5.0*i_ + 5.0*j_), {0.1, 0.1, 0.1});
     for (const TestSky::Side& side : sky.sides)
-        scene.add_camera(side.name, DQ_MujocoSceneBuilder::look_at(DQ(0), side.direction, side.up), "", 45, 32, 32);
-    DQ_MujocoInterface mi(CAMERAS_DISPLAY);
+        scene.add_camera(side.name, SceneBuilder::look_at(DQ(0), side.direction, side.up), "", 45, 32, 32);
+    Simulator mi(CAMERAS_DISPLAY);
     mi.load_model(scene.build());
     for (const RENDERER renderer : {RENDERER::CLASSIC, RENDERER::FILAMENT})
     {
-        if (!DQ_MujocoInterface::is_renderer_available(renderer))
+        if (!Simulator::is_renderer_available(renderer))
             continue;
         mi.set_image_renderer(renderer);
         for (const TestSky::Side& side : sky.sides)
@@ -5611,11 +5612,11 @@ static void sky_images()
 
 static void image_renderer()
 {
-    CHECK(DQ_MujocoInterface::is_renderer_available(RENDERER::CLASSIC));
-    DQ_MujocoInterface mi(CAMERAS_DISPLAY);
+    CHECK(Simulator::is_renderer_available(RENDERER::CLASSIC));
+    Simulator mi(CAMERAS_DISPLAY);
     CHECK(mi.get_image_renderer() == RENDERER::CLASSIC);
     mi.set_image_renderer(RENDERER::CLASSIC);
-    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    if (!Simulator::is_renderer_available(RENDERER::FILAMENT))
     {
         CHECK_THROWS(std::runtime_error, mi.set_image_renderer(RENDERER::FILAMENT));
         CHECK(mi.get_image_renderer() == RENDERER::CLASSIC);
@@ -5654,7 +5655,7 @@ static void image_renderer()
     next_image();
     mi.start_simulation();
     for (int i = 0; i < 3; i++)
-        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        mi.edit_scene([&](SceneBuilder& scene) {
             scene.set_color("box", {0, i == 2 ? 1.0 : 0.0, i == 2 ? 0.0 : 1.0, 1});
             scene.set_material("box", 0, 0.5);
         });
@@ -5669,8 +5670,8 @@ static void image_renderer()
     CHECK(reloaded.depth.empty());
     CHECK(reloaded.rgb[3*center] > 2*reloaded.rgb[3*center + 1]);
 
-    // Two interfaces at once
-    DQ_MujocoInterface other(CAMERAS_DISPLAY);
+    // Two simulators at once
+    Simulator other(CAMERAS_DISPLAY);
     other.load_model(renderer_scene().build());
     other.set_image_renderer(RENDERER::FILAMENT);
     other.start_camera("camera", 100);
@@ -5680,14 +5681,14 @@ static void image_renderer()
 
 static void image_renderer_in_window()
 {
-    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    if (!Simulator::is_renderer_available(RENDERER::FILAMENT))
     {
         std::cout << "SKIPPED: Filament is not available" << std::endl;
         return;
     }
     const std::filesystem::path folder = empty_folder("image_renderer_in_window");
     auto file = [&](const std::string& name) { return (folder / name).string(); };
-    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "test", 641, 480);
+    Simulator mi(Simulator::DISPLAY::WINDOW, "test", 641, 480);
     mi.load_model(renderer_model());
     mi.save_screenshot(file("classic.png"), CAPTURE_AREA::VIEW_3D);
     mi.set_image_renderer(RENDERER::FILAMENT);
@@ -5707,8 +5708,8 @@ static void image_renderer_in_window()
     // Just over the box: higher, it is out of the image with some sizes of the window (e.g., in the Retina screens of macOS)
     CHECK(changes([&]() { mi.add_trajectory("line", {-1*i_ - 1*j_ + 1.1*k_, 1*i_ + 1*j_ + 1.1*k_}); }));
     CHECK(changes([&]() { mi.set_body_pose("box", 1 + E_*0.5*(0.8*k_)); }));
-    CHECK(changes([&]() { mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::WIREFRAME); }));
-    mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::NORMAL);
+    CHECK(changes([&]() { mi.set_view_mode(Simulator::VIEW_MODE::WIREFRAME); }));
+    mi.set_view_mode(Simulator::VIEW_MODE::NORMAL);
 
     // Screenshots from another thread while the scene is edited
     std::atomic<bool> done{false};
@@ -5721,7 +5722,7 @@ static void image_renderer_in_window()
         }
     });
     for (int i = 0; i < 5; i++)
-        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        mi.edit_scene([&](SceneBuilder& scene) {
             scene.add_sphere("ball" + std::to_string(i), 1 + E_*0.5*(1*i_ + i*0.2*j_ + 1*k_), 0.1);
         });
     done = true;
@@ -5732,7 +5733,7 @@ static void image_renderer_in_window()
     {
         mi.start_recording(file("video.mp4"), 30);
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("ball0"); });
+        mi.edit_scene([](SceneBuilder& scene) { scene.remove("ball0"); });
         mi.set_image_renderer(RENDERER::CLASSIC);  // while recording
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         mi.stop_recording();
@@ -5743,9 +5744,9 @@ static void image_renderer_in_window()
 
 static void realistic_view()
 {
-    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
-    DQ_MujocoInterface headless(HEADLESS);
-    if (!DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
+    using VIEW_MODE = Simulator::VIEW_MODE;
+    Simulator headless(HEADLESS);
+    if (!Simulator::is_renderer_available(RENDERER::FILAMENT))
     {
         CHECK_THROWS(std::runtime_error, headless.set_view_mode(VIEW_MODE::REALISTIC));
         CHECK(headless.get_view_mode() == VIEW_MODE::NORMAL);
@@ -5757,13 +5758,13 @@ static void realistic_view()
     CHECK(headless.get_view_mode() == VIEW_MODE::REALISTIC);
 
     const std::filesystem::path folder = empty_folder("realistic_view");
-    auto image = [&](const DQ_MujocoInterface& mi) {
+    auto image = [&](const Simulator& mi) {
         const std::string file = (folder / "view.png").string();
         for (int i = 0; i < 2; i++)  // the shadows use the camera of the previous frame
-            const_cast<DQ_MujocoInterface&>(mi).save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+            const_cast<Simulator&>(mi).save_screenshot(file, CAPTURE_AREA::VIEW_3D);
         return read_binary(file);
     };
-    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "test", 641, 480);
+    Simulator mi(Simulator::DISPLAY::WINDOW, "test", 641, 480);
     mi.set_view_mode(VIEW_MODE::REALISTIC);  // before the model
     mi.load_model(renderer_model());
     CHECK(mi.get_view_mode() == VIEW_MODE::REALISTIC);
@@ -5783,9 +5784,9 @@ static void realistic_view()
     CHECK(image(mi) != realistic);
     mi.remove_trajectory("in front");
     CHECK(image(mi) == realistic);
-    mi.set_view_labels(DQ_MujocoInterface::VIEW_LABELS::BODIES);
+    mi.set_view_labels(Simulator::VIEW_LABELS::BODIES);
     CHECK(image(mi) != realistic);
-    mi.set_view_labels(DQ_MujocoInterface::VIEW_LABELS::NONE);
+    mi.set_view_labels(Simulator::VIEW_LABELS::NONE);
     CHECK(image(mi) == realistic);
 
     // The options of the view and the lights, without loading the scene again
@@ -5794,7 +5795,7 @@ static void realistic_view()
         change();
         return image(mi) != before;
     };
-    using OPTION = DQ_MujocoInterface::VIEW_OPTION;
+    using OPTION = Simulator::VIEW_OPTION;
     const double headlight = mi.get_headlight_intensity(), light = mi.get_light_intensity("light");
     CHECK(changes([&]() { mi.set_headlight_intensity(0); }));
     CHECK(changes([&]() { mi.set_light_intensity("light", 0.3); }));
@@ -5831,7 +5832,7 @@ static void realistic_view()
         }
     });
     for (int i = 0; i < 5; i++)
-        mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        mi.edit_scene([&](SceneBuilder& scene) {
             scene.add_sphere("ball" + std::to_string(i), 1 + E_*0.5*(1*i_ + i*0.2*j_ + 1*k_), 0.1);
         });
     done = true;
@@ -5844,7 +5845,7 @@ static void realistic_view()
     mi.remove_trajectory("behind");
     CHECK(image(mi) == realistic);
 
-    if (DQ_MujocoInterface::is_gui_available())
+    if (Simulator::is_gui_available())
     {
         mi.set_gui_enabled(true);
         const std::string before = image(mi);
@@ -5859,15 +5860,15 @@ static void window_screenshots()
     const std::filesystem::path folder = empty_folder("window_screenshots");
     auto file = [&](const std::string& name) { return (folder / name).string(); };
 
-    DQ_MujocoInterface headless(HEADLESS);
+    Simulator headless(HEADLESS);
     CHECK_THROWS(std::runtime_error, headless.save_screenshot(file("a.png")));  // no model
     headless.load_model("test_scene.xml");
     CHECK_THROWS(std::runtime_error, headless.save_screenshot(file("a.png")));  // no window
 
-    DQ_MujocoSceneBuilder scene("scene");
+    SceneBuilder scene("scene");
     scene.add_floor("floor");
     scene.add_box("box", 1 + 0.5*E_*(0.5*k_), {0.2, 0.2, 0.2}, BODY::KINEMATIC, {1, 0, 0, 1});
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.set_gui_enabled(false);
     mi.load_model(scene.build());
     mi.save_screenshot(file("window.png"));
@@ -5885,7 +5886,7 @@ static void window_screenshots()
         CHECK(read_binary(file("same.png")) != before);
     }
 
-    if (DQ_MujocoInterface::is_gui_available())
+    if (Simulator::is_gui_available())
     {
         mi.set_gui_enabled(true);
         mi.save_screenshot(file("window_gui.png"));
@@ -6029,7 +6030,7 @@ static void plots_in_a_file()
 
 static void plots_api()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     CHECK_THROWS(std::runtime_error, mi.plot("error", 1));  // no model
     mi.load_model("test_scene.xml");
     // Without the GUI it does nothing, but the errors are the same
@@ -6052,9 +6053,9 @@ static void size_of_the_frames_in_window()
           </worldbody></mujoco>)";
         return (folder / name).string();
     };
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.set_gui_enabled(false);
-    mi.set_view_option(DQ_MujocoInterface::VIEW_OPTION::PREVIEW_ENVIRONMENT, false);
+    mi.set_view_option(Simulator::VIEW_OPTION::PREVIEW_ENVIRONMENT, false);
     auto view = [&]() {
         mi.set_camera_view({0.1*k_, 0.5, 90, 0});
         show_for(mi, 0.1);
@@ -6064,7 +6065,7 @@ static void size_of_the_frames_in_window()
     mi.load_model(arm("arm.xml", ""));
     const std::string alone = view();
     // A wall that is not seen, behind the camera: the image is the same
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.add_box("wall", 1 + 0.5*E_*(-3*j_), Vector3d(5, 0.1, 5));
     });
     CHECK(view() == alone);
@@ -6076,19 +6077,19 @@ static void size_of_the_frames_in_window()
 
 static void plots_in_window()
 {
-    if (!DQ_MujocoInterface::is_gui_available())
+    if (!Simulator::is_gui_available())
     {
         std::cout << "SKIPPED: the library was built without the GUI" << std::endl;
         return;
     }
     const std::filesystem::path folder = empty_folder("plots_in_window");
-    auto view_height = [&](DQ_MujocoInterface& mi) {
+    auto view_height = [&](Simulator& mi) {
         mi.save_screenshot((folder / "view.png").string(), CAPTURE_AREA::VIEW_3D);
         return png_size(folder / "view.png")[1];
     };
-    DQ_MujocoSceneBuilder scene("scene");
+    SceneBuilder scene("scene");
     const auto arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_");
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.set_gui_enabled(false);
     mi.load_model(scene.build());
     mi.plot("before the GUI", 1);
@@ -6125,7 +6126,7 @@ static void plots_in_window()
     run(0.3);
     mi.reset_simulation();
     run(0.1);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& builder) { builder.add_floor("floor"); });
+    mi.edit_scene([](SceneBuilder& builder) { builder.add_floor("floor"); });
     run(0.1);
     mi.set_gui_enabled(false);
     run(0.05);
@@ -6158,13 +6159,13 @@ static void window_recording()
     const std::filesystem::path folder = empty_folder("window_recording");
     auto file = [&](const std::string& name) { return (folder / name).string(); };
 
-    DQ_MujocoInterface headless(HEADLESS);
+    Simulator headless(HEADLESS);
     headless.load_model("test_scene.xml");
     CHECK_THROWS(std::runtime_error, headless.start_recording(file("a.mp4")));  // no window
     headless.stop_recording();  // nothing to stop
 
     {
-        DQ_MujocoInterface mi;
+        Simulator mi;
         mi.load_model("floating_base.xml");
         CHECK(!mi.is_recording());
         CHECK_THROWS(std::invalid_argument, mi.start_recording(file("a.avi")));
@@ -6193,7 +6194,7 @@ static void window_recording()
         CHECK(!std::filesystem::exists(file("b.mp4")));
         show_for(mi, 0.5);
         mi.stop_simulation();
-        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_floor("floor2"); });
+        mi.edit_scene([](SceneBuilder& scene) { scene.add_floor("floor2"); });
         mi.load_model("pendulum.xml");
         show_for(mi, 0.5);
         mi.save_screenshot(file("a.png"));  // also while recording
@@ -6228,7 +6229,7 @@ static void window_recording()
 // Shadows and reflections are on by default, and can be set before the model is loaded
 static void shadows_and_reflections()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     CHECK(mi.is_shadows_enabled());
     CHECK(mi.is_reflections_enabled());
     mi.set_shadows_enabled(false);
@@ -6247,7 +6248,7 @@ static void shadows_and_reflections()
 static void shadows_and_reflections_in_window_mode()
 {
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.set_gui_enabled(false);  // only the 3D view
     mi.set_shadows_enabled(false);
     mi.set_reflections_enabled(false);
@@ -6256,7 +6257,7 @@ static void shadows_and_reflections_in_window_mode()
     CHECK(!mi.is_reflections_enabled());
     mi.start_simulation();
     show_for(mi, 0.1);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_floor("floor2"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.add_floor("floor2"); });
     show_for(mi, 0.1);
     CHECK(!mi.is_shadows_enabled());
     CHECK(!mi.is_reflections_enabled());
@@ -6270,8 +6271,8 @@ static void shadows_and_reflections_in_window_mode()
 // The view mode can be set before the model is loaded, and set_wireframe_view() is one of them
 static void view_modes()
 {
-    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
-    DQ_MujocoInterface mi(HEADLESS);
+    using VIEW_MODE = Simulator::VIEW_MODE;
+    Simulator mi(HEADLESS);
     CHECK(mi.get_view_mode() == VIEW_MODE::NORMAL);
     mi.set_view_mode(VIEW_MODE::COLLISION);
     CHECK(mi.get_view_mode() == VIEW_MODE::COLLISION);
@@ -6290,13 +6291,13 @@ static void view_modes()
 // DYNAMIC shows the centers of mass and the support polygons, but the user decides
 static void dynamic_mode_options()
 {
-    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
-    using OPTION = DQ_MujocoInterface::VIEW_OPTION;
+    using VIEW_MODE = Simulator::VIEW_MODE;
+    using OPTION = Simulator::VIEW_OPTION;
     // Each one by itself: what is done with it does not change the other
     for (const auto& [option, other] : {std::make_pair(OPTION::CENTERS_OF_MASS, OPTION::SUPPORT_POLYGONS),
                                         std::make_pair(OPTION::SUPPORT_POLYGONS, OPTION::CENTERS_OF_MASS)})
     {
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         auto check = [&, option = option, other = other](const bool& shown, const bool& other_shown) {
             CHECK(mi.get_view_option(option) == shown);
             CHECK(mi.get_view_option(other) == other_shown);
@@ -6304,7 +6305,7 @@ static void dynamic_mode_options()
         mi.set_view_mode(VIEW_MODE::DYNAMIC);  // before the model
         mi.load_model("test_scene.xml");
         check(true, true);
-        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_site("new_site", DQ(1)); });
+        mi.edit_scene([](SceneBuilder& scene) { scene.add_site("new_site", DQ(1)); });
         check(true, true);
         mi.set_view_mode(VIEW_MODE::NORMAL);
         check(false, false);
@@ -6313,7 +6314,7 @@ static void dynamic_mode_options()
         mi.set_view_mode(VIEW_MODE::DYNAMIC);
         mi.set_view_option(option, false);
         check(false, true);
-        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("new_site"); });
+        mi.edit_scene([](SceneBuilder& scene) { scene.remove("new_site"); });
         check(false, true);
         mi.set_view_mode(VIEW_MODE::DYNAMIC);
         check(true, true);
@@ -6402,11 +6403,11 @@ static void preview_environment()
 // What the Visualization panel of the GUI changes
 static void view_options()
 {
-    using OPTION = DQ_MujocoInterface::VIEW_OPTION;
-    using FRAMES = DQ_MujocoInterface::VIEW_FRAMES;
-    using LABELS = DQ_MujocoInterface::VIEW_LABELS;
-    using GROUP = DQ_MujocoInterface::VIEW_GROUP;
-    DQ_MujocoInterface mi(HEADLESS);
+    using OPTION = Simulator::VIEW_OPTION;
+    using FRAMES = Simulator::VIEW_FRAMES;
+    using LABELS = Simulator::VIEW_LABELS;
+    using GROUP = Simulator::VIEW_GROUP;
+    Simulator mi(HEADLESS);
     for (const OPTION option : {OPTION::SHADOWS, OPTION::REFLECTIONS, OPTION::SKYBOX, OPTION::HAZE})
         CHECK(mi.get_view_option(option));
     CHECK(!mi.get_view_option(OPTION::FOG));
@@ -6476,14 +6477,14 @@ static void view_options()
 
 static void camera_view()
 {
-    DQ_MujocoSceneBuilder scene("views");
+    SceneBuilder scene("views");
     scene.add_sphere("ball", DQ(1), 0.1, BODY::KINEMATIC);
     scene.add_camera("front", 1 + E_*0.5*(2*i_));
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     CHECK_THROWS(std::runtime_error, mi.set_camera_view({}));
     mi.load_model(scene.build());
 
-    DQ_MujocoInterface::CameraView view = mi.get_camera_view();
+    Simulator::CameraView view = mi.get_camera_view();
     view.target = 0.5*k_ + 0.1*i_;
     view.distance = 3;
     view.azimuth = 30;
@@ -6506,7 +6507,7 @@ static void camera_view()
     mi.set_view_camera("front");
     CHECK(mi.get_view_camera() == "front");
     CHECK(mi.get_camera_tracking().empty());
-    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.add_camera("a_first", DQ(1)); });
+    mi.edit_scene([](SceneBuilder& s) { s.add_camera("a_first", DQ(1)); });
     CHECK(mi.get_view_camera() == "front" || mi.get_view_camera().empty());  // HEADLESS has no view to keep
     mi.set_view_camera("");
     CHECK(mi.get_view_camera().empty());
@@ -6522,7 +6523,7 @@ static void camera_view()
 
 static void trajectory_styles()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model("test_scene.xml");
     mi.add_reference_frame("x");
     mi.add_trajectory("line", {DQ(0), 1*i_});
@@ -6561,16 +6562,16 @@ static void trajectory_styles()
 
 static void harness_values()
 {
-    DQ_MujocoSceneBuilder scene("harness");
+    SceneBuilder scene("harness");
     scene.add_sphere("ball", 1 + E_*0.5*(1*k_), 0.1, BODY::FREE);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene.build());
     CHECK(mi.get_harness_names().empty());
     CHECK_THROWS(std::runtime_error, mi.get_harness("ball"));
     mi.add_harness("ball", 2*k_, 0.5);
     CHECK(mi.get_harness_names() == std::vector<std::string>{"ball"});
 
-    DQ_MujocoInterface::Harness harness = mi.get_harness("ball");
+    Simulator::Harness harness = mi.get_harness("ball");
     CHECK(harness.anchor == 2*k_);
     CHECK_NEAR(harness.length, 0.5);
     CHECK_NEAR(harness.stiffness, 200.0);
@@ -6578,9 +6579,9 @@ static void harness_values()
     harness.anchor = 3*k_;
     harness.length = 1;
     harness.stiffness = 1000;
-    harness.type = DQ_MujocoInterface::HARNESS_TYPE::SPRING;
+    harness.type = Simulator::HARNESS_TYPE::SPRING;
     mi.set_harness("ball", harness);
-    CHECK(mi.get_harness("ball").type == DQ_MujocoInterface::HARNESS_TYPE::SPRING);
+    CHECK(mi.get_harness("ball").type == Simulator::HARNESS_TYPE::SPRING);
     for (int i = 0; i < 5000; i++)
         mi.trigger_next_simulation_step();
     CHECK(std::abs(mi.get_base_pose("ball").translation().q(3) - (2 - 9.81/1000)) < 1e-3);
@@ -6593,18 +6594,18 @@ static void harness_values()
     CHECK(mi.get_harness("ball").anchor == 3*k_);
 
     // It goes with the body to its new name
-    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.rename("ball", "weight"); });
+    mi.edit_scene([](SceneBuilder& s) { s.rename("ball", "weight"); });
     CHECK(mi.get_harness_names() == std::vector<std::string>{"weight"});
 }
 
 static void external_wrench()
 {
-    DQ_MujocoModel model;
+    Model model;
     model.name = "wrench.xml";
     model.xml = R"(<mujoco><option gravity="0 0 0" timestep="0.001"/><worldbody>
       <body name="b"><freejoint/><geom type="box" size=".1 .1 .1" pos=".2 0 0" mass="2"/></body>
       </worldbody></mujoco>)";
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(model);
     auto step = [&](const int& n) {
         for (int i = 0; i < n; i++)
@@ -6632,7 +6633,7 @@ static void external_wrench()
     mi.set_external_wrench("b", wrench);
     CHECK(mi.get_external_wrench("b") == wrench);
     step(100);
-    const DQ velocity = mi.get_base_twist("b", DQ_MujocoInterface::REFERENCE_FRAME::BODY_FRAME).D();
+    const DQ velocity = mi.get_base_twist("b", Simulator::REFERENCE_FRAME::BODY_FRAME).D();
     CHECK(error_of(velocity - 0.2*i_) < 1e-6);
     CHECK(error_of(mi.get_base_twist("b").D() - 0.2*(std::cos(1.2)*i_ + std::sin(1.2)*j_)) < 1e-6);
     // Also the torque, and while it turns: the body frame is always that of the body, about a principal axis
@@ -6640,7 +6641,7 @@ static void external_wrench()
     mi.set_base_pose("b", (std::cos(0.6) + std::sin(0.6)*i_)*DQ(1));
     mi.set_external_wrench("b", E_*(0.1*j_));
     step(500);
-    const DQ w_body = mi.get_base_twist("b", DQ_MujocoInterface::REFERENCE_FRAME::BODY_FRAME).P();
+    const DQ w_body = mi.get_base_twist("b", Simulator::REFERENCE_FRAME::BODY_FRAME).P();
     CHECK(std::abs(w_body.q(1)) < 1e-6 && w_body.q(2) > 0.1 && std::abs(w_body.q(3)) < 1e-6);
     mi.set_external_wrench("b", DQ(0));
     CHECK(mi.get_external_wrench("b") == DQ(0));
@@ -6660,7 +6661,7 @@ static void external_wrench()
     CHECK_THROWS(std::runtime_error, mi.get_external_wrench("unknown"));
 
     // Only what the physics moves can be pushed: also a link of a robot, but not its fixed base. It stays after an edit
-    DQ_MujocoSceneBuilder scene;
+    SceneBuilder scene;
     scene.add_robot(GenericManipulatorRobot::description(), "arm_");
     scene.add_box("fixed", 1 + 0.5*E_*(3*i_), {0.1, 0.1, 0.1}, BODY::FIXED);
     scene.add_box("handle", 1 + 0.5*E_*(4*i_), {0.1, 0.1, 0.1}, BODY::KINEMATIC);
@@ -6668,7 +6669,7 @@ static void external_wrench()
     CHECK_THROWS(std::invalid_argument, mi.set_external_wrench("fixed", 1*i_));
     CHECK_THROWS(std::invalid_argument, mi.set_external_wrench("handle", 1*i_));
     mi.set_external_wrench("arm_link3", 1*i_ + E_*(2*k_));
-    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.add_box("other", 1 + 0.5*E_*(5*i_), {0.1, 0.1, 0.1}); });
+    mi.edit_scene([](SceneBuilder& s) { s.add_box("other", 1 + 0.5*E_*(5*i_), {0.1, 0.1, 0.1}); });
     CHECK(mi.get_external_wrench("arm_link3") == 1*i_ + E_*(2*k_));
     CHECK(mi.get_external_wrench("arm_link2") == DQ(0));
 }
@@ -6678,7 +6679,7 @@ static void contact_wrench()
     // A box on a slope, whose origin is not its center of mass, a ball that is turned but does not slip (condim 4), and a tray
     // with a load, on the floor
     const double slope = 0.3, g = 9.81;
-    DQ_MujocoModel model;
+    Model model;
     model.name = "contact_wrench.xml";
     model.xml = R"(<mujoco><option timestep="0.001"/><worldbody>
       <geom name="floor" type="plane" size="0 0 .05"/>
@@ -6689,7 +6690,7 @@ static void contact_wrench()
       <body name="load" pos="-3 .1 .15"><freejoint/><geom type="box" size=".05 .05 .05" mass="1"/></body>
       <body name="air" pos="0 5 5" gravcomp="1"><freejoint/><geom type="box" size=".1 .1 .1" mass="1"/></body>
       </worldbody></mujoco>)";
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(model);
     const DQ r_slope = std::cos(slope/2) + std::sin(slope/2)*j_, r_yaw = std::cos(0.4) + std::sin(0.4)*k_;
     const DQ r = r_slope*r_yaw;
@@ -6728,7 +6729,7 @@ static void contact_wrench()
     CHECK_THROWS(std::runtime_error, mi.get_contact_wrench("unknown"));
 
     // A whole robot, from its base: the sum of the contacts of all its links
-    DQ_MujocoSceneBuilder scene;
+    SceneBuilder scene;
     scene.add_floor();
     const auto robot = scene.add_robot(GenericQuadrupedRobot::description(), "robot_");
     mi.load_model(scene.build());
@@ -6741,9 +6742,9 @@ static void contact_wrench()
 }
 
 // A humanoid that is pushed, a hanging box, a weld, a site and a kinematic body
-static DQ_MujocoSceneBuilder scene_with_states()
+static SceneBuilder scene_with_states()
 {
-    DQ_MujocoSceneBuilder scene("states");
+    SceneBuilder scene("states");
     scene.add_floor();
     scene.add_robot(GenericHumanoidRobot::description(), "robot_");
     scene.add_box("box", 1 + E_*0.5*(2*i_ + 1*k_), {0.2, 0.2, 0.2}, BODY::FREE);
@@ -6756,7 +6757,7 @@ static DQ_MujocoSceneBuilder scene_with_states()
 
 static void state_repeats_the_motion()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene_with_states().build());
     mi.reset_simulation("home");
     std::vector<std::string> joints = mi.get_joint_names(true);
@@ -6824,7 +6825,7 @@ static void state_repeats_the_motion()
     mi.set_state(state);
     steps(400);
     CHECK(all() == end);
-    DQ_MujocoInterface other(HEADLESS);
+    Simulator other(HEADLESS);
     other.load_model(scene_with_states().build());
     other.add_harness("box", DQ(0), 0.1);
     other.set_state(state);
@@ -6835,10 +6836,10 @@ static void state_repeats_the_motion()
 
 static void state_after_edits()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     CHECK_THROWS(std::runtime_error, mi.get_state());
     mi.load_model(scene_with_states().build());
-    CHECK_THROWS(std::invalid_argument, mi.set_state(DQ_MujocoInterface::SimulationState()));
+    CHECK_THROWS(std::invalid_argument, mi.set_state(Simulator::SimulationState()));
     mi.reset_simulation("home");
     for (int k = 0; k < 50; k++)
         mi.trigger_next_simulation_step();
@@ -6852,7 +6853,7 @@ static void state_after_edits()
     const double t = mi.get_simulation_time();
 
     // The elements are found by their names, and the new ones stay where they are
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.remove("box");
         scene.add_box("new", 1 + E_*0.5*(-2*i_ + 3*k_), {0.1, 0.1, 0.1}, BODY::FREE);
     });
@@ -6870,7 +6871,7 @@ static void state_after_edits()
     CHECK((mi.get_joint_forces(joints) - tau).norm() < 1e-9);
 
     // Another scene
-    DQ_MujocoSceneBuilder another("another");
+    SceneBuilder another("another");
     another.add_box("other", DQ(1), {0.1, 0.1, 0.1}, BODY::FREE);
     mi.load_model(another.build());
     CHECK_THROWS(std::runtime_error, mi.set_state(state));
@@ -6879,7 +6880,7 @@ static void state_after_edits()
 
 static void state_while_running()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene_with_states().build());
     mi.reset_simulation("home");
     mi.start_simulation();
@@ -6899,13 +6900,13 @@ static void state_while_running()
 
 static void initial_poses()
 {
-    DQ_MujocoSceneBuilder scene("start");
+    SceneBuilder scene("start");
     scene.set_gravity({0, 0, 0});
     scene.add_box("table", DQ(1), {0.1, 0.1, 0.1});
     scene.add_sphere("ball", 1 + E_*0.5*(1*k_), 0.1, BODY::FREE);
     scene.add_sphere("target", 1 + E_*0.5*(2*k_), 0.1, BODY::KINEMATIC);
     scene.add_robot(GenericManipulatorRobot::description(), "arm_", 1 + E_*0.5*(3*i_));
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene.build());
     const DQ x = (1 + E_*0.5*(1*i_ + 2*j_ + 0.5*k_))*(std::cos(0.3) + std::sin(0.3)*k_);
     // Each one apart from the others, so that they do not collide
@@ -6936,7 +6937,7 @@ static void initial_poses()
     const std::string site = "arm_" + sites.at(0);
     const DQ before = mi.get_site_pose(site);
     std::string base;
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& s) {
+    mi.edit_scene([&](SceneBuilder& s) {
         base = s.add_robot(GenericManipulatorRobot::description(), "other_").joint_names.at(0);
         s.remove("table");
     });
@@ -6956,10 +6957,10 @@ static void count_mujoco_message(const mjLogMessage*) { mujoco_messages++; }
 
 static void messages()
 {
-    using MESSAGE = DQ_MujocoInterface::MESSAGE;
+    using MESSAGE = Simulator::MESSAGE;
     const mjfLogHandler original = mju_setLogHandler(count_mujoco_message);  // that of the program is kept
     {
-        DQ_MujocoInterface mi(HEADLESS), other(HEADLESS);
+        Simulator mi(HEADLESS), other(HEADLESS);
         CHECK(mi.get_messages().empty());
         mi.log_message("start");  // before load_model()
         for (int i = 0; i < 100; i++)
@@ -6978,7 +6979,7 @@ static void messages()
         mi.clear_messages();
         CHECK(mi.get_messages().empty());
 
-        // A simulation that is unstable: only in its interface, with its time, and in the handler of the program
+        // A simulation that is unstable: only in its simulator, with its time, and in the handler of the program
         const std::filesystem::path folder = empty_folder("messages");
         const std::string file = (folder / "scene.xml").string();
         std::ofstream(file) << "<mujoco><worldbody><body name='b'><freejoint/><geom size='.1'/></body></worldbody></mujoco>";
@@ -7021,7 +7022,7 @@ static void messages()
             mi.load_model(file);
             CHECK(mi.get_messages().size() == size + 1);
             const int count = mi.get_messages().back().count;
-            mi.edit_scene([](DQ_MujocoSceneBuilder& b) { b.add_site("s", DQ(1), 0.01); });
+            mi.edit_scene([](SceneBuilder& b) { b.add_site("s", DQ(1), 0.01); });
             CHECK(mi.get_messages().size() == size + 1);
             CHECK(mi.get_messages().back().count == count);
         }
@@ -7037,7 +7038,7 @@ static void messages()
             thread.join();
         CHECK(mi.get_messages().size() == MessageLog::MAX_ENTRIES);
     }
-    // Without interfaces, only that of the program is left
+    // Without simulators, only that of the program is left
     CHECK(mju_setLogHandler(original) == count_mujoco_message);
 }
 
@@ -7045,14 +7046,14 @@ static void messages()
 // freely about its axis of intermediate inertia
 static void integrators()
 {
-    using INTEGRATOR = DQ_MujocoSceneBuilder::INTEGRATOR;
-    using RF = DQ_MujocoInterface::REFERENCE_FRAME;
+    using INTEGRATOR = SceneBuilder::INTEGRATOR;
+    using RF = Simulator::REFERENCE_FRAME;
     const std::filesystem::path folder = empty_folder("integrators");
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     CHECK_THROWS(std::runtime_error, mi.get_integrator());
     CHECK_THROWS(std::runtime_error, mi.set_integrator(INTEGRATOR::RK4));
 
-    DQ_MujocoSceneBuilder scene;
+    SceneBuilder scene;
     scene.set_gravity(DQ(0));
     const Vector3d half(0.34, 0.125, 0.01);
     scene.add_box("racket", DQ(1), half, BODY::FREE, {1, 1, 1, 1}, 0.3);
@@ -7084,15 +7085,15 @@ static void integrators()
     CHECK(change_of_momentum() < 1e-7);
 
     // It is part of the model
-    mi.edit_scene([](DQ_MujocoSceneBuilder& b) { b.add_site("a", DQ(1), 0.01); });
+    mi.edit_scene([](SceneBuilder& b) { b.add_site("a", DQ(1), 0.01); });
     CHECK(mi.get_integrator() == INTEGRATOR::RK4);
     CHECK(change_of_momentum() < 1e-7);
     const std::string saved = (folder / "saved.xml").string();
     mi.save_model(saved);
-    DQ_MujocoInterface other(HEADLESS);
+    Simulator other(HEADLESS);
     other.load_model(saved);
     CHECK(other.get_integrator() == INTEGRATOR::RK4);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& b) { b.set_integrator(INTEGRATOR::IMPLICIT); });
+    mi.edit_scene([](SceneBuilder& b) { b.set_integrator(INTEGRATOR::IMPLICIT); });
     CHECK(mi.get_integrator() == INTEGRATOR::IMPLICIT);
 
     // While it runs
@@ -7117,7 +7118,7 @@ static void light_intensity()
     std::ofstream(file) << "<mujoco><visual><headlight diffuse='.6 .3 0' ambient='.2 .2 .2' specular='.4 0 0'/></visual>"
                            "<worldbody><light name='l' pos='0 0 3' diffuse='.8 .4 0' ambient='.2 .1 0' specular='.4 .4 .4'/>"
                            "<light name='black' diffuse='0 0 0'/><geom size='.1'/></worldbody></mujoco>";
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     CHECK_THROWS(std::runtime_error, mi.get_headlight_intensity());
     mi.load_model(file);
     auto near = [](const double& a, const double& b) { return std::abs(a - b) < 1e-6; };
@@ -7140,19 +7141,19 @@ static void light_intensity()
     for (const double& value : {-1.0, 1.1, std::nan("")})
         CHECK_THROWS(std::invalid_argument, mi.set_headlight_intensity(value));
 
-    auto check = [&](DQ_MujocoInterface& i, const double& headlight) {
+    auto check = [&](Simulator& i, const double& headlight) {
         CHECK(near(i.get_light_intensity("l"), 0.4));
         CHECK(near(i.get_light_intensity("black"), 0.5));
         CHECK(near(i.get_headlight_intensity(), headlight));
     };
     check(mi, 0);
     mi.reset_simulation();
-    mi.edit_scene([](DQ_MujocoSceneBuilder& b) { b.add_site("a", DQ(1), 0.01); });
+    mi.edit_scene([](SceneBuilder& b) { b.add_site("a", DQ(1), 0.01); });
     check(mi, 0);
     mi.set_headlight_intensity(0.3);
     const std::string saved = (folder / "saved.xml").string();
     mi.save_model(saved);
-    DQ_MujocoInterface other(HEADLESS);
+    Simulator other(HEADLESS);
     other.load_model(saved);
     check(other, 0.3);
 
@@ -7173,14 +7174,14 @@ static void light_intensity()
 // The values of the sites, the cameras and the lights: at once, after a reset, after an edit, and in a file
 static void element_properties()
 {
-    using SHAPE = DQ_MujocoSceneBuilder::SITE_SHAPE;
+    using SHAPE = SceneBuilder::SITE_SHAPE;
     const std::filesystem::path folder = empty_folder("element_properties");
-    DQ_MujocoSceneBuilder scene("properties");
+    SceneBuilder scene("properties");
     scene.add_box("box", 1 + E_*0.5*(1*k_), {0.1, 0.1, 0.1}, BODY::KINEMATIC);
     scene.add_site("s", 1 + E_*0.5*(0.1*i_), 0.02, {1, 0, 0, 1}, "box");
     scene.add_camera("c", DQ(1), "box", 60);
     scene.add_light("l", 2*k_);
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene.build());
 
     auto s = mi.get_site_properties("s");
@@ -7207,7 +7208,7 @@ static void element_properties()
     l.color = {0.25, 0.5, 1};
     mi.set_light_properties("l", l);
 
-    auto check = [&](DQ_MujocoInterface& i) {
+    auto check = [&](Simulator& i) {
         const auto s2 = i.get_site_properties("s");
         CHECK((s2.pose - s.pose).q.norm() < 1e-9);
         CHECK(s2.shape == SHAPE::BOX);
@@ -7229,11 +7230,11 @@ static void element_properties()
     check(mi);
     mi.reset_simulation();
     check(mi);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& b) { b.add_site("a", DQ(1), 0.01); });
+    mi.edit_scene([](SceneBuilder& b) { b.add_site("a", DQ(1), 0.01); });
     check(mi);
     const std::string file = (folder / "scene.xml").string();
     mi.save_model(file);
-    DQ_MujocoInterface other(HEADLESS);
+    Simulator other(HEADLESS);
     other.load_model(file);
     check(other);
 
@@ -7253,9 +7254,9 @@ static void element_properties()
 
 static void change_objects()
 {
-    using SHAPE = DQ_MujocoSceneBuilder::SITE_SHAPE;
-    using ELEMENT = DQ_MujocoSceneBuilder::ELEMENT;
-    DQ_MujocoSceneBuilder scene("objects");
+    using SHAPE = SceneBuilder::SITE_SHAPE;
+    using ELEMENT = SceneBuilder::ELEMENT;
+    SceneBuilder scene("objects");
     scene.add_floor();
     scene.add_box("a", 1 + E_*0.5*(1*k_), {0.1, 0.1, 0.1}, BODY::FREE, {1, 0, 0, 1}, 2);
     scene.add_box("b", 1 + E_*0.5*(1*i_ + 1*k_), {0.1, 0.1, 0.1});
@@ -7266,7 +7267,7 @@ static void change_objects()
     scene.rename("b", "wall");
     CHECK(scene.duplicate("wall", 1 + E_*0.5*(2*i_ + 1*k_)) == "wall_2");
     CHECK(scene.duplicate("a", DQ(1), ELEMENT::SITE) == "a_2");
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene.build());
     CHECK_NEAR(mi.get_mass_matrix(mi.get_joint_names(true)).size() * 1.0, 0.0);
     CHECK((mi.get_body_pose("wall_2").translation() - (2*i_ + 1*k_)).q.norm() < 1e-9);
@@ -7276,9 +7277,9 @@ static void change_objects()
         mi.trigger_next_simulation_step();
     CHECK(std::abs(mi.get_base_pose("a").translation().q(3) - 0.2) < 5e-3);
 
-    // In the scene of the interface, with its state
+    // In the scene of the simulator, with its state
     mi.add_trail_trajectory("trail", "a", TRAIL::BODY);
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& s) {
+    mi.edit_scene([&](SceneBuilder& s) {
         s.rename("a", "ball", ELEMENT::BODY);
         s.set_color("ball", {0, 0, 1, 1});
         s.remove("a", ELEMENT::SITE);
@@ -7297,20 +7298,20 @@ static void change_objects()
     CHECK(fallen.translation().q(3) < 0.2);
 
     // Another type of body: it stays where it is now, and the keyframe has it there
-    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.set_body("wall", BODY::KINEMATIC); });
+    mi.edit_scene([](SceneBuilder& s) { s.set_body("wall", BODY::KINEMATIC); });
     CHECK((mi.get_body_pose("wall") - fallen).q.norm() < 1e-9);
     mi.reset_simulation("home");
     CHECK((mi.get_body_pose("wall") - fallen).q.norm() < 1e-9);
     CHECK_NEAR(mi.get_base_pose("ball").translation().q(3), 1.0);
     mi.set_body_pose("wall", DQ(1));
 
-    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.rename("ball", "wall"); }));
-    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.rename("ball", ""); }));
-    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.duplicate("ball", DQ(1), ELEMENT::LIGHT); }));
-    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.set_mass("ball", 0); }));
-    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.set_shape("unknown", SHAPE::BOX, {1, 1, 1}); }));
-    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.set_color("ball", {2, 0, 0, 1}); }));
-    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.remove("ball", ELEMENT::CAMERA); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& s) { s.rename("ball", "wall"); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& s) { s.rename("ball", ""); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& s) { s.duplicate("ball", DQ(1), ELEMENT::LIGHT); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& s) { s.set_mass("ball", 0); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& s) { s.set_shape("unknown", SHAPE::BOX, {1, 1, 1}); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& s) { s.set_color("ball", {2, 0, 0, 1}); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& s) { s.remove("ball", ELEMENT::CAMERA); }));
 }
 
 // MuJoCo leaves out, without an error, what does not fit in the scene of the window: it grows with the model
@@ -7318,22 +7319,22 @@ static void large_scene_in_window()
 {
     const std::filesystem::path folder = empty_folder("large_scene_in_window");
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoRobotDescription crowd;  // a body with many geometries, under the floor
+    RobotDescription crowd;  // a body with many geometries, under the floor
     crowd.model.name = "crowd.xml";
     crowd.model.xml = "<mujoco><worldbody><body name=\"crowd\">";
     for (int i = 0; i < 2500; i++)
         crowd.model.xml += "<geom type=\"box\" size=\".01 .01 .01\" pos=\"0 0 -5\" contype=\"0\" conaffinity=\"0\"/>";
     crowd.model.xml += "</body></worldbody></mujoco>";
-    auto add_all = [&](DQ_MujocoSceneBuilder& scene) {
+    auto add_all = [&](SceneBuilder& scene) {
         scene.add_robot(crowd, "many_");
         scene.add_box("last", 1 + E_*0.5*(0.5*k_), {0.2, 0.2, 0.2}, BODY::KINEMATIC);
     };
     for (const bool edited : {false, true})
     {
-        DQ_MujocoSceneBuilder scene("large");
+        SceneBuilder scene("large");
         if (!edited)
             add_all(scene);
-        DQ_MujocoInterface mi;
+        Simulator mi;
         mi.set_gui_enabled(false);
         mi.load_model(scene.build());
         if (edited)
@@ -7349,7 +7350,7 @@ static void large_scene_in_window()
 }
 
 // All that the program can read of the scene of scene_with_states(), to compare two simulations exactly
-static std::vector<double> all_values(const DQ_MujocoInterface& mi)
+static std::vector<double> all_values(const Simulator& mi)
 {
     std::vector<double> values = {mi.get_simulation_time()};
     auto add = [&](const VectorXd& v) { values.insert(values.end(), v.data(), v.data() + v.size()); };
@@ -7377,15 +7378,15 @@ static std::vector<double> all_values(const DQ_MujocoInterface& mi)
     return values;
 }
 
-static DQ_MujocoSceneBuilder scene_to_record()
+static SceneBuilder scene_to_record()
 {
-    DQ_MujocoSceneBuilder scene = scene_with_states();
+    SceneBuilder scene = scene_with_states();
     scene.add_box("table", 1 + E_*0.5*(-3*i_ + 0.2*k_), {0.4, 0.4, 0.4});
     return scene;
 }
 
 // The simulation of the tests of the recordings: with commands of several types, teleports, a reset, and what is drawn
-static std::vector<std::vector<double>> simulate_to_record(DQ_MujocoInterface& mi, const int& steps)
+static std::vector<std::vector<double>> simulate_to_record(Simulator& mi, const int& steps)
 {
     const std::vector<std::string> joints = mi.get_joint_names(true);
     const VectorXd zero = VectorXd::Zero(joints.size());
@@ -7420,12 +7421,12 @@ static std::vector<std::vector<double>> simulate_to_record(DQ_MujocoInterface& m
 
 static void record_and_replay()
 {
-    const TestDirectory folder("dq_mujoco_test_recordings");
+    const TestDirectory folder("mujoco_stage_test_recordings");
     const std::string file = (folder.path / "a.mjrec").string();
     static constexpr int steps = 600;
     std::vector<std::vector<double>> values, after;
     {
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         CHECK_THROWS(std::runtime_error, mi.start_state_recording(file));  // no model
         mi.load_model(scene_to_record().build());
         mi.reset_simulation("home");
@@ -7450,7 +7451,7 @@ static void record_and_replay()
     CHECK(values.back() != values.front());
 
     // Exactly the same, although the program sends other commands
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_state_recording(file);
     CHECK(mi.is_replaying() && !mi.is_simulation_running());
     CHECK_NEAR(mi.get_replay_duration(), steps * 0.002);
@@ -7492,7 +7493,7 @@ static void record_and_replay()
     CHECK(all_values(mi) == values.front());
 
     // The scene is that of the recording
-    CHECK_THROWS(std::runtime_error, mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("box"); }));
+    CHECK_THROWS(std::runtime_error, mi.edit_scene([](SceneBuilder& scene) { scene.remove("box"); }));
     CHECK_THROWS(std::runtime_error, mi.set_initial_pose("table", DQ(1)));
     CHECK_THROWS(std::runtime_error, mi.start_state_recording(file));
 
@@ -7507,7 +7508,7 @@ static void record_and_replay()
         mi.trigger_next_simulation_step();
         CHECK(all_values(mi) == after[k]);
     }
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("table"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("table"); });
     mi.trigger_next_simulation_step();
     CHECK(mi.get_simulation_time() > after.back()[0]);
 
@@ -7520,18 +7521,18 @@ static void record_and_replay()
 static void recordings_of_files()
 {
     // A model with meshes, loaded from a file. The recording has all: it does not need the files.
-    const TestDirectory folder("dq_mujoco_test_recordings_files");
+    const TestDirectory folder("mujoco_stage_test_recordings_files");
     const std::string file = (folder.path / "a.mjrec").string();
     VectorXd q;
     std::vector<std::string> joints;
     {
-        const TestDirectory models("dq_mujoco_test_recordings_model");
+        const TestDirectory models("mujoco_stage_test_recordings_model");
         std::filesystem::copy("meshed_robot", models.path, std::filesystem::copy_options::recursive);
         std::string xml;
         for (const auto& entry : std::filesystem::directory_iterator(models.path))
             if (entry.path().extension() == ".xml")
                 xml = entry.path().string();
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         mi.load_model(xml);
         joints = mi.get_joint_names(true);
         mi.start_state_recording(file);
@@ -7542,7 +7543,7 @@ static void recordings_of_files()
         mi.load_model(scene_to_record().build());
         CHECK(!mi.is_state_recording());
     }
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_state_recording(file);
     mi.set_replay_time(mi.get_replay_duration());
     CHECK(mi.get_joint_positions(joints) == q);
@@ -7567,15 +7568,15 @@ static void recordings_of_files()
     mi.start_state_recording(file);
     for (int k = 0; k < 50; k++)
         mi.trigger_next_simulation_step();
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("box"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("box"); });
     CHECK(!mi.is_state_recording());
-    CHECK(mi.get_messages().back().type == DQ_MujocoInterface::MESSAGE::WARNING);
+    CHECK(mi.get_messages().back().type == Simulator::MESSAGE::WARNING);
     mi.load_state_recording(file);
     CHECK_NEAR(mi.get_replay_duration(), 0.1);
 
     // Saving the scene while the recorder writes it: both use the attached model
     mi.load_model(scene_to_record().build());
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) {
         scene.add_robot_from_file("meshed_robot/meshed_robot.xml", "meshed_", 1 + E_*0.5*(3*i_));
     });
     mi.trigger_next_simulation_step();
@@ -7586,7 +7587,7 @@ static void recordings_of_files()
         mi.save_model(saved);
         mi.trigger_next_simulation_step();
         mi.stop_state_recording();
-        DQ_MujocoInterface other(HEADLESS);
+        Simulator other(HEADLESS);
         other.load_model(saved);
         other.load_state_recording(file);
         CHECK(other.get_joint_names() == mi.get_joint_names());
@@ -7602,12 +7603,12 @@ static DQ recorded_frame(const int& k)
 // A recording with what a program draws, plots and tells. tests/recordings has those of other versions: do not change it
 static void write_recording(const std::string& file)
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene_to_record().build());
     mi.add_reference_frame("x_d", 0.3);
     mi.add_trajectory("path", {DQ(0), 1*i_, 1*j_});
-    mi.add_trail_trajectory("trail", "ball", DQ_MujocoInterface::TRAIL_SOURCE::BODY);
-    mi.add_trail_trajectory("trail_d", "x_d", DQ_MujocoInterface::TRAIL_SOURCE::REFERENCE_FRAME);
+    mi.add_trail_trajectory("trail", "ball", Simulator::TRAIL_SOURCE::BODY);
+    mi.add_trail_trajectory("trail_d", "x_d", Simulator::TRAIL_SOURCE::REFERENCE_FRAME);
     mi.start_state_recording(file);
     for (int k = 0; k < 500; k++)
     {
@@ -7617,7 +7618,7 @@ static void write_recording(const std::string& file)
         if (k == 200)
             mi.remove_trajectory("path");
         if (k == 300)
-            mi.log_message("Halfway", DQ_MujocoInterface::MESSAGE::WARNING);
+            mi.log_message("Halfway", Simulator::MESSAGE::WARNING);
         mi.trigger_next_simulation_step();
         mi.plot("error", 2*k);
         mi.plot("vector", vec({1.0*k, 0.1*k}));
@@ -7629,8 +7630,8 @@ static void write_recording(const std::string& file)
 static void check_recording(const std::string& file)
 {
     // Two tests call it, maybe at the same time: each one with its folder
-    const TestDirectory folder("dq_mujoco_test_check_" + std::filesystem::path(file).stem().string());
-    DQ_MujocoInterface mi(HEADLESS);
+    const TestDirectory folder("mujoco_stage_test_check_" + std::filesystem::path(file).stem().string());
+    Simulator mi(HEADLESS);
     mi.add_reference_frame("mine");  // of the program that replays it
     mi.load_state_recording(file);
     CHECK(mi.get_trajectory("path").size() == 3);
@@ -7683,7 +7684,7 @@ static void check_recording(const std::string& file)
         }
         return rows;
     };
-    DQ_MujocoInterface::export_state_recording(file, csv);
+    Simulator::export_state_recording(file, csv);
     auto rows = read();
     CHECK(rows.size() == 501);
     for (const auto& row : rows)
@@ -7692,13 +7693,13 @@ static void check_recording(const std::string& file)
     CHECK(rows[1].back().empty());  // nothing was plotted yet
     CHECK(rows[500].back() != "" && std::abs(std::stod(rows[500].back()) - 49.8) < 1e-12);
 
-    DQ_MujocoInterface::RecordedSignals signals;
+    Simulator::RecordedSignals signals;
     signals.joints = {"ball"};
     signals.bodies = {"ball"};
     signals.sites = {"target"};
     signals.plots = {"error"};
     signals.every = 10;
-    DQ_MujocoInterface::export_state_recording(file, csv, signals);
+    Simulator::export_state_recording(file, csv, signals);
     rows = read();
     CHECK(rows.size() == 51 && rows[0].size() == 1 + 13 + 7 + 7 + 1);
     CHECK(rows[0][3] == "ball.z" && rows[0].back() == "error");
@@ -7713,16 +7714,16 @@ static void check_recording(const std::string& file)
         CHECK(k == 0 || std::stod(rows[i].back()) == 2*(k - 1));
     }
     signals.joints = {"none"};
-    CHECK_THROWS(std::invalid_argument, DQ_MujocoInterface::export_state_recording(file, csv, signals));
+    CHECK_THROWS(std::invalid_argument, Simulator::export_state_recording(file, csv, signals));
     signals.joints.clear();
     signals.every = 0;
-    CHECK_THROWS(std::invalid_argument, DQ_MujocoInterface::export_state_recording(file, csv, signals));
-    CHECK_THROWS(std::runtime_error, DQ_MujocoInterface::export_state_recording(csv, csv));
+    CHECK_THROWS(std::invalid_argument, Simulator::export_state_recording(file, csv, signals));
+    CHECK_THROWS(std::runtime_error, Simulator::export_state_recording(csv, csv));
 }
 
 static void recordings_of_the_program()
 {
-    const TestDirectory folder("dq_mujoco_test_recordings_program");
+    const TestDirectory folder("mujoco_stage_test_recordings_program");
     const std::string file = (folder.path / "a.mjrec").string();
     write_recording(file);
     check_recording(file);
@@ -7731,7 +7732,7 @@ static void recordings_of_the_program()
 // The files of tests/recordings, written by other versions of the library: they must still work (see its README.md)
 static void recordings_of_other_versions()
 {
-    const TestDirectory folder("dq_mujoco_test_recordings_versions");
+    const TestDirectory folder("mujoco_stage_test_recordings_versions");
     int programs = 0, dodge_balls = 0;
     for (const auto& entry : std::filesystem::directory_iterator(RECORDINGS_DIRECTORY))
     {
@@ -7749,7 +7750,7 @@ static void recordings_of_other_versions()
         dodge_balls++;
 
         // The example dodge_ball, with a robot with meshes: its joints and a ball, when it hits the leg
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         mi.load_state_recording(file);
         CHECK_NEAR(mi.get_replay_duration(), 1.792);
         CHECK(mi.get_floating_base_names().size() == 10);
@@ -7769,7 +7770,7 @@ static void recordings_of_other_versions()
         CHECK(soon([&]() { return mi.get_replay_time() > 1.2; }));
         mi.stop_simulation();
         const std::string csv = (folder.path / "a.csv").string();
-        DQ_MujocoInterface::export_state_recording(file, csv);
+        Simulator::export_state_recording(file, csv);
         std::ifstream in(csv);
         CHECK(std::count(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>(), '\n') == 1793);
     }
@@ -7779,7 +7780,7 @@ static void recordings_of_other_versions()
 // A file that this version cannot replay: the error says which version recorded it
 static void recordings_say_their_version()
 {
-    const TestDirectory folder("dq_mujoco_test_recordings_say_their_version");
+    const TestDirectory folder("mujoco_stage_test_recordings_say_their_version");
     const std::string file = (folder.path / "a.mjrec").string();
     write_recording(file);
     const std::string content = read_binary(file);
@@ -7787,7 +7788,7 @@ static void recordings_say_their_version()
     const std::size_t position = content.find(version);
     CHECK(position < 100);  // in its first block
 
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_state_recording(file);
     const std::string other_version(version.size(), '9');
     auto error = [&](const std::size_t& at, const std::string& text) {  // with this change, as if another version wrote it
@@ -7815,9 +7816,9 @@ static void recordings_say_their_version()
 
 static void replay_in_real_time()
 {
-    const TestDirectory folder("dq_mujoco_test_recordings_real_time");
+    const TestDirectory folder("mujoco_stage_test_recordings_real_time");
     const std::string file = (folder.path / "a.mjrec").string();
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene_to_record().build());
     mi.reset_simulation("home");
     mi.start_simulation();
@@ -7893,10 +7894,10 @@ static void replay_in_window()
     const std::filesystem::path folder = empty_folder("replay_in_window");
     const std::string file = (folder / "a.mjrec").string();
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.load_model(scene_to_record().build());
     mi.set_gui_enabled(false);  // its bar of the replay makes the 3D view smaller
-    const DQ_MujocoInterface::CameraView view = {1*k_, 6, 120, -15};
+    const Simulator::CameraView view = {1*k_, 6, 120, -15};
     mi.set_camera_view(view);
     mi.add_reference_frame("x_d", 0.4);
     mi.add_harness("box", 2*i_ + 2*k_, 0.5, 200, 10);
@@ -7932,7 +7933,7 @@ static void replay_in_window()
     }
 
     // With the GUI, while the program does the same as always
-    mi.set_gui_enabled(DQ_MujocoInterface::is_gui_available());
+    mi.set_gui_enabled(Simulator::is_gui_available());
     mi.start_simulation();
     for (int i = 0; i < 20; i++)
     {
@@ -7943,7 +7944,7 @@ static void replay_in_window()
     }
     mi.end_replay();
     show_for(mi, 0.1);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("box"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("box"); });
     show_for(mi, 0.1);
     CHECK(glfw_errors == 0);
     std::filesystem::remove_all(folder);
@@ -7951,18 +7952,18 @@ static void replay_in_window()
 
 static void trails_of_a_replay()
 {
-    const TestDirectory folder("dq_mujoco_test_trails_of_a_replay");
+    const TestDirectory folder("mujoco_stage_test_trails_of_a_replay");
     const std::string file = (folder.path / "a.mjrec").string();
-    DQ_MujocoSceneBuilder scene;
+    SceneBuilder scene;
     scene.set_gravity({0, 0, 0});
-    scene.add_sphere("fast", 1 + E_*0.5*k_, 0.05, DQ_MujocoSceneBuilder::BODY::FREE);
-    scene.add_sphere("slow", 1 + E_*0.5*(j_ + k_), 0.05, DQ_MujocoSceneBuilder::BODY::FREE);
-    DQ_MujocoInterface mi(HEADLESS);
+    scene.add_sphere("fast", 1 + E_*0.5*k_, 0.05, SceneBuilder::BODY::FREE);
+    scene.add_sphere("slow", 1 + E_*0.5*(j_ + k_), 0.05, SceneBuilder::BODY::FREE);
+    Simulator mi(HEADLESS);
     mi.load_model(scene.build());
     mi.set_base_twist("fast", E_*(20*i_));
     mi.set_base_twist("slow", E_*(0.5*i_));
     for (const std::string name : {"fast", "slow"})
-        mi.add_trail_trajectory(name, name, DQ_MujocoInterface::TRAIL_SOURCE::BODY, 100, 0.01);
+        mi.add_trail_trajectory(name, name, Simulator::TRAIL_SOURCE::BODY, 100, 0.01);
     mi.start_state_recording(file);
     for (int i = 0; i < 1500; i++)
         mi.trigger_next_simulation_step();
@@ -7986,11 +7987,11 @@ static void trails_of_a_replay()
 
 static void recent_files()
 {
-    const TestDirectory folder("dq_mujoco_test_recent_files");
+    const TestDirectory folder("mujoco_stage_test_recent_files");
     auto path = [&](const std::string& name) { return (folder.path / name).lexically_normal().string(); };
     const std::string history = path("settings/files.txt");
     using Files = std::vector<std::string>;
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene_to_record().build());
     CHECK(mi.get_recent_files().empty());  // it is not in a file
 
@@ -8014,7 +8015,7 @@ static void recent_files()
     CHECK(!std::filesystem::exists(history));  // nothing is written unless it is asked
 
     // Kept in a file, which two programs can use at the same time
-    DQ_MujocoInterface first(HEADLESS), second(HEADLESS);
+    Simulator first(HEADLESS), second(HEADLESS);
     first.set_file_history(history);
     second.set_file_history(history);
     first.load_model(path("a.xml"));
@@ -8022,7 +8023,7 @@ static void recent_files()
     second.set_favorite_folder(path("my models"), true);
     first.set_favorite_folder(folder.path.string(), true);
     {
-        DQ_MujocoInterface third(HEADLESS);
+        Simulator third(HEADLESS);
         third.set_file_history(history);
         CHECK((third.get_recent_files() == Files{path("b.xml"), path("a.xml")}));
         CHECK(third.get_favorite_folders().size() == 2 && third.get_favorite_folders()[0] == path("my models"));
@@ -8045,9 +8046,9 @@ static void recent_files()
 static void recording_from_several_threads()
 {
     // The program plots, draws, writes messages and commands from its threads
-    const TestDirectory folder("dq_mujoco_test_recordings_threads");
+    const TestDirectory folder("mujoco_stage_test_recordings_threads");
     const std::string file = (folder.path / "a.mjrec").string();
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.load_model(scene_to_record().build());
     const std::vector<std::string> joints = mi.get_joint_names(true);
     mi.add_reference_frame("x_d");
@@ -8088,7 +8089,7 @@ static void recording_from_several_threads()
         sleep_for(0.2);
         mi.stop_state_recording();
     }
-    // As with load_model(), nothing uses the interface while the model is replaced
+    // As with load_model(), nothing uses the simulator while the model is replaced
     stop_threads();
     mi.load_state_recording(file);
     start_threads();
@@ -8108,7 +8109,7 @@ static void recording_from_several_threads()
 // What only the window has: without it, the same program works
 static void window_functions_without_window()
 {
-    DQ_MujocoInterface mi(HEADLESS);
+    Simulator mi(HEADLESS);
     mi.close_window();
     mi.remove_plots();
     mi.load_model("test_scene.xml");
@@ -8116,8 +8117,8 @@ static void window_functions_without_window()
     CHECK(!mi.should_close_window());
     CHECK(!mi.undo());
     CHECK(!mi.redo());
-    mi.set_panel_visible(DQ_MujocoInterface::PANEL::PLOTS, true);
-    CHECK(!mi.is_panel_visible(DQ_MujocoInterface::PANEL::PLOTS));
+    mi.set_panel_visible(Simulator::PANEL::PLOTS, true);
+    CHECK(!mi.is_panel_visible(Simulator::PANEL::PLOTS));
     mi.reset_panels();
     mi.select("");
     CHECK(mi.get_selected_body().empty());
@@ -8131,20 +8132,20 @@ static void window_functions_without_window()
 
 static void gui_functions_in_window()
 {
-    using PANEL = DQ_MujocoInterface::PANEL;
-    using OPTION = DQ_MujocoInterface::VIEW_OPTION;
-    if (!DQ_MujocoInterface::is_gui_available())
+    using PANEL = Simulator::PANEL;
+    using OPTION = Simulator::VIEW_OPTION;
+    if (!Simulator::is_gui_available())
         return;
     const std::filesystem::path folder = empty_folder("gui_functions_in_window");
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoSceneBuilder scene("gui");
+    SceneBuilder scene("gui");
     scene.add_floor();
     scene.add_box("box", 1 + E_*0.5*(0.5*k_), {0.1, 0.1, 0.1}, BODY::FREE);
     scene.add_camera("camera", 1 + E_*0.5*(2*k_));
     scene.add_imu("imu", DQ(1), "box");
     scene.add_light("lamp", 0.5*i_ + 3*k_);
     const auto arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_", 1 + E_*0.5*(1*i_));
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.load_model(scene.build());
     auto image = [&](const std::string& name) {
         const std::string file = (folder / name).string();
@@ -8159,7 +8160,7 @@ static void gui_functions_in_window()
     CHECK(image("shadows.png") != before);
     mi.set_view_option(OPTION::SHADOWS, true);
     CHECK(image("same.png") == before);
-    const DQ_MujocoInterface::CameraView view = mi.get_camera_view();
+    const Simulator::CameraView view = mi.get_camera_view();
     mi.set_camera_view({0.5*k_, 2, 45, -20});
     CHECK(image("view.png") != before);
     mi.set_camera_view(view);
@@ -8167,7 +8168,7 @@ static void gui_functions_in_window()
     CHECK(image("same_view.png") == before);
     mi.set_view_camera("camera");
     CHECK(image("camera.png") != before);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.add_camera("a_first", DQ(1)); });
+    mi.edit_scene([](SceneBuilder& s) { s.add_camera("a_first", DQ(1)); });
     CHECK(mi.get_view_camera() == "camera");  // with another id
     mi.set_view_camera("");
 
@@ -8183,7 +8184,7 @@ static void gui_functions_in_window()
     CHECK(mi.is_panel_visible(PANEL::SCENE));
     mi.select("box");
     CHECK(mi.get_selected_body() == "box");
-    mi.edit_scene([](DQ_MujocoSceneBuilder& s) { s.rename("box", "cube"); });
+    mi.edit_scene([](SceneBuilder& s) { s.rename("box", "cube"); });
     CHECK(mi.get_selected_body() == "cube" || mi.get_selected_body().empty());
     mi.select("camera");
     CHECK(mi.get_selected_body().empty());
@@ -8197,7 +8198,7 @@ static void gui_functions_in_window()
     CHECK(!mi.is_panel_visible(PANEL::MESSAGES));
     mi.reset_panels();
     CHECK(mi.is_panel_visible(PANEL::MESSAGES));
-    mi.plot_joint(arm.joint_names.at(0), DQ_MujocoInterface::JOINT_SIGNAL::VELOCITY);
+    mi.plot_joint(arm.joint_names.at(0), Simulator::JOINT_SIGNAL::VELOCITY);
     mi.plot_sensor("imu_angular_velocity");
     CHECK(mi.is_panel_visible(PANEL::PLOTS));
     mi.set_plot_time(1);
@@ -8227,11 +8228,11 @@ static void gui_functions_in_window()
 // What each mode draws, seen in the images of the 3D view: whether they change when an object is moved
 static void view_modes_in_window()
 {
-    using VIEW_MODE = DQ_MujocoInterface::VIEW_MODE;
+    using VIEW_MODE = Simulator::VIEW_MODE;
     const std::filesystem::path folder = empty_folder("view_modes_in_window");
     glfwSetErrorCallback(count_glfw_error);
 
-    DQ_MujocoModel model;
+    Model model;
     model.name = "view_modes.xml";
     model.xml = R"(<mujoco>
       <option gravity="0 0 0"/>
@@ -8252,7 +8253,7 @@ static void view_modes_in_window()
       <contact><pair geom1="p" geom2="f"/></contact>
     </mujoco>)";
 
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.set_gui_enabled(false);
     mi.set_view_mode(VIEW_MODE::COLLISION);  // before the window opens
     mi.load_model(model);
@@ -8302,7 +8303,7 @@ static void view_modes_in_window()
 
     // Kept when the scene is made again for a new texture, and with another model
     mi.set_view_mode(VIEW_MODE::COLLISION);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.add_floor("floor"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.add_floor("floor"); });
     image();  // MuJoCo centers an infinite floor with the camera of the previous frame: the first one is different
     CHECK(mi.get_view_mode() == VIEW_MODE::COLLISION);
     CHECK(!is_drawn("visual"));
@@ -8315,24 +8316,24 @@ static void view_modes_in_window()
 
 static void camera_windows()
 {
-    DQ_MujocoSceneBuilder builder;
+    SceneBuilder builder;
     add_camera_test_objects(builder);
-    const DQ x_camera = DQ_MujocoSceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_);
+    const DQ x_camera = SceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_);
     builder.add_camera("cam", x_camera, "", 60, 160, 120);
     builder.add_camera("cam2", x_camera, "", 60, 120, 160);
     {
-        DQ_MujocoInterface mi(HEADLESS);
+        Simulator mi(HEADLESS);
         CHECK_THROWS(std::runtime_error, mi.set_camera_window("cam", true));  // no model
         mi.load_model(builder.build());
         CHECK_THROWS(std::invalid_argument, mi.set_camera_window("unknown", true));
         mi.set_camera_window("cam", true);  // no window: no effect
         CHECK_THROWS(std::runtime_error, mi.get_camera_image("cam"));
     }
-    if (!DQ_MujocoInterface::is_gui_available())
+    if (!Simulator::is_gui_available())
         return;
 
     glfwSetErrorCallback(count_glfw_error);
-    DQ_MujocoInterface mi;
+    Simulator mi;
     mi.load_model(builder.build());
     mi.start_simulation();
     mi.set_camera_window("cam", true);
@@ -8362,13 +8363,13 @@ static void camera_windows()
     show_for(mi, 0.1);
 
     // Cameras removed while their windows are open, and added again
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("cam"); });
-    mi.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("cam"); });
+    mi.edit_scene([&](SceneBuilder& scene) {
         scene.add_camera("cam", x_camera, "", 60, 200, 120);
         scene.add_floor();  // rebuilds the GPU context
     });
     show_for(mi, 0.2);
-    mi.edit_scene([](DQ_MujocoSceneBuilder& scene) { scene.remove("cam2"); });
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("cam2"); });
     show_for(mi, 0.2);
     CHECK_THROWS(std::invalid_argument, mi.set_camera_window("cam2", true));
 
@@ -8383,14 +8384,14 @@ static void camera_windows()
 
 static void gui_in_window_mode()
 {
-    if (!DQ_MujocoInterface::is_gui_available())
+    if (!Simulator::is_gui_available())
     {
         std::cout << "The library has no GUI: nothing to test" << std::endl;
         return;
     }
     glfwSetErrorCallback(count_glfw_error);
     {
-        DQ_MujocoInterface mi;
+        Simulator mi;
         CHECK(mi.is_gui_enabled());  // by default
         mi.load_model(GenericQuadrupedRobot::description().model);
         mi.reset_simulation("home");
@@ -8406,7 +8407,7 @@ static void gui_in_window_mode()
         show_for(mi, 0.1);
 
         // Edits that rebuild the GPU context restart the viewer thread: the GUI keeps drawing
-        mi.edit_scene([](DQ_MujocoSceneBuilder& scene) {
+        mi.edit_scene([](SceneBuilder& scene) {
             scene.add_sphere("ball", 1 + 0.5*E_*(0.5*i_ + 1.0*k_), 0.05, BODY::FREE, {1, 0, 0, 1});
             scene.add_floor("floor2");
             scene.add_robot(meshed_robot(), "arm2_", 1 + 0.5*E_*(-1.0*i_));
@@ -8426,9 +8427,9 @@ static void gui_in_window_mode()
         // destroyed while running
     }
     {
-        // Two interfaces with the GUI at once: each viewer thread has its own ImGui context
-        DQ_MujocoInterface a;
-        DQ_MujocoInterface b;
+        // Two simulators with the GUI at once: each viewer thread has its own ImGui context
+        Simulator a;
+        Simulator b;
         a.load_model("test_scene.xml");
         b.load_model("floating_base.xml");
         a.start_simulation();

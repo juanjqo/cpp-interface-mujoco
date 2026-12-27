@@ -8,13 +8,13 @@ sensor, mounted somewhere), whatever the names of their MuJoCo sensors. Like the
 latest step, also while the simulation runs.
 
 ```cpp
-VectorXd v = mi.get_sensor_data("hinge_angle");               // any sensor, by name (get_sensor_names())
-DQ r      = mi.get_imu_orientation("dog_imu");                // unit quaternion (framequat), in the world
-DQ w      = mi.get_imu_angular_velocity("dog_imu");           // pure quaternion (gyro), in the IMU frame
-DQ a      = mi.get_imu_linear_acceleration("dog_imu");        // pure quaternion (accelerometer), in the IMU frame
-DQ wrench = mi.get_wrench("wrist");                           // f + E_*tau (force and torque sensors)
-double f  = mi.get_touch("FL_touch");                         // normal force, in N (touch)
-double d  = mi.get_range("height");                           // distance along the z axis of the site, in m, or -1
+VectorXd v = sim.get_sensor_data("hinge_angle");               // any sensor, by name (get_sensor_names())
+DQ r      = sim.get_imu_orientation("dog_imu");                // unit quaternion (framequat), in the world
+DQ w      = sim.get_imu_angular_velocity("dog_imu");           // pure quaternion (gyro), in the IMU frame
+DQ a      = sim.get_imu_linear_acceleration("dog_imu");        // pure quaternion (accelerometer), in the IMU frame
+DQ wrench = sim.get_wrench("wrist");                           // f + E_*tau (force and torque sensors)
+double f  = sim.get_touch("FL_touch");                         // normal force, in N (touch)
+double d  = sim.get_range("height");                           // distance along the z axis of the site, in m, or -1
 ```
 
 | Sensor | Measures | Conventions |
@@ -46,24 +46,24 @@ with the scene builder) are rendered offscreen by a camera thread, each at its o
 not, in WINDOW and HEADLESS mode:
 
 ```cpp
-scene.add_camera("head", DQ_MujocoSceneBuilder::look_at(0.2*i_ + 0.05*k_, 1.0*i_), "dog_trunk",
+scene.add_camera("head", SceneBuilder::look_at(0.2*i_ + 0.05*k_, 1.0*i_), "dog_trunk",
                  60, 640, 480);                              // pose, parent body, fovy (degrees), resolution
 ...
-mi.start_camera("head", 30.0, true);                         // 30 images per second, with depth
-DQ_MujocoInterface::CameraImage image = mi.get_camera_image("head");
+sim.start_camera("head", 30.0, true);                         // 30 images per second, with depth
+Simulator::CameraImage image = sim.get_camera_image("head");
 // image.width, image.height
 // image.rgb:   3*width*height bytes (R, G, B), rows from top to bottom
 // image.depth: width*height distances in meters along the optical axis (if started with depth)
 // image.time:  simulation time of the state in the image
 // image.count: images rendered so far (read the image again when it changes)
-mi.stop_camera("head");
+sim.stop_camera("head");
 ```
 
 With the GUI, a floating window shows what a camera sees, as a vision sensor in CoppeliaSim:
 
 ```cpp
-mi.load_model(scene.build());
-mi.set_camera_window("head", true);  // or in the GUI: View > Camera windows, or the Properties of the body
+sim.load_model(scene.build());
+sim.set_camera_window("head", true);  // or in the GUI: View > Camera windows, or the Properties of the body
 ```
 
 It shows the colors or the depth (white: near, black: far; place the mouse over a point to see its distance), and it can
@@ -74,7 +74,7 @@ program, and they are rendered only once.
 - **Layout:** the images have the layout of a ROS `sensor_msgs/Image` (encoding `rgb8`, and `32FC1` for the depth), so
   a ROS driver can publish them as they are, stamped with their simulation time, when their count changes.
 - **Frame:** a camera looks along the -z axis of its pose, with x to the right of the image and y up (MuJoCo's
-  convention). `DQ_MujocoSceneBuilder::look_at(position, target, up)` gives such a pose. The ROS optical frame
+  convention). `SceneBuilder::look_at(position, target, up)` gives such a pose. The ROS optical frame
   (z forward, x right, y down) is `pose*i_`. The resolution is that of the camera (`add_camera()`, or the `resolution`
   attribute of a `<camera>`), or 640x480 if it has none.
 - **Quality:** `CAMERA_QUALITY::FULL` (default) renders as the viewer, with shadows, reflections and the skybox;

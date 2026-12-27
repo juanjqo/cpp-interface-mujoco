@@ -22,9 +22,9 @@ window also takes time from the physics, so without it the result can be higher.
 The result depends on the computer, and on what else it is doing. A control loop, cameras, etc. need their own time.
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/SceneBuilder.h"
+#include "mujoco_stage/robots/GenericHumanoidRobot.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
@@ -38,7 +38,8 @@ The result depends on the computer, and on what else it is doing. A control loop
 #include <vector>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
+using namespace mujoco_stage::robots;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
 using WallClock = std::chrono::steady_clock;
@@ -79,7 +80,7 @@ static double seconds_since(const WallClock::time_point& start)
 class Crowd
 {
 public:
-    explicit Crowd(DQ_MujocoInterface& mi): mi_(mi) {}
+    explicit Crowd(Simulator& sim): sim_(sim) {}
 
     int size() const { return static_cast<int>(humanoids_.size()); }
 
@@ -87,7 +88,7 @@ public:
     void resize(const int& size)
     {
         const std::size_t old_size = humanoids_.size();
-        mi_.edit_scene([&](DQ_MujocoSceneBuilder& scene) {
+        sim_.edit_scene([&](SceneBuilder& scene) {
             for (int k = this->size(); k > size; k--)
                 scene.remove(humanoids_[k - 1].robot.floating_base);
             humanoids_.resize(std::min(this->size(), size));
@@ -97,7 +98,7 @@ public:
                                       VectorXd(), place(k)});
         });
         for (std::size_t k = old_size; k < humanoids_.size(); k++)
-            humanoids_[k].q_home = mi_.get_joint_positions(humanoids_[k].robot.joint_names);
+            humanoids_[k].q_home = sim_.get_joint_positions(humanoids_[k].robot.joint_names);
         update();  // the new ones fall without commands
     }
 
@@ -105,7 +106,7 @@ public:
     void update()
     {
         // The time of the motion. It goes on without a jump after a change of the crowd, or if the simulation is reset
-        const double t = mi_.get_simulation_time();
+        const double t = sim_.get_simulation_time();
         const double step = std::clamp(t - previous_time_, 0.0, 2*SAMPLING_TIME);
         previous_time_ = t;
         time_ += step;
@@ -124,7 +125,7 @@ public:
                 q(leg + KNEE)        += 2*bend;
                 q(leg + ANKLE_PITCH) -= bend;
             }
-            mi_.set_joint_motor_commands(humanoid.robot.joint_names, q, zero, zero, kp, kd);
+            sim_.set_joint_motor_commands(humanoid.robot.joint_names, q, zero, zero, kp, kd);
         }
     }
 
@@ -132,7 +133,7 @@ public:
     int fallen() const
     {
         return static_cast<int>(std::count_if(humanoids_.begin(), humanoids_.end(), [this](const Humanoid& humanoid) {
-            return mi_.get_base_pose(humanoid.robot.floating_base).translation().q(3) < 0.4;
+            return sim_.get_base_pose(humanoid.robot.floating_base).translation().q(3) < 0.4;
         }));
     }
 
@@ -141,17 +142,17 @@ public:
     {
         const double side = SPACING*std::sqrt(size());
         const DQ center = 0.5*(side - SPACING)*(i_ + j_);
-        const auto view = mi_.get_camera_view();
+        const auto view = sim_.get_camera_view();
         if (!shown_ || (view.target == view_.target && view.distance == view_.distance && view.azimuth == view_.azimuth
                         && view.elevation == view_.elevation))
         {
-            mi_.set_camera_view({center + 0.7*k_, 2.5 + 1.3*side, 215, -25});
-            view_ = mi_.get_camera_view();
+            sim_.set_camera_view({center + 0.7*k_, 2.5 + 1.3*side, 215, -25});
+            view_ = sim_.get_camera_view();
             shown_ = true;
         }
-        DQ_MujocoInterface::LightProperties light = mi_.get_light_properties("sun");
+        Simulator::LightProperties light = sim_.get_light_properties("sun");
         light.position = center + (4 + side)*k_;
-        mi_.set_light_properties("sun", light);
+        sim_.set_light_properties("sun", light);
     }
 
 private:
@@ -160,7 +161,7 @@ private:
 
     struct Humanoid
     {
-        DQ_MujocoRobotDescription robot;
+        RobotDescription robot;
         VectorXd q_home;
         DQ place;
         double start = 0;  // from 0, still, to 1
@@ -174,10 +175,10 @@ private:
         return SPACING*(rest <= side ? side*i_ + rest*j_ : (rest - side - 1)*i_ + side*j_);
     }
 
-    DQ_MujocoInterface& mi_;
+    Simulator& sim_;
     std::vector<Humanoid> humanoids_;
     double time_ = 0, previous_time_ = 0;
-    DQ_MujocoInterface::CameraView view_;  // the last one of show()
+    Simulator::CameraView view_;  // the last one of show()
     bool shown_ = false;
 };
 
@@ -189,21 +190,21 @@ private:
 class RealTimeMeter
 {
 public:
-    explicit RealTimeMeter(DQ_MujocoInterface& mi): mi_(mi) { restart(); }
+    explicit RealTimeMeter(Simulator& sim): sim_(sim) { restart(); }
 
     void restart()
     {
         start_ = WallClock::now();
         measuring_ = false;
-        previous_simulation_time_ = mi_.get_simulation_time();
+        previous_simulation_time_ = sim_.get_simulation_time();
     }
 
     /// To call in each iteration of the control loop. True when there is a new measurement
     bool update()
     {
-        const double t = mi_.get_simulation_time();
+        const double t = sim_.get_simulation_time();
         // It was paused or reset in the GUI: measure again
-        if (!mi_.is_simulation_running() || t < previous_simulation_time_)
+        if (!sim_.is_simulation_running() || t < previous_simulation_time_)
         {
             restart();
             return false;
@@ -229,7 +230,7 @@ public:
     double real_time_factor() const { return real_time_factor_; }
 
 private:
-    DQ_MujocoInterface& mi_;
+    Simulator& sim_;
     WallClock::time_point start_;
     bool measuring_ = false;
     double start_simulation_time_ = 0, previous_simulation_time_ = 0, real_time_factor_ = 0;
@@ -257,42 +258,42 @@ int main(int argc, char** argv)
     //--------------------------------------------------------------------------------------------
     // The scene
     //--------------------------------------------------------------------------------------------
-    DQ_MujocoSceneBuilder scene("stress demo");
+    SceneBuilder scene("stress demo");
     scene.set_timestep(TIMESTEP);
     scene.add_floor();
     scene.add_light("sun", 4*k_, DQ(0, 0.2, 0.1, -1), true);
 
-    DQ_MujocoInterface mi(headless ? DQ_MujocoInterface::DISPLAY::HEADLESS : DQ_MujocoInterface::DISPLAY::WINDOW,
-                          "", 1600, 960);
-    mi.load_model(scene.build());
-    mi.set_site_frame_view(false);
+    Simulator sim(headless ? Simulator::DISPLAY::HEADLESS : Simulator::DISPLAY::WINDOW,
+                  "", 1600, 960);
+    sim.load_model(scene.build());
+    sim.set_site_frame_view(false);
 
     std::cout << std::fixed << std::setprecision(3);
-    Crowd crowd(mi);
+    Crowd crowd(sim);
 
     //--------------------------------------------------------------------------------------------
     // Run it in real time
     //--------------------------------------------------------------------------------------------
     auto resize = [&](const int& size) {
         std::cout << "Placing " << size << " humanoids..." << std::endl;
-        mi.log_message("Placing " + std::to_string(size) + " humanoids");  // in the Messages panel
+        sim.log_message("Placing " + std::to_string(size) + " humanoids");  // in the Messages panel
         crowd.resize(size);
         crowd.show();
     };
     resize(find ? GROUP : std::min(GROUP, humanoids));
-    mi.start_simulation();
+    sim.start_simulation();
 
     int most = 0;        // the largest crowd that ran in real time
     int too_many = 0;    // the smallest one that did not (0: none yet)
     bool finished = !find;
-    RealTimeMeter meter(mi);
+    RealTimeMeter meter(sim);
     Clock clock(SAMPLING_TIME);
     clock.init();
-    while (!mi.should_close_window() && !kill_this_process)
+    while (!sim.should_close_window() && !kill_this_process)
     {
         crowd.update();
-        mi.plot("real-time factor", mi.get_real_time_factor());
-        mi.plot("humanoids", crowd.size());
+        sim.plot("real-time factor", sim.get_real_time_factor());
+        sim.plot("humanoids", crowd.size());
         if (!find && crowd.size() < humanoids)
         {
             resize(std::min(crowd.size() + GROUP, humanoids));
@@ -307,8 +308,8 @@ int main(int argc, char** argv)
                 std::cout << " (" << fallen << " fell)";
             std::cout << std::endl;
             if (factor < REAL_TIME)
-                mi.log_message(std::to_string(crowd.size()) + " humanoids are not simulated in real time",
-                               DQ_MujocoInterface::MESSAGE::WARNING);
+                sim.log_message(std::to_string(crowd.size()) + " humanoids are not simulated in real time",
+                                Simulator::MESSAGE::WARNING);
 
             if (finished && headless)
                 break;
@@ -322,7 +323,7 @@ int main(int argc, char** argv)
                     next = most;
                     std::cout << "\nThis computer simulates " << most << " humanoids (" << 29*most
                               << " joints) in real time, with a timestep of " << 1e3*TIMESTEP << " ms\n" << std::endl;
-                    mi.log_message("This computer simulates " + std::to_string(most) + " humanoids in real time");
+                    sim.log_message("This computer simulates " + std::to_string(most) + " humanoids in real time");
                     if (headless || most == 0)
                         break;
                 }
@@ -333,6 +334,6 @@ int main(int argc, char** argv)
         }
         clock.update_and_sleep();
     }
-    mi.stop_simulation();
+    sim.stop_simulation();
     return 0;
 }

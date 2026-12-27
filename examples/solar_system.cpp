@@ -31,8 +31,8 @@ What is not real:
 Run it from the directory that contains the folder solar_system_scene (the build copies it next to the executable).
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/SceneBuilder.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cctype>
@@ -46,11 +46,11 @@ Run it from the directory that contains the folder solar_system_scene (the build
 #include <vector>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
-using BODY = DQ_MujocoSceneBuilder::BODY;
-using RF = DQ_MujocoInterface::REFERENCE_FRAME;
+using BODY = SceneBuilder::BODY;
+using RF = Simulator::REFERENCE_FRAME;
 
 /*********************************************
  * SIGNAL HANDLER
@@ -201,13 +201,13 @@ static void light_the_scene(std::string& xml)
 </mujoco>)");
 }
 
-static DQ_MujocoModel build_scene()
+static Model build_scene()
 {
-    DQ_MujocoSceneBuilder scene("solar_system");
+    SceneBuilder scene("solar_system");
     scene.set_gravity(DQ(0));  // that of the surface of the Earth: here, the attraction is computed
     scene.set_timestep(TIMESTEP);
 
-    DQ_MujocoSceneBuilder::SkyImages sky;
+    SceneBuilder::SkyImages sky;
     sky.right = IMAGES + "sky_right.png";
     sky.left = IMAGES + "sky_left.png";
     sky.up = IMAGES + "sky_up.png";
@@ -249,7 +249,7 @@ static DQ_MujocoModel build_scene()
 class SolarSystem
 {
 public:
-    explicit SolarSystem(DQ_MujocoInterface& mi): mi_(mi)
+    explicit SolarSystem(Simulator& sim): sim_(sim)
     {
         names_ = {"Sun"};
         masses_ = {SUN_MASS};
@@ -282,7 +282,7 @@ public:
     {
         std::vector<DQ> x, forces(names_.size(), DQ(0));
         for (const std::string& name : names_)
-            x.push_back(mi_.get_base_pose(name));
+            x.push_back(sim_.get_base_pose(name));
         for (std::size_t a = 0; a < x.size(); a++)
             for (std::size_t b = 0; b < a; b++)
             {
@@ -295,41 +295,41 @@ public:
         for (std::size_t a = 0; a < x.size(); a++)
         {
             const DQ r = x[a].P();
-            mi_.set_external_wrench(names_[a], conj(r)*forces[a]*r);  // it is expressed in the body frame
+            sim_.set_external_wrench(names_[a], conj(r)*forces[a]*r);  // it is expressed in the body frame
         }
     }
 
     /// Puts the planets that are seen, and their lights, in the directions of the real ones
     void draw()
     {
-        const DQ sun = mi_.get_base_pose("Sun").translation();
+        const DQ sun = sim_.get_base_pose("Sun").translation();
         for (const Planet& planet : PLANETS)
         {
-            const DQ p = from_sun(planet), r = mi_.get_base_pose(real(planet.name)).P();
+            const DQ p = from_sun(planet), r = sim_.get_base_pose(real(planet.name)).P();
             const double d = p.vec3().norm(), angle = std::atan2(p.q(2), p.q(1));
             const DQ direction = p*(1/d);
             const DQ p_drawn = sun + drawn_distance(d)*direction;
             const DQ p_light = p_drawn - LIGHT_DISTANCE*drawn_radius(planet)*direction;
             const DQ r_light = std::cos(angle/2) + std::sin(angle/2)*k_;
-            mi_.set_body_pose(planet.name, r + 0.5*E_*p_drawn*r);
-            mi_.set_body_pose(light(planet.name), r_light + 0.5*E_*p_light*r_light);
+            sim_.set_body_pose(planet.name, r + 0.5*E_*p_drawn*r);
+            sim_.set_body_pose(light(planet.name), r_light + 0.5*E_*p_light*r_light);
         }
     }
 
     DQ from_sun(const Planet& planet) const
     {
-        return mi_.get_base_pose(real(planet.name)).translation() - mi_.get_base_pose("Sun").translation();
+        return sim_.get_base_pose(real(planet.name)).translation() - sim_.get_base_pose("Sun").translation();
     }
 
 private:
     /// The velocity v is given in the world. The body turns about its z axis once in those days
     void set_state(const std::string& body, const DQ& r, const DQ& p, const DQ& v, const double& turn)
     {
-        mi_.set_base_pose(body, r + 0.5*E_*p*r);
-        mi_.set_base_twist(body, (2*M_PI*DAYS_PER_SECOND/turn/TURNS_SLOWER)*k_ + E_*(conj(r)*v*r), RF::BODY_FRAME);
+        sim_.set_base_pose(body, r + 0.5*E_*p*r);
+        sim_.set_base_twist(body, (2*M_PI*DAYS_PER_SECOND/turn/TURNS_SLOWER)*k_ + E_*(conj(r)*v*r), RF::BODY_FRAME);
     }
 
-    DQ_MujocoInterface& mi_;
+    Simulator& sim_;
     std::vector<std::string> names_;
     std::vector<double> masses_;
 };
@@ -345,41 +345,41 @@ int main(int argc, char** argv)
     }
     try
     {
-        DQ_MujocoModel model = build_scene();
+        Model model = build_scene();
         light_the_scene(model.xml);
 
-        DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 960);
-        mi.load_model(model);
-        using PANEL = DQ_MujocoInterface::PANEL;
+        Simulator sim(Simulator::DISPLAY::WINDOW, "", 1600, 960);
+        sim.load_model(model);
+        using PANEL = Simulator::PANEL;
         for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,
                                   PANEL::PROFILER, PANEL::PLOTS})
-            mi.set_panel_visible(panel, false);
-        if (!classic && DQ_MujocoInterface::is_renderer_available(DQ_MujocoInterface::RENDERER::FILAMENT))
+            sim.set_panel_visible(panel, false);
+        if (!classic && Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
         {
-            mi.set_view_mode(DQ_MujocoInterface::VIEW_MODE::REALISTIC);
-            mi.set_image_renderer(DQ_MujocoInterface::RENDERER::FILAMENT);
+            sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);
+            sim.set_image_renderer(Simulator::RENDERER::FILAMENT);
         }
-        mi.set_view_option(DQ_MujocoInterface::VIEW_OPTION::HAZE, false);
-        DQ_MujocoInterface::CameraView view;
+        sim.set_view_option(Simulator::VIEW_OPTION::HAZE, false);
+        Simulator::CameraView view;
         view.target = -5*j_;  // the near side of the orbits looks larger
         view.distance = 27;
         view.azimuth = 90;
         view.elevation = -35;
-        mi.set_camera_view(view);
+        sim.set_camera_view(view);
 
-        SolarSystem solar_system(mi);
+        SolarSystem solar_system(sim);
         solar_system.start();
         for (const Planet& planet : PLANETS)
         {
             const std::string ellipse = "ellipse_of_" + planet.name;
-            mi.add_trajectory(ellipse, ellipse_of_kepler(planet));
-            mi.set_trajectory_style(ellipse, planet.color, 1.5);
-            mi.add_reference_frame(planet.name, 0.001, 0.001);  // too small to be seen: only its name
+            sim.add_trajectory(ellipse, ellipse_of_kepler(planet));
+            sim.set_trajectory_style(ellipse, planet.color, 1.5);
+            sim.add_reference_frame(planet.name, 0.001, 0.001);  // too small to be seen: only its name
         }
 
         auto log = [&](const std::string& text) {
             std::cout << text << std::endl;
-            mi.log_message(text);
+            sim.log_message(text);
         };
         auto days_text = [](const double& days) {
             std::ostringstream text;
@@ -403,21 +403,21 @@ int main(int argc, char** argv)
         double previous_time = 0;
         Clock clock(TIMESTEP);
         clock.init();
-        while (!mi.should_close_window() && !kill_this_process)
+        while (!sim.should_close_window() && !kill_this_process)
         {
-            if (mi.get_simulation_time() < previous_time)  // it was reset in the GUI
+            if (sim.get_simulation_time() < previous_time)  // it was reset in the GUI
             {
                 solar_system.start();
                 restart();
             }
 
             solar_system.apply();
-            mi.trigger_next_simulation_step();
+            sim.trigger_next_simulation_step();
             solar_system.draw();
             for (const Planet& planet : PLANETS)  // the names, on top of the planets
-                mi.set_reference_frame_pose(planet.name, 1 + 0.5*E_*(mi.get_body_pose(planet.name).translation()
-                                                                     + 1.3*drawn_radius(planet)*k_));
-            previous_time = mi.get_simulation_time();
+                sim.set_reference_frame_pose(planet.name, 1 + 0.5*E_*(sim.get_body_pose(planet.name).translation()
+                                                                      + 1.3*drawn_radius(planet)*k_));
+            previous_time = sim.get_simulation_time();
 
             for (std::size_t k = 0; k < PLANETS.size(); k++)
             {

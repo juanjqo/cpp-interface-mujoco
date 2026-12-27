@@ -8,7 +8,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 /**
 Scene builder example.
 
-Builds a scene in code with DQ_MujocoSceneBuilder: a floor, a light, a table, two quadrupeds and an
+Builds a scene in code with SceneBuilder: a floor, a light, a table, two quadrupeds and an
 arm of the robots library, placed with unit dual quaternions, and a KINEMATIC block, moved by the
 program with set_body_pose(): it slides on the floor and pushes what is in its way. Then it runs
 the scene in real time and edits it while it runs, with edit_scene(): every 2 s a ball is dropped
@@ -22,10 +22,10 @@ how to:
 No model file is needed.
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/SceneBuilder.h"
+#include "mujoco_stage/robots/GenericManipulatorRobot.h"
+#include "mujoco_stage/robots/GenericQuadrupedRobot.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
@@ -34,10 +34,11 @@ No model file is needed.
 #include <iostream>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
+using namespace mujoco_stage::robots;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
-using BODY = DQ_MujocoSceneBuilder::BODY;
+using BODY = SceneBuilder::BODY;
 
 /*********************************************
  * SIGNAL HANDLER
@@ -63,7 +64,7 @@ int main()
     //--------------------------------------------------------------------------------------------
     // Build the scene
     //--------------------------------------------------------------------------------------------
-    DQ_MujocoSceneBuilder scene("scene builder example");
+    SceneBuilder scene("scene builder example");
     scene.add_floor();
     scene.add_light("sun", 3*k_, DQ(0, 0.36, 0, -1), true);
     scene.add_box("table", translation(0.6, 0, 0.2), {0.25, 0.25, 0.2}, BODY::FIXED, {0.55, 0.4, 0.3, 1});
@@ -77,35 +78,35 @@ int main()
     const auto dog1 = scene.add_robot(GenericQuadrupedRobot::description(), "dog1_", x_dog1);
     const auto dog2 = scene.add_robot(GenericQuadrupedRobot::description(), "dog2_", x_dog2);
 
-    DQ_MujocoInterface mi;
-    mi.load_model(scene.build());
-    mi.reset_simulation("home");  // every robot at its home configuration, where it was placed
-    mi.set_site_frame_view(false);
+    Simulator sim;
+    sim.load_model(scene.build());
+    sim.reset_simulation("home");  // every robot at its home configuration, where it was placed
+    sim.set_site_frame_view(false);
 
     // The kinematics of the arm, moved to where it was placed
     DQ_SerialManipulatorDH arm_kinematics = GenericManipulatorRobot::kinematics();
     arm_kinematics.set_reference_frame(x_arm*arm_kinematics.get_reference_frame());
-    mi.add_reference_frame("fkm", 0.15, 0.006, 0.6);
+    sim.add_reference_frame("fkm", 0.15, 0.006, 0.6);
 
     //--------------------------------------------------------------------------------------------
     // Run it in real time, and edit it while it runs
     //--------------------------------------------------------------------------------------------
-    mi.start_simulation();
-    const VectorXd q_arm_home = mi.get_joint_positions(arm.joint_names);
+    sim.start_simulation();
+    const VectorXd q_arm_home = sim.get_joint_positions(arm.joint_names);
     std::deque<std::string> balls;
     int ball_count = 0;
     double next_ball_time = 1.0;
 
     Clock clock(0.002);  // control loop at 500 Hz
     clock.init();
-    while (!mi.should_close_window() && !kill_this_process)
+    while (!sim.should_close_window() && !kill_this_process)
     {
-        const double t = mi.get_simulation_time();
+        const double t = sim.get_simulation_time();
 
         // The arm sweeps its base joint; the quadrupeds rock their trunks, out of phase
         VectorXd q_arm = q_arm_home;
         q_arm(0) = 0.8*sin(0.5*t);
-        mi.set_joint_target_positions(arm.joint_names, q_arm);
+        sim.set_joint_target_positions(arm.joint_names, q_arm);
         for (const auto& [dog, phase] : {std::make_pair(dog1, 0.0), std::make_pair(dog2, M_PI)})
         {
             const double front_hip = 0.6 + 0.25*sin(2.0*t + phase);
@@ -113,14 +114,14 @@ int main()
             VectorXd q_ref(8);
             q_ref << front_hip, -2.0*front_hip,  front_hip, -2.0*front_hip,
                      rear_hip,  -2.0*rear_hip,   rear_hip,  -2.0*rear_hip;
-            mi.set_joint_target_positions(dog.joint_names, q_ref);
+            sim.set_joint_target_positions(dog.joint_names, q_ref);
         }
 
         // The kinematic block slides along x, between the table and the quadrupeds
-        mi.set_body_pose("slider", translation(0.9*sin(0.4*t), -0.4, 0.05));
+        sim.set_body_pose("slider", translation(0.9*sin(0.4*t), -0.4, 0.05));
 
         // The forward kinematics of the arm, drawn on top of its end effector
-        mi.set_reference_frame_pose("fkm", arm_kinematics.fkm(mi.get_joint_positions(arm.joint_names)));
+        sim.set_reference_frame_pose("fkm", arm_kinematics.fkm(sim.get_joint_positions(arm.joint_names)));
 
         // Edit the scene while it runs: drop a ball on the table, and remove the oldest one
         if (t >= next_ball_time)
@@ -130,7 +131,7 @@ int main()
             const double y = 0.15*sin(1.7*ball_count);
             const Vector4d color(0.5 + 0.5*cos(ball_count), 0.5 + 0.5*sin(ball_count), 0.3, 1);
             const std::string oldest = balls.size() >= 5 ? balls.front() : "";
-            mi.edit_scene([&](DQ_MujocoSceneBuilder& edit) {
+            sim.edit_scene([&](SceneBuilder& edit) {
                 edit.add_sphere(name, translation(x, y, 1.0), 0.04, BODY::FREE, color, 0.1);
                 if (!oldest.empty())
                     edit.remove(oldest);
@@ -140,13 +141,13 @@ int main()
                 balls.pop_front();
             std::cout << "t = " << t << "  dropped " << name
                       << (oldest.empty() ? "" : ", removed " + oldest)
-                      << "  (real-time factor " << mi.get_real_time_factor() << ")" << std::endl;
-            mi.log_message("Dropped " + name + (oldest.empty() ? "" : ", removed " + oldest));  // in the Messages panel
+                      << "  (real-time factor " << sim.get_real_time_factor() << ")" << std::endl;
+            sim.log_message("Dropped " + name + (oldest.empty() ? "" : ", removed " + oldest));  // in the Messages panel
             next_ball_time += 2.0;
         }
 
         clock.update_and_sleep();
     }
-    mi.stop_simulation();
+    sim.stop_simulation();
     return 0;
 }

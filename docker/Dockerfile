@@ -62,8 +62,8 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
         -DCMAKE_INSTALL_PREFIX=/usr/local \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-        -DDQ_MUJOCO_BUILD_FILAMENT="$FILAMENT" \
-        -DDQ_MUJOCO_BUILD_TESTS=OFF && \
+        -DMUJOCO_STAGE_BUILD_FILAMENT="$FILAMENT" \
+        -DMUJOCO_STAGE_BUILD_TESTS=OFF && \
     cmake --build /tmp/build -j"$(nproc)" && \
     cmake --install /tmp/build && \
     ldconfig && \

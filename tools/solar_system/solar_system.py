@@ -207,7 +207,7 @@ def sun(h=512):
 
 
 def stars(size=1024):
-    """The six sides of the sky, with the names of DQ_MujocoSceneBuilder::set_sky()."""
+    """The six sides of the sky, with the names of SceneBuilder::set_sky()."""
     count = 9000
     pole = np.array([0.45, -0.30, 0.84])  # of the plane of the Milky Way, where there are more stars
     pole /= np.linalg.norm(pole)

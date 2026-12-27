@@ -1,5 +1,5 @@
 # Filament (https://github.com/google/filament), the physically based renderer of MuJoCo, for the images
-# of DQ_MujocoInterface::set_image_renderer(). Included by CMakeLists.txt with DQ_MUJOCO_BUILD_FILAMENT, which is ON by
+# of Simulator::set_image_renderer(). Included by CMakeLists.txt with MUJOCO_STAGE_BUILD_FILAMENT, which is ON by
 # default on the platforms below.
 #
 # Its sources take long to download and to compile, so this uses the library of the official release of
@@ -7,15 +7,15 @@
 # into a Filament scene (src/render/filament/support) is C++, and that library was built with another C++
 # standard library: it is compiled here, with the math headers of Filament.
 #
-# It defines the target dq_mujoco_filament (objects of this library), and FILAMENT_LIBRARY and
+# It defines the target mujoco_stage_filament (objects of this library), and FILAMENT_LIBRARY and
 # FILAMENT_ASSETS (its shaders), to be installed.
 
 if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$" OR NOT BUILD_SHARED_LIBS)
-    message(FATAL_ERROR "DQ_MUJOCO_BUILD_FILAMENT is only available on Linux and macOS, with BUILD_SHARED_LIBS.")
+    message(FATAL_ERROR "MUJOCO_STAGE_BUILD_FILAMENT is only available on Linux and macOS, with BUILD_SHARED_LIBS.")
 endif()
 if(APPLE)
     if(NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
-        message(FATAL_ERROR "DQ_MUJOCO_BUILD_FILAMENT: the release of MuJoCo for macOS is only for Apple silicon.")
+        message(FATAL_ERROR "MUJOCO_STAGE_BUILD_FILAMENT: the release of MuJoCo for macOS is only for Apple silicon.")
     endif()
     set(FILAMENT_PLATFORM macos-arm64)
     set(FILAMENT_HASH 88957351b58ed052e06d1c905083f745796ea2b61119800ff3b32c311047f5bf)
@@ -26,7 +26,7 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
     set(FILAMENT_PLATFORM linux-aarch64)
     set(FILAMENT_HASH 0c4d33b02f9089bfa3b935b5801e53fedd5907aed27a776e8ace91b0f8c18db8)
 else()
-    message(FATAL_ERROR "DQ_MUJOCO_BUILD_FILAMENT: MuJoCo has no release for ${CMAKE_SYSTEM_PROCESSOR}.")
+    message(FATAL_ERROR "MUJOCO_STAGE_BUILD_FILAMENT: MuJoCo has no release for ${CMAKE_SYSTEM_PROCESSOR}.")
 endif()
 
 # The hashes are those of this version: update them with it
@@ -34,7 +34,7 @@ if(NOT MUJOCO_VERSION STREQUAL "4.2.0")
     message(FATAL_ERROR "cmake/Filament.cmake must use the release of MuJoCo ${MUJOCO_VERSION}.")
 endif()
 # Before the downloads, whose errors do not tell it
-message(STATUS "Building with Filament (it is downloaded the first time). To build without it: -DDQ_MUJOCO_BUILD_FILAMENT=OFF")
+message(STATUS "Building with Filament (it is downloaded the first time). To build without it: -DMUJOCO_STAGE_BUILD_FILAMENT=OFF")
 set(FILAMENT_URL https://github.com/google-deepmind/mujoco/releases/download/4.2.0/mujoco-4.2.0-${FILAMENT_PLATFORM})
 if(NOT APPLE)
     FetchContent_Declare(
@@ -89,10 +89,10 @@ endif()
 file(COPY ${FILAMENT_ASSETS} DESTINATION ${FILAMENT_BUILD_DIR}/assets)
 
 set(FILAMENT_SUPPORT_DIR ${mujoco_SOURCE_DIR}/src/render/filament/support)
-add_library(dq_mujoco_filament OBJECT
-    src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoFilament.cpp
-    src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoRelief.cpp
-    src/dqrobotics_extensions/interfaces/mujoco/DQ_MujocoStudioLight.cpp
+add_library(mujoco_stage_filament OBJECT
+    src/Filament.cpp
+    src/Relief.cpp
+    src/StudioLight.cpp
     ${FILAMENT_SUPPORT_DIR}/filament_util.cc
     ${FILAMENT_SUPPORT_DIR}/mesh_util.cc
     ${FILAMENT_SUPPORT_DIR}/model_decorations.cc
@@ -100,23 +100,23 @@ add_library(dq_mujoco_filament OBJECT
     ${FILAMENT_SUPPORT_DIR}/model_renderables.cc
     ${FILAMENT_SUPPORT_DIR}/model_resources.cc
 )
-set_target_properties(dq_mujoco_filament PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(dq_mujoco_filament PRIVATE
+set_target_properties(mujoco_stage_filament PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(mujoco_stage_filament PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${mujoco_SOURCE_DIR}/include
     ${mujoco_SOURCE_DIR}/src
 )
-target_include_directories(dq_mujoco_filament SYSTEM PRIVATE ${FILAMENT_MATH_DIR}/libs/math/include)
+target_include_directories(mujoco_stage_filament SYSTEM PRIVATE ${FILAMENT_MATH_DIR}/libs/math/include)
 # Their symbols are hidden (MJRF_STATIC removes the attributes that export them): libmujoco_filament.so has
 # its own copy of these classes
-target_compile_definitions(dq_mujoco_filament PRIVATE MJRF_STATIC DQ_MUJOCO_HAS_FILAMENT)
-target_compile_options(dq_mujoco_filament PRIVATE -fvisibility=hidden)
+target_compile_definitions(mujoco_stage_filament PRIVATE MJRF_STATIC MUJOCO_STAGE_HAS_FILAMENT)
+target_compile_options(mujoco_stage_filament PRIVATE -fvisibility=hidden)
 # Filament uses Vulkan on Linux and OpenGL on macOS, which has no Vulkan. This option is only to test on Linux what is
 # done for macOS
-option(DQ_MUJOCO_FILAMENT_OPENGL "Use Filament with OpenGL also on Linux" OFF)
-mark_as_advanced(DQ_MUJOCO_FILAMENT_OPENGL)
-if(APPLE OR DQ_MUJOCO_FILAMENT_OPENGL)
-    target_compile_definitions(dq_mujoco_filament PRIVATE DQ_MUJOCO_FILAMENT_OPENGL)
+option(MUJOCO_STAGE_FILAMENT_OPENGL "Use Filament with OpenGL also on Linux" OFF)
+mark_as_advanced(MUJOCO_STAGE_FILAMENT_OPENGL)
+if(APPLE OR MUJOCO_STAGE_FILAMENT_OPENGL)
+    target_compile_definitions(mujoco_stage_filament PRIVATE MUJOCO_STAGE_FILAMENT_OPENGL)
 endif()
 file(GLOB FILAMENT_SUPPORT_SOURCES ${FILAMENT_SUPPORT_DIR}/*.cc)
 set_source_files_properties(${FILAMENT_SUPPORT_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")

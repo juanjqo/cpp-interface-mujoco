@@ -208,7 +208,7 @@ def sky(d):
 
 
 def face(name, size):
-    """A side of the sky box (the names of DQ_MujocoSceneBuilder::set_sky())."""
+    """A side of the sky box (the names of SceneBuilder::set_sky())."""
     s = 2*(np.arange(size) + 0.5)/size - 1
     v, u = np.meshgrid(-s, s, indexing='ij')   # up, and to the right, as seen from the center
     o = np.ones_like(u)

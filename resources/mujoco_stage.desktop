@@ -1,6 +1,6 @@
 # Gives the windows of the simulator their name and icon in the dock (GNOME ignores the icon that a
 # window sets). It is not shown in the menu of applications: the programs that use the library open
-# the windows. Its name is the class of the windows (see DQ_MujocoLogo.h).
+# the windows. Its name is the class of the windows (see Logo.h).
 [Desktop Entry]
 Type=Application
 Name=mujoco_stage

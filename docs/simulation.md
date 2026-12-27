@@ -31,7 +31,7 @@ It computes the velocities and the positions after each step. `set_integrator()`
 simulation runs, and the scene builder has the same function for a new scene:
 
 ```cpp
-mi.set_integrator(DQ_MujocoSceneBuilder::INTEGRATOR::RK4);
+sim.set_integrator(SceneBuilder::INTEGRATOR::RK4);
 ```
 
 - **`IMPLICITFAST`**, the default of the scene builder: stable with stiff actuators, damping and contacts. Use it for robots.
@@ -47,9 +47,9 @@ mi.set_integrator(DQ_MujocoSceneBuilder::INTEGRATOR::RK4);
 compare two controllers from just before a grasp:
 
 ```cpp
-const auto before_grasp = mi.get_state();
+const auto before_grasp = sim.get_state();
 run(controller_a);
-mi.set_state(before_grasp);
+sim.set_state(before_grasp);
 run(controller_b);
 ```
 
@@ -58,7 +58,7 @@ run(controller_b);
 - **Exact repetitions:** in stepped mode, the same commands from the same state give exactly the same motion. In real time, the
   commands arrive at slightly different steps each time, so the motions are similar but not equal.
 - **After `edit_scene()`:** the state is restored by the names of the elements, and the new ones stay as they are.
-- **In another object:** a second `DQ_MujocoInterface` with the same scene can start from the state, e.g., a headless one to
+- **In another object:** a second `Simulator` with the same scene can start from the state, e.g., a headless one to
   predict the motion.
 - The plots and the trails start again, as after a reset. The state is in memory: to keep a simulation in a file,
   [record it](#record-and-replay-a-simulation).
@@ -70,12 +70,12 @@ In the GUI, F5 saves the state and F9 goes back to it.
 A recording keeps a simulation in a file, to see it again later as if it was running:
 
 ```cpp
-mi.start_state_recording("experiment.mjrec");
+sim.start_state_recording("experiment.mjrec");
 run(controller);                       // stepped or in real time
-mi.stop_state_recording();
+sim.stop_state_recording();
 
-mi.load_state_recording("experiment.mjrec");   // in this program or in another one: the file has the model
-mi.start_simulation();                         // replay it in real time
+sim.load_state_recording("experiment.mjrec");   // in this program or in another one: the file has the model
+sim.start_simulation();                         // replay it in real time
 ```
 
 It is not a video: it has the state of each step, with the commands and the forces. The replay computes each step again from
@@ -110,22 +110,22 @@ forgot to read, with the same functions as in a simulation.
 ### Signals in a .csv file
 
 ```cpp
-DQ_MujocoInterface::export_state_recording("experiment.mjrec", "experiment.csv");
+Simulator::export_state_recording("experiment.mjrec", "experiment.csv");
 ```
 
 The file has a row per step, with the time, and the joints, the floating bases, the sensors and the signals of `plot()` in that same
 step, with all their digits. It is written after the simulation, so it does not slow it down. To choose what it has:
 
 ```cpp
-DQ_MujocoInterface::RecordedSignals signals;
+Simulator::RecordedSignals signals;
 signals.joints = {"joint1", "joint2"};
 signals.sites = {"end_effector"};
 signals.every = 10;                     // one row every 10 steps
-DQ_MujocoInterface::export_state_recording("experiment.mjrec", "experiment.csv", signals);
+Simulator::export_state_recording("experiment.mjrec", "experiment.csv", signals);
 ```
 
 What MuJoCo does not have, e.g., the output or the error of a controller, is also saved if the program gives it to `plot()`, with or
-without a window: `mi.plot("u", u)` gives the columns `u[0]`, `u[1]`, ..., with `signals.plots = {"u"}`. The commands of the actuators
+without a window: `sim.plot("u", u)` gives the columns `u[0]`, `u[1]`, ..., with `signals.plots = {"u"}`. The commands of the actuators
 are already in the joints.
 
 Two examples: [`save_signals`](../examples/save_signals.cpp) only saves some data in a `.csv` file, and
@@ -136,9 +136,9 @@ In the GUI, all this is in the **Capture** menu (see [Replay](gui.md#replay)).
 ## Window and headless mode
 
 ```cpp
-DQ_MujocoInterface windowed;  // opens a 1280x920 window with the GUI, titled with the model name and the version
-DQ_MujocoInterface custom(DQ_MujocoInterface::DISPLAY::WINDOW, "My simulation", 1920, 1080);
-DQ_MujocoInterface headless(DQ_MujocoInterface::DISPLAY::HEADLESS);  // no window, no display needed
+Simulator windowed;  // opens a 1280x920 window with the GUI, titled with the model name and the version
+Simulator custom(Simulator::DISPLAY::WINDOW, "My simulation", 1920, 1080);
+Simulator headless(Simulator::DISPLAY::HEADLESS);  // no window, no display needed
 ```
 
 In headless mode, no window is opened and `should_close_window()` always returns `false`, so the same simulation loop
@@ -161,9 +161,9 @@ for initialization and resets, not for control.
 ## Dynamics of the joints
 
 ```cpp
-const MatrixXd M = mi.get_mass_matrix(joints);           // M(q)
-const VectorXd h = mi.get_joint_bias_forces(joints);     // C(q, q_dot)*q_dot + g(q)
-const VectorXd g = mi.get_joint_gravity_forces(joints);  // g(q)
+const MatrixXd M = sim.get_mass_matrix(joints);           // M(q)
+const VectorXd h = sim.get_joint_bias_forces(joints);     // C(q, q_dot)*q_dot + g(q)
+const VectorXd g = sim.get_joint_gravity_forces(joints);  // g(q)
 ```
 
 They are the terms of `M(q)*q_dot_dot + h(q, q_dot) = tau`, computed by MuJoCo for the current state: use them to compare
@@ -203,17 +203,17 @@ Instead, address the base by the name of its body, which also works for unnamed 
 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) robots):
 
 ```cpp
-mi.load_model(GenericQuadrupedRobot::description().model);  // see the robots library (robots.md)
-mi.reset_simulation("home");        // most legged robots need a standing keyframe to start
-mi.set_camera_tracking("trunk");    // keep the robot in view
+sim.load_model(GenericQuadrupedRobot::description().model);  // see the robots library (robots.md)
+sim.reset_simulation("home");        // most legged robots need a standing keyframe to start
+sim.set_camera_tracking("trunk");    // keep the robot in view
 
-std::vector<std::string> bases = mi.get_floating_base_names();  // {"trunk"}
-std::vector<std::string> joints = mi.get_joint_names(true);     // only the hinge/slide joints of the limbs
+std::vector<std::string> bases = sim.get_floating_base_names();  // {"trunk"}
+std::vector<std::string> joints = sim.get_joint_names(true);     // only the hinge/slide joints of the limbs
 
-DQ x_base = mi.get_base_pose("trunk");     // pose of the base in the world
-DQ xi_base = mi.get_base_twist("trunk");   // twist of the base in the world frame
-VectorXd q = mi.get_joint_positions(joints);
-DQ x_foot = mi.get_body_pose("FL_calf");   // any body, e.g., a foot or a hand
+DQ x_base = sim.get_base_pose("trunk");     // pose of the base in the world
+DQ xi_base = sim.get_base_twist("trunk");   // twist of the base in the world frame
+VectorXd q = sim.get_joint_positions(joints);
+DQ x_foot = sim.get_body_pose("FL_calf");   // any body, e.g., a foot or a hand
 ```
 
 `x_base` and `q` are the full configuration of the robot: for instance, use `x_base` as the reference frame of the
@@ -226,30 +226,30 @@ twist in every step, as in the [`twist_open_loop`](../examples/twist_open_loop.c
 
 ### Reference frame of the twist
 
-`get_base_twist` and `set_base_twist` take an optional `DQ_MujocoInterface::REFERENCE_FRAME` that sets the frame of
+`get_base_twist` and `set_base_twist` take an optional `Simulator::REFERENCE_FRAME` that sets the frame of
 the twist.
 
 ```cpp
-using RF = DQ_MujocoInterface::REFERENCE_FRAME;
-const DQ x = mi.get_base_pose("box");
+using RF = Simulator::REFERENCE_FRAME;
+const DQ x = sim.get_base_pose("box");
 const DQ p = x.translation();
 
 // velocities -> twist
-mi.set_base_twist("box", w + E_*(p_dot + cross(p, w)));                  // w, p_dot in the world frame
-mi.set_base_twist("box", w_body + E_*p_dot_body, RF::BODY_FRAME);        // w_body, p_dot_body in the body frame
+sim.set_base_twist("box", w + E_*(p_dot + cross(p, w)));                  // w, p_dot in the world frame
+sim.set_base_twist("box", w_body + E_*p_dot_body, RF::BODY_FRAME);        // w_body, p_dot_body in the body frame
 
 // twist -> velocities
-const DQ xi = mi.get_base_twist("box");                                  // same as RF::WORLD_FRAME
+const DQ xi = sim.get_base_twist("box");                                  // same as RF::WORLD_FRAME
 const DQ w_measured = xi.P();
 const DQ p_dot_measured = xi.D() - cross(p, w_measured);
 
-const DQ xi_body = mi.get_base_twist("box", RF::BODY_FRAME);             // equals Ad(conj(x), xi)
+const DQ xi_body = sim.get_base_twist("box", RF::BODY_FRAME);             // equals Ad(conj(x), xi)
 const DQ w_body_measured = xi_body.P();
 const DQ p_dot_body_measured = xi_body.D();
 ```
 
 MuJoCo stores the velocity of a free joint (`qvel`) in a third, mixed form: the linear velocity of the body origin in
-the world frame, followed by the angular velocity in the body frame. The interface converts it, so you never need to
+the world frame, followed by the angular velocity in the body frame. The simulator converts it, so you never need to
 handle `qvel` directly.
 
 ## Wrenches of the bodies
@@ -258,35 +258,35 @@ They are `f + E_*tau`, a force (N) and a torque (N·m), **expressed in the body 
 origin of the body:
 
 ```cpp
-mi.set_external_wrench("box", 5*k_ + E_*(0.1*i_));   // from now on, turning with the box. DQ(0) stops it
-DQ w = mi.get_external_wrench("box");                // the one that is applied, or DQ(0)
-DQ w_ground = mi.get_contact_wrench("left_foot");    // what touches the body does to it: all the contacts together
+sim.set_external_wrench("box", 5*k_ + E_*(0.1*i_));   // from now on, turning with the box. DQ(0) stops it
+DQ w = sim.get_external_wrench("box");                // the one that is applied, or DQ(0)
+DQ w_ground = sim.get_contact_wrench("left_foot");    // what touches the body does to it: all the contacts together
 ```
 
 - `set_external_wrench` works with the bodies that the physics moves: `FREE` objects, floating bases and links of a robot.
 - To push in a direction of the world, change its frame in each iteration, since the body turns:
 
   ```cpp
-  const DQ r = mi.get_body_pose("box").P();
-  mi.set_external_wrench("box", conj(r)*f*r + E_*(conj(r)*tau*r));   // f and tau in the world
+  const DQ r = sim.get_body_pose("box").P();
+  sim.set_external_wrench("box", conj(r)*f*r + E_*(conj(r)*tau*r));   // f and tau in the world
   ```
 
   [`sun_earth_moon`](../examples/sun_earth_moon.cpp) does it with the attraction between the Sun, the Earth and the Moon.
 
 - `get_contact_wrench` includes everything attached below the body, e.g., the whole robot from its base, but not the contacts
   between its own links. [`get_contacts`](visualization.md#contacts) gives each contact, in the world.
-- With `xi_body = mi.get_base_twist("box", RF::BODY_FRAME)`, the power of a wrench is `dot(f, xi_body.D()) + dot(tau, xi_body.P())`.
+- With `xi_body = sim.get_base_twist("box", RF::BODY_FRAME)`, the power of a wrench is `dot(f, xi_body.D()) + dot(tau, xi_body.P())`.
 - A force/torque sensor measures the wrench between a body and its parent, e.g., in a wrist: see `get_wrench()` in
   [Sensors](sensors_and_cameras.md).
 
 ## Models in memory
 
-`load_model` also accepts a `DQ_MujocoModel`: the XML text plus the files it refers to, keyed by their path relative
+`load_model` also accepts a `Model`: the XML text plus the files it refers to, keyed by their path relative
 to the XML as MuJoCo resolves it (including `<compiler meshdir>`). Nothing is read from disk, so models can also be
 generated or modified at runtime:
 
 ```cpp
-DQ_MujocoModel model;
+Model model;
 model.name = "robot.xml";
 model.xml = R"(<mujoco>
                  <compiler meshdir="meshes"/>
@@ -294,5 +294,5 @@ model.xml = R"(<mujoco>
                  ...
                </mujoco>)";
 model.assets["meshes/link.obj"] = link_obj_bytes;  // std::vector<unsigned char>
-mi.load_model(model);
+sim.load_model(model);
 ```

@@ -1,4 +1,4 @@
-# Built from the top-level CMakeLists.txt (DQ_MUJOCO_BUILD_TESTS=ON)
+# Built from the top-level CMakeLists.txt (MUJOCO_STAGE_BUILD_TESTS=ON)
 
 # The tests run inside a copy of the models, so files that MuJoCo writes (e.g., MUJOCO_LOG.TXT)
 # stay in the build directory
@@ -6,34 +6,34 @@ add_custom_target(copy_test_models
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/models ${CMAKE_CURRENT_BINARY_DIR}/models
 )
 
-if(NOT DQ_MUJOCO_BUILD_ROBOTS)
-    message(FATAL_ERROR "The tests need the generic robots library: configure with -DDQ_MUJOCO_BUILD_ROBOTS=ON")
+if(NOT MUJOCO_STAGE_BUILD_ROBOTS)
+    message(FATAL_ERROR "The tests need the generic robots library: configure with -DMUJOCO_STAGE_BUILD_ROBOTS=ON")
 endif()
 
 add_executable(test_interface test_interface.cpp)
 # The tests are in C++17, to check that the programs that use the library can be
 set_target_properties(test_interface PROPERTIES CXX_STANDARD 17)
 # GLFW is linked directly because one test checks the GLFW error state
-target_link_libraries(test_interface PRIVATE dqrobotics_extensions::interface-mujoco-generic-robots glfw mujoco::mujoco)
+target_link_libraries(test_interface PRIVATE mujoco_stage::generic_robots glfw mujoco::mujoco)
 add_dependencies(test_interface copy_test_models)
-if(TARGET dqrobotics_extensions::interface-mujoco-umirobot)
-    target_link_libraries(test_interface PRIVATE dqrobotics_extensions::interface-mujoco-umirobot)
+if(TARGET mujoco_stage::umirobot)
+    target_link_libraries(test_interface PRIVATE mujoco_stage::umirobot)
     target_compile_definitions(test_interface PRIVATE HAS_UMIROBOT)
 endif()
 # Some internal classes are tested too (those of the plots and of the preview environment, which uses MuJoCo)
-target_include_directories(test_interface PRIVATE ${PROJECT_SOURCE_DIR}/src/dqrobotics_extensions/interfaces/mujoco)
+target_include_directories(test_interface PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}"
                            RECORDINGS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/recordings")
 
-# Embeds tests/models/embedded, to test dq_mujoco_embed_model (DQ_MUJOCO_BUILD_ROBOTS includes it)
-dq_mujoco_embed_model(test_interface
+# Embeds tests/models/embedded, to test mujoco_stage_embed_model (MUJOCO_STAGE_BUILD_ROBOTS includes it)
+mujoco_stage_embed_model(test_interface
     FUNCTION  embedded_test_scene
     DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/embedded
     MAIN      scene.xml
     ASSETS    parts/arm.xml meshes/tetra.obj data/blob.bin
 )
 # A robot with files (a mesh, textures, an include file), to test robots with files in scenes
-dq_mujoco_embed_model(test_interface
+mujoco_stage_embed_model(test_interface
     FUNCTION  meshed_robot
     DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/meshed_robot
     MAIN      meshed_robot.xml
@@ -209,10 +209,10 @@ set(TESTS
     window_functions_without_window
     gui_functions_in_window
 )
-if(TARGET dqrobotics_extensions::interface-mujoco-umirobot)
+if(TARGET mujoco_stage::umirobot)
     list(APPEND TESTS umirobot)
 endif()
-if(NOT DQ_MUJOCO_HAS_EGL)
+if(NOT MUJOCO_STAGE_HAS_EGL)
     # Cameras in HEADLESS mode need EGL, which macOS does not have
     list(REMOVE_ITEM TESTS
         cameras_headless

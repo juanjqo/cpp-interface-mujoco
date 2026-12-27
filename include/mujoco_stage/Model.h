@@ -1,0 +1,49 @@
+/**
+SPDX-License-Identifier: LGPL-3.0-or-later
+Copyright (C) 2025-2026 Juan Jose Quiroz Omana
+
+This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
+*/
+
+
+#pragma once
+#include <map>
+#include <string>
+#include <vector>
+
+namespace mujoco_stage
+{
+
+/**
+ * @brief A MuJoCo model held in memory: the MJCF (XML) text and the files it refers to.
+ *
+ * Load it with Simulator::load_model(const Model&). No file is read from disk:
+ * MuJoCo resolves every file name in the XML (meshes, textures, `<include>` files) from assets.
+ *
+ * Example:
+ * @code
+ * Model model;
+ * model.name = "robot.xml";
+ * model.xml = R"(<mujoco>
+ *                  <compiler meshdir="meshes"/>
+ *                  <asset><mesh file="link.obj"/></asset>
+ *                  ...
+ *                </mujoco>)";
+ * model.assets["meshes/link.obj"] = obj_bytes;  // the path as MuJoCo resolves it (meshdir + file)
+ * sim.load_model(model);
+ * @endcode
+ */
+struct Model
+{
+    /// File name of the XML, e.g., "robot.xml". MuJoCo resolves the asset paths relative to it.
+    std::string name;
+
+    /// MJCF (XML) text of the model.
+    std::string xml;
+
+    /// Files referenced by the XML, keyed by their path relative to the XML file, as MuJoCo resolves
+    /// it (including <compiler meshdir/texturedir> prefixes), e.g., "assets/trunk.stl".
+    std::map<std::string, std::vector<unsigned char>> assets;
+};
+
+}

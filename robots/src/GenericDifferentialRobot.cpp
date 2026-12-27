@@ -5,24 +5,24 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 */
 
-#include <dqrobotics_extensions/interfaces/mujoco/robots/GenericDifferentialRobot.h>
+#include <mujoco_stage/robots/GenericDifferentialRobot.h>
 
-namespace DQ_robotics_extensions
+// Generated from models/generic_differential by mujoco_stage_embed_model (see robots/CMakeLists.txt)
+namespace mujoco_stage::embedded_models
 {
-
-// Generated from models/generic_differential by dq_mujoco_embed_model (see robots/CMakeLists.txt)
-namespace embedded_models
-{
-DQ_MujocoModel generic_differential();
+Model generic_differential();
 }
+
+namespace mujoco_stage::robots
+{
 
 /**
  * @brief The MuJoCo model of the generic differential-drive robot and the names needed to use it.
  * @return The description. Its model is embedded in the library, so no files are needed.
  */
-DQ_MujocoRobotDescription GenericDifferentialRobot::description()
+RobotDescription GenericDifferentialRobot::description()
 {
-    DQ_MujocoRobotDescription robot;
+    RobotDescription robot;
     robot.model = embedded_models::generic_differential();
     robot.floating_base = "base";
     robot.joint_names = {"right_wheel", "left_wheel"};

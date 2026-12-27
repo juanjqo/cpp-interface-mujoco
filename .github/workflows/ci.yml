@@ -57,7 +57,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_REQUIRE_FIND_PACKAGE_marinholab_sas_core=ON \
-            ${{ !matrix.filament && '-DDQ_MUJOCO_BUILD_FILAMENT=OFF' || '' }}
+            ${{ !matrix.filament && '-DMUJOCO_STAGE_BUILD_FILAMENT=OFF' || '' }}
 
       - name: Build
         run: cmake --build build
@@ -78,34 +78,34 @@ jobs:
       - name: Install
         run: |
           cmake --install build --prefix "${{ runner.temp }}/install"
-          test -f "${{ runner.temp }}/install/lib/cmake/dqrobotics-interface-mujoco/dqrobotics-interface-mujocoConfig.cmake"
-          test -f "${{ runner.temp }}/install/lib/cmake/dqrobotics-interface-mujoco/DQMujocoEmbedModel.cmake"
-          test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/LICENSE"
-          test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/mujoco/LICENSE"
-          test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/imgui/LICENSE.txt"
-          test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/imguizmo/LICENSE"
-          test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/imoguizmo/LICENSE"
-          test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/implot/LICENSE"
-          test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/roboto/NOTICE"
-          test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/unitree_mujoco/LICENSE"
+          test -f "${{ runner.temp }}/install/lib/cmake/mujoco_stage/mujoco_stageConfig.cmake"
+          test -f "${{ runner.temp }}/install/lib/cmake/mujoco_stage/MujocoStageEmbedModel.cmake"
+          test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/LICENSE"
+          test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/mujoco/LICENSE"
+          test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/imgui/LICENSE.txt"
+          test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/imguizmo/LICENSE"
+          test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/imoguizmo/LICENSE"
+          test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/implot/LICENSE"
+          test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/roboto/NOTICE"
+          test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/unitree_mujoco/LICENSE"
           test -f "${{ runner.temp }}/install/share/applications/mujoco_stage.desktop"
-          test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco-umirobot.so"
-          test -f "${{ runner.temp }}/install/share/dqrobotics-interface-mujoco/models/umirobot/LICENSE"
-          test -f "${{ runner.temp }}/install/share/dqrobotics-interface-mujoco/models/umirobot/scene.xml"
+          test -f "${{ runner.temp }}/install/lib/libmujoco_stage_umirobot.so"
+          test -f "${{ runner.temp }}/install/share/mujoco_stage/models/umirobot/LICENSE"
+          test -f "${{ runner.temp }}/install/share/mujoco_stage/models/umirobot/scene.xml"
           test -f "${{ runner.temp }}/install/share/icons/hicolor/scalable/apps/mujoco_stage.svg"
           # Filament and its shaders, if it was built with them
-          FILAMENT="${{ runner.temp }}/install/lib/dqrobotics-interface-mujoco"
+          FILAMENT="${{ runner.temp }}/install/lib/mujoco_stage"
           if ${{ matrix.filament }}; then
             test -f "$FILAMENT/libmujoco_filament.so"
             test -f "$FILAMENT/assets/ibl.ktx"
-            test -f "${{ runner.temp }}/install/share/doc/dqrobotics-interface-mujoco/third_party/filament/LICENSE"
+            test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/filament/LICENSE"
           else
             test ! -e "$FILAMENT"
           fi
           # Dear ImGui, the gizmos and ImPlot are built into the library: no headers installed, no symbols exported
           test ! -e "${{ runner.temp }}/install/include/imgui.h"
-          if nm -D --defined-only "${{ runner.temp }}"/install/lib/libdqrobotics-interface-mujoco.so | c++filt | grep -q "ImGui::\|ImGuizmo::\|ImPlot::"; then
-            echo "libdqrobotics-interface-mujoco.so exports ImGui, ImGuizmo or ImPlot symbols"; exit 1
+          if nm -D --defined-only "${{ runner.temp }}"/install/lib/libmujoco_stage.so | c++filt | grep -q "ImGui::\|ImGuizmo::\|ImPlot::"; then
+            echo "libmujoco_stage.so exports ImGui, ImGuizmo or ImPlot symbols"; exit 1
           fi
 
   # Apple silicon, with the default options (Filament is ON)
@@ -176,8 +176,8 @@ jobs:
       - name: Install
         run: |
           cmake --install build --prefix "${{ runner.temp }}/install"
-          test -f "${{ runner.temp }}/install/lib/cmake/dqrobotics-interface-mujoco/dqrobotics-interface-mujocoConfig.cmake"
-          test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco.dylib"
-          test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco-generic-robots.dylib"
-          test -f "${{ runner.temp }}/install/lib/libdqrobotics-interface-mujoco-umirobot.dylib"
-          test -f "${{ runner.temp }}/install/lib/dqrobotics-interface-mujoco/libmujoco_filament.dylib"
+          test -f "${{ runner.temp }}/install/lib/cmake/mujoco_stage/mujoco_stageConfig.cmake"
+          test -f "${{ runner.temp }}/install/lib/libmujoco_stage.dylib"
+          test -f "${{ runner.temp }}/install/lib/libmujoco_stage_generic_robots.dylib"
+          test -f "${{ runner.temp }}/install/lib/libmujoco_stage_umirobot.dylib"
+          test -f "${{ runner.temp }}/install/lib/mujoco_stage/libmujoco_filament.dylib"

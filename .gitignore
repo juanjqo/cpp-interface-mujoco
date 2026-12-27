@@ -9,7 +9,7 @@ debian/.debhelper/
 debian/debhelper-build-stamp
 debian/files
 debian/*.substvars
-debian/libdqrobotics-interface-mujoco/
+debian/libmujoco-stage/
 
 # Python (the scripts of tools)
 __pycache__/

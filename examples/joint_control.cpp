@@ -16,8 +16,8 @@ The model is embedded in the robots library (GenericManipulatorRobot), so the ex
 directory.
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericManipulatorRobot.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/robots/GenericManipulatorRobot.h"
 #include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
@@ -25,7 +25,8 @@ directory.
 #include <iostream>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
+using namespace mujoco_stage::robots;
 using namespace Eigen;
 using marinholab::sas::core::Clock;
 
@@ -45,48 +46,48 @@ int main()
 {
     std::signal(SIGINT, sig_int_handler);
 
-    const DQ_MujocoRobotDescription robot = GenericManipulatorRobot::description();
+    const RobotDescription robot = GenericManipulatorRobot::description();
 
-    DQ_MujocoInterface mi;
-    mi.load_model(robot.model);
-    mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);  // this example has no messages
+    Simulator sim;
+    sim.load_model(robot.model);
+    sim.set_panel_visible(Simulator::PANEL::MESSAGES, false);  // this example has no messages
 
-    //mi.set_wireframe_view(true);
-    //mi.set_joint_view(true);
-    //mi.set_contact_view(true);
-    //mi.set_center_of_mass_view(true);
+    //sim.set_wireframe_view(true);
+    //sim.set_joint_view(true);
+    //sim.set_contact_view(true);
+    //sim.set_center_of_mass_view(true);
 
     const std::vector<std::string>& jointnames = robot.joint_names;
 
     // Start from the "home" keyframe, a bent configuration, instead of the arm pointing straight up
-    mi.reset_simulation(robot.home_keyframe);
-    const VectorXd q_home = mi.get_joint_positions(jointnames);
+    sim.reset_simulation(robot.home_keyframe);
+    const VectorXd q_home = sim.get_joint_positions(jointnames);
 
     // The simulation runs in real time in its own thread, and the window is drawn automatically
-    mi.start_simulation();
+    sim.start_simulation();
 
     // Control loop at 500 Hz, like the control loop of a real robot
     Clock clock(0.002);
     clock.init();
     double next_print_time = 0.0;
-    while (!mi.should_close_window() && !kill_this_process)
+    while (!sim.should_close_window() && !kill_this_process)
     {
-        const double t = mi.get_simulation_time();
+        const double t = sim.get_simulation_time();
         VectorXd q_ref = q_home + VectorXd::Constant(q_home.size(), 0.3 * sin(2.0 * t));
-        mi.set_joint_target_positions(jointnames, q_ref);
+        sim.set_joint_target_positions(jointnames, q_ref);
 
         if (t >= next_print_time)
         {
             std::cout << "--------------------------------------" << std::endl;
-            std::cout << "t:     " << t << " s (real-time factor " << mi.get_real_time_factor() << ")" << std::endl;
-            std::cout << "q:     " << mi.get_joint_positions(jointnames).transpose() << std::endl;
-            std::cout << "q_dot: " << mi.get_joint_velocities(jointnames).transpose() << std::endl;
-            std::cout << "tau:   " << mi.get_joint_forces(jointnames).transpose() << std::endl;
+            std::cout << "t:     " << t << " s (real-time factor " << sim.get_real_time_factor() << ")" << std::endl;
+            std::cout << "q:     " << sim.get_joint_positions(jointnames).transpose() << std::endl;
+            std::cout << "q_dot: " << sim.get_joint_velocities(jointnames).transpose() << std::endl;
+            std::cout << "tau:   " << sim.get_joint_forces(jointnames).transpose() << std::endl;
             next_print_time += 0.1;
         }
 
         clock.update_and_sleep();
     }
-    mi.stop_simulation();
+    sim.stop_simulation();
     return 0;
 }

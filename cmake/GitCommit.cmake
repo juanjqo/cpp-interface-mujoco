@@ -1,4 +1,4 @@
-# Writes the header FILE with DQ_MUJOCO_COMMIT, the commit of the sources in SOURCE_DIR: empty if they do not come from a
+# Writes the header FILE with MUJOCO_STAGE_COMMIT, the commit of the sources in SOURCE_DIR: empty if they do not come from a
 # clone of the repository, and with "-dirty" if some file has changes. It is a script (cmake -P) that runs in each build,
 # and the header only changes if the commit does.
 set(commit "")
@@ -17,7 +17,7 @@ if(GIT_EXECUTABLE)
         endif()
     endif()
 endif()
-set(content "#define DQ_MUJOCO_COMMIT \"${commit}\"\n")
+set(content "#define MUJOCO_STAGE_COMMIT \"${commit}\"\n")
 set(previous "")
 if(EXISTS "${FILE}")
     file(READ "${FILE}" previous)

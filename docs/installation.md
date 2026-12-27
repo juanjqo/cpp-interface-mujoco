@@ -15,8 +15,8 @@
 | Eigen3, GLFW, OpenGL | System packages |
 | EGL (optional, Linux) | System package. It renders the cameras in HEADLESS mode (no display needed); without it, cameras need WINDOW mode |
 | [ffmpeg](https://ffmpeg.org) (optional) | System package (`sudo apt install ffmpeg` or `brew install ffmpeg`). It is only needed to [record videos](gui.md#screenshots-and-videos), not to build the library |
-| [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) and [ImPlot](https://github.com/epezent/implot) 1.1 | For the GUI (`DQ_MUJOCO_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
-| [Filament](https://github.com/google/filament) (optional, Linux and macOS) | For the [realistic images](gui.md#realistic-images) (`DQ_MUJOCO_BUILD_FILAMENT`, ON by default on Linux and on macOS with Apple silicon). CMake downloads the library of the official release of MuJoCo (30 MB), which is installed with this one. See [Realistic images (Filament)](#realistic-images-filament) |
+| [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) and [ImPlot](https://github.com/epezent/implot) 1.1 | For the GUI (`MUJOCO_STAGE_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
+| [Filament](https://github.com/google/filament) (optional, Linux and macOS) | For the [realistic images](gui.md#realistic-images) (`MUJOCO_STAGE_BUILD_FILAMENT`, ON by default on Linux and on macOS with Apple silicon). CMake downloads the library of the official release of MuJoCo (30 MB), which is installed with this one. See [Realistic images (Filament)](#realistic-images-filament) |
 
 Ubuntu:
 
@@ -50,12 +50,12 @@ cd ~/git/mujoco_stage
 ```shell
 # 1. Configure: choose Release, and (optionally) where to install it.
 #    Omit -DCMAKE_INSTALL_PREFIX to use the system default (/usr/local on Linux).
-#    To build only the library, add -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
-#    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
-#    To skip only the UMIRobot, whose model is under the GPL, add -DDQ_MUJOCO_BUILD_UMIROBOT=OFF
-#    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
-#    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
-#    To build without the realistic images (Filament), add -DDQ_MUJOCO_BUILD_FILAMENT=OFF (see below)
+#    To build only the library, add -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DMUJOCO_STAGE_BUILD_TESTS=OFF
+#    To skip the robots library (embedded robot models), add -DMUJOCO_STAGE_BUILD_ROBOTS=OFF
+#    To skip only the UMIRobot, whose model is under the GPL, add -DMUJOCO_STAGE_BUILD_UMIROBOT=OFF
+#    To build without the GUI of the viewer (Dear ImGui), add -DMUJOCO_STAGE_BUILD_GUI=OFF
+#    To skip the editor (mujoco_editor), add -DMUJOCO_STAGE_BUILD_EDITOR=OFF
+#    To build without the realistic images (Filament), add -DMUJOCO_STAGE_BUILD_FILAMENT=OFF (see below)
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr/local
@@ -75,12 +75,12 @@ sudo ldconfig
 
 ```shell
 # 1. Configure: choose Release, and install to your own prefix instead of a system path.
-#    To build only the library, add -DDQ_MUJOCO_BUILD_EXAMPLES=OFF -DDQ_MUJOCO_BUILD_TESTS=OFF
-#    To skip the robots library (embedded robot models), add -DDQ_MUJOCO_BUILD_ROBOTS=OFF
-#    To skip only the UMIRobot, whose model is under the GPL, add -DDQ_MUJOCO_BUILD_UMIROBOT=OFF
-#    To build without the GUI of the viewer (Dear ImGui), add -DDQ_MUJOCO_BUILD_GUI=OFF
-#    To skip the editor (mujoco_editor), add -DDQ_MUJOCO_BUILD_EDITOR=OFF
-#    To build without the realistic images (Filament), add -DDQ_MUJOCO_BUILD_FILAMENT=OFF (see below)
+#    To build only the library, add -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DMUJOCO_STAGE_BUILD_TESTS=OFF
+#    To skip the robots library (embedded robot models), add -DMUJOCO_STAGE_BUILD_ROBOTS=OFF
+#    To skip only the UMIRobot, whose model is under the GPL, add -DMUJOCO_STAGE_BUILD_UMIROBOT=OFF
+#    To build without the GUI of the viewer (Dear ImGui), add -DMUJOCO_STAGE_BUILD_GUI=OFF
+#    To skip the editor (mujoco_editor), add -DMUJOCO_STAGE_BUILD_EDITOR=OFF
+#    To build without the realistic images (Filament), add -DMUJOCO_STAGE_BUILD_FILAMENT=OFF (see below)
 cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=$HOME/opt
@@ -98,7 +98,7 @@ cmake --install build
 > [!TIP]
 > If you skipped exporting `CMAKE_PREFIX_PATH` (along with `LD_LIBRARY_PATH`, `LIBRARY_PATH`, and `CPATH`) in
 > `~/.bashrc` (see [this guide](https://ros2-tutorial.readthedocs.io/en/latest/cmake/cmake_packages_without_sudo.html)),
-> any project that later does `find_package(dqrobotics-interface-mujoco)` needs to be told where to look, since
+> any project that later does `find_package(mujoco_stage)` needs to be told where to look, since
 > `$HOME/opt` isn't a default search path:
 >
 > ```shell
@@ -136,16 +136,16 @@ If it says that Filament is not available, or the last button in the top-right c
 was built without them, or there is no Vulkan. `vulkaninfo --summary` (of the package `vulkan-tools`) lists its devices.
 
 To use it in other projects, install the library again (step 4 above). They need no option: `find_package()` is the same, and
-`DQ_MujocoInterface::is_renderer_available()` tells them whether Filament can be used.
+`Simulator::is_renderer_available()` tells them whether Filament can be used.
 
 To install the library without Filament, e.g., to avoid its download (30 MB), configure with the option OFF:
 
 ```shell
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDQ_MUJOCO_BUILD_FILAMENT=OFF
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMUJOCO_STAGE_BUILD_FILAMENT=OFF
 ```
 
 The option is kept in the `build` folder. If yours is from version 1.12.0 or before, it is OFF: configure once with
-`-DDQ_MUJOCO_BUILD_FILAMENT=ON`.
+`-DMUJOCO_STAGE_BUILD_FILAMENT=ON`.
 
 ### macOS
 
@@ -206,7 +206,7 @@ The screenshots and videos taken from the GUI are saved in `docker/captures` of 
 
 ## Debian package
 
-`debian/` builds the library as the Debian package `libdqrobotics-interface-mujoco` (the library, its headers, the CMake
+`debian/` builds the library as the Debian package `libmujoco-stage` (the library, its headers, the CMake
 package and MuJoCo's `libmujoco.so`), the way the [SmartArmStack](https://github.com/SmartArmStack/smart_arm_stack_ROS2)
 apt repository builds its C++ libraries. With the prerequisites above, `libmarinholab-sas-core` and `devscripts`
 installed:
@@ -214,7 +214,7 @@ installed:
 ```shell
 bash tools/bump-changelog.sh   # stamps the rolling version YY.MM.NNNN (tools/version.sh)
 dpkg-buildpackage -us -uc -b   # the .deb is written to the parent directory
-sudo apt install ../libdqrobotics-interface-mujoco_*.deb
+sudo apt install ../libmujoco-stage_*.deb
 ```
 
 The build downloads MuJoCo, like the CMake build, so it needs network access. The package has the

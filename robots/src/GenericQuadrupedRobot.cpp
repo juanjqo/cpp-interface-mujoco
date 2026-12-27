@@ -5,25 +5,25 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 */
 
-#include <dqrobotics_extensions/interfaces/mujoco/robots/GenericQuadrupedRobot.h>
+#include <mujoco_stage/robots/GenericQuadrupedRobot.h>
 #include <dqrobotics/utils/DQ_Constants.h>
 
-namespace DQ_robotics_extensions
+// Generated from models/generic_quadruped by mujoco_stage_embed_model (see robots/CMakeLists.txt)
+namespace mujoco_stage::embedded_models
 {
-
-// Generated from models/generic_quadruped by dq_mujoco_embed_model (see robots/CMakeLists.txt)
-namespace embedded_models
-{
-DQ_MujocoModel generic_quadruped();
+Model generic_quadruped();
 }
+
+namespace mujoco_stage::robots
+{
 
 /**
  * @brief The MuJoCo model of the generic quadruped and the names needed to use it.
  * @return The description. Its model is embedded in the library, so no files are needed.
  */
-DQ_MujocoRobotDescription GenericQuadrupedRobot::description()
+RobotDescription GenericQuadrupedRobot::description()
 {
-    DQ_MujocoRobotDescription robot;
+    RobotDescription robot;
     robot.model = embedded_models::generic_quadruped();
     robot.floating_base = "trunk";
     robot.joint_names = {"FL_hip", "FL_knee", "FR_hip", "FR_knee",

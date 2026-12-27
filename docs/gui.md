@@ -3,9 +3,9 @@
 The window shows a GUI around the 3D view. To show only the 3D view, turn it off:
 
 ```cpp
-DQ_MujocoInterface mi;
-mi.set_gui_enabled(false);  // before or after load_model()
-mi.load_model(scene.build());
+Simulator sim;
+sim.set_gui_enabled(false);  // before or after load_model()
+sim.load_model(scene.build());
 ```
 
 ## Panels
@@ -129,7 +129,7 @@ program ends, unless they are saved in a file (see [Editor](#editor)).
 window: what was added, duplicated, deleted, renamed or moved to another body, and the new poses and properties. The simulation goes on, and
 what was deleted comes back as it was. They do not undo the motion of the simulation, nor the joints and the free bodies
 that were moved by hand after it started. When the program changes the scene (`edit_scene()`, `set_initial_pose()`,
-`set_site_properties()`, ...), the previous changes can no longer be undone. `mi.undo()` and `mi.redo()` do the same from the code.
+`set_site_properties()`, ...), the previous changes can no longer be undone. `sim.undo()` and `sim.redo()` do the same from the code.
 
 ## Trails
 
@@ -159,8 +159,8 @@ the program". Reset, selection, the gizmos and Ctrl + drag still work. They are 
 The two buttons after reset save the state of the simulation (F5) and go back to it (F9), as `get_state()` and `set_state()`. The
 GUI keeps the last state that was saved there, until another model is loaded.
 
-The GUI has no effect in headless mode. `DQ_MujocoInterface::is_gui_available()` is `false` if the library was built with
-`-DDQ_MUJOCO_BUILD_GUI=OFF`: the window then has only the 3D view, and `set_gui_enabled(true)` throws. The API is the same in
+The GUI has no effect in headless mode. `Simulator::is_gui_available()` is `false` if the library was built with
+`-DMUJOCO_STAGE_BUILD_GUI=OFF`: the window then has only the 3D view, and `set_gui_enabled(true)` throws. The API is the same in
 both builds.
 
 ## Everything from the code
@@ -206,14 +206,14 @@ the terminal:
 - the messages of your program:
 
 ```cpp
-mi.log_message("The target was reached");
-mi.log_message("Close to a singularity", DQ_MujocoInterface::MESSAGE::WARNING);   // or FAILURE
+sim.log_message("The target was reached");
+sim.log_message("Close to a singularity", Simulator::MESSAGE::WARNING);   // or FAILURE
 ```
 
 A program that does not need the panel can close it, after `load_model()`:
 
 ```cpp
-mi.set_panel_visible(DQ_MujocoInterface::PANEL::MESSAGES, false);
+sim.set_panel_visible(Simulator::PANEL::MESSAGES, false);
 ```
 
 **View > Messages** opens it again. While it is closed, the status bar counts the warnings and errors that you did not see yet:
@@ -223,7 +223,7 @@ click there to open the panel. Each message has the clock and the simulated time
 counted (x34) instead of added. For that, do not write numbers that change in it: [plot](#plots) them. `get_messages()` returns the
 messages, also in `HEADLESS` mode, e.g., for a test to check that MuJoCo gave no warnings. The last 500 are kept.
 
-With several interfaces in a program, a warning of MuJoCo goes to the one that was running. If it cannot be known, e.g., while the
+With several simulators in a program, a warning of MuJoCo goes to the one that was running. If it cannot be known, e.g., while the
 program builds a scene, it goes to all of them.
 
 ## Editor
@@ -258,7 +258,7 @@ file is opened, what you type searches in the folder. The keys:
 | Esc | Clear the search, or close the dialog |
 
 `mujoco_editor` keeps the recent files and the favorites for the next time, in `~/.config/mujoco_editor/files.txt` (Linux). Your own
-programs write nothing, unless they call `mi.set_file_history(file)`.
+programs write nothing, unless they call `sim.set_file_history(file)`.
 
 How bright a light is depends on its color, and the lights add up. **Intensity**, in the Properties panel of a light, makes its
 color brighter or darker. **Visualization > Headlight** does it with the light that moves with the camera, and turns it off at 0.
@@ -270,7 +270,7 @@ and nothing collides with that floor, so a robot with a floating base falls thro
 use **Visualization > Preview light and floor** (see [Models without a light or a floor](visualization.md#models-without-a-light-or-a-floor)).
 
 Your own programs with the GUI have **File > Save** too, e.g., to place a site by hand while the robot moves, and keep it.
-`mi.save_model("scene.xml")` does the same from the code, and `mi.set_editor_enabled(true)` makes the window an editor.
+`sim.save_model("scene.xml")` does the same from the code, and `sim.set_editor_enabled(true)` makes the window an editor.
 
 - The meshes and textures are copied next to the saved file, in the folder `assets`, except those that are already in
   its folder. The folder can be moved to another computer.
@@ -285,16 +285,16 @@ The **Plots** panel of the GUI draws signals against the simulation time. Add th
 e.g., in the control loop. Each name has its own plot, which appears with its first value:
 
 ```cpp
-mi.plot("error", vec8(x - xd).norm());   // a number
-mi.plot("q_dot", q_dot);                 // a vector: a line per element
+sim.plot("error", vec8(x - xd).norm());   // a number
+sim.plot("q_dot", q_dot);                 // a vector: a line per element
 ```
 
 To plot the position, the velocity or the actuator force of a joint, right-click it in the **Joints** panel, and to plot
 a sensor, in the **Sensors** panel (or use the **Add** button). They are sampled at every simulation step. The position and
 the velocity are drawn with their command, if the actuator has one, and the red lines are the limits.
 
-From the code, `mi.plot_joint("joint1", DQ_MujocoInterface::JOINT_SIGNAL::VELOCITY)` and `mi.plot_sensor("touch")` do the
-same, and `mi.save_plots("error.csv")` saves what the plots show.
+From the code, `sim.plot_joint("joint1", Simulator::JOINT_SIGNAL::VELOCITY)` and `sim.plot_sensor("touch")` do the
+same, and `sim.save_plots("error.csv")` saves what the plots show.
 
 Place the mouse over a plot to read the values. **Freeze** stops the plots, not the simulation, to move and zoom them with
 the mouse. **Save CSV** saves the values of the times shown in the folder `captures` of the working directory.
@@ -305,15 +305,15 @@ The plots keep the last 60 s. `reset_simulation()` empties them, and `load_model
 ## Screenshots and videos
 
 ```cpp
-using CAPTURE_AREA = DQ_MujocoInterface::CAPTURE_AREA;
+using CAPTURE_AREA = Simulator::CAPTURE_AREA;
 
-mi.save_screenshot("robot.png");                                 // the whole window
-mi.save_screenshot("robot.png", CAPTURE_AREA::VIEW_3D);          // without the panels and the gizmos
+sim.save_screenshot("robot.png");                                 // the whole window
+sim.save_screenshot("robot.png", CAPTURE_AREA::VIEW_3D);          // without the panels and the gizmos
 
-mi.start_recording("robot.mp4");                                 // 30 frames per second
-mi.start_recording("robot.gif", 20, CAPTURE_AREA::VIEW_3D);      // or a GIF, at most 960 pixels wide
+sim.start_recording("robot.mp4");                                 // 30 frames per second
+sim.start_recording("robot.gif", 20, CAPTURE_AREA::VIEW_3D);      // or a GIF, at most 960 pixels wide
 // ... the control loop ...
-mi.stop_recording();
+sim.stop_recording();
 ```
 
 In the GUI, the last two buttons of the menu bar save a screenshot (F12) and start and stop a video (F10). The **Capture** menu can
@@ -335,15 +335,15 @@ based renderer included in MuJoCo: metals reflect what is around them, and the s
 [view mode](visualization.md#view-modes) `REALISTIC`, the last button of the top-right corner of its 3D view; both are independent.
 
 ```cpp
-using RENDERER = DQ_MujocoInterface::RENDERER;
+using RENDERER = Simulator::RENDERER;
 
-scene.set_material("gold_ball", 1.0, 0.2);  // DQ_MujocoSceneBuilder: a metal, polished
+scene.set_material("gold_ball", 1.0, 0.2);  // SceneBuilder: a metal, polished
 scene.set_material("arm_link1", 0.0, 0.3);  // plastic or paint, glossy
-scene.set_material("wheel", DQ_MujocoSceneBuilder::MATERIAL::RUBBER);  // or one of a list
+scene.set_material("wheel", SceneBuilder::MATERIAL::RUBBER);  // or one of a list
 ...
-if (DQ_MujocoInterface::is_renderer_available(RENDERER::FILAMENT))
-    mi.set_image_renderer(RENDERER::FILAMENT);
-mi.save_screenshot("robot.png");
+if (Simulator::is_renderer_available(RENDERER::FILAMENT))
+    sim.set_image_renderer(RENDERER::FILAMENT);
+sim.save_screenshot("robot.png");
 ```
 
 In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulkan, or macOS (Apple silicon), and a library

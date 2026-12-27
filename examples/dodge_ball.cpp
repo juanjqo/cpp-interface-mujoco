@@ -22,9 +22,9 @@ Then the replay is paused. Play shows it again, and the bar below the 3D view go
 side with the mouse. `mujoco_editor dodge_ball.mjrec` also opens the file.
 */
 
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface.h"
-#include "dqrobotics_extensions/interfaces/mujoco/DQ_MujocoSceneBuilder.h"
-#include "dqrobotics_extensions/interfaces/mujoco/robots/GenericHumanoidRobot.h"
+#include "mujoco_stage/Simulator.h"
+#include "mujoco_stage/SceneBuilder.h"
+#include "mujoco_stage/robots/GenericHumanoidRobot.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -38,10 +38,11 @@ side with the mouse. `mujoco_editor dodge_ball.mjrec` also opens the file.
 #include <vector>
 
 using namespace DQ_robotics;
-using namespace DQ_robotics_extensions;
+using namespace mujoco_stage;
+using namespace mujoco_stage::robots;
 using namespace Eigen;
-using BODY = DQ_MujocoSceneBuilder::BODY;
-using PANEL = DQ_MujocoInterface::PANEL;
+using BODY = SceneBuilder::BODY;
+using PANEL = Simulator::PANEL;
 
 /*********************************************
  * SIGNAL HANDLER
@@ -137,18 +138,18 @@ static VectorXd dodge(const VectorXd& q_home, const double& t)
 }
 
 /// The joint PD of a humanoid, computed by the motors
-static void move(DQ_MujocoInterface& mi, const DQ_MujocoRobotDescription& robot, const VectorXd& q, const double& stiffness = 1)
+static void move(Simulator& sim, const RobotDescription& robot, const VectorXd& q, const double& stiffness = 1)
 {
     VectorXd kp = VectorXd::Constant(29, 100.0), kd = VectorXd::Constant(29, 3.0);
     kp.head(15).setConstant(500.0);  // the legs and the waist
     kd.head(15).setConstant(8.0);
     const VectorXd zero = VectorXd::Zero(29);
-    mi.set_joint_motor_commands(robot.joint_names, q, zero, zero, stiffness*kp, kd);
+    sim.set_joint_motor_commands(robot.joint_names, q, zero, zero, stiffness*kp, kd);
 }
 
 /// Adds the machine that throws the balls: a box on a stand, with a barrel that points to the humanoid and the balls on top
 /// @return The names of the balls
-static std::vector<std::string> add_machine(DQ_MujocoSceneBuilder& scene)
+static std::vector<std::string> add_machine(SceneBuilder& scene)
 {
     const DQ place = MACHINE_DISTANCE*i_;
     const Vector4d green(0.10, 0.45, 0.35, 1.0), dark(0.12, 0.13, 0.15, 1.0);
@@ -179,32 +180,32 @@ static std::vector<std::string> add_machine(DQ_MujocoSceneBuilder& scene)
 
 static void record(const std::string& file)
 {
-    DQ_MujocoSceneBuilder scene("dodge ball");
+    SceneBuilder scene("dodge ball");
     scene.set_timestep(TIMESTEP);
     scene.add_floor();
     scene.add_light("sun", 4*k_, DQ(0, 0.2, 0.1, -1), true);
     const auto humanoid = scene.add_robot(GenericHumanoidRobot::description(), "humanoid_");
     const std::vector<std::string> balls = add_machine(scene);
 
-    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::HEADLESS);
-    DQ_MujocoModel model = scene.build();
+    Simulator sim(Simulator::DISPLAY::HEADLESS);
+    Model model = scene.build();
     // The balls bounce. By default, a contact of MuJoCo is soft: it takes about 20 ms, and at this speed a ball goes through a leg
     for (const std::string& ball : balls)
     {
         const std::string geom = "<geom name=\"" + ball + "\"";
         model.xml.replace(model.xml.find(geom), geom.size(), geom + " priority=\"1\" solref=\"0.002 0.3\"");
     }
-    mi.load_model(model);
-    mi.reset_simulation("home");
-    const VectorXd q_home = mi.get_joint_positions(humanoid.joint_names);
+    sim.load_model(model);
+    sim.reset_simulation("home");
+    const VectorXd q_home = sim.get_joint_positions(humanoid.joint_names);
     const DQ muzzle = (MACHINE_DISTANCE - 0.55)*i_ + 0.82*k_;
     std::vector<bool> shot(SHOTS.size(), false);
     std::vector<double> closest(SHOTS.size(), 1e3);  // the distance of each ball to the humanoid
-    mi.start_state_recording(file);
-    while (mi.get_simulation_time() < DURATION && !kill_this_process)
+    sim.start_state_recording(file);
+    while (sim.get_simulation_time() < DURATION && !kill_this_process)
     {
-        const double t = mi.get_simulation_time();
-        move(mi, humanoid, dodge(q_home, t), 1 - 0.8*smooth(t, LANDING_TIME, 0.5));  // it gets softer for the floor
+        const double t = sim.get_simulation_time();
+        move(sim, humanoid, dodge(q_home, t), 1 - 0.8*smooth(t, LANDING_TIME, 0.5));  // it gets softer for the floor
 
         for (std::size_t n = 0; n < SHOTS.size(); n++)
         {
@@ -213,19 +214,19 @@ static void record(const std::string& file)
                 // From the barrel, with the velocity that takes it there, falling on the way
                 const double flight_time = SHOTS[n].time - t;
                 const DQ v = (SHOTS[n].y*j_ + SHOTS[n].z*k_ - muzzle)*(1/flight_time) + 0.5*9.81*flight_time*k_;
-                mi.set_base_pose(balls[n], pose(DQ(1), muzzle));
-                mi.set_base_twist(balls[n], E_*v);  // w + E_*(p_dot + cross(p, w)), with w = 0
+                sim.set_base_pose(balls[n], pose(DQ(1), muzzle));
+                sim.set_base_twist(balls[n], E_*v);  // w + E_*(p_dot + cross(p, w)), with w = 0
                 // Its trail starts now, and it is about 14 m long
-                mi.add_trail_trajectory("trail " + std::to_string(n + 1), balls[n], DQ_MujocoInterface::TRAIL_SOURCE::BODY,
-                                        400, 0.03, {0.85, 1.0, 0.35, 0.7}, 4);
+                sim.add_trail_trajectory("trail " + std::to_string(n + 1), balls[n], Simulator::TRAIL_SOURCE::BODY,
+                                         400, 0.03, {0.85, 1.0, 0.35, 0.7}, 4);
                 shot[n] = true;
             }
             if (shot[n] && std::abs(t - SHOTS[n].time) < 0.05)
-                closest[n] = std::min(closest[n], mi.get_distance(humanoid.floating_base, balls[n]).distance);
+                closest[n] = std::min(closest[n], sim.get_distance(humanoid.floating_base, balls[n]).distance);
         }
-        mi.trigger_next_simulation_step();
+        sim.trigger_next_simulation_step();
     }
-    mi.stop_state_recording();
+    sim.stop_state_recording();
 
     std::cout << "Recorded in " << file << ". How close the balls pass:";
     for (const double& distance : closest)
@@ -241,48 +242,48 @@ static void record(const std::string& file)
  * *******************************************/
 
 /// The speed of the replay and the camera at an instant of the recording
-static void direct(DQ_MujocoInterface& mi, const double& t, const bool& backwards)
+static void direct(Simulator& sim, const double& t, const bool& backwards)
 {
     const double first = SHOTS.front().time - 0.12, last = SHOTS.back().time + 0.06;
     // Slow while the balls pass, and in real time before and after. Backwards, the speed is negative
     const double slow = smooth(t, first - 0.15, 0.15)*(1 - smooth(t, last, 0.15));
-    mi.set_replay_speed(backwards ? -std::pow(SLOW_MOTION_BACKWARDS, -slow) : std::pow(SLOW_MOTION, -slow));
+    sim.set_replay_speed(backwards ? -std::pow(SLOW_MOTION_BACKWARDS, -slow) : std::pow(SLOW_MOTION, -slow));
 
     // The camera goes around once while the balls pass, and gets closer
     const double turn = std::clamp((t - first)/(last - first), 0.0, 1.0);
     const DQ target = -0.2*i_ + (0.8 - 0.25*smooth(t, first, last - first))*k_;
-    mi.set_camera_view({target, 3.6 - 1.0*slow, 125 + 360*turn, -8});
+    sim.set_camera_view({target, 3.6 - 1.0*slow, 125 + 360*turn, -8});
 }
 
 static void show(const std::string& file)
 {
-    DQ_MujocoInterface mi(DQ_MujocoInterface::DISPLAY::WINDOW, "", 1600, 960);
-    mi.load_state_recording(file);  // the file has the model and the trails
-    mi.set_site_frame_view(false);
+    Simulator sim(Simulator::DISPLAY::WINDOW, "", 1600, 960);
+    sim.load_state_recording(file);  // the file has the model and the trails
+    sim.set_site_frame_view(false);
     for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,
                               PANEL::PROFILER, PANEL::PLOTS, PANEL::MESSAGES})
-        mi.set_panel_visible(panel, false);
+        sim.set_panel_visible(panel, false);
 
     bool backwards = false;
-    direct(mi, 0, backwards);
-    mi.start_simulation();
-    while (!mi.should_close_window() && !kill_this_process)
+    direct(sim, 0, backwards);
+    sim.start_simulation();
+    while (!sim.should_close_window() && !kill_this_process)
     {
         // When it is paused, the camera is free
-        if (mi.is_replaying() && mi.is_simulation_running())
+        if (sim.is_replaying() && sim.is_simulation_running())
         {
-            const double t = mi.get_replay_time();
-            if (!backwards && t >= mi.get_replay_duration())
+            const double t = sim.get_replay_time();
+            if (!backwards && t >= sim.get_replay_duration())
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(700));
                 backwards = true;
             }
             else if (backwards && t <= 0)
             {
-                mi.stop_simulation();  // Play shows it again
+                sim.stop_simulation();  // Play shows it again
                 backwards = false;
             }
-            direct(mi, t, backwards);
+            direct(sim, t, backwards);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
