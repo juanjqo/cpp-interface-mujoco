@@ -67,10 +67,11 @@ set(FILAMENT_MATH_FILES  # <file> <hash>
     libs/math/include/math/vec2.h bdf35dcf110549fd40c40ecebe22298a63844209d474a8bf9991c7b41c009094
     libs/math/include/math/vec3.h 80a9b35e51bc05fa9346cfff978d882d9bd6e482df6d0f91a4698fdd87e0932c
     libs/math/include/math/vec4.h 936fea0c75274c430eab940b864f82a3206f240bd9d1c1a45ac6ae7757390e0c)
+include(${CMAKE_CURRENT_LIST_DIR}/DownloadFile.cmake)
 while(FILAMENT_MATH_FILES)
     list(POP_FRONT FILAMENT_MATH_FILES file hash)
-    file(DOWNLOAD https://raw.githubusercontent.com/google/filament/${FILAMENT_COMMIT}/${file}
-         ${FILAMENT_MATH_DIR}/${file} EXPECTED_HASH SHA256=${hash})
+    mujoco_stage_download_file(https://raw.githubusercontent.com/google/filament/${FILAMENT_COMMIT}/${file}
+                               ${FILAMENT_MATH_DIR}/${file} ${hash})
 endwhile()
 
 # Next to MuJoCo's library, in a folder of its own with its shaders, where it looks for them
