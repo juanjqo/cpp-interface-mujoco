@@ -577,6 +577,23 @@ MaterialValues material_values(const SceneBuilder::MATERIAL& material)
     throw std::invalid_argument("Unknown material.");
 }
 
+std::string asset_description(const std::string& asset)
+{
+    const auto file = files_of_the_assets().find(asset + asset_extension);
+    if (file == files_of_the_assets().end())
+        return "";
+    const std::string xml(file->second.begin(), file->second.end());
+    const std::size_t start = xml.find("<!--"), end = xml.find("-->");
+    if (start == std::string::npos || end == std::string::npos || end < start + 4 || start > xml.find("<mujoco"))
+        return "";
+    // In one line, without the spaces around it
+    std::istringstream words(xml.substr(start + 4, end - start - 4));
+    std::string text;
+    for (std::string word; words >> word;)
+        text += (text.empty() ? "" : " ") + word;
+    return text;
+}
+
 mjtIntegrator to_mujoco(const SceneBuilder::INTEGRATOR& integrator)
 {
     using INTEGRATOR = SceneBuilder::INTEGRATOR;

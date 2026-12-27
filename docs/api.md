@@ -11,6 +11,8 @@ The documentation of each class and method, with all its details, is at
 | `edit_scene(edit)` | Edit the loaded scene with a `SceneBuilder` (add/remove objects, lights, sites, robots), also while it runs; the state is kept |
 | `save_model(file)` | Save the loaded scene, with its changes, in an MJCF file, and its meshes and textures next to it (see [Editor](gui.md#editor)) |
 | `get_recent_files()` / `clear_recent_files()`, `set_favorite_folder(folder, flag)` / `get_favorite_folders()`, `set_file_history(file)` | The files opened or saved last, and the favorite folders, of the [File menu](gui.md#editor) / keep them in a file for the next time |
+| `add_library_folder(folder)`, `remove_library_folder(folder)`, `get_library_folders()` | The folders with models of the [Library panel](gui.md#your-folders) |
+| `add_library_robot(name, robot, description)`, `remove_library_robot(name)`, `get_library_robots()` | The [robots](gui.md#robots) of the Library panel |
 | `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
 | `get_real_time_factor()` | Simulated time per wall-clock time over the last 0.5 s (0 when not running) |
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
@@ -73,7 +75,7 @@ The documentation of each class and method, with all its details, is at
 | `set_view_frames(frames)`, `set_view_labels(labels)`, `set_view_group(type, group, flag)`, and their `get_` | The elements whose frames are drawn / whose names are written / the groups of geometries, sites and joints that are shown |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Shorthands of the most common ones |
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show or hide the [GUI](gui.md) of the viewer (shown by default, if the library has it) / whether it is shown / (static) whether the library has it |
-| `set_editor_enabled(flag)` / `is_editor_enabled()` | Make the GUI an [editor](gui.md#editor) of models, as `mujoco_editor` (off by default) / whether it is one |
+| `set_editor_enabled(flag)` / `is_editor_enabled()` | Make the GUI an [editor](gui.md#editor) of models, as `mujoco_stage_editor` (off by default) / whether it is one |
 | `set_panel_visible(panel, flag)` / `is_panel_visible(panel)` / `reset_panels()` | Show or hide a panel of the GUI / whether it is shown / put them in their places |
 | `log_message(text, type)` / `get_messages()` / `clear_messages()` | Write a message in the Messages panel of the GUI / those of the program, the window and MuJoCo (see [Messages](gui.md#messages)) / forget them |
 | `select(name, type)` / `get_selected_body()` | Select a body, a site, a camera or a light in the GUI (empty name: nothing) / the selected body |

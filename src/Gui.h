@@ -13,6 +13,8 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <ctime>
 #include <deque>
 #include <functional>
+#include <future>
+#include <list>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -23,8 +25,11 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "mujoco_stage/SceneBuilder.h"
 #include "ElementValues.h"
 #include "FileHistory.h"
+#include "LibraryFolder.h"
 #include "Messages.h"
+#include "RobotLibrary.h"
 #include "Signals.h"
+#include "Thumbnails.h"
 #include "ViewMode.h"
 
 struct ImGuiContext;
@@ -183,6 +188,7 @@ public:
         bool preview_floor;        // the model has no floor, so one of those is drawn
         Replay replay;
         bool filament;  // the images are rendered with Filament (set_image_renderer())
+        ThumbnailRenderer* thumbnails;  // the images of the Library panel (nullptr: see wants_thumbnails())
     };
 
     /**
@@ -237,8 +243,8 @@ public:
      */
     struct FileRequest
     {
-        // The last three: only of the dialog, for what is added to the scene, and for the image of an object
-        enum class Action { NONE, NEW, OPEN, SAVE, QUIT, ADD, ADD_MESH, TEXTURE };
+        // The last four: only of the dialog, for what is added to the scene, the image of an object, and a folder of the library
+        enum class Action { NONE, NEW, OPEN, SAVE, QUIT, ADD, ADD_MESH, TEXTURE, LIBRARY_FOLDER };
         Action action = Action::NONE;
         std::string file;  // OPEN, SAVE
     };
@@ -263,6 +269,15 @@ public:
     {
         double relx = 0, rely = 0;
         double aspect_ratio = 1;
+    };
+
+    /**
+     * @brief An object that is dragged from the Library panel is on the 3D view: where would it be? (place_on_scene())
+     */
+    struct DropQuery
+    {
+        Pick pick;
+        mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};  // the box around the object
     };
 
     /**
@@ -338,12 +353,14 @@ public:
         std::vector<std::array<float, 4>> colors;  // to undo it, and the two above: those that all its geometries had
         // ADD_MODEL: its names start with name and "_". Its place is the first free one near pos, unless it has_pose.
         std::string file;
+        std::shared_ptr<const RobotDescription> robot;  // instead of file
         std::vector<std::string> bodies;  // those that were added to the world
         // ADD_ASSET: which one (see SceneBuilder::add_asset()). It is placed as a model, except the floors, which
         // replace that of the scene
         std::string asset;
         // ADD of a mesh (shape mjGEOM_MESH), also of file: its scale, the point of the file that is its origin (in the units of
         // the file), and the box around it (m, from that point). It is placed as a model, on the ground.
+        // The box is also that of an ADD_MODEL or an ADD_ASSET that has_pose, so that the camera shows all of it.
         double scale = 1;
         mjtNum origin[3] = {0, 0, 0};
         mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
@@ -394,7 +411,8 @@ public:
      * @param content_scale Scale of the contents of the window (e.g., 2 on a high-DPI display).
      * @param messages Those of the Messages panel, where the window writes too.
      */
-    MujocoGui(const float& content_scale, MessageLog& messages, const FileHistory& file_history);
+    MujocoGui(const float& content_scale, MessageLog& messages, const FileHistory& file_history,
+              const RobotLibrary& robots);
     // Needs the OpenGL context current in the calling thread if the GUI was drawn
     ~MujocoGui();
     MujocoGui(const MujocoGui&) = delete;
@@ -428,6 +446,8 @@ public:
     // The cameras whose windows are open (true: they show the depth), for the renderer of the cameras.
     // False if they did not change since the last call.
     bool take_camera_windows(std::map<std::string, bool>& windows);
+    // The Library panel needs a ThumbnailRenderer, which only the main thread can create
+    bool wants_thumbnails() const { return wants_thumbnails_; }
 
     // Viewer thread, with the OpenGL context current and the viewer lock held
     /**
@@ -461,6 +481,8 @@ public:
     void deselect();
     bool& panel(const Simulator::PANEL& panel);  // whether it is shown
     void reset_panels();
+    void read_library_folder(const std::string& folder);  // again, if it was already read
+    void set_editor(const bool& flag);  // whether the Library panel is shown at first, and with reset_panels()
     // The Plots panel. The signals of the program are hidden instead of removed, since their samples keep coming.
     void add_plot(const mjModel* m, const PlotSource::Kind& kind, const int& object);
     void remove_plot(const std::string& name);
@@ -480,6 +502,8 @@ public:
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
+    bool take_drop_query(DropQuery& query);  // of the last frame, if any. The answer is set_drop_place()
+    void set_drop_place(const mjvCamera& cam, const mjtNum* pos);  // nullptr: there is no place for it there
     // The site that is drawn under a click, in front of a point (nullptr: none), or -1. mjv_select() ignores the sites
     static int pick_site(const mjModel* m, const mjData* d, const mjvOption& opt, const mjvScene& scn, const Pick& pick,
                          const mjtNum* point);
@@ -676,6 +700,59 @@ private:
     bool show_profiler_ = true;
     bool show_about_ = false;
 
+    // The Library panel
+    struct LibraryItem
+    {
+        std::string object;              // of SceneBuilder::get_asset_names(), the path of a model, or "robot:" and its id
+        std::string label;
+        std::string description;
+        int category = 0;                // in LIBRARY_CATEGORIES
+        std::string folder;              // of the library, for a model (empty: it is an asset)
+        std::vector<std::string> files;  // of a model: it and its variants
+        std::shared_ptr<const RobotDescription> robot;  // of the program (Simulator::add_library_robot())
+    };
+    struct LibraryImage
+    {
+        unsigned int texture = 0;  // of OpenGL (0: it could not be rendered)
+        double low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
+    };
+    struct LibraryDrag  // to the 3D view
+    {
+        std::string object;  // empty: nothing is dragged
+        std::string label, file;
+        bool on_view = false, dropped = false;
+        Pick pick;
+        bool has_box = false;
+        mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
+        bool ask = false;     // take_drop_query()
+        bool placed = false;  // pos is where it would be
+        mjtNum pos[3] = {0, 0, 0};
+    };
+    LibraryDrag library_drag_;
+    struct LibrarySource  // a folder (Simulator::add_library_folder())
+    {
+        std::string folder, name;
+        std::string error;
+        std::atomic<bool> stop{false};
+        std::future<std::vector<LibraryModel>> models;  // while it is being read, in another thread
+        ~LibrarySource() { stop = true; }               // and then it waits for that thread
+    };
+    std::vector<LibraryItem> library_;  // filled when the panel is shown
+    std::map<std::string, LibraryImage> library_images_;   // of the objects
+    std::map<std::string, ModelDetails> library_details_;  // of the files
+    std::list<LibrarySource> library_sources_;
+    std::set<std::string> library_reads_;  // the folders to read again (requests_mutex_)
+    std::string library_folder_;           // the one that is shown (empty: library_category_)
+    std::string library_new_folder_;       // the one chosen in the dialog, which is shown when it is added
+    bool show_library_ = false;
+    bool library_by_default_ = false;
+    bool library_in_front_ = false;     // it was already put in front of the panels with which it shares its place
+    std::atomic<bool> wants_thumbnails_{false};
+    int library_category_ = 0;
+    std::string library_selection_;  // the object
+    std::string library_variant_;    // the file of the selected model
+    char library_search_[128] = "";
+
     // The Profiler panel: a point each PROFILER_PERIOD seconds with steps, for the last PROFILER_TIME
     // seconds. The time does not advance without steps (e.g., paused).
     struct ProfilerPoint
@@ -706,6 +783,9 @@ private:
     // The Messages panel (viewer thread only)
     MessageLog& messages_;
     const FileHistory& file_history_;
+    const RobotLibrary& robots_;  // of the Library panel
+    int robots_version_ = -1;     // of those that it shows
+    bool robots_with_images_ = false;  // the ThumbnailRenderer has them
     std::vector<MessageLog::Entry> entries_;  // a copy, made when they change
     long messages_version_ = 0;
     long seen_message_ = 0;       // the last one that was in the panel
@@ -821,6 +901,7 @@ private:
     void _add_sensor_menu(const Frame& frame, const int& body);
     void _add_light_menu(const Frame& frame, const int& body);
     void _add_asset_menu(const mjvCamera& cam, const bool& environments = false);  // or all but them
+    void _add_asset(const mjvCamera& cam, const std::string& asset, const mjtNum* pos = nullptr);
     void _add_object_menu(const mjvCamera& cam);
     bool _was_added(const mjModel* m, const int& type, const int& id) const;
     void _remove_selection(const mjModel* m);
@@ -835,6 +916,19 @@ private:
     void _joint_plot_menu(const mjModel* m, const int& joint);
     void _plots_panel(const Frame& frame);
     void _messages_panel();
+    void _library_panel(const Frame& frame);
+    void _library_grid(const Frame& frame, const bool& with_tooltips);
+    void _library_places(const bool& in_a_list);
+    void _library_folder_menu(const std::string& folder);
+    void _library_details(const Frame& frame);
+    void _update_library(ThumbnailRenderer* thumbnails);
+    void _update_library_folders(ThumbnailRenderer* thumbnails);
+    void _update_library_robots(ThumbnailRenderer* thumbnails);
+    void _add_library_item(const mjvCamera& cam, const LibraryItem& item, const std::string& file = "",
+                           const mjtNum* pos = nullptr);
+    void _library_drag_source(const Frame& frame, const LibraryItem& item);
+    void _update_library_drag(const Frame& frame, const float view_rect[4]);
+    void _drop_overlay(const float view_rect[4], const float view[16], const float projection[16]);
     void _unread_messages();
     void _plots_bar(const Frame& frame);
     void _add_plot_menu(const mjModel* m);

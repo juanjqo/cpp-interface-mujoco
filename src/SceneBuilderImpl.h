@@ -32,6 +32,9 @@ struct MaterialValues
 };
 MaterialValues material_values(const SceneBuilder::MATERIAL& material);
 
+// What an object of the library is, as its file says in its first comment (see SceneBuilder::get_asset_names())
+std::string asset_description(const std::string& asset);
+
 // The integrator, as MuJoCo has it
 mjtIntegrator to_mujoco(const SceneBuilder::INTEGRATOR& integrator);
 

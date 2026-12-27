@@ -19,7 +19,7 @@ its back. One of them hits its leg, as in a famous movie. The balls leave a trai
      this.
 
 Then the replay is paused. Play shows it again, and the bar below the 3D view goes to any instant, to look at it from any
-side with the mouse. `mujoco_editor dodge_ball.mjrec` also opens the file.
+side with the mouse. `mujoco_stage_editor dodge_ball.mjrec` also opens the file.
 */
 
 #include "mujoco_stage/Simulator.h"

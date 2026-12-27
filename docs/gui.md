@@ -21,7 +21,8 @@ contact forces, frames, labels, groups, ...). The **Profiler** shows what takes 
 (collisions, constraints, solver and the rest), the average, the standard deviation and the slowest step of the last 10 s
 (the average is also a line in the chart), and the number of contacts,
 constraints and solver iterations. It measures the physics, not the program. **Plots** draws joints, sensors and signals
-of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). The panels can be moved, docked elsewhere
+of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). **Library** has
+the objects that can be added, with their images (see [Library](#library)). The panels can be moved, docked elsewhere
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
 [Cameras](sensors_and_cameras.md#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About mujoco_stage), and
@@ -86,6 +87,8 @@ replaces that of the scene.
 [Environments](scene_builder.md#environments)). It is placed at the origin, and replaces the floor and the lights of the scene. Choose
 the view mode **Realistic** to see its light.
 
+All of them are also in the [Library](#library) panel, with their images.
+
 The floor is in the Scene panel, under `world`: click it to select it, and press **Del** to delete it.
 
 **Add > Robot or model** adds to the scene all the bodies of a MuJoCo file (MJCF, `.xml`), e.g., a robot of
@@ -122,6 +125,56 @@ What was added in the window can be deleted (Del) and changed, but not what the 
 can be using it. Each of these changes recompiles the scene as
 `edit_scene()` does, so with large meshes the simulation stops for some tenths of a second. They are lost when the
 program ends, unless they are saved in a file (see [Editor](#editor)).
+
+## Library
+
+The **Library** panel shows the assets, the environments and the robots with an image of each one. Double-click one to add it to the scene, as the
+**Add** menu does. A click selects it, and if the panel is wide enough, it says at its right what it is and its size. Choose a
+category at the left, or search by name or by description (e.g., `oak`).
+
+Or drag one to the 3D view, to choose its place: a box shows where it would be. It rests on what is under the cursor, such as the
+floor or a table. On a wall, or on the side of a table, it is put in front of it. Press Esc to cancel it. The floors and the
+environments have only one place, so they can be dropped anywhere in the 3D view. A program does the same with the pose of
+`add_asset()`, `add_robot()` or `add_model_from_file()`, in `edit_scene()`.
+
+In the [editor](#editor), the panel is open from the start, below the 3D view and beside **Messages**. In other programs, open it
+with **View > Library** or **Add > From the library**, or from the code, after `load_model()`:
+
+```cpp
+sim.set_panel_visible(Simulator::PANEL::LIBRARY, true);
+```
+
+The images are rendered the first time that they are seen, in their own thread: neither the simulation nor the window wait for them.
+
+### Robots
+
+`mujoco_stage_editor` has the [generic robots](robots.md) in the category **Robots**. Another program adds the robots that it wants,
+such as those of the robots library, of [mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots), or its own:
+
+```cpp
+sim.add_library_robot("Generic manipulator", GenericManipulatorRobot::description(), "An arm with 6 joints");
+```
+
+A robot is added at its home keyframe, and the names of its bodies, joints, etc. start with that name: `generic_manipulator_`.
+
+### Your folders
+
+**Add folder...**, at the left of the panel, adds a folder with models, such as a copy of
+[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie). The panel then shows the models (`.xml`) that are in it and
+inside its folders, and a double click adds one to the scene in a free place. From the code:
+
+```cpp
+sim.add_library_folder("/home/user/mujoco_menagerie");
+```
+
+- The image of a model is the `.png` file with its name, if there is one next to it (`go2.png` for `go2.xml`). Otherwise, it is
+  rendered.
+- The variants of a model, such as `go2.xml` and `go2_mjx.xml`, share an image. Select it, and choose one at the right, where the
+  panel also says how many bodies, degrees of freedom and actuators it has, or why it cannot be added.
+- The files named `scene*` are left out if the folder has others, since they are the same robot with a floor and lights.
+- Right-click the folder to read it again, if its files changed, or to remove it from the panel. Its files are never changed.
+
+`mujoco_stage_editor` keeps the folders for the next time, with the recent files (see [Editor](#editor)).
 
 ## Undo and redo
 
@@ -174,6 +227,8 @@ window does the same as the function in each frame.
 | Save state, restore state | `get_state()`, `set_state()` |
 | File, Edit | `load_model()`, `save_model()`, `close_window()`, `undo()`, `redo()` |
 | Recent files and favorite folders | `get_recent_files()`, `clear_recent_files()`, `set_favorite_folder()`, `get_favorite_folders()`, `set_file_history()` |
+| The folders of the Library panel | `add_library_folder()`, `remove_library_folder()`, `get_library_folders()` |
+| The robots of the Library panel | `add_library_robot()`, `remove_library_robot()`, `get_library_robots()` |
 | Add, delete, duplicate, rename, move to another body, change an object | `edit_scene()` with the [scene builder](scene_builder.md#changing-objects) |
 | Gizmo and Pose fields: free and kinematic bodies | `set_base_pose()`, `set_body_pose()`; before the simulation starts, `set_initial_pose()` |
 | Gizmo and Pose fields: fixed bodies | `set_initial_pose()` |
@@ -228,11 +283,11 @@ program builds a scene, it goes to all of them.
 
 ## Editor
 
-`mujoco_editor` is the same window as a program, to edit models. It is installed with the library:
+`mujoco_stage_editor` is the same window as a program, to edit models. It is installed with the library:
 
 ```shell
-mujoco_editor model.xml          # or without a file, to start with a new scene
-mujoco_editor experiment.mjrec   # to replay a recording
+mujoco_stage_editor model.xml          # or without a file, to start with a new scene
+mujoco_stage_editor experiment.mjrec   # to replay a recording
 ```
 
 The simulation is paused, so the model is edited as it starts. Add what you need (see [above](#adding-and-changing-objects)), place it with the
@@ -257,8 +312,8 @@ file is opened, what you type searches in the folder. The keys:
 | Ctrl+F, Ctrl+L | Search, write the path |
 | Esc | Clear the search, or close the dialog |
 
-`mujoco_editor` keeps the recent files and the favorites for the next time, in `~/.config/mujoco_editor/files.txt` (Linux). Your own
-programs write nothing, unless they call `sim.set_file_history(file)`.
+`mujoco_stage_editor` keeps the recent files, the favorites and the folders of the library for the next time, in
+`~/.config/mujoco_stage_editor/files.txt` (Linux). Your own programs write nothing, unless they call `sim.set_file_history(file)`.
 
 How bright a light is depends on its color, and the lights add up. **Intensity**, in the Properties panel of a light, makes its
 color brighter or darker. **Visualization > Headlight** does it with the light that moves with the camera, and turns it off at 0.
@@ -376,7 +431,7 @@ status bar shows a red dot meanwhile. **Replay the last recording** shows it aga
 - **Continue from here** leaves the recording, and simulates from that instant.
 
 The 3D view, the plots, the sensors and the profiler work as in a simulation, but nothing can be moved. **Save the replay as .csv**
-writes its signals in the same folder. `mujoco_editor experiment.mjrec` replays a recording without a program; you can also open
+writes its signals in the same folder. `mujoco_stage_editor experiment.mjrec` replays a recording without a program; you can also open
 it with **File > Open**, or drop it on the window of the editor.
 
 What is recorded, and the same from the code, is in [Record and replay a simulation](simulation.md#record-and-replay-a-simulation).

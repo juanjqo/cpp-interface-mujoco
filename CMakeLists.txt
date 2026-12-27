@@ -42,7 +42,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(mujoco_stage
-        VERSION 2.0.0
+        VERSION 2.1.0
         DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
         HOMEPAGE_URL "https://github.com/juanjqo/mujoco_stage"
         LANGUAGES CXX)
@@ -90,11 +90,14 @@ add_library(${PROJECT_NAME}
     src/Contacts.cpp
     src/Distance.cpp
     src/FileHistory.cpp
+    src/LibraryFolder.cpp
     src/Messages.cpp
+    src/Placement.cpp
     src/Preview.cpp
     src/Recording.cpp
     src/Signals.cpp
     src/SupportPolygon.cpp
+    src/Thumbnails.cpp
     src/ViewMode.cpp
 )
 add_library(mujoco_stage::mujoco_stage ALIAS ${PROJECT_NAME})
@@ -335,18 +338,22 @@ install(FILES
 #---------------------------------------------------------------------------------------------------
 # Examples and tests
 #---------------------------------------------------------------------------------------------------
-# The editor of models: mujoco_editor [model.xml]
+# The editor of models: mujoco_stage_editor [model.xml]
 if(MUJOCO_STAGE_BUILD_EDITOR AND MUJOCO_STAGE_BUILD_GUI)
-    add_executable(mujoco_editor apps/mujoco_editor.cpp)
-    target_link_libraries(mujoco_editor PRIVATE ${PROJECT_NAME})
+    add_executable(mujoco_stage_editor apps/mujoco_stage_editor.cpp)
+    target_link_libraries(mujoco_stage_editor PRIVATE ${PROJECT_NAME})
+    if(MUJOCO_STAGE_BUILD_ROBOTS)  # for its Library panel
+        target_link_libraries(mujoco_stage_editor PRIVATE mujoco_stage::generic_robots)
+        target_compile_definitions(mujoco_stage_editor PRIVATE HAS_GENERIC_ROBOTS)
+    endif()
     # Finds the library when both are installed
     file(RELATIVE_PATH LIBRARY_FROM_BIN ${CMAKE_INSTALL_FULL_BINDIR} ${CMAKE_INSTALL_FULL_LIBDIR})
     if(APPLE)
-        set_target_properties(mujoco_editor PROPERTIES INSTALL_RPATH "@loader_path/${LIBRARY_FROM_BIN}")
+        set_target_properties(mujoco_stage_editor PROPERTIES INSTALL_RPATH "@loader_path/${LIBRARY_FROM_BIN}")
     elseif(UNIX)
-        set_target_properties(mujoco_editor PROPERTIES INSTALL_RPATH "$ORIGIN/${LIBRARY_FROM_BIN}")
+        set_target_properties(mujoco_stage_editor PROPERTIES INSTALL_RPATH "$ORIGIN/${LIBRARY_FROM_BIN}")
     endif()
-    install(TARGETS mujoco_editor RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS mujoco_stage_editor RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 if(MUJOCO_STAGE_BUILD_EXAMPLES)

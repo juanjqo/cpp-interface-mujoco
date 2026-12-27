@@ -31,7 +31,7 @@ Programs that use the library can be written in C++17.
   in the editor
 - **[Realistic images](docs/gui.md#realistic-images)** with [Filament](https://github.com/google/filament)
 - **Record and replay**: keep a simulation in a file, and see it again from any instant and point of view, or export it to CSV
-- **GUI and editor**: inspect and move the robots, plot signals, record videos, and edit models with `mujoco_editor`
+- **GUI and editor**: inspect and move the robots, plot signals, record videos, and edit models with `mujoco_stage_editor`
 - **Drawing and measuring**: frames, trajectories, centers of mass, contacts, distances and support polygons
 - **Robots library**: generic arms, quadrupeds, humanoids and mobile bases, with their DQ Robotics kinematics,
   and the [UMIRobot](docs/robots.md#umirobot) (GPL). Models of other real robots are in [mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots)
@@ -138,7 +138,7 @@ pacing the loop works too.)
 | [Sensors and cameras](docs/sensors_and_cameras.md) | Reading sensors and images, and adding them to a scene |
 | [Scene builder](docs/scene_builder.md) | Building a scene in code, and editing it while it runs |
 | [Robots library](docs/robots.md) | The generic robots, their kinematics, and embedding your own models |
-| [GUI and editor](docs/gui.md) | The panels, moving and adding objects, `mujoco_editor`, plots, screenshots and videos |
+| [GUI and editor](docs/gui.md) | The panels, moving and adding objects, `mujoco_stage_editor`, plots, screenshots and videos |
 | [Frames, trajectories and measurements](docs/visualization.md) | Reference frames, trails, center of mass, contacts, distances, support polygon |
 | [API summary](docs/api.md) | All the methods in a table |
 | [Updating to version 2.0](docs/migration.md) | The previous names of the code, and the new ones |

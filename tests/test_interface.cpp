@@ -31,9 +31,12 @@ ffmpeg (it is skipped without it).
 #include "mujoco_stage/robots/UMIRobot.h"
 #endif
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
+#include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
+#include "Placement.h"  // internal: where an object is dropped
 #include "Preview.h"  // internal: the light and the floor that are only drawn
 #include "Signals.h"  // internal: the samples of the plots
+#include "Thumbnails.h"  // internal: the images of the Library panel
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
@@ -8043,6 +8046,219 @@ static void recent_files()
     CHECK(mi.get_recent_files().front() == path("b.xml"));
 }
 
+// A folder with models, as that of MuJoCo Menagerie
+static void write_library(const std::filesystem::path& folder)
+{
+    const std::string robot = "<mujoco><worldbody><body name='b'><joint/><geom size='0.1 0.2 0.3' type='box'/></body></worldbody>"
+                              "<actuator></actuator></mujoco>";
+    const std::map<std::string, std::string> files = {
+        {"arm/arm.xml", robot}, {"arm/arm_mjx.xml", robot}, {"arm/scene.xml", robot}, {"arm/arm.png", ""},
+        {"arm/assets/part.xml", robot}, {"left/hand.xml", robot}, {"right/hand.xml", robot}, {"right/handle.xml", robot},
+        {"only_scene/scene.xml", robot}, {"google/robot.xml", robot}, {".git/hidden.xml", robot},
+        {"broken/broken.xml", "<mujoco><worldbody><body><geom size='-1'/></body></worldbody></mujoco>"},
+        {"arm/keyframes.xml", "<mujoco><keyframe/></mujoco>"}, {"other/package.xml", "<package><body/></package>"}};
+    for (const auto& [name, content] : files)
+    {
+        std::filesystem::create_directories((folder / name).parent_path());
+        std::ofstream(folder / name, std::ios::binary) << content;
+    }
+}
+
+static void library_folders()
+{
+    const TestDirectory folder("mujoco_stage_test_library");
+    const std::string library = (folder.path / "models").lexically_normal().string();
+    const std::string history = (folder.path / "files.txt").string();
+    write_library(library);
+
+    // The variants are together, and the names say which one it is
+    const std::atomic<bool> stop{false};
+    std::map<std::string, std::vector<std::string>> found;
+    for (const LibraryModel& model : find_library_models(library, stop))
+        for (const std::string& file : model.files)
+            found[model.name].push_back(std::filesystem::path(file).lexically_relative(library).generic_string());
+    const std::map<std::string, std::vector<std::string>> expected = {
+        {"arm", {"arm/arm.xml", "arm/arm_mjx.xml"}}, {"left hand", {"left/hand.xml"}}, {"right hand", {"right/hand.xml"}},
+        {"handle", {"right/handle.xml"}}, {"only_scene", {"only_scene/scene.xml"}}, {"google", {"google/robot.xml"}},
+        {"broken", {"broken/broken.xml"}}};
+    CHECK(found == expected);
+    CHECK(find_library_models(library, std::atomic<bool>(true)).empty());
+    CHECK_THROWS(std::runtime_error, find_library_models(library + "/none", stop));
+
+    // The list, without a window
+    using Files = std::vector<std::string>;
+    Simulator mi(HEADLESS);
+    CHECK(mi.get_library_folders().empty());
+    mi.add_library_folder(library);
+    mi.add_library_folder(library + "/");
+    CHECK((mi.get_library_folders() == Files{library}));
+    CHECK_THROWS(std::invalid_argument, mi.add_library_folder(""));
+    CHECK_THROWS(std::invalid_argument, mi.add_library_folder(library + "/none"));
+    CHECK_THROWS(std::invalid_argument, mi.remove_library_folder(""));
+    mi.remove_library_folder(library + "/none");
+    CHECK(mi.get_library_folders().size() == 1);
+    mi.remove_library_folder(library);
+    CHECK(mi.get_library_folders().empty());
+
+    // Kept with the recent files
+    mi.set_file_history(history);
+    mi.add_library_folder(library);
+    mi.set_favorite_folder(folder.path.string(), true);
+    Simulator other(HEADLESS);
+    other.set_file_history(history);
+    CHECK((other.get_library_folders() == Files{library}));
+    CHECK(other.get_favorite_folders().size() == 1);
+}
+
+// The robots that a program adds to the Library panel
+static void library_robots()
+{
+    using Names = std::vector<std::string>;
+    Simulator mi(HEADLESS);
+    CHECK(mi.get_library_robots().empty());
+    mi.add_library_robot("Arm", robots::GenericManipulatorRobot::description(), "An arm");
+    mi.add_library_robot("Quadruped", robots::GenericQuadrupedRobot::description());
+    mi.add_library_robot("Arm", robots::GenericManipulatorRobot::description());  // replaced
+    CHECK((mi.get_library_robots() == Names{"Arm", "Quadruped"}));
+    CHECK_THROWS(std::invalid_argument, mi.add_library_robot("", robots::GenericManipulatorRobot::description()));
+    CHECK_THROWS(std::invalid_argument, mi.add_library_robot("Empty", RobotDescription()));
+    mi.remove_library_robot("None");
+    mi.remove_library_robot("Arm");
+    CHECK((mi.get_library_robots() == Names{"Quadruped"}));
+}
+
+static void library_robots_in_window()
+{
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    const std::map<std::string, RobotDescription> all = {
+        {"Arm", robots::GenericManipulatorRobot::description()}, {"Quadruped", robots::GenericQuadrupedRobot::description()},
+        {"Humanoid", robots::GenericHumanoidRobot::description()}, {"Base", robots::GenericDifferentialRobot::description()}};
+    Simulator mi;
+    for (const auto& [name, robot] : all)
+        mi.add_library_robot(name, robot);
+    SceneBuilder scene("library");
+    scene.add_floor();
+    mi.load_model(scene.build());
+    mi.set_panel_visible(Simulator::PANEL::LIBRARY, true);
+    show_for(mi, 0.3);
+    mi.remove_library_robot("Arm");
+    mi.add_library_robot("Base", all.at("Base"));
+    show_for(mi, 0.3);
+    for (const std::string& name : mi.get_library_robots())
+        mi.remove_library_robot(name);
+    show_for(mi, 0.1);
+    for (const auto& message : mi.get_messages())
+        CHECK(message.type == Simulator::MESSAGE::INFO);
+
+    // Their images and their details
+    ThumbnailRenderer renderer;
+    std::map<std::string, ModelDetails> details;
+    std::map<std::string, Thumbnail> images;
+    std::map<std::string, RobotDescription> requested = all;
+    requested["Two bodies"].model = {"two.xml", "<mujoco><worldbody><body><geom size='1'/></body><body><geom size='1'/></body>"
+                                                "</worldbody></mujoco>", {}};
+    requested["Not valid"].model = {"none.xml", "<mujoco><nothing/></mujoco>", {}};
+    for (const auto& [name, robot] : requested)
+    {
+        renderer.set_robot("robot:" + name, std::make_shared<const RobotDescription>(robot));
+        renderer.request("robot:" + name);
+        renderer.request_details("robot:" + name);
+    }
+    for (int k = 0; k < 2000 && (images.size() < requested.size() || details.size() < requested.size()); k++)
+    {
+        for (Thumbnail& image : renderer.take_finished())
+            images[image.object.substr(6)] = std::move(image);
+        for (ModelDetails& d : renderer.take_details())
+            details[d.file.substr(6)] = std::move(d);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(images.size() == requested.size() && details.size() == requested.size());
+    for (const auto& [name, robot] : all)
+    {
+        CHECK(!images[name].rgb.empty() && details[name].error.empty());
+        CHECK(details[name].actuators >= static_cast<int>(robot.joint_names.size()));
+        CHECK(details[name].low[2] > -0.01 && details[name].high[2] > 0.05);  // on the floor
+    }
+    CHECK(details["Arm"].dof == 6 && details["Quadruped"].dof == 14);
+    CHECK(!details["Two bodies"].error.empty() && !details["Not valid"].error.empty() && images["Not valid"].rgb.empty());
+    CHECK(glfw_errors == 0);
+}
+
+// Where an object that is dragged from the Library panel is placed
+static void place_dropped_objects()
+{
+    const std::string xml = "<mujoco><worldbody>@FLOOR@<geom name='box' type='box' size='0.5 0.5 0.5' pos='0 0 0.5'/>"
+                            "<geom type='sphere' size='0.3' pos='3 0 0.3' group='3'/>"
+                            "<geom type='box' size='1 1 0.1' pos='-5 0 2.1'/></worldbody></mujoco>";
+    using ModelPtr = std::unique_ptr<mjModel, decltype(&mj_deleteModel)>;
+    using DataPtr = std::unique_ptr<mjData, decltype(&mj_deleteData)>;
+    auto load = [&](const std::string& floor) {
+        std::string text = xml;
+        text.replace(text.find("@FLOOR@"), 7, floor);
+        char error[500] = "";
+        mjSpec* spec = mj_parseXMLString(text.c_str(), nullptr, error, sizeof(error));
+        mjModel* m = spec ? mj_compile(spec, nullptr) : nullptr;
+        mj_deleteSpec(spec);
+        return ModelPtr(m, mj_deleteModel);
+    };
+    mjvOption option;
+    mjv_defaultOption(&option);
+    using Point = std::array<mjtNum, 3>;
+    const Point low = {-0.1, -0.2, 0}, high = {0.1, 0.2, 0.4};
+    for (const std::string floor : {"<geom type='plane' size='0 0 1'/>", ""})  // without one, the ground is z = 0
+    {
+        const ModelPtr m = load(floor);
+        CHECK(m != nullptr);
+        if (!m)
+            return;
+        const DataPtr d(mj_makeData(m.get()), mj_deleteData);
+        mj_forward(m.get(), d.get());
+        Point pos = {0, 0, 0};
+        auto place = [&](const Point& start, Point ray, const Point& box_low) {
+            mju_normalize3(ray.data());
+            return place_on_scene(m.get(), d.get(), option.geomgroup, start.data(), ray.data(), box_low.data(), high.data(),
+                                  pos.data());
+        };
+        auto is_at = [&](const Point& expected) { return mju_dist3(pos.data(), expected.data()) < 1e-6; };
+        CHECK(place({1.23412, 2, 5}, {0, 0, -1}, low) && is_at({1.234, 2, 0}));
+        CHECK(place({1, 2, 5}, {0, 0, -1}, {-0.1, -0.2, -0.3}) && is_at({1, 2, 0.3}));  // its origin is not at its base
+        CHECK(place({1, 2, 5}, {0, 0, -1}, {-0.1, -0.2, 0.3}) && is_at({1, 2, 0}));     // it is above the floor in its file
+        CHECK(place({2, 0, 3}, {-2, 0, -2}, low) && is_at({0, 0, 1}));                  // on the box
+        CHECK(place({4, 0.2, 0.5}, {-1, 0, 0}, low) && is_at({0.61, 0.2, 0}));          // in front of a side of it
+        CHECK(place({0, -4, 0.5}, {0, 1, 0}, low) && is_at({0, -0.71, 0}));
+        CHECK(place({-5, 0, 1}, {0, 0, 1}, low) && is_at({-5, 0, 0}));                  // a ceiling: below it
+        CHECK(place({3, 0, 5}, {0, 0, -1}, low) && is_at({3, 0, 0}));                   // the sphere is not seen
+        CHECK(!place({2, 2, 1}, {0, 0, 1}, low));                                       // the sky
+        CHECK(!place({2, 2, 1}, {1, 0, -0.001}, low));                                  // too far
+    }
+
+    // The ray of a point of the view
+    mjvScene view;
+    mjv_defaultScene(&view);
+    for (mjvGLCamera& camera : view.camera)
+    {
+        camera = mjvGLCamera();
+        camera.pos[2] = 2;
+        camera.forward[0] = 1;
+        camera.up[2] = 1;
+        camera.frustum_bottom = -0.1f;
+        camera.frustum_top = 0.1f;
+        camera.frustum_near = 0.1f;
+        camera.frustum_far = 10;
+    }
+    Point start, ray;
+    ray_of_view(view, 0.5, 0.5, 2, start.data(), ray.data());
+    CHECK(std::abs(ray[0] - 1) < 1e-6 && std::abs(start[2] - 2) < 1e-6);
+    ray_of_view(view, 1, 0, 2, start.data(), ray.data());  // the bottom-right corner
+    CHECK(std::abs(ray[1] / ray[0] + 2) < 1e-5 && std::abs(ray[2] / ray[0] + 1) < 1e-5);
+    for (mjvGLCamera& camera : view.camera)
+        camera.orthographic = 1;
+    ray_of_view(view, 1, 0, 2, start.data(), ray.data());
+    CHECK(std::abs(ray[0] - 1) < 1e-6 && std::abs(start[1] + 0.2) < 1e-6 && std::abs(start[2] - 1.9) < 1e-6);
+}
+
 static void recording_from_several_threads()
 {
     // The program plots, draws, writes messages and commands from its threads
@@ -8223,6 +8439,141 @@ static void gui_functions_in_window()
     CHECK(!mi.should_close_window());
     mi.close_window();
     CHECK(mi.should_close_window());
+}
+
+// The Library panel, whose images are rendered in their own thread while the scene is drawn and changed
+static void library_panel_in_window()
+{
+    using PANEL = Simulator::PANEL;
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    SceneBuilder scene("library");
+    scene.add_floor();
+    const Model model = scene.build();
+    {
+        // In a program, it is closed until it is asked for
+        Simulator mi;
+        mi.load_model(model);
+        CHECK(!mi.is_panel_visible(PANEL::LIBRARY));
+        mi.reset_panels();
+        CHECK(!mi.is_panel_visible(PANEL::LIBRARY));
+        mi.set_panel_visible(PANEL::LIBRARY, true);
+        CHECK(mi.is_panel_visible(PANEL::LIBRARY));
+        show_for(mi, 0.5);
+        mi.edit_scene([](SceneBuilder& s) { s.add_asset("chair", "chair"); });
+        mi.set_panel_visible(PANEL::LIBRARY, false);
+        show_for(mi, 0.1);
+        mi.set_panel_visible(PANEL::LIBRARY, true);
+        show_for(mi, 0.5);
+        mi.load_model(model);  // the images are kept
+        CHECK(mi.is_panel_visible(PANEL::LIBRARY));
+        show_for(mi, 0.1);
+        for (const auto& message : mi.get_messages())
+            CHECK(message.type == Simulator::MESSAGE::INFO);
+    }
+    {
+        // In an editor, it is open from the start
+        Simulator mi;
+        mi.set_editor_enabled(true);
+        mi.load_model(model);
+        CHECK(mi.is_panel_visible(PANEL::LIBRARY));
+        mi.set_panel_visible(PANEL::LIBRARY, false);
+        mi.reset_panels();
+        CHECK(mi.is_panel_visible(PANEL::LIBRARY));
+        mi.set_editor_enabled(false);
+        CHECK(!mi.is_panel_visible(PANEL::LIBRARY));
+        mi.set_editor_enabled(true);
+        show_for(mi, 0.05);
+    }  // it ends while the images are being rendered
+    CHECK(glfw_errors == 0);
+}
+
+// The folders of the Library panel: the images and the details of their models
+static void library_folders_in_window()
+{
+    using PANEL = Simulator::PANEL;
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    const TestDirectory folder("mujoco_stage_test_library_window");
+    const std::string library = (folder.path / "models").lexically_normal().string();
+    write_library(library);
+    // A red square on a transparent background, at the right of the image
+    const unsigned char png[] = {
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 16, 0, 0, 0, 8, 8, 6, 0, 0, 0, 240,
+    118, 127, 151, 0, 0, 0, 30, 73, 68, 65, 84, 120, 156, 99, 96, 24, 104, 192, 72, 170, 134, 255, 12, 12, 255,
+    145, 249, 76, 148, 186, 96, 224, 13, 24, 120, 0, 0, 174, 29, 2, 6, 173, 140, 61, 30, 0, 0, 0, 0, 73, 69, 78,
+    68, 174, 66, 96, 130};
+    std::ofstream(library + "/arm/arm.png", std::ios::binary).write(reinterpret_cast<const char*>(png), sizeof(png));
+
+    SceneBuilder scene("library");
+    scene.add_floor();
+    const Model model = scene.build();
+    Simulator mi;
+    mi.add_library_folder(library);  // also before the window
+    mi.load_model(model);
+    mi.set_panel_visible(PANEL::LIBRARY, true);
+    show_for(mi, 0.5);
+    mi.add_library_folder(library);  // read again
+    show_for(mi, 0.2);
+    mi.add_library_folder(library + "/arm");
+    mi.remove_library_folder(library);
+    show_for(mi, 0.2);
+    std::filesystem::remove_all(library + "/arm");
+    show_for(mi, 0.1);
+    for (const auto& message : mi.get_messages())
+        CHECK(message.type == Simulator::MESSAGE::INFO);
+    write_library(library);
+    std::ofstream(library + "/arm/arm.png", std::ios::binary).write(reinterpret_cast<const char*>(png), sizeof(png));
+
+    // What the panel gets
+    ThumbnailRenderer renderer;
+    std::map<std::string, Thumbnail> images;
+    std::map<std::string, ModelDetails> details;
+    const std::string arm = library + "/arm/arm.xml", hand = library + "/left/hand.xml", broken = library + "/broken/broken.xml";
+    for (const std::string& file : {arm, hand, broken})
+    {
+        renderer.request(file);
+        renderer.request_details(file);
+    }
+    auto wait = [&](const std::size_t& count) {
+        for (int k = 0; k < 2000 && (images.size() < count || details.size() < count); k++)
+        {
+            for (Thumbnail& image : renderer.take_finished())
+                images[image.object] = std::move(image);
+            for (ModelDetails& d : renderer.take_details())
+                details[d.file] = std::move(d);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CHECK(images.size() == count && details.size() == count);
+    };
+    wait(3);
+    auto pixel = [&](const std::string& file, const int& row, const int& column) {
+        const std::size_t i = 3 * static_cast<std::size_t>(row * Thumbnail::WIDTH + column);
+        const std::vector<unsigned char>& rgb = images[file].rgb;
+        return rgb.size() < i + 3 ? std::array<int, 3>{0, 0, 0} : std::array<int, 3>{rgb[i], rgb[i + 1], rgb[i + 2]};
+    };
+    // The square is in the center, and the rest is gray
+    CHECK((pixel(arm, Thumbnail::HEIGHT / 2, Thumbnail::WIDTH / 2) == std::array<int, 3>{255, 0, 0}));
+    const std::array<int, 3> background = pixel(arm, Thumbnail::HEIGHT / 2, 2);
+    CHECK(background[0] > 100 && std::abs(background[0] - background[1]) < 20);
+    CHECK(images[hand].rgb.size() == 3u * Thumbnail::WIDTH * Thumbnail::HEIGHT);
+    CHECK(images[broken].rgb.empty() && !details[broken].error.empty());
+    CHECK(details[hand].error.empty() && details[hand].bodies == 1 && details[hand].dof == 1 && details[hand].actuators == 0);
+    CHECK(std::abs(details[hand].high[0] - 0.1) < 1e-6 && std::abs(details[hand].low[2] + 0.3) < 1e-6);
+    // Only once, until the folder is read again
+    images.clear();
+    details.clear();
+    renderer.request(hand);
+    renderer.request_details(hand);
+    show_for(mi, 0.2);
+    CHECK(renderer.take_finished().empty() && renderer.take_details().empty());
+    renderer.forget(library);
+    renderer.request(hand);
+    renderer.request_details(hand);
+    wait(1);
+    CHECK(glfw_errors == 0);
 }
 
 // What each mode draws, seen in the images of the 3D view: whether they change when an object is moved
@@ -8603,6 +8954,10 @@ int main(int argc, char** argv)
         {"recordings_say_their_version", recordings_say_their_version},
         {"replay_in_real_time", replay_in_real_time},
         {"recent_files", recent_files},
+        {"library_folders", library_folders},
+        {"library_robots", library_robots},
+        {"library_robots_in_window", library_robots_in_window},
+        {"place_dropped_objects", place_dropped_objects},
         {"trails_of_a_replay", trails_of_a_replay},
         {"recording_from_several_threads", recording_from_several_threads},
         {"replay_in_window", replay_in_window},
@@ -8615,6 +8970,8 @@ int main(int argc, char** argv)
         {"large_scene_in_window", large_scene_in_window},
         {"window_functions_without_window", window_functions_without_window},
         {"gui_functions_in_window", gui_functions_in_window},
+        {"library_panel_in_window", library_panel_in_window},
+        {"library_folders_in_window", library_folders_in_window},
     };
 
     std::vector<std::string> selected;
