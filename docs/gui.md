@@ -79,7 +79,7 @@ view mode `REALISTIC` and in the realistic images.
 In the [editor](#editor), the bodies of a robot have a material too, and also a **Color**, or one for each color of their shapes. To
 change only one shape, choose it in the Scene panel, with **Show > Geometries**.
 
-**Add > Asset** adds an object of the library: furniture, glassware, a floor or a monkey (see
+**Add > Asset** adds an object of the library: furniture, cardboard boxes, glassware, a floor or a monkey (see
 [Assets](scene_builder.md#assets)). It is placed on the ground, in the nearest free place to where the 3D view looks. A floor
 replaces that of the scene.
 

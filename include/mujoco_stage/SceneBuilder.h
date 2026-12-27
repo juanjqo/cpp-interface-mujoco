@@ -210,8 +210,8 @@ public:
                   const std::string& parent_body = "",
                   const DQ_robotics::DQ& origin = DQ_robotics::DQ(0));
     // An object of the library, ready to use, with its shapes for the contacts and materials for the realistic images:
-    // furniture, glassware, floors, environments, and Suzanne, the monkey of Blender. get_asset_names() has their names. body is that of
-    // the asset, unless it is given: FREE for what is light (e.g., a chair), and FIXED for the rest (e.g., a table)
+    // furniture, cardboard boxes, glassware, floors, environments, and Suzanne, the monkey of Blender. get_asset_names() has their
+    // names. body is that of the asset, unless it is given: FREE for what is light (e.g., a chair), and FIXED for the rest (e.g., a table)
     void add_asset(const std::string& name, const std::string& asset,
                    const DQ_robotics::DQ& pose = DQ_robotics::DQ(1),
                    const std::optional<BODY>& body = std::nullopt);

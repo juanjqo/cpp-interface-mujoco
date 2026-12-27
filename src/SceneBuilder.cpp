@@ -3238,14 +3238,14 @@ std::vector<std::string> SceneBuilder::add_model_from_file(const std::string& fi
 }
 
 /**
- * @brief Add an object of the library: furniture, glassware, a floor, Suzanne (the monkey of Blender), or an environment
+ * @brief Add an object of the library: furniture, a cardboard box, glassware, a floor, Suzanne (the monkey of Blender), or an environment
  * @param name Name of the object: its body, for Simulator::get_body_pose(), remove(), etc.
  * @param asset One of get_asset_names(), e.g., "table", "chair", "beaker", "suzanne_gold", "floor_concrete" or
  *        "environment_laboratory".
  * @param pose Pose of the object in the world. Its origin is at the center of its base, with z up, so that at z = 0 it is on
  *        the floor.
- * @param body See BODY. By default, what is light (chairs, stools, glassware and Suzanne) is FREE, and the rest is FIXED. A
- *        floor or an environment can only be FIXED.
+ * @param body See BODY. By default, what is light (chairs, stools, cardboard boxes, glassware and Suzanne) is FREE, and the rest is
+ *        FIXED. A floor or an environment can only be FIXED.
  *
  * The assets are in the library, so no files are needed. Their materials have what the realistic images use: relief and
  * roughness maps, and metals (see Simulator::set_image_renderer()). Their contacts use simple shapes, which are in the

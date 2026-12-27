@@ -182,6 +182,8 @@ scene.add_asset("chair", "chair", x_chair, BODY::FIXED);                 // it w
 | `shelf` | Four boards of oak, at 0.12, 0.6, 1.08 and 1.56 m: 1 x 0.32 x 1.6 m | `FIXED` |
 | `pedestal` | Of brick, with a slab of stone: 0.57 x 0.57 x 0.91 m | `FIXED` |
 | `chair`, `stool` | Of oak, with a seat at 0.46 m, and of leather and steel, at 0.67 m | `FREE` |
+| `cardboard_box_small`, `cardboard_box_medium` | Closed boxes of 0.2 x 0.15 x 0.1 m (0.3 kg) and 0.4 x 0.3 x 0.25 m (1.5 kg) | `FREE` |
+| `cardboard_box_large`, `cardboard_box_extra_large` | The same, of 0.6 x 0.4 x 0.4 m (4 kg) and 0.8 x 0.6 x 0.6 m (8 kg) | `FREE` |
 | `beaker`, `flask` | Of glass, with a liquid (only drawn), 0.11 and 0.15 m high. The contacts of the beaker are those of a closed cylinder | `FREE` |
 | `suzanne_amber`, `_chrome`, `_copper`, `_gold`, `_leather`, `_marble`, `_walnut` | Suzanne, the monkey of Blender | `FREE` |
 | `floor_concrete`, `floor_oak` | An infinite floor. A scene should have only one: `remove()` the other one first | `FIXED` |
