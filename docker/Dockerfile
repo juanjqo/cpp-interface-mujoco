@@ -1,8 +1,8 @@
-# cpp-interface-mujoco (with MuJoCo and the robots library) on Ubuntu 24.04, for amd64 and arm64: the library is
-# installed in /usr/local, and the examples are in /opt/cpp-interface-mujoco/examples.
+# mujoco_stage (with MuJoCo and the robots library) on Ubuntu 24.04, for amd64 and arm64: the library is
+# installed in /usr/local, and the examples are in /opt/mujoco_stage/examples.
 #
 # Build it from the root of this repository (or with the compose files of this folder):
-#   docker build -f docker/Dockerfile -t cpp-interface-mujoco .
+#   docker build -f docker/Dockerfile -t mujoco_stage .
 # For the realistic images (Filament), add: --build-arg FILAMENT=ON
 FROM ubuntu:24.04
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -55,9 +55,9 @@ RUN if [ "$FILAMENT" = ON ]; then \
 ########################################################################################################
 # Build and install the library, which downloads and builds MuJoCo, and keep the examples. The compilation is cached
 # (ccache), so the image is built faster after a change in the source.
-COPY . /opt/cpp-interface-mujoco/source
+COPY . /opt/mujoco_stage/source
 RUN --mount=type=cache,target=/root/.cache/ccache \
-    cmake -S /opt/cpp-interface-mujoco/source -B /tmp/build \
+    cmake -S /opt/mujoco_stage/source -B /tmp/build \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX=/usr/local \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
@@ -67,12 +67,12 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
     cmake --build /tmp/build -j"$(nproc)" && \
     cmake --install /tmp/build && \
     ldconfig && \
-    mkdir /opt/cpp-interface-mujoco/examples && \
+    mkdir /opt/mujoco_stage/examples && \
     find /tmp/build/examples -maxdepth 1 -type f \( -executable -o -name '*.xml' \) \
-        -exec cp -t /opt/cpp-interface-mujoco/examples {} + && \
+        -exec cp -t /opt/mujoco_stage/examples {} + && \
     rm -rf /tmp/build
 
-WORKDIR /opt/cpp-interface-mujoco/examples
+WORKDIR /opt/mujoco_stage/examples
 CMD ["./demo"]
 
 # docker stop (and Ctrl+C on docker compose up) sends SIGINT, which the examples handle to close cleanly

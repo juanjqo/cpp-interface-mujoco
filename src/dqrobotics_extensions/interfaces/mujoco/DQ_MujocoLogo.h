@@ -2,8 +2,7 @@
 SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
-This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
-and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
+This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
 */
 
@@ -23,7 +22,7 @@ constexpr int LOGO_SIZE = 192;
 constexpr int LOGO_SMALL_SIZE = 32;
 
 /// The class of the windows: the desktop finds their icon with the .desktop file of this name
-constexpr const char* WINDOW_CLASS = "cpp-interface-mujoco";
+constexpr const char* WINDOW_CLASS = "mujoco_stage";
 
 /**
  * @brief set_window_class_hints sets the class (X11) or the application id (Wayland) of the windows

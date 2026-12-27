@@ -2,8 +2,7 @@
 SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
-This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
-and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
+This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
 */
 
@@ -7808,7 +7807,7 @@ static void recordings_say_their_version()
                                        error(content.find("robot_pelvis", arrays), "ROBOT")})    // its elements
     {
         CHECK(message.find("cannot be replayed") != std::string::npos);
-        CHECK(message.find("cpp-interface-mujoco, " + version) != std::string::npos);
+        CHECK(message.find("mujoco_stage, " + version) != std::string::npos);
         CHECK(message.find("recorded it: " + other_version + " (") != std::string::npos);
         CHECK(message.find("MuJoCo 4.") != std::string::npos);
     }

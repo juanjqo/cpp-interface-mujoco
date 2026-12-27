@@ -3,7 +3,7 @@
 ## Running the tests
 
 ```shell
-cd ~/git/cpp-interface-mujoco
+cd ~/git/mujoco_stage
 ctest --test-dir build --output-on-failure
 ```
 
@@ -20,14 +20,14 @@ HEADLESS mode only run with EGL, so not on macOS.
 ## Building the documentation
 
 The documentation of all the classes and methods is at
-[juanjqo.github.io/cpp-interface-mujoco](https://juanjqo.github.io/cpp-interface-mujoco/). It is generated with
+[juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/). It is generated with
 [Doxygen](https://www.doxygen.nl) from the comments in the code, and updated on every push to `main`.
 
 To build it locally (it does not need CMake or the dependencies of the library):
 
 ```shell
 sudo apt install doxygen
-cd ~/git/cpp-interface-mujoco
+cd ~/git/mujoco_stage
 doxygen
 xdg-open build/docs/index.html
 ```

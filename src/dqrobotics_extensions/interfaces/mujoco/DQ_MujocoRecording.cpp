@@ -2,8 +2,7 @@
 SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
-This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
-and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
+This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
 */
 
@@ -553,7 +552,7 @@ void StateRecording::_throw_other_version(const std::string& reason) const
     if (!library_commit_.empty())
         recorded += "commit " + library_commit_ + ", ";
     recorded += mujoco_name(mujoco_version_) + ")";
-    throw std::runtime_error("The recording \"" + file_ + "\" cannot be replayed with this version of cpp-interface-mujoco, "
+    throw std::runtime_error("The recording \"" + file_ + "\" cannot be replayed with this version of mujoco_stage, "
                              DQ_MUJOCO_VERSION " (" + mujoco_name(mj_version()) + "): " + reason
                              + ". Use the version that recorded it: " + recorded + ".");
 }

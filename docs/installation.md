@@ -41,8 +41,8 @@ non-sudo instructions below.
 
 ```shell
 mkdir -p ~/git && cd ~/git
-git clone https://github.com/juanjqo/cpp-interface-mujoco.git
-cd ~/git/cpp-interface-mujoco
+git clone https://github.com/juanjqo/mujoco_stage.git
+cd ~/git/mujoco_stage
 ```
 
 ## Sudo users
@@ -109,8 +109,8 @@ On Linux, the icon of the simulator in the dock comes from two files that the in
 do not look for them in `$HOME/opt`, nor in the build folder. To see the icon there, copy them to your user folder:
 
 ```shell
-install -Dm644 resources/cpp-interface-mujoco.desktop -t ~/.local/share/applications
-install -Dm644 docs/images/logo.svg ~/.local/share/icons/hicolor/scalable/apps/cpp-interface-mujoco.svg
+install -Dm644 resources/mujoco_stage.desktop -t ~/.local/share/applications
+install -Dm644 docs/images/logo.svg ~/.local/share/icons/hicolor/scalable/apps/mujoco_stage.svg
 ```
 
 The first configure downloads and compiles MuJoCo, so it takes a few minutes. After updating the library (e.g.,
@@ -165,7 +165,7 @@ The compose files of [`docker/`](../docker) build an image with the library inst
 Ubuntu, without a GPU (the window is drawn in software):
 
 ```shell
-cd ~/git/cpp-interface-mujoco/docker
+cd ~/git/mujoco_stage/docker
 docker compose up --build
 ```
 
@@ -173,7 +173,7 @@ Ubuntu, with an NVIDIA GPU and the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html):
 
 ```shell
-cd ~/git/cpp-interface-mujoco/docker
+cd ~/git/mujoco_stage/docker
 docker compose -f compose.gpu.yaml up --build
 ```
 
@@ -182,7 +182,7 @@ If the X server refuses the connection, run `xhost +local:root` first.
 macOS (Apple silicon), with Docker Desktop:
 
 ```shell
-cd ~/git/cpp-interface-mujoco/docker
+cd ~/git/mujoco_stage/docker
 docker compose -f compose.macos.yaml up --build
 ```
 

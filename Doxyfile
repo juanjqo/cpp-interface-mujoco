@@ -15,7 +15,7 @@
 #---------------------------------------------------------------------------
 # Project
 #---------------------------------------------------------------------------
-PROJECT_NAME           = "cpp-interface-mujoco"
+PROJECT_NAME           = "mujoco_stage"
 PROJECT_BRIEF          = "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
 # The workflow sets it to the version in CMakeLists.txt (empty in local builds)
 PROJECT_NUMBER         = $(PROJECT_VERSION)
@@ -50,7 +50,7 @@ EXCLUDE_SYMBOLS        = *::embedded_models
 # *.md:      the links of README.md and the guides (docs/) to files of the repository go to GitHub, since
 #            those files are not part of the site. The images are fitted to the page.
 # *.h, *.cpp: the license at the top of each file is not documentation.
-FILTER_PATTERNS        = "*.md=sed -E 's,\]\((\.\./)?(docker|examples|robots/|cmake|\.github|LICENSE|COPYING),](https://github.com/juanjqo/cpp-interface-mujoco/blob/main/\2,g; s,\]\(docs/images/[^)]+\),&{width=100%},g'" \
+FILTER_PATTERNS        = "*.md=sed -E 's,\]\((\.\./)?(docker|examples|robots/|cmake|\.github|LICENSE|COPYING),](https://github.com/juanjqo/mujoco_stage/blob/main/\2,g; s,\]\(docs/images/[^)]+\),&{width=100%},g'" \
                          "*.h=sed '1s,^/\*\*,/*,'" \
                          "*.cpp=sed '1s,^/\*\*,/*,'"
 

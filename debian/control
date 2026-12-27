@@ -18,7 +18,7 @@ Build-Depends: debhelper-compat (= 13),
  libgl-dev,
  libegl-dev
 Standards-Version: 4.6.2
-Homepage: https://github.com/juanjqo/cpp-interface-mujoco
+Homepage: https://github.com/juanjqo/mujoco_stage
 
 Package: libdqrobotics-interface-mujoco
 Architecture: any
@@ -39,7 +39,7 @@ Recommends: libvulkan1,
  mesa-vulkan-drivers | vulkan-icd
 Suggests: ffmpeg
 Description: C++ toolkit for MuJoCo: scenes, robot simulation and visualization
- cpp-interface-mujoco is a C++ toolkit for MuJoCo to build scenes, simulate
+ mujoco_stage is a C++ toolkit for MuJoCo to build scenes, simulate
  and control robots in real time, and visualize, record and replay
  simulations, with a GUI based on Dear ImGui. Poses are represented as unit
  dual quaternions, using DQ Robotics.

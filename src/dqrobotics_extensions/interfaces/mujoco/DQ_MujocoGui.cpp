@@ -2,8 +2,7 @@
 SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
-This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
-and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
+This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
 */
 
@@ -1065,7 +1064,7 @@ void MujocoGui::_apply_style()
     ImPlotStyle& plot = ImPlot::GetStyle();
     const ImVec4 lines[] = {color(ACCENT), color(SELECTION), color(0x5FBE6E), color(0xE0645C), color(0xB48AE0),
                             color(0x4FC9C4), color(0xE58AB8), color(0xC9C36A)};
-    plot.Colormap = ImPlot::AddColormap("cpp-interface-mujoco", lines, IM_ARRAYSIZE(lines));
+    plot.Colormap = ImPlot::AddColormap("mujoco_stage", lines, IM_ARRAYSIZE(lines));
     plot.Colors[ImPlotCol_FrameBg] = color(BACKGROUND, 0.0f);
     plot.Colors[ImPlotCol_PlotBg] = color(0x2A2D32);
     plot.Colors[ImPlotCol_PlotBorder] = color(0x33363C);
@@ -3527,7 +3526,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
 
     if (ImGui::BeginMenu("Help"))
     {
-        if (ImGui::MenuItem("About cpp-interface-mujoco"))
+        if (ImGui::MenuItem("About mujoco_stage"))
             show_about_ = true;
         ImGui::EndMenu();
     }
@@ -3787,7 +3786,7 @@ void MujocoGui::_status_bar(const Frame& frame)
             // fits of them. The space for what is on the left is that of long numbers, so that they do not
             // blink when the numbers change.
             const char* model = frame.m->names;  // the first name is the model's
-            const char* library = "cpp-interface-mujoco v" DQ_MUJOCO_VERSION;
+            const char* library = "mujoco_stage v" DQ_MUJOCO_VERSION;
             const char* author = "\u00A9 Juan Jose Quiroz Omana";
             const char* author_version = "\u00A9 Juan Jose Quiroz Omana v" DQ_MUJOCO_VERSION;
             std::vector<const char*> texts;
@@ -3824,7 +3823,7 @@ void MujocoGui::_status_bar(const Frame& frame)
                     explain("Name of the model");
                 else
                 {
-                    explain("About cpp-interface-mujoco: its version, license and libraries");
+                    explain("About mujoco_stage: its version, license and libraries");
                     if (ImGui::IsItemClicked())
                         show_about_ = true;
                 }
@@ -7338,7 +7337,7 @@ void MujocoGui::_about_window()
     if (!show_about_)
         return;
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::Begin("About cpp-interface-mujoco", &show_about_,
+    if (ImGui::Begin("About mujoco_stage", &show_about_,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse
                      | ImGuiWindowFlags_NoSavedSettings))
     {
@@ -7349,10 +7348,10 @@ void MujocoGui::_about_window()
         _draw_logo(96 * content_scale_);
         ImGui::SameLine(0, 14 * content_scale_);
         ImGui::BeginGroup();
-        ImGui::TextColored(color(ACCENT), "cpp-interface-mujoco %s", DQ_MUJOCO_VERSION);
+        ImGui::TextColored(color(ACCENT), "mujoco_stage %s", DQ_MUJOCO_VERSION);
         ImGui::TextUnformatted("A C++ toolkit for MuJoCo to build scenes, and simulate and visualize robots.\n"
                                "It uses DQ Robotics but is not part of it.");
-        link("https://github.com/juanjqo/cpp-interface-mujoco");
+        link("https://github.com/juanjqo/mujoco_stage");
         ImGui::Spacing();
         ImGui::TextUnformatted("Copyright (C) 2025-2026 Juan Jose Quiroz Omana\n"
                                "License: LGPL-3.0-or-later. It comes with ABSOLUTELY NO WARRANTY.");
