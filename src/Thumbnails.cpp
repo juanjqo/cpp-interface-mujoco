@@ -12,8 +12,10 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <mujoco_stage/SceneBuilder.h>
 #include "GLFW/glfw3.h"
 #include "mujoco/mujoco.h"
+#include "lodepng.h"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -24,7 +26,15 @@ namespace mujoco_stage
 namespace
 {
 constexpr int SAMPLES = 2;  // the image is rendered larger, and each pixel is the mean of SAMPLES x SAMPLES
-constexpr int MAX_GEOMS = 2000;
+constexpr int MAX_GEOMS = 2000;  // more than those of the model
+constexpr std::uintmax_t MAX_IMAGE_SIZE = 50'000'000;  // of a file, in bytes
+constexpr double MAX_IMAGE_PIXELS = 1e8;
+
+/// Whether it is the path of a model, instead of the name of an asset
+bool is_file(const std::string& object)
+{
+    return std::filesystem::path(object).is_absolute();
+}
 
 /**
  * @brief box_of_what_is_drawn finds the box around the geometries that are seen, without the planes. False if there are none.
@@ -73,12 +83,12 @@ bool box_of_what_is_drawn(const mjModel* m, const mjData* d, const mjvOption& op
  * @brief place_camera chooses the view of an object: from its front (the objects look along x or -y) and slightly from above, or
  *        from the inside for an environment, as when it is added in the GUI.
  */
-void place_camera(const mjModel* m, const std::string& asset, const bool& has_box, const mjtNum low[3], const mjtNum high[3],
+void place_camera(const mjModel* m, const std::string& object, const bool& has_box, const mjtNum low[3], const mjtNum high[3],
                   mjvCamera& camera)
 {
     camera.type = mjCAMERA_FREE;
     camera.azimuth = 133;
-    if (asset.rfind("environment_", 0) == 0)
+    if (object.rfind("environment_", 0) == 0)
     {
         double size = 3;  // the shortest half side of its floor
         for (int g = 0; g < m->ngeom; g++)
@@ -106,19 +116,160 @@ void place_camera(const mjModel* m, const std::string& asset, const bool& has_bo
 }
 
 /**
- * @brief render renders an object alone. The OpenGL context must be current.
+ * @brief load_file loads a model of a file, in its first keyframe.
+ * @throws std::runtime_error If it is not valid
  */
-void render(const std::string& asset, Thumbnail& result)
+std::unique_ptr<mjData, decltype(&mj_deleteData)> load_file(const std::string& file, CompiledModel& compiled)
 {
-    SceneBuilder scene("thumbnail");
-    scene.add_asset("object", asset);
-    CompiledModel compiled;
-    compile_model(scene.build(), compiled);
-    mjModel* m = compiled.model;
-    const std::unique_ptr<mjData, decltype(&mj_deleteData)> d(mj_makeData(m), mj_deleteData);
+    char error[1000] = "";
+    compiled.spec = mj_parseXML(file.c_str(), nullptr, error, sizeof(error));
+    if (!compiled.spec)
+        throw std::runtime_error(error);
+    compiled.model = mj_compile(compiled.spec, nullptr);
+    if (!compiled.model)
+        throw std::runtime_error(mjs_getError(compiled.spec));
+    const mjModel* m = compiled.model;
+    std::unique_ptr<mjData, decltype(&mj_deleteData)> d(mj_makeData(m), mj_deleteData);
     if (!d)
         throw std::runtime_error("There is no memory for its data.");
-    mj_forward(m, d.get());
+    if (m->nkey > 0)
+        mj_resetDataKeyframe(m, d.get(), 0);
+    // Only what is drawn: neither its contacts nor its forces
+    mj_kinematics(m, d.get());
+    mj_comPos(m, d.get());
+    mj_camlight(m, d.get());
+    mj_flex(m, d.get());
+    mj_tendon(m, d.get());
+    return d;
+}
+
+/**
+ * @brief details_of loads a model to say what it has.
+ */
+ModelDetails details_of(const std::string& file)
+{
+    ModelDetails details;
+    details.file = file;
+    try
+    {
+        CompiledModel compiled;
+        const auto d = load_file(file, compiled);
+        const mjModel* m = compiled.model;
+        details.bodies = static_cast<int>(m->nbody) - 1;
+        details.dof = static_cast<int>(m->nv);
+        details.actuators = static_cast<int>(m->nu);
+        mjvOption option;
+        mjv_defaultOption(&option);
+        mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
+        box_of_what_is_drawn(m, d.get(), option, low, high);
+        for (int k = 0; k < 3; k++)
+            details.size[k] = high[k] - low[k];
+        if (details.bodies == 0)
+            details.error = "It has no bodies.";
+    }
+    catch (const std::exception& e)
+    {
+        details.error = e.what();
+    }
+    return details;
+}
+
+/**
+ * @brief read_image reads the image that is next to a model, reduced to the size of a thumbnail. If it is transparent, what it
+ *        shows fills the thumbnail.
+ * @return false if there is none, or it cannot be read
+ */
+bool read_image(const std::string& model, Thumbnail& result)
+{
+    const std::filesystem::path file = std::filesystem::path(model).replace_extension(".png");
+    std::error_code error;
+    const std::uintmax_t bytes = std::filesystem::file_size(file, error);
+    std::vector<unsigned char> png, rgba;
+    if (error || bytes > MAX_IMAGE_SIZE || lodepng::load_file(png, file.string()) != 0)
+        return false;
+    unsigned int width = 0, height = 0;
+    lodepng::State state;
+    if (lodepng_inspect(&width, &height, &state, png.data(), png.size()) != 0 || width == 0 || height == 0
+        || static_cast<double>(width) * height > MAX_IMAGE_PIXELS
+        || lodepng::decode(rgba, width, height, png, LCT_RGBA, 8) != 0)
+        return false;
+
+    // What is not transparent
+    int left = static_cast<int>(width), right = -1, top = static_cast<int>(height), bottom = -1;
+    bool is_transparent = false;
+    for (int y = 0; y < static_cast<int>(height); y++)
+        for (int x = 0; x < static_cast<int>(width); x++)
+        {
+            if (rgba[4 * (static_cast<std::size_t>(y) * width + x) + 3] < 16)
+            {
+                is_transparent = true;
+                continue;
+            }
+            left = std::min(left, x);
+            right = std::max(right, x);
+            top = std::min(top, y);
+            bottom = std::max(bottom, y);
+        }
+    if (right < 0)
+        return false;
+
+    // The part of the image that is shown, which can be larger than it: all of what is not transparent, with a margin. Without
+    // transparency, its center.
+    const double shape = static_cast<double>(Thumbnail::WIDTH) / Thumbnail::HEIGHT;
+    const double object_width = right - left + 1, object_height = bottom - top + 1;
+    const double shown_width = is_transparent ? 1.1 * std::max(object_width, shape * object_height)
+                                              : std::min(object_width, shape * object_height);
+    const double scale = shown_width / Thumbnail::WIDTH;  // pixels of the image in each one of the thumbnail
+    const double x_0 = left + (object_width - shown_width) / 2, y_0 = top + (object_height - shown_width / shape) / 2;
+
+    // Each pixel is the mean of those of the image, on a background that is lighter below
+    result.rgb.resize(3 * static_cast<std::size_t>(Thumbnail::WIDTH) * Thumbnail::HEIGHT);
+    for (int row = 0; row < Thumbnail::HEIGHT; row++)
+        for (int column = 0; column < Thumbnail::WIDTH; column++)
+        {
+            const int x_1 = static_cast<int>(std::floor(x_0 + scale * column));
+            const int x_2 = std::max(x_1 + 1, static_cast<int>(std::floor(x_0 + scale * (column + 1))));
+            const int y_1 = static_cast<int>(std::floor(y_0 + scale * row));
+            const int y_2 = std::max(y_1 + 1, static_cast<int>(std::floor(y_0 + scale * (row + 1))));
+            double sum[3] = {0, 0, 0}, opacity = 0;
+            for (int y = std::max(0, y_1); y < std::min(static_cast<int>(height), y_2); y++)
+                for (int x = std::max(0, x_1); x < std::min(static_cast<int>(width), x_2); x++)
+                {
+                    const unsigned char* pixel = rgba.data() + 4 * (static_cast<std::size_t>(y) * width + x);
+                    for (int c = 0; c < 3; c++)
+                        sum[c] += pixel[c] * (pixel[3] / 255.0);
+                    opacity += pixel[3] / 255.0;
+                }
+            const double count = static_cast<double>(x_2 - x_1) * (y_2 - y_1);
+            const double height_ratio = static_cast<double>(row) / Thumbnail::HEIGHT;
+            const double background[3] = {110 + 60 * height_ratio, 117 + 60 * height_ratio, 127 + 60 * height_ratio};
+            for (int c = 0; c < 3; c++)
+                result.rgb[3 * (static_cast<std::size_t>(Thumbnail::WIDTH) * row + column) + c] = static_cast<unsigned char>(
+                    std::clamp(sum[c] / count + background[c] * (1 - opacity / count) + 0.5, 0.0, 255.0));
+        }
+    return true;
+}
+
+/**
+ * @brief render renders an object alone. The OpenGL context must be current.
+ */
+void render(const std::string& object, Thumbnail& result)
+{
+    CompiledModel compiled;
+    std::unique_ptr<mjData, decltype(&mj_deleteData)> d(nullptr, mj_deleteData);
+    if (is_file(object))
+        d = load_file(object, compiled);
+    else
+    {
+        SceneBuilder scene("thumbnail");
+        scene.add_asset("object", object);
+        compile_model(scene.build(), compiled);
+        d.reset(mj_makeData(compiled.model));
+        if (!d)
+            throw std::runtime_error("There is no memory for its data.");
+        mj_forward(compiled.model, d.get());
+    }
+    mjModel* m = compiled.model;
 
     mjvOption option;
     mjv_defaultOption(&option);
@@ -128,14 +279,14 @@ void render(const std::string& asset, Thumbnail& result)
     const bool has_box = box_of_what_is_drawn(m, d.get(), option, low, high);
     for (int k = 0; k < 3; k++)
         result.size[k] = high[k] - low[k];
-    place_camera(m, asset, has_box, low, high, camera);
+    place_camera(m, object, has_box, low, high, camera);
 
     const int width = SAMPLES * Thumbnail::WIDTH, height = SAMPLES * Thumbnail::HEIGHT;
     m->vis.global.offwidth = width;
     m->vis.global.offheight = height;
     mjvScene drawn;
     mjv_defaultScene(&drawn);
-    mjv_makeScene(m, &drawn, MAX_GEOMS);
+    mjv_makeScene(m, &drawn, static_cast<int>(m->ngeom) + MAX_GEOMS);
     mjrContext gpu;
     mjr_defaultContext(&gpu);
     mjr_makeContext(m, &gpu, mjFONTSCALE_100);
@@ -191,15 +342,44 @@ ThumbnailRenderer::~ThumbnailRenderer()
     glfwDestroyWindow(window_);
 }
 
-void ThumbnailRenderer::request(const std::string& asset)
+void ThumbnailRenderer::request(const std::string& object)
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!requested_.insert(asset).second)
+        if (!requested_.insert(object).second)
             return;
-        pending_.push_back(asset);
+        pending_.push_back(object);
     }
     wake_up_.notify_one();
+}
+
+void ThumbnailRenderer::request_details(const std::string& file)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!requested_details_.insert(file).second)
+            return;
+        pending_details_.push_back(file);
+    }
+    wake_up_.notify_one();
+}
+
+void ThumbnailRenderer::forget(const std::string& folder)
+{
+    auto is_inside = [prefix = (std::filesystem::path(folder) / "").string()](const std::string& file) {
+        return file.rfind(prefix, 0) == 0;
+    };
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::erase_if(requested_, is_inside);
+    std::erase_if(requested_details_, is_inside);
+    std::erase_if(pending_, is_inside);
+    std::erase_if(pending_details_, is_inside);
+}
+
+std::vector<ModelDetails> ThumbnailRenderer::take_details()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::exchange(finished_details_, {});
 }
 
 std::vector<Thumbnail> ThumbnailRenderer::take_finished()
@@ -216,22 +396,39 @@ void ThumbnailRenderer::_run()
     while (true)
     {
         Thumbnail thumbnail;
+        std::string file;  // of the details
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            wake_up_.wait(lock, [this]() { return stop_ || !pending_.empty(); });
+            wake_up_.wait(lock, [this]() { return stop_ || !pending_.empty() || !pending_details_.empty(); });
             if (stop_)
                 break;
-            thumbnail.asset = pending_.front();
-            pending_.pop_front();
+            if (!pending_details_.empty())
+            {
+                file = pending_details_.front();
+                pending_details_.pop_front();
+            }
+            else
+            {
+                thumbnail.object = pending_.front();
+                pending_.pop_front();
+            }
+        }
+        if (!file.empty())
+        {
+            ModelDetails details = details_of(file);
+            std::lock_guard<std::mutex> lock(mutex_);
+            finished_details_.push_back(std::move(details));
+            continue;
         }
         try
         {
-            render(thumbnail.asset, thumbnail);
+            if (!is_file(thumbnail.object) || !read_image(thumbnail.object, thumbnail))
+                render(thumbnail.object, thumbnail);
         }
         catch (const std::exception& e)
         {
             thumbnail.rgb.clear();
-            report_warning("The image of \"" + thumbnail.asset + "\" was not rendered: " + e.what());
+            report_warning("The image of \"" + thumbnail.object + "\" was not rendered: " + e.what());
         }
         std::lock_guard<std::mutex> lock(mutex_);
         finished_.push_back(std::move(thumbnail));

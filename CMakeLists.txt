@@ -90,11 +90,13 @@ add_library(${PROJECT_NAME}
     src/Contacts.cpp
     src/Distance.cpp
     src/FileHistory.cpp
+    src/LibraryFolder.cpp
     src/Messages.cpp
     src/Preview.cpp
     src/Recording.cpp
     src/Signals.cpp
     src/SupportPolygon.cpp
+    src/Thumbnails.cpp
     src/ViewMode.cpp
 )
 add_library(mujoco_stage::mujoco_stage ALIAS ${PROJECT_NAME})
@@ -200,7 +202,6 @@ if(MUJOCO_STAGE_BUILD_GUI)
     set(GUI_SOURCES
         src/Gui.cpp
         src/OpenUrl.cpp
-        src/Thumbnails.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/generated/mujoco_stage_gui_font.cpp
     )
     # The font of the GUI (Roboto, in ImGui's sources)

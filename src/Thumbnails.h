@@ -22,20 +22,33 @@ namespace mujoco_stage
 {
 
 /**
- * @brief The image of an object of the library (SceneBuilder::get_asset_names()), and what the panel says about it.
+ * @brief The image of an object of the library.
  */
 struct Thumbnail
 {
     static constexpr int WIDTH = 256, HEIGHT = 192;
 
-    std::string asset;
+    std::string object;              // one of SceneBuilder::get_asset_names(), or the absolute path of a model
     std::vector<unsigned char> rgb;  // rows from top to bottom. Empty if it could not be rendered
-    double size[3] = {0, 0, 0};      // of the box around it, in meters. Zero for an infinite floor
+    double size[3] = {0, 0, 0};      // of the box around it, in meters. Zero for an infinite floor, or if it was not loaded
+};
+
+/**
+ * @brief What the panel says about a model that is in a file.
+ */
+struct ModelDetails
+{
+    std::string file;
+    std::string error;  // why it cannot be added (empty: it can)
+    double size[3] = {0, 0, 0};
+    int bodies = 0, dof = 0, actuators = 0;
 };
 
 /**
  * @brief The ThumbnailRenderer class renders the images of the objects of the library, one after the other, in its own thread
  *        and OpenGL context (a hidden window). Neither the simulation nor the window wait for them.
+ *
+ * The image of a model is the file with its name that is next to it (go2.png for go2.xml, as in MuJoCo Menagerie), if there is one.
  */
 class ThumbnailRenderer
 {
@@ -46,16 +59,20 @@ public:
     ThumbnailRenderer& operator=(const ThumbnailRenderer&) = delete;
 
     // Any thread
-    void request(const std::string& asset);  // only the first time has an effect
-    std::vector<Thumbnail> take_finished();  // those since the last call
+    void request(const std::string& object);        // only the first time has an effect
+    void request_details(const std::string& file);  // the same. They are found before the images that are waiting
+    void forget(const std::string& folder);         // its files can be requested again, since they may have changed
+    std::vector<Thumbnail> take_finished();         // those since the last call
+    std::vector<ModelDetails> take_details();
 
 private:
     GLFWwindow* window_ = nullptr;
     std::mutex mutex_;  // of the members below. No other lock is taken while holding it
     std::condition_variable wake_up_;
-    std::set<std::string> requested_;
-    std::deque<std::string> pending_;
+    std::set<std::string> requested_, requested_details_;
+    std::deque<std::string> pending_, pending_details_;
     std::vector<Thumbnail> finished_;
+    std::vector<ModelDetails> finished_details_;
     bool stop_ = false;
     std::thread thread_;
 

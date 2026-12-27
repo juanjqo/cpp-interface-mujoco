@@ -18,8 +18,10 @@ namespace
 {
 const std::string RECENT = "recent ";      // the beginning of the lines of the file
 const std::string FAVORITE = "favorite ";
+const std::string LIBRARY = "library ";
+}  // namespace
 
-std::string absolute_path(const std::string& path)
+std::string FileHistory::absolute_path(const std::string& path)
 {
     std::error_code error;
     std::filesystem::path absolute = std::filesystem::absolute(path, error).lexically_normal();
@@ -27,7 +29,6 @@ std::string absolute_path(const std::string& path)
         absolute = absolute.parent_path();  // without the last /
     return absolute.string();
 }
-}  // namespace
 
 void FileHistory::set_file(const std::string& file)
 {
@@ -60,16 +61,26 @@ void FileHistory::clear_recent()
 
 void FileHistory::set_favorite(const std::string& folder, const bool& flag)
 {
+    _set_folder(favorites_, folder, flag);
+}
+
+void FileHistory::set_library_folder(const std::string& folder, const bool& flag)
+{
+    _set_folder(library_, folder, flag);
+}
+
+void FileHistory::_set_folder(std::vector<std::string>& folders, const std::string& folder, const bool& flag)
+{
     const std::string path = absolute_path(folder);
     if (path.find('\n') != std::string::npos)
         return;
     std::lock_guard<std::mutex> lock(mutex_);
     _read();
-    const auto it = std::find(favorites_.begin(), favorites_.end(), path);
-    if (flag && it == favorites_.end())
-        favorites_.push_back(path);
-    else if (!flag && it != favorites_.end())
-        favorites_.erase(it);
+    const auto it = std::find(folders.begin(), folders.end(), path);
+    if (flag && it == folders.end())
+        folders.push_back(path);
+    else if (!flag && it != folders.end())
+        folders.erase(it);
     _write();
 }
 
@@ -85,6 +96,12 @@ std::vector<std::string> FileHistory::favorites() const
     return favorites_;
 }
 
+std::vector<std::string> FileHistory::library_folders() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return library_;
+}
+
 /**
  * @brief _read reads the file before each change, since another program can have changed it (e.g., two editors).
  */
@@ -97,12 +114,15 @@ void FileHistory::_read()
         return;
     recent_.clear();
     favorites_.clear();
+    library_.clear();
     for (std::string line; std::getline(in, line);)
     {
         if (line.rfind(RECENT, 0) == 0 && recent_.size() < MAX_RECENT)
             recent_.push_back(line.substr(RECENT.size()));
         else if (line.rfind(FAVORITE, 0) == 0)
             favorites_.push_back(line.substr(FAVORITE.size()));
+        else if (line.rfind(LIBRARY, 0) == 0)
+            library_.push_back(line.substr(LIBRARY.size()));
     }
 }
 
@@ -120,6 +140,8 @@ void FileHistory::_write() const
         out << RECENT << file << "\n";
     for (const std::string& folder : favorites_)
         out << FAVORITE << folder << "\n";
+    for (const std::string& folder : library_)
+        out << LIBRARY << folder << "\n";
     out.close();
     if (out)
         std::filesystem::rename(unfinished, path, error);

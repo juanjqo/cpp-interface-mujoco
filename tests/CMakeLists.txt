@@ -196,6 +196,7 @@ set(TESTS
     recordings_say_their_version
     replay_in_real_time
     recent_files
+    library_folders
     trails_of_a_replay
     recording_from_several_threads
     replay_in_window
@@ -209,6 +210,7 @@ set(TESTS
     window_functions_without_window
     gui_functions_in_window
     library_panel_in_window
+    library_folders_in_window
 )
 if(TARGET mujoco_stage::umirobot)
     list(APPEND TESTS umirobot)
@@ -258,6 +260,7 @@ set_tests_properties(
     large_scene_in_window
     gui_functions_in_window
     library_panel_in_window
+    library_folders_in_window
     PROPERTIES LABELS window
 )
 

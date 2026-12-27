@@ -141,6 +141,25 @@ sim.set_panel_visible(Simulator::PANEL::LIBRARY, true);
 
 The images are rendered the first time that they are seen, in their own thread: neither the simulation nor the window wait for them.
 
+### Your folders
+
+**Add folder...**, at the left of the panel, adds a folder with models, such as a copy of
+[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie). The panel then shows the models (`.xml`) that are in it and
+inside its folders, and a double click adds one to the scene in a free place. From the code:
+
+```cpp
+sim.add_library_folder("/home/user/mujoco_menagerie");
+```
+
+- The image of a model is the `.png` file with its name, if there is one next to it (`go2.png` for `go2.xml`). Otherwise, it is
+  rendered.
+- The variants of a model, such as `go2.xml` and `go2_mjx.xml`, share an image. Select it, and choose one at the right, where the
+  panel also says how many bodies, degrees of freedom and actuators it has, or why it cannot be added.
+- The files named `scene*` are left out if the folder has others, since they are the same robot with a floor and lights.
+- Right-click the folder to read it again, if its files changed, or to remove it from the panel. Its files are never changed.
+
+`mujoco_editor` keeps the folders for the next time, with the recent files (see [Editor](#editor)).
+
 ## Undo and redo
 
 **Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z or Ctrl+Y), in the Edit menu, are for the changes of the scene made in the
@@ -192,6 +211,7 @@ window does the same as the function in each frame.
 | Save state, restore state | `get_state()`, `set_state()` |
 | File, Edit | `load_model()`, `save_model()`, `close_window()`, `undo()`, `redo()` |
 | Recent files and favorite folders | `get_recent_files()`, `clear_recent_files()`, `set_favorite_folder()`, `get_favorite_folders()`, `set_file_history()` |
+| The folders of the Library panel | `add_library_folder()`, `remove_library_folder()`, `get_library_folders()` |
 | Add, delete, duplicate, rename, move to another body, change an object | `edit_scene()` with the [scene builder](scene_builder.md#changing-objects) |
 | Gizmo and Pose fields: free and kinematic bodies | `set_base_pose()`, `set_body_pose()`; before the simulation starts, `set_initial_pose()` |
 | Gizmo and Pose fields: fixed bodies | `set_initial_pose()` |
@@ -275,7 +295,7 @@ file is opened, what you type searches in the folder. The keys:
 | Ctrl+F, Ctrl+L | Search, write the path |
 | Esc | Clear the search, or close the dialog |
 
-`mujoco_editor` keeps the recent files and the favorites for the next time, in `~/.config/mujoco_editor/files.txt` (Linux). Your own
+`mujoco_editor` keeps the recent files, the favorites and the folders of the library for the next time, in `~/.config/mujoco_editor/files.txt` (Linux). Your own
 programs write nothing, unless they call `sim.set_file_history(file)`.
 
 How bright a light is depends on its color, and the lights add up. **Intensity**, in the Properties panel of a light, makes its

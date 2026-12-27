@@ -246,7 +246,8 @@ public:
         PLOTS,
         NAVIGATION_GIZMO,
         MESSAGES,
-        LIBRARY  ///< the objects of SceneBuilder::add_asset(), with an image. Only an editor shows it at first
+        LIBRARY  ///< the objects of SceneBuilder::add_asset() and the models of add_library_folder(), with an image. Only an
+                 ///< editor shows it at first
     };
 
     /**
@@ -525,7 +526,11 @@ public:
     void clear_recent_files();
     void set_favorite_folder(const std::string& folder, const bool& flag);
     std::vector<std::string> get_favorite_folders() const;
-    void set_file_history(const std::string& file);  // keeps both between programs
+    // The folders with models (e.g., MuJoCo Menagerie) of its Library panel
+    void add_library_folder(const std::string& folder);
+    void remove_library_folder(const std::string& folder);
+    std::vector<std::string> get_library_folders() const;
+    void set_file_history(const std::string& file);  // keeps all of them between programs
     // The panels, as its View menu, and what is selected
     void set_panel_visible(const PANEL& panel, const bool& flag);
     bool is_panel_visible(const PANEL& panel) const;

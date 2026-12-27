@@ -3216,6 +3216,7 @@ public:
             case Action::ADD:  // they are a SceneEdit
             case Action::ADD_MESH:
             case Action::TEXTURE:
+            case Action::LIBRARY_FOLDER:
             case Action::NONE:
                 break;
             }
@@ -10685,7 +10686,51 @@ std::vector<std::string> Simulator::get_favorite_folders() const
 }
 
 /**
- * @brief Keep the recent files and the favorite folders in a file, to have them again the next time
+ * @brief Add a folder with models to the Library panel (see PANEL::LIBRARY), as its button "Add folder..."
+ * @param folder The folder, e.g., that of MuJoCo Menagerie. If it is already there, its models are read again.
+ *
+ * The panel shows the models (MJCF, .xml) that are in it and inside its folders, to add them to the scene. The variants of a
+ * model (e.g., go2.xml and go2_mjx.xml) are together, and the files named scene* are left out if there are others. The image of a
+ * model is the .png file with its name, if there is one next to it. Otherwise, it is rendered.
+ *
+ * The files are only read. It can be called before load_model().
+ * @throws std::invalid_argument If there is no such folder
+ */
+void Simulator::add_library_folder(const std::string& folder)
+{
+    std::error_code error;
+    if (folder.empty() || !std::filesystem::is_directory(folder, error))
+        throw std::invalid_argument("Bad call in Simulator::add_library_folder. There is no folder \"" + folder + "\".");
+    impl_->file_history_.set_library_folder(folder, true);
+#ifdef MUJOCO_STAGE_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->read_library_folder(FileHistory::absolute_path(folder));
+#endif
+}
+
+/**
+ * @brief Remove a folder of the Library panel (see add_library_folder()). Its files are not changed.
+ * @param folder The folder. It has no effect if it is not in the panel.
+ */
+void Simulator::remove_library_folder(const std::string& folder)
+{
+    if (folder.empty())
+        throw std::invalid_argument("Bad call in Simulator::remove_library_folder. The folder is empty.");
+    impl_->file_history_.set_library_folder(folder, false);
+}
+
+/**
+ * @brief The folders of the Library panel (see add_library_folder())
+ * @return Their absolute paths, in the order in which they were added. Some may not exist any more.
+ */
+std::vector<std::string> Simulator::get_library_folders() const
+{
+    return impl_->file_history_.library_folders();
+}
+
+/**
+ * @brief Keep the recent files, the favorite folders and those of the library in a file, to have them again the next time
  * @param file A text file, which only this function uses. It is created, with its folder, when there is something to keep.
  *        Empty: from now on, they are not written.
  *
