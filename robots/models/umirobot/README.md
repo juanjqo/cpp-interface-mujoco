@@ -81,7 +81,7 @@ Marques Marinho (the UMIRobot, its URDF and meshes), and Copyright (C) 2026 Juan
 
 This applies to the files in this directory, and to the library that has them inside,
 `dqrobotics_extensions::interface-mujoco-umirobot`: a program that links it and is distributed has to follow the GPL. The
-other libraries of cpp-interface-mujoco do not have them, and are under the LGPL-3.0-or-later.
+other libraries of mujoco_stage do not have them, and are under the LGPL-3.0-or-later.
 
 The printable mechanical files of the UMIRobot on Thingiverse (not used here) are under CC BY-NC-ND 4.0, as stated on
 its [website](https://mmmarinho.github.io/UMIRobot/).

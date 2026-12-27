@@ -3,7 +3,7 @@
 They are built with the library. To run them:
 
 ```shell
-cd ~/git/cpp-interface-mujoco/build/examples
+cd ~/git/mujoco_stage/build/examples
 ./joint_control
 ./site_poses
 ./reference_frames

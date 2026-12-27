@@ -3,9 +3,9 @@
 # the windows. Its name is the class of the windows (see DQ_MujocoLogo.h).
 [Desktop Entry]
 Type=Application
-Name=cpp-interface-mujoco
-Comment=Simulator of the programs that use cpp-interface-mujoco
+Name=mujoco_stage
+Comment=Simulator of the programs that use mujoco_stage
 Exec=true
-Icon=cpp-interface-mujoco
-StartupWMClass=cpp-interface-mujoco
+Icon=mujoco_stage
+StartupWMClass=mujoco_stage
 NoDisplay=true

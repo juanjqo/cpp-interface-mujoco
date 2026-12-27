@@ -1,8 +1,8 @@
 
 
-# cpp-interface-mujoco
+# mujoco_stage
 
-[![CI](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/cpp-interface-mujoco/actions/workflows/ci.yml)[![Docs](https://img.shields.io/badge/docs-GitHub_Pages-green)](https://juanjqo.github.io/cpp-interface-mujoco/)![Version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fcpp-interface-mujoco%2Fmain%2FCMakeLists.txt&search=%5Cn%5Cs%2BVERSION%20%28%5B0-9.%5D%2B%29&replace=%241&label=version&color=blue)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Built with](https://img.shields.io/badge/Built_with-555555)[![DQ Robotics](https://img.shields.io/badge/DQ_Robotics-blue)](https://github.com/dqrobotics/cpp)[![MuJoCo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fcpp-interface-mujoco%2Fmain%2Fdependencies.cmake&search=MUJOCO_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=MuJoCo&color=orange)](https://github.com/google-deepmind/mujoco)[![sas_core](https://img.shields.io/badge/sas__core-blue)](https://github.com/MarinhoLab/sas_cpp)[![Dear ImGui](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fcpp-interface-mujoco%2Fmain%2Fdependencies.cmake&search=IMGUI_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=Dear%20ImGui&color=blueviolet)](https://github.com/ocornut/imgui)[![ImPlot](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fcpp-interface-mujoco%2Fmain%2Fdependencies.cmake&search=IMPLOT_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=ImPlot&color=blueviolet)](https://github.com/epezent/implot)[![ImGuizmo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fcpp-interface-mujoco%2Fmain%2Fdependencies.cmake&search=IMGUIZMO_COMMIT%20%22%28%5B0-9a-f%5D%7B7%7D%29&replace=%241&label=ImGuizmo&color=blueviolet)](https://github.com/CedricGuillemet/ImGuizmo)[![ImOGuizmo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fcpp-interface-mujoco%2Fmain%2Fdependencies.cmake&search=IMOGUIZMO_COMMIT%20%22%28%5B0-9a-f%5D%7B7%7D%29&replace=%241&label=ImOGuizmo&color=blueviolet)](https://github.com/fknfilewalker/imoguizmo)[![Eigen](https://img.shields.io/badge/Eigen-3-blue)](https://eigen.tuxfamily.org)[![GLFW](https://img.shields.io/badge/GLFW-3-blue)](https://www.glfw.org)
+[![CI](https://github.com/juanjqo/mujoco_stage/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/mujoco_stage/actions/workflows/ci.yml)[![Docs](https://img.shields.io/badge/docs-GitHub_Pages-green)](https://juanjqo.github.io/mujoco_stage/)![Version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2FCMakeLists.txt&search=%5Cn%5Cs%2BVERSION%20%28%5B0-9.%5D%2B%29&replace=%241&label=version&color=blue)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Built with](https://img.shields.io/badge/Built_with-555555)[![DQ Robotics](https://img.shields.io/badge/DQ_Robotics-blue)](https://github.com/dqrobotics/cpp)[![MuJoCo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=MUJOCO_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=MuJoCo&color=orange)](https://github.com/google-deepmind/mujoco)[![sas_core](https://img.shields.io/badge/sas__core-blue)](https://github.com/MarinhoLab/sas_cpp)[![Dear ImGui](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMGUI_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=Dear%20ImGui&color=blueviolet)](https://github.com/ocornut/imgui)[![ImPlot](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMPLOT_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=ImPlot&color=blueviolet)](https://github.com/epezent/implot)[![ImGuizmo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMGUIZMO_COMMIT%20%22%28%5B0-9a-f%5D%7B7%7D%29&replace=%241&label=ImGuizmo&color=blueviolet)](https://github.com/CedricGuillemet/ImGuizmo)[![ImOGuizmo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMOGUIZMO_COMMIT%20%22%28%5B0-9a-f%5D%7B7%7D%29&replace=%241&label=ImOGuizmo&color=blueviolet)](https://github.com/fknfilewalker/imoguizmo)[![Eigen](https://img.shields.io/badge/Eigen-3-blue)](https://eigen.tuxfamily.org)[![GLFW](https://img.shields.io/badge/GLFW-3-blue)](https://www.glfw.org)
 
 
 ¡Feliz Navidad!
@@ -11,9 +11,15 @@
 
 ![The demo example in the viewer, with the GUI: a humanoid, two manipulators, two quadrupeds and a mobile manipulator in a warehouse, drawn with Filament, with their trails, a floating window with the camera of the hand of the mobile manipulator, and plots of the errors of the controllers](docs/images/demo.gif)
 
-An unofficial C++20 interface between [DQ Robotics](https://dqrobotics.github.io) and [MuJoCo](https://mujoco.org), with [Dear ImGui](https://github.com/ocornut/imgui).
+A C++ toolkit for [MuJoCo](https://mujoco.org) to build scenes, simulate and control robots in real time, and visualize,
+record and replay simulations, with a GUI based on [Dear ImGui](https://github.com/ocornut/imgui). Poses are represented
+as unit dual quaternions, using [DQ Robotics](https://dqrobotics.github.io).
 
 Programs that use the library can be written in C++17.
+
+> [!NOTE]
+> This project was called `cpp-interface-mujoco`. Its code keeps the previous names for now: the CMake package
+> `dqrobotics-interface-mujoco`, the namespace `DQ_robotics_extensions` and the classes `DQ_Mujoco...`.
 
 ## Features
 
@@ -54,8 +60,8 @@ sudo apt update && sudo apt install libdqrobotics
 Clone and install 
 
 ```shell
-git clone https://github.com/juanjqo/cpp-interface-mujoco.git
-cd cpp-interface-mujoco
+git clone https://github.com/juanjqo/mujoco_stage.git
+cd mujoco_stage
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # downloads MuJoCo: the first build takes a few minutes
 cmake --build build -j$(nproc)
 sudo cmake --install build && sudo ldconfig
@@ -136,7 +142,7 @@ pacing the loop works too.)
 | [Development](docs/development.md) | Running the tests, and building the documentation |
 
 The documentation of all the classes and methods is at
-[juanjqo.github.io/cpp-interface-mujoco](https://juanjqo.github.io/cpp-interface-mujoco/).
+[juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/).
 
 > [!WARNING]
 > <img src="https://github.com/juanjqo/capybara_toolkit/assets/23158313/2e0dbd2d-9b12-4930-9ffe-511d8270de03" alt="A capybara" width="250">
@@ -149,6 +155,6 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana. Licensed under the [LGPL-3.0-or-
 the [GPL-3.0](COPYING). The model of the UMIRobot, which is in a library of its own, is under the
 [GPL-3.0-or-later](robots/models/umirobot/LICENSE).
 
-This project uses [DQ Robotics](https://github.com/dqrobotics/cpp) but is not part of the DQ Robotics project. It also uses
-[MuJoCo](https://github.com/google-deepmind/mujoco) and other libraries: see
+This project uses [MuJoCo](https://github.com/google-deepmind/mujoco),
+[DQ Robotics](https://github.com/dqrobotics/cpp) and other libraries: see
 [Third-party software and licenses](docs/third_party.md).

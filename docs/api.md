@@ -1,7 +1,7 @@
 # API summary
 
 The documentation of each class and method, with all its details, is at
-[juanjqo.github.io/cpp-interface-mujoco](https://juanjqo.github.io/cpp-interface-mujoco/).
+[juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/).
 
 | Method | Description |
 |---|---|

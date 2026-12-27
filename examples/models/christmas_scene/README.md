@@ -5,7 +5,7 @@ robots: the bodies of the reindeer, the hat, the sled and the presents. They are
 renderer also shows them, without the relief, the metals, the light of the sky and most of the glow.
 
 Everything is made with the scripts of [`tools/christmas`](../../../tools/christmas), without files of others. It has the license of
-cpp-interface-mujoco (LGPL-3.0-or-later).
+mujoco_stage (LGPL-3.0-or-later).
 
 - `forest.xml` has the snow, the pines, the Christmas tree and the lights: the moon, those of the tree, and `night.ktx`, the light
   of the sky, which is also reflected in the metals.

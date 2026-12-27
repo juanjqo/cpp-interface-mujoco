@@ -4,7 +4,7 @@ The model of the example [`laboratory`](../../laboratory.cpp): a room of 7 x 6 x
 renderer also opens it, without the maps, the metals and most of the light.
 
 Everything is made with the scripts of [`tools/laboratory`](../../../tools/laboratory), without files of others, except Suzanne,
-the monkey of [Blender](https://www.blender.org). It has the license of cpp-interface-mujoco (LGPL-3.0-or-later).
+the monkey of [Blender](https://www.blender.org). It has the license of mujoco_stage (LGPL-3.0-or-later).
 
 How it looks real:
 

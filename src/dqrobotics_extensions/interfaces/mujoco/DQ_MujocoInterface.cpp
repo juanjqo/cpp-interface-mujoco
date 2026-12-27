@@ -2,9 +2,7 @@
 SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
-This file is part of cpp-interface-mujoco, an unofficial interface for C++20 between DQ Robotics
-and MuJoCo: https://github.com/juanjqo/cpp-interface-mujoco
-It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
+This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 
 The mouse and scroll callbacks are adapted from MuJoCo's sample/basic.cc,
 Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License, Version 2.0.
@@ -1125,7 +1123,7 @@ public:
                 const std::string model_name = m_->names;  // the first entry of the names buffer
                 if (!model_name.empty() && model_name != "MuJoCo Model")  // MuJoCo's default name
                     title = model_name + " - ";
-                title += "cpp-interface-mujoco " + DQ_MujocoInterface::get_version();
+                title += "mujoco_stage " + DQ_MujocoInterface::get_version();
             }
             initialize(window_width_, window_height_, title);
         }
@@ -3250,7 +3248,7 @@ public:
         }
         const std::string name = std::filesystem::path(replay_ ? replay_->file() : document_file_).filename().string();
         const std::string title = (name.empty() ? "New scene" : name) + (modified ? " *" : "")
-                                  + " - " + (window_title_.empty() ? "cpp-interface-mujoco" : window_title_);
+                                  + " - " + (window_title_.empty() ? "mujoco_stage" : window_title_);
         if (title != document_title_)
             glfwSetWindowTitle(window_, title.c_str());
         document_title_ = title;

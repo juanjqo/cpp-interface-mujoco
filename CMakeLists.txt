@@ -42,9 +42,9 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(dqrobotics-interface-mujoco
-        VERSION 1.15.3
-        DESCRIPTION "An unofficial DQ Robotics interface for C++20 to interact with Mujoco."
-        HOMEPAGE_URL "https://github.com/juanjqo/cpp-interface-mujoco"
+        VERSION 1.16.0
+        DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
+        HOMEPAGE_URL "https://github.com/juanjqo/mujoco_stage"
         LANGUAGES CXX)
 
 # The public headers only use C++17, so that the programs that use this library can be in C++17
@@ -298,9 +298,9 @@ endif()
 
 # The icon of the windows in the docks of Linux desktops
 if(UNIX AND NOT APPLE)
-    install(FILES resources/cpp-interface-mujoco.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES resources/mujoco_stage.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES docs/images/logo.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
-            RENAME cpp-interface-mujoco.svg)
+            RENAME mujoco_stage.svg)
 endif()
 
 # Generic robots library: dqrobotics_extensions::interface-mujoco-generic-robots (same export set)
