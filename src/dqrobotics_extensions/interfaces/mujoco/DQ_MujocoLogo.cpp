@@ -3,7 +3,6 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
-It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
 */
 
 #include "DQ_MujocoLogo.h"

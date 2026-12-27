@@ -3,7 +3,6 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
-It uses DQ Robotics (https://dqrobotics.github.io) but is not part of DQ Robotics.
 */
 
 #include "DQ_MujocoGui.h"
@@ -7349,8 +7348,7 @@ void MujocoGui::_about_window()
         ImGui::SameLine(0, 14 * content_scale_);
         ImGui::BeginGroup();
         ImGui::TextColored(color(ACCENT), "mujoco_stage %s", DQ_MUJOCO_VERSION);
-        ImGui::TextUnformatted("A C++ toolkit for MuJoCo to build scenes, and simulate and visualize robots.\n"
-                               "It uses DQ Robotics but is not part of it.");
+        ImGui::TextUnformatted("A C++ toolkit for MuJoCo to build scenes, and simulate and visualize robots.");
         link("https://github.com/juanjqo/mujoco_stage");
         ImGui::Spacing();
         ImGui::TextUnformatted("Copyright (C) 2025-2026 Juan Jose Quiroz Omana\n"

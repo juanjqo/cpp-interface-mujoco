@@ -155,6 +155,6 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana. Licensed under the [LGPL-3.0-or-
 the [GPL-3.0](COPYING). The model of the UMIRobot, which is in a library of its own, is under the
 [GPL-3.0-or-later](robots/models/umirobot/LICENSE).
 
-This project uses [DQ Robotics](https://github.com/dqrobotics/cpp) but is not part of the DQ Robotics project. It also uses
-[MuJoCo](https://github.com/google-deepmind/mujoco) and other libraries: see
+This project uses [MuJoCo](https://github.com/google-deepmind/mujoco),
+[DQ Robotics](https://github.com/dqrobotics/cpp) and other libraries: see
 [Third-party software and licenses](docs/third_party.md).
