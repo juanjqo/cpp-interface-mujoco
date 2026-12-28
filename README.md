@@ -29,6 +29,9 @@ Programs that use the library can be written in C++17.
 - **Scene builder**: floors, terrains, lights, objects, meshes and robots placed in code, also while the simulation runs
 - **[Assets](docs/scene_builder.md#assets)**: tables, chairs, shelves, cardboard boxes, floors, glassware, a laboratory, a warehouse and more, ready to use
   in the code and in the editor
+- **[Your own folders of models](docs/gui.md#library)**: click **Add folder...** in the Library panel of the editor, and add its models with
+  a double click. For example, a copy of [mujoco_menagerie](https://github.com/google-deepmind/mujoco_menagerie), or of
+  [mujoco_stage_assets](https://github.com/juanjqo/mujoco_stage_assets), which has more objects and environments
 - **[Realistic images](docs/gui.md#realistic-images)** with [Filament](https://github.com/google/filament)
 - **Record and replay**: keep a simulation in a file, and see it again from any instant and point of view, or export it to CSV
 - **GUI and editor**: inspect and move the robots, plot signals, record videos, and edit models with `mujoco_stage_editor`
