@@ -3744,12 +3744,12 @@ void MujocoGui::_replay_bar(const Frame& frame, const float view_rect[4])
 
         // What fits
         const float spacing = style.ItemSpacing.x;
-        auto text_width = [&](const char* text) { return ImGui::CalcTextSize(text).x + spacing; };
+        auto text_width = [&](const char* text) { return ImGui::CalcTextSize(text, nullptr, true).x + spacing; };
         auto button_width = [&](const char* text) { return text_width(text) + 2 * style.FramePadding.x; };
         char longest_time[64];
         std::snprintf(longest_time, sizeof(longest_time), "%.2f / %.2f s", replay.duration, replay.duration);
         const float time_width = text_width(longest_time);
-        const float speed_width = button_width("-0.25x");
+        const float speed_width = std::max(button_width("-0.25x"), button_width(speed));
         const float smallest = 5 * ImGui::GetFontSize();
         const char* continue_text = "Continue from here";
         const float left = ImGui::GetContentRegionAvail().x - ICON_BUTTON_WIDTH * ImGui::GetFrameHeight() - spacing;
@@ -3813,6 +3813,18 @@ void MujocoGui::_replay_bar(const Frame& frame, const float view_rect[4])
                 ImGui::Separator();
                 if (ImGui::MenuItem("Backwards", nullptr, sign < 0))
                     set_speed(-replay.speed);
+                ImGui::Separator();
+                // Any other one
+                double custom = replay.speed;
+                ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x, 5 * ImGui::GetFontSize()));
+                if (ImGui::InputDouble("##custom", &custom, 0, 0, "%.4gx",
+                                       ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll))
+                {
+                    if (custom != 0)  // with 0, it stays as it was
+                        set_speed(std::copysign(std::clamp(std::abs(custom), 0.01, 100.0), custom));
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SetItemTooltip("Write any speed from 0.01 to 100, and press Enter. Negative: backwards");
                 ImGui::EndPopup();
             }
             ImGui::SameLine();

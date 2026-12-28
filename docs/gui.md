@@ -450,7 +450,8 @@ In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulka
 status bar shows a red dot meanwhile. **Replay the last recording** shows it again, with a bar below the 3D view:
 
 - the slider goes to any instant. With the simulation paused, Left and Right move one step;
-- the button with the speed makes it slower or faster, or plays it backwards;
+- the button with the speed makes it slower or faster, or plays it backwards. For a speed that is not in its list, write it below, from
+  0.01 to 100 (negative: backwards), and press Enter;
 - **Continue from here** leaves the recording, and simulates from that instant.
 
 The 3D view, the plots, the sensors and the profiler work as in a simulation, but nothing can be moved. **Save the replay as .csv**
