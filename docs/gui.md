@@ -187,6 +187,8 @@ sim.add_library_folder("/home/user/mujoco_menagerie");
 - The variants of a model, such as `go2.xml` and `go2_mjx.xml`, share an image. Select it, and choose one at the right, where the
   panel also says how many bodies, degrees of freedom and actuators it has, or why it cannot be added.
 - The files named `scene*` are left out if the folder has others, since they are the same robot with a floor and lights.
+- A file named `environment_*`, such as `environment_kitchen.xml`, is an [environment](scene_builder.md#environments), and is also in the
+  category **Environments**. It is added at the origin, and replaces the floor and the lights of the scene.
 - Right-click the folder to read it again, if its files changed, or to remove it from the panel. Its files are never changed.
 
 `mujoco_stage_editor` keeps the folders for the next time, with the recent files (see [Editor](#editor)).

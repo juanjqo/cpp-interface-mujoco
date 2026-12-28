@@ -35,4 +35,13 @@ struct LibraryModel
  */
 std::vector<LibraryModel> find_library_models(const std::string& folder, const std::atomic<bool>& stop);
 
+/**
+ * @brief is_environment_file returns whether a model is an environment, by the name of its file: environment_*.xml, as those of the
+ *        assets of the library. It is a complete place in one body, with its floor and its lights.
+ */
+bool is_environment_file(const std::string& file);
+
+/// The name of an environment without its prefix: kitchen, for environment_kitchen. Other names stay as they are
+std::string without_environment_prefix(const std::string& name);
+
 }  // namespace mujoco_stage

@@ -375,12 +375,14 @@ bool is_shown(const Action& action, const std::filesystem::path& file)
 }
 
 /**
- * @brief name_of_model is the name of a file, or that of its folder for the files scene.xml, etc. of many robots.
+ * @brief name_of_model is the name of a file, or that of its folder for the files scene.xml, etc. of many robots. That of an
+ *        environment has no prefix, as when it is an asset.
  */
 std::string name_of_model(const std::filesystem::path& file)
 {
     const std::string name = file.stem().string(), folder = file.parent_path().filename().string();
-    return (name.rfind("scene", 0) == 0 || name == "robot" || name == "model") && !folder.empty() ? folder : name;
+    return (name.rfind("scene", 0) == 0 || name == "robot" || name == "model") && !folder.empty() ? folder
+           : without_environment_prefix(name);
 }
 
 /**
@@ -2446,6 +2448,9 @@ void MujocoGui::_add_model_window(const Frame& frame)
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 30 * em);
     if (model.is_mesh)
         ImGui::TextWrapped("It collides as its convex hull: without its holes. Its colors and textures are not used.");
+    else if (is_environment_file(model.file))
+        ImGui::TextWrapped("The names of its bodies, joints, etc. start with \"%s_\". It replaces the floor and the lights of the scene.",
+                           model.name);
     else
         ImGui::TextWrapped("The names of its bodies, joints, etc. start with \"%s_\". Its floor, its lights and its cameras are not added.",
                            model.name);
@@ -5895,7 +5900,7 @@ void MujocoGui::_update_library_drag(const Frame& frame, const float view_rect[4
     {
         if (drag.dropped)
         {
-            _add_library_item(frame.cam, *item);
+            _add_library_item(frame.cam, *item, drag.file);
             drag = LibraryDrag();
         }
         return;
@@ -7748,7 +7753,9 @@ void MujocoGui::_update_library_folders(ThumbnailRenderer* thumbnails)
             {
                 LibraryItem item;
                 item.object = model.files.front();
-                item.label = std::move(model.name);
+                const bool is_environment = is_environment_file(item.object);
+                item.label = is_environment ? asset_label(without_environment_prefix(model.name)) : std::move(model.name);
+                item.category = is_environment ? 3 : 0;
                 item.description = std::filesystem::path(item.object).lexically_relative(source.folder).string();
                 item.folder = source.folder;
                 item.files = std::move(model.files);

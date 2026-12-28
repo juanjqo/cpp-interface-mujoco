@@ -7,6 +7,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 #include "Thumbnails.h"
 #include "ContextUse.h"
+#include "LibraryFolder.h"
 #include "Messages.h"
 #include "Preview.h"
 #include "Recording.h"
@@ -89,7 +90,7 @@ void place_camera(const mjModel* m, const std::string& object, const bool& has_b
 {
     camera.type = mjCAMERA_FREE;
     camera.azimuth = 133;
-    if (object.rfind("environment_", 0) == 0)
+    if (object.rfind("environment_", 0) == 0 || is_environment_file(object))  // an asset, or a file
     {
         double size = 3;  // the shortest half side of its floor
         for (int g = 0; g < m->ngeom; g++)

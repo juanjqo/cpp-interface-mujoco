@@ -218,6 +218,9 @@ sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);  // see is_renderer_availabl
 - It can be moved, but not turned: part of its light is an image of what is around, which does not turn with it.
 - An asset whose name starts with `environment_` is an environment. Those with an image light (`<light type="image">`) let the editor
   place the other objects inside them.
+- Your own can be in a file named `environment_*.xml`, with its floor and its lights in the body `object`, as those of the folder `assets`.
+  The [Library panel](gui.md#your-folders) adds it in place of the floor and the lights of the scene. `add_model_from_file()` adds it too,
+  but it replaces nothing.
 
 ## Changing objects
 

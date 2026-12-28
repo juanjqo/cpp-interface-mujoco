@@ -26,6 +26,7 @@ constexpr int MAX_DEPTH = 5;
 constexpr int MAX_FOLDERS = 5000;
 constexpr std::size_t MAX_MODELS = 2000;
 constexpr std::uintmax_t MAX_FILE_SIZE = 20'000'000;  // bytes. The meshes are in other files
+const std::string ENVIRONMENT_PREFIX = "environment_";
 
 std::string lower_case(std::string text)
 {
@@ -136,6 +137,20 @@ std::vector<LibraryModel> find_library_models(const std::string& folder, const s
             model.name = parent + " " + model.name;
     }
     return models;
+}
+
+bool is_environment_file(const std::string& file)
+{
+    const fs::path path(file);
+    const std::string name = path.stem().string();
+    return lower_case(path.extension().string()) == ".xml" && name.size() > ENVIRONMENT_PREFIX.size()
+           && name.rfind(ENVIRONMENT_PREFIX, 0) == 0;
+}
+
+std::string without_environment_prefix(const std::string& name)
+{
+    return name.size() > ENVIRONMENT_PREFIX.size() && name.rfind(ENVIRONMENT_PREFIX, 0) == 0
+           ? name.substr(ENVIRONMENT_PREFIX.size()) : name;
 }
 
 }  // namespace mujoco_stage

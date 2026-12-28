@@ -352,6 +352,7 @@ public:
         std::vector<int> geometries;
         std::vector<std::array<float, 4>> colors;  // to undo it, and the two above: those that all its geometries had
         // ADD_MODEL: its names start with name and "_". Its place is the first free one near pos, unless it has_pose.
+        // An environment (see is_environment_file()) is at the origin, and replaces the floor and the lights of the scene.
         std::string file;
         std::shared_ptr<const RobotDescription> robot;  // instead of file
         std::vector<std::string> bodies;  // those that were added to the world

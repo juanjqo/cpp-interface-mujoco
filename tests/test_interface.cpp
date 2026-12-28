@@ -1386,6 +1386,18 @@ static void scene_builder_environments()
         mi.get_light_properties("place_around");  // it throws if there is none
     }
     CHECK(environments >= 2);
+
+    // From a file, its floor and its lights are also those of its body
+    const TestDirectory folder("mujoco_stage_test_environment");
+    const std::string file = (folder.path / "environment_room.xml").string();
+    std::ofstream(file) << "<mujoco><worldbody><body name='object'><geom name='ground' type='plane' size='3 3 .1'/>"
+                           "<light name='lamp' pos='0 0 2'/></body></worldbody></mujoco>";
+    SceneBuilder from_file;
+    CHECK(from_file.add_model_from_file(file, "room_") == std::vector<std::string>{"room_object"});
+    auto has = [&](const std::string& name) { return from_file.build().xml.find("name=\"" + name + "\"") != std::string::npos; };
+    CHECK(has("room_lamp") && has("room_ground"));
+    from_file.remove("room_object");
+    CHECK(!has("room_lamp") && !has("room_ground"));
     for (const std::string expected : {"environment_laboratory", "environment_warehouse_a"})
         CHECK(std::count(names.begin(), names.end(), expected) == 1);
     SceneBuilder scene;
@@ -8174,6 +8186,16 @@ static void library_folders()
     CHECK(found == expected);
     CHECK(find_library_models(library, std::atomic<bool>(true)).empty());
     CHECK_THROWS(std::runtime_error, find_library_models(library + "/none", stop));
+
+    // The environments, by the name of the file, and not by that of its folder
+    for (const std::string file : {"environment_kitchen.xml", "/home/user/kitchen/environment_kitchen_night.XML"})
+        CHECK(is_environment_file(file));
+    for (const std::string file : {"", "kitchen.xml", "environment_.xml", "environment.xml", "environment_kitchen", "environment_a.obj",
+                                   "my_environment_a.xml", "environment_a/table.xml"})
+        CHECK(!is_environment_file(file));
+    CHECK(without_environment_prefix("environment_warehouse_a") == "warehouse_a");
+    for (const std::string name : {"", "table", "environment_", "my_environment_a"})
+        CHECK(without_environment_prefix(name) == name);
 
     // The list, without a window
     using Files = std::vector<std::string>;
