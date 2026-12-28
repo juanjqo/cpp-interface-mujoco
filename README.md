@@ -80,6 +80,19 @@ Then run an [example](docs/examples.md):
 cd build/examples && ./demo
 ```
 
+### Windows
+
+The support of Windows is experimental: see [how to build it](docs/installation.md#windows). Smart App Control, of Windows 11,
+can block the programs that you build, since they are not signed. To turn it off:
+
+1. Open **Windows Security** from the Start menu.
+2. Go to **App & browser control** > **Smart App Control settings**.
+3. Select **Off**.
+
+> [!WARNING]
+> This removes a protection from the whole computer, not only for these programs. Turn it on again in the same place when you
+> finish. Some versions of Windows 11 only let you do it after reinstalling Windows: read the message before you accept.
+
 ## Usage
 
 ```cmake
