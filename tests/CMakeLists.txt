@@ -213,12 +213,14 @@ set(TESTS
     element_properties
     light_intensity
     integrators
+    timesteps
     messages
     change_objects
     large_scene_in_window
     window_functions_without_window
     gui_functions_in_window
     library_panel_in_window
+    physics_panel_in_window
     library_folders_in_window
     library_robots_in_window
 )
@@ -273,6 +275,7 @@ set_tests_properties(
     large_scene_in_window
     gui_functions_in_window
     library_panel_in_window
+    physics_panel_in_window
     library_folders_in_window
     library_robots_in_window
     PROPERTIES LABELS window

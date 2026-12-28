@@ -19,6 +19,7 @@ The documentation of each class and method, with all its details, is at
 | `get_version()` | (static) Version of the library (major.minor.patch), defined in `CMakeLists.txt` |
 | `get_simulation_time()` | Simulation time in seconds |
 | `set_integrator(integrator)` / `get_integrator()` | [How MuJoCo computes each step](simulation.md#integrator): `SceneBuilder::INTEGRATOR::EULER`, `RK4`, `IMPLICIT` or `IMPLICITFAST` |
+| `set_timestep(dt)` / `get_timestep()` | [The simulated time of each step](simulation.md#timestep), in seconds |
 | `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless) |
 | `close_window()` | Close the window, as its close button |
 | `undo()` / `redo()` | Undo or redo the last change of the scene made in the GUI; `false` if there is none (see [Undo and redo](gui.md#undo-and-redo)) |

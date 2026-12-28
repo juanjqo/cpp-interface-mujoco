@@ -7229,6 +7229,86 @@ static void integrators()
     mi.stop_simulation();
 }
 
+// The timestep: that of each step, after an edit, in a file, while the simulation runs, and with a recording
+static void timesteps()
+{
+    const std::filesystem::path folder = empty_folder("timesteps");
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.get_timestep());
+    CHECK_THROWS(std::runtime_error, mi.set_timestep(0.001));
+
+    SceneBuilder scene;
+    scene.add_sphere("ball", 1 + 0.5*E_*(100*k_), 0.1);
+    mi.load_model(scene.build());
+    CHECK(mi.get_timestep() == 0.002);
+    for (const double wrong : {0.0, -0.001, std::nan(""), HUGE_VAL})
+    {
+        CHECK_THROWS(std::invalid_argument, mi.set_timestep(wrong));
+        CHECK_THROWS(std::invalid_argument, scene.set_timestep(wrong));
+    }
+    CHECK(mi.get_timestep() == 0.002);
+
+    auto time_of_a_step = [&]() {
+        const double t = mi.get_simulation_time();
+        mi.trigger_next_simulation_step();
+        return mi.get_simulation_time() - t;
+    };
+    CHECK(std::abs(time_of_a_step() - 0.002) < 1e-12);
+    mi.set_timestep(0.0005);
+    CHECK(mi.get_timestep() == 0.0005);
+    CHECK(std::abs(mi.get_simulation_time() - 0.002) < 1e-12);  // the state is the same
+    CHECK(std::abs(time_of_a_step() - 0.0005) < 1e-12);
+
+    // It is part of the model
+    mi.edit_scene([](SceneBuilder& b) { b.add_site("a", DQ(1), 0.01); });
+    CHECK(mi.get_timestep() == 0.0005);
+    const std::string saved = (folder / "saved.xml").string();
+    mi.save_model(saved);
+    Simulator other(HEADLESS);
+    other.load_model(saved);
+    CHECK(other.get_timestep() == 0.0005);
+    mi.edit_scene([](SceneBuilder& b) { b.set_timestep(0.004); });
+    CHECK(mi.get_timestep() == 0.004);
+
+    // While it runs: it continues
+    mi.start_simulation();
+    for (const double timestep : {0.001, 0.02, 0.1, 0.005})
+    {
+        const double before = mi.get_simulation_time();
+        mi.set_timestep(timestep);
+        CHECK(mi.get_timestep() == timestep);
+        CHECK(mi.is_simulation_running());
+        const double t = mi.get_simulation_time();
+        CHECK(t >= before);
+        for (int i = 0; i < 1000 && mi.get_simulation_time() <= t; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(mi.get_simulation_time() > t);
+    }
+    mi.stop_simulation();
+    mi.set_timestep(0.002);
+    CHECK(!mi.is_simulation_running());
+
+    // A recording has only one: it goes on with the same one, and ends with another one
+    const std::string file = (folder / "a.mjrec").string();
+    mi.start_state_recording(file);
+    const double start = mi.get_simulation_time();
+    for (int i = 0; i < 10; i++)
+        mi.trigger_next_simulation_step();
+    mi.set_timestep(0.002);
+    CHECK(mi.is_state_recording());
+    mi.set_timestep(0.003);
+    CHECK(!mi.is_state_recording());
+    CHECK(mi.get_messages().back().type == Simulator::MESSAGE::WARNING);
+    mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_simulation_time() - start - 0.023) < 1e-9);
+    mi.load_state_recording(file);
+    CHECK(mi.get_timestep() == 0.002);
+    CHECK_THROWS(std::runtime_error, mi.set_timestep(0.001));
+    mi.end_replay();
+    mi.set_timestep(0.001);
+    CHECK(mi.get_timestep() == 0.001);
+}
+
 // The intensity of the lights, which scales their colors: at once, after an edit, and in a file
 static void light_intensity()
 {
@@ -8838,6 +8918,44 @@ static void library_panel_in_window()
     CHECK(glfw_errors == 0);
 }
 
+// The Physics panel, which only an editor has
+static void physics_panel_in_window()
+{
+    using PANEL = Simulator::PANEL;
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    SceneBuilder scene("physics");
+    scene.add_floor();
+    Simulator mi;
+    mi.load_model(scene.build());
+    CHECK(!mi.is_panel_visible(PANEL::PHYSICS));
+    mi.set_panel_visible(PANEL::PHYSICS, true);  // the code of a program decides its physics
+    CHECK(!mi.is_panel_visible(PANEL::PHYSICS));
+
+    mi.set_editor_enabled(true);
+    CHECK(mi.is_panel_visible(PANEL::PHYSICS));
+    show_for(mi, 0.1);
+    mi.set_panel_visible(PANEL::PHYSICS, false);
+    CHECK(!mi.is_panel_visible(PANEL::PHYSICS));
+    show_for(mi, 0.05);
+    mi.reset_panels();
+    CHECK(mi.is_panel_visible(PANEL::PHYSICS));
+
+    // It is drawn while what it shows changes
+    mi.start_simulation();
+    mi.set_integrator(SceneBuilder::INTEGRATOR::RK4);
+    mi.set_timestep(0.001);
+    show_for(mi, 0.1);
+    CHECK(!mi.undo());  // only what the user changes can be undone
+    CHECK(mi.get_integrator() == SceneBuilder::INTEGRATOR::RK4);
+    CHECK(mi.get_timestep() == 0.001);
+    mi.set_editor_enabled(false);
+    CHECK(!mi.is_panel_visible(PANEL::PHYSICS));
+    show_for(mi, 0.05);
+    CHECK(glfw_errors == 0);
+}
+
 // The folders of the Library panel: the images and the details of their models
 static void library_folders_in_window()
 {
@@ -9357,6 +9475,7 @@ int main(int argc, char** argv)
         {"element_properties", element_properties},
         {"light_intensity", light_intensity},
         {"integrators", integrators},
+        {"timesteps", timesteps},
         {"messages", messages},
         {"change_objects", change_objects},
         {"large_scene_in_window", large_scene_in_window},
@@ -9367,6 +9486,7 @@ int main(int argc, char** argv)
         {"screens_change_in_window", screens_change_in_window},
 #endif
         {"library_folders_in_window", library_folders_in_window},
+        {"physics_panel_in_window", physics_panel_in_window},
     };
 
     std::vector<std::string> selected;

@@ -41,6 +41,22 @@ sim.set_integrator(SceneBuilder::INTEGRATOR::RK4);
 - **`EULER`**: the default of MuJoCo, so that of the files that do not have one.
 - **`IMPLICIT`**: as `IMPLICITFAST`, with more terms in its derivatives. It is slower.
 
+## Timestep
+
+It is the simulated time of each step, 0.002 s by default. `set_timestep()` changes that of the loaded model, also while the simulation
+runs, and the scene builder has the same function for a new scene:
+
+```cpp
+sim.set_timestep(0.001);
+```
+
+With a smaller one, the simulation is more accurate and more stable, e.g., with stiff contacts, but it needs more steps for the same
+time. If the computer cannot keep up with real time, `get_real_time_factor()` is below 1.
+
+In stepped mode, each `trigger_next_simulation_step()` advances the new timestep: change also the period of your loop, if it has one.
+
+The **Physics** panel of the [editor](gui.md#editor) changes the integrator and the timestep. In a program, its code decides them.
+
 ## Save and restore the state
 
 `get_state()` keeps an instant of the simulation, and `set_state()` goes back to it as many times as you want. For example, to
@@ -98,8 +114,8 @@ forgot to read, with the same functions as in a simulation.
   a UR5e and 35 MB for a Unitree G1, plus the meshes of the model.
 - **If the disk is too slow**, a simulation in real time does not wait: after about 10 s of delay, steps are left out, and the **Messages**
   panel says how many. In stepped mode, the program waits, so that nothing is lost.
-- **`edit_scene()` and `load_model()` end the recording**, with a warning. What was recorded until then can be replayed, also if
-  the program crashes.
+- **`edit_scene()`, `set_timestep()` and `load_model()` end the recording**, with a warning. What was recorded until then can be
+  replayed, also if the program crashes.
 - After a jump, the plots and the trails show the last 10 s before that instant.
 - After `end_replay()`, the wrenches of `set_external_wrench()` are not applied any more: give them again.
 - The exact values need the same version of MuJoCo. With another one, the replay is similar.

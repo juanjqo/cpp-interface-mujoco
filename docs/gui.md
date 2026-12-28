@@ -22,7 +22,8 @@ contact forces, frames, labels, groups, ...). The **Profiler** shows what takes 
 (the average is also a line in the chart), and the number of contacts,
 constraints and solver iterations. It measures the physics, not the program. **Plots** draws joints, sensors and signals
 of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). **Library** has
-the objects that can be added, with their images (see [Library](#library)). The panels can be moved, docked elsewhere
+the objects that can be added, with their images (see [Library](#library)). An editor also has **Physics**, with the integrator and the
+timestep of the model (see [Editor](#editor)). The panels can be moved, docked elsewhere
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
 [Cameras](sensors_and_cameras.md#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About mujoco_stage), and
@@ -196,10 +197,11 @@ sim.add_library_folder("/home/user/mujoco_menagerie");
 ## Undo and redo
 
 **Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z or Ctrl+Y), in the Edit menu, are for the changes of the scene made in the
-window: what was added, duplicated, deleted, renamed or moved to another body, and the new poses and properties. The simulation goes on, and
+window: what was added, duplicated, deleted, renamed or moved to another body, the new poses and properties, and the integrator and
+the timestep of the Physics panel. The simulation goes on, and
 what was deleted comes back as it was. They do not undo the motion of the simulation, nor the joints and the free bodies
 that were moved by hand after it started. When the program changes the scene (`edit_scene()`, `set_initial_pose()`,
-`set_site_properties()`, ...), the previous changes can no longer be undone. `sim.undo()` and `sim.redo()` do the same from the code.
+`set_site_properties()`, `set_timestep()`, ...), the previous changes can no longer be undone. `sim.undo()` and `sim.redo()` do the same from the code.
 
 ## Trails
 
@@ -252,6 +254,7 @@ window does the same as the function in each frame.
 | Pose and values of a site, a camera or a light | `set_site_properties()`, `set_camera_properties()`, `set_light_properties()`, `set_light_intensity()` |
 | Ctrl + drag while the simulation runs | `set_external_wrench()`, with the force that you compute, expressed in the body frame |
 | Joints panel | `set_joint_positions()` |
+| Physics panel, only in an editor | `set_integrator()`, `set_timestep()` |
 | Harness | `set_harness()` |
 | Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
 | Camera menu, mouse and navigation gizmo | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
@@ -335,6 +338,9 @@ file is opened, what you type searches in the folder. The keys:
 How bright a light is depends on its color, and the lights add up. **Intensity**, in the Properties panel of a light, makes its
 color brighter or darker. **Visualization > Headlight** does it with the light that moves with the camera, and turns it off at 0.
 Both are saved with the model (see [Lights](visualization.md#lights)).
+
+The **Physics** panel has the [integrator](simulation.md#integrator) and the [timestep](simulation.md#timestep), which are also saved
+with the model. Drag the timestep, or double-click to type it. Both changes can be undone.
 
 The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a
 light, a floor and a background for those models, so that they can be seen well. They are only a preview: they are not saved,
@@ -444,7 +450,8 @@ In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulka
 status bar shows a red dot meanwhile. **Replay the last recording** shows it again, with a bar below the 3D view:
 
 - the slider goes to any instant. With the simulation paused, Left and Right move one step;
-- the button with the speed makes it slower or faster, or plays it backwards;
+- the button with the speed makes it slower or faster, or plays it backwards. For a speed that is not in its list, write it below, from
+  0.01 to 100 (negative: backwards), and press Enter;
 - **Continue from here** leaves the recording, and simulates from that instant.
 
 The 3D view, the plots, the sensors and the profiler work as in a simulation, but nothing can be moved. **Save the replay as .csv**

@@ -246,8 +246,9 @@ public:
         PLOTS,
         NAVIGATION_GIZMO,
         MESSAGES,
-        LIBRARY  ///< the objects of SceneBuilder::add_asset() the models of add_library_folder() and the robots of
-                 ///< add_library_robot(), with an image. Only an editor shows it at first
+        LIBRARY,  ///< the objects of SceneBuilder::add_asset() the models of add_library_folder() and the robots of
+                  ///< add_library_robot(), with an image. Only an editor shows it at first
+        PHYSICS   ///< the integrator and the timestep of the model. Only an editor has it (see set_editor_enabled())
     };
 
     /**
@@ -473,6 +474,9 @@ public:
     // How MuJoCo computes each step. RK4 is the most accurate one for bodies that turn freely, e.g., in space
     void set_integrator(const SceneBuilder::INTEGRATOR& integrator);
     SceneBuilder::INTEGRATOR get_integrator() const;
+    // The simulated time of each step, in seconds. It ends the recording of the simulation, if there is one
+    void set_timestep(const double& timestep);
+    double get_timestep() const;
 
     // Processes the window events: call it regularly from the main thread (e.g., as the loop condition)
     bool should_close_window() const;
