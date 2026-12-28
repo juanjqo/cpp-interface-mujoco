@@ -1,17 +1,14 @@
-# The demo of compose.yaml on Windows 11 with a GPU, which draws the window. It runs in WSL 2, with Docker Engine and
-# its Compose plugin installed in Ubuntu (not Docker Desktop), and the usual driver of the GPU, only in Windows:
-# https://github.com/microsoft/wslg/blob/main/samples/container/Containers.md
+# The demo of compose.yaml on Windows 11. It runs in WSL 2, which shows the window (WSLg), with Docker Engine and its
+# Compose plugin installed in Ubuntu (not Docker Desktop).
 #
 # From this folder, in the terminal of Ubuntu:
 #   docker compose -f compose.windows.yaml up --build
 # or in PowerShell:
 #   wsl -d Ubuntu-24.04 docker compose -f compose.windows.yaml up --build
 #
-# WSL has no OpenGL driver of NVIDIA nor AMD: the Mesa of the image draws with Direct3D 12 (d3d12), on the GPU of
-# Windows. So the NVIDIA Container Toolkit is not needed. With more than one GPU, choose it with a part of its name:
-#   GPU=AMD docker compose -f compose.windows.yaml up --build
-#
-# The realistic images (Filament) are drawn without the GPU: the Mesa of Ubuntu 24.04 has no Vulkan driver for WSL.
+# The window is drawn in software, by the Mesa of the image, also if the computer has a GPU. WSL has no OpenGL driver of
+# NVIDIA nor AMD: Mesa can only use the GPU through Direct3D 12 (d3d12), which is slower here. With an RTX 5060, the demo
+# (./demo classic) runs at 1 frame per second with it, and at about 10 in software.
 
 services:
   demo:
@@ -19,10 +16,4 @@ services:
       file: compose.yaml
       service: demo
     environment:
-      LD_LIBRARY_PATH: /usr/lib/wsl/lib  # the libraries of Direct3D 12, from Windows
-      GALLIUM_DRIVER: d3d12              # do not fall back to drawing in software
-      MESA_D3D12_DEFAULT_ADAPTER_NAME: ${GPU:-NVIDIA}
-    devices:
-      - /dev/dxg:/dev/dxg
-    volumes:
-      - /usr/lib/wsl:/usr/lib/wsl:ro
+      GALLIUM_DRIVER: llvmpipe  # in software, not d3d12

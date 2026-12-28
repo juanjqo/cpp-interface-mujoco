@@ -193,17 +193,16 @@ docker compose -f compose.gpu.yaml up --build
 
 If the X server refuses the connection, run `xhost +local:root` first.
 
-Windows 11, with a GPU: install [WSL 2](https://learn.microsoft.com/windows/wsl/install) with Ubuntu, and
+Windows 11: install [WSL 2](https://learn.microsoft.com/windows/wsl/install) with Ubuntu, and
 [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) with its Compose plugin in that Ubuntu (not Docker Desktop).
-The driver of the GPU is the one of Windows: do not install another one in Ubuntu. Then, in the terminal of Ubuntu:
+Then, in the terminal of Ubuntu:
 
 ```shell
 cd ~/git/mujoco_stage/docker
 docker compose -f compose.windows.yaml up --build
 ```
 
-It draws the window on an NVIDIA GPU, with Direct3D 12. To choose another one, set `GPU` to a part of its name, e.g.,
-`GPU=AMD docker compose -f compose.windows.yaml up --build`.
+The window is drawn in software, also with a GPU: WSL only gives OpenGL through Direct3D 12, which is slower here.
 
 macOS (Apple silicon), with Docker Desktop:
 
