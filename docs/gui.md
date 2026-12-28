@@ -197,10 +197,11 @@ sim.add_library_folder("/home/user/mujoco_menagerie");
 ## Undo and redo
 
 **Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z or Ctrl+Y), in the Edit menu, are for the changes of the scene made in the
-window: what was added, duplicated, deleted, renamed or moved to another body, and the new poses and properties. The simulation goes on, and
+window: what was added, duplicated, deleted, renamed or moved to another body, the new poses and properties, and the integrator and
+the timestep of the Physics panel. The simulation goes on, and
 what was deleted comes back as it was. They do not undo the motion of the simulation, nor the joints and the free bodies
 that were moved by hand after it started. When the program changes the scene (`edit_scene()`, `set_initial_pose()`,
-`set_site_properties()`, ...), the previous changes can no longer be undone. `sim.undo()` and `sim.redo()` do the same from the code.
+`set_site_properties()`, `set_timestep()`, ...), the previous changes can no longer be undone. `sim.undo()` and `sim.redo()` do the same from the code.
 
 ## Trails
 
@@ -339,8 +340,7 @@ color brighter or darker. **Visualization > Headlight** does it with the light t
 Both are saved with the model (see [Lights](visualization.md#lights)).
 
 The **Physics** panel has the [integrator](simulation.md#integrator) and the [timestep](simulation.md#timestep), which are also saved
-with the model. Drag the timestep, or double-click to type it. After a change of any of them, the previous changes of the scene can no
-longer be undone, nor can that one.
+with the model. Drag the timestep, or double-click to type it. Both changes can be undone.
 
 The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a
 light, a floor and a background for those models, so that they can be seen well. They are only a preview: they are not saved,

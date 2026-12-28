@@ -8947,6 +8947,7 @@ static void physics_panel_in_window()
     mi.set_integrator(SceneBuilder::INTEGRATOR::RK4);
     mi.set_timestep(0.001);
     show_for(mi, 0.1);
+    CHECK(!mi.undo());  // only what the user changes can be undone
     CHECK(mi.get_integrator() == SceneBuilder::INTEGRATOR::RK4);
     CHECK(mi.get_timestep() == 0.001);
     mi.set_editor_enabled(false);

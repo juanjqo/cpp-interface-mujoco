@@ -3719,13 +3719,15 @@ public:
     }
 
     /**
-     * @brief _change_model runs a change of the model made by the program, which does not recompile it. Main thread only.
+     * @brief _change_model runs a change of the model, which does not recompile it. Main thread only.
+     * @param of_program False: the user made it in the window, and the caller adds it to the history.
      */
     template <typename F>
-    void _change_model(F&& change)
+    void _change_model(F&& change, [[maybe_unused]] const bool& of_program = true)
     {
 #ifdef MUJOCO_STAGE_HAS_GUI
-        _keep_changes();  // those of the GUI until now
+        if (of_program)
+            _keep_changes();  // those of the GUI until now
 #endif
         {
             std::lock_guard<std::mutex> viewer_lock(viewer_mutex_);
@@ -3733,7 +3735,8 @@ public:
             change();
         }
 #ifdef MUJOCO_STAGE_HAS_GUI
-        _forget_history();  // undoing what was changed in the window before could undo this too
+        if (of_program)
+            _forget_history();  // undoing what was changed in the window before could undo this too
 #endif
     }
 
@@ -4431,6 +4434,17 @@ public:
         mjSpec* previous = nullptr;
         switch (edit.action)
         {
+        // They do not recompile the scene, so the GUI has nothing to find again
+        case Action::SET_INTEGRATOR:
+            entry.label = "change the integrator";
+            entry.undo.integrator = _integrator();
+            _set_integrator(edit.integrator, false);
+            return entry;
+        case Action::SET_TIMESTEP:
+            entry.label = "change the timestep";
+            entry.undo.timestep = m_->opt.timestep;
+            _set_timestep(edit.timestep, false);
+            return entry;
         case Action::ADD:
         {
             // The first free name: sphere, sphere_2, ... Its sensors, and the body of a rangefinder of the
@@ -5971,10 +5985,39 @@ public:
     }
 
     /**
-     * @brief _set_timestep changes the timestep, which is the period of the physics thread. Main thread only.
+     * @brief The integrator of the model. The caller must hold physics_mutex_, or be the main thread, the only one that changes it.
      */
-    void _set_timestep(const double& timestep)
+    SceneBuilder::INTEGRATOR _integrator() const
     {
+        using INTEGRATOR = SceneBuilder::INTEGRATOR;
+        for (const INTEGRATOR integrator : {INTEGRATOR::EULER, INTEGRATOR::RK4, INTEGRATOR::IMPLICIT, INTEGRATOR::IMPLICITFAST})
+            if (to_mujoco(integrator) == m_->opt.integrator)
+                return integrator;
+        throw std::runtime_error("Bad call in Simulator::get_integrator. The integrator of the model is unknown.");
+    }
+
+    /**
+     * @brief _set_integrator changes the integrator. Main thread only.
+     * @param of_program See _change_model().
+     */
+    void _set_integrator(const SceneBuilder::INTEGRATOR& integrator, const bool& of_program = true)
+    {
+        const mjtIntegrator value = to_mujoco(integrator);
+        if (value == m_->opt.integrator)
+            return;
+        _change_model([&]() {
+            m_->opt.integrator = value;
+            spec_->option.integrator = value;
+        }, of_program);
+    }
+
+    /**
+     * @brief _set_timestep changes the timestep, which is the period of the physics thread. Main thread only.
+     * @param of_program See _change_model().
+     */
+    void _set_timestep(const double& timestep, const bool& of_program = true)
+    {
+        _check_not_replaying("set_timestep");
         if (timestep == m_->opt.timestep)  // only this thread changes it
             return;
         _end_state_recording("the timestep was changed");
@@ -5996,7 +6039,7 @@ public:
             m_->opt.timestep = timestep;
             spec_->option.timestep = timestep;
             max_steps_per_tick_ = max_steps_per_tick(timestep);
-        });
+        }, of_program);
         physics_thread_.reset();
     }
 
@@ -7630,11 +7673,7 @@ double Simulator::get_simulation_time() const
 void Simulator::set_integrator(const SceneBuilder::INTEGRATOR& integrator)
 {
     _check_model();
-    const mjtIntegrator value = to_mujoco(integrator);
-    impl_->_change_model([&]() {
-        impl_->m_->opt.integrator = value;
-        impl_->spec_->option.integrator = value;
-    });
+    impl_->_set_integrator(integrator);
 }
 
 /**
@@ -7644,12 +7683,8 @@ void Simulator::set_integrator(const SceneBuilder::INTEGRATOR& integrator)
 SceneBuilder::INTEGRATOR Simulator::get_integrator() const
 {
     _check_model();
-    using INTEGRATOR = SceneBuilder::INTEGRATOR;
     std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
-    for (const INTEGRATOR integrator : {INTEGRATOR::EULER, INTEGRATOR::RK4, INTEGRATOR::IMPLICIT, INTEGRATOR::IMPLICITFAST})
-        if (to_mujoco(integrator) == impl_->m_->opt.integrator)
-            return integrator;
-    throw std::runtime_error(error_msg_layout_ + "get_integrator. The integrator of the model is unknown.");
+    return impl_->_integrator();
 }
 
 /**
@@ -7674,7 +7709,6 @@ void Simulator::set_timestep(const double& timestep)
     _check_model();
     if (!std::isfinite(timestep) || timestep <= 0)
         throw std::invalid_argument(error_msg_layout_ + "set_timestep. The timestep must be positive.");
-    impl_->_check_not_replaying("set_timestep");
     impl_->_set_timestep(timestep);
 }
 

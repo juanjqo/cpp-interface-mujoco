@@ -315,7 +315,8 @@ public:
      */
     struct SceneEdit
     {
-        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, ADD_MODEL, ADD_ASSET };
+        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, ADD_MODEL, ADD_ASSET,
+                            SET_INTEGRATOR, SET_TIMESTEP };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
         mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_BODY: an object with physics, or mjOBJ_GEOM: the floor
@@ -365,6 +366,9 @@ public:
         double scale = 1;
         mjtNum origin[3] = {0, 0, 0};
         mjtNum low[3] = {0, 0, 0}, high[3] = {0, 0, 0};
+        // SET_INTEGRATOR and SET_TIMESTEP: as Simulator::set_integrator() and set_timestep(), but they can be undone
+        SceneBuilder::INTEGRATOR integrator = SceneBuilder::INTEGRATOR::IMPLICITFAST;
+        double timestep = 0;
     };
 
     /**

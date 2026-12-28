@@ -6908,8 +6908,12 @@ void MujocoGui::_physics_panel(const Frame& frame)
             {
                 const bool selected = option.integrator == choice.value;
                 if (ImGui::Selectable(integrator_name(choice.value), selected) && !selected)
-                    _call([integrator = choice.integrator](Simulator& sim) { sim.set_integrator(integrator); },
-                          "The integrator was not changed");
+                {
+                    SceneEdit edit;
+                    edit.action = SceneEdit::Action::SET_INTEGRATOR;
+                    edit.integrator = choice.integrator;
+                    _request_edit(edit);
+                }
                 ImGui::SetItemTooltip("%s", choice.description);
                 if (selected)
                     ImGui::SetItemDefaultFocus();
@@ -6926,7 +6930,12 @@ void MujocoGui::_physics_panel(const Frame& frame)
                               "stable, but it needs more steps for the same time.\n"
                               "Drag it, or double-click to type it. It ends the recording of the simulation, if there is one.");
         if (changed && timestep > 0 && timestep / 1000 != option.timestep)  // with 0, it stays as it was
-            _call([timestep](Simulator& sim) { sim.set_timestep(timestep / 1000); }, "The timestep was not changed");
+        {
+            SceneEdit edit;
+            edit.action = SceneEdit::Action::SET_TIMESTEP;
+            edit.timestep = timestep / 1000;
+            _request_edit(edit);
+        }
         ImGui::EndDisabled();
 
         if (frame.replay.active)
