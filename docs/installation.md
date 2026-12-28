@@ -34,6 +34,8 @@ brew install cmake eigen glfw
 
 Then build and install [DQ Robotics C++](https://github.com/dqrobotics/cpp) from source.
 
+Windows: see [Windows](#windows).
+
 If you're installing any of the above without sudo, install them to the same custom prefix `~/opt`, and see the
 non-sudo instructions below.
 
@@ -47,8 +49,8 @@ cd ~/git/mujoco_stage
 
 ## Build script
 
-`build.sh` configures and builds everything in the folder `build`, on Linux and macOS. Its other options are those of CMake, below,
-which are kept for the next time:
+`build.sh` configures and builds everything in the folder `build`, on Linux and macOS, and on Windows in Git Bash. Its other options are
+those of CMake, below, which are kept for the next time:
 
 ```shell
 ./build.sh           # the library, the editor, the examples and the tests
@@ -129,6 +131,47 @@ touch ~/.local/share/icons/hicolor   # so that the desktop looks for new icons: 
 
 The first configure downloads and compiles MuJoCo, so it takes a few minutes. After updating the library (e.g.,
 `git pull`), build and install it again.
+
+## Windows
+
+> [!WARNING]
+> The support of Windows is experimental: it builds, but the window has not been tested yet. To use the library on Windows
+> today, see also [Docker](#docker).
+
+It needs Windows 10, version 1803, or newer, and these programs:
+
+- Visual Studio, with "Desktop development with C++", and CMake
+- [Git for Windows](https://gitforwindows.org), whose Git Bash runs the commands below
+- [vcpkg](https://github.com/microsoft/vcpkg) in `C:/vcpkg`, with Eigen: `C:/vcpkg/vcpkg install eigen3:x64-windows`
+
+CMake downloads GLFW if it is not installed. Build and install DQ Robotics from source, in a Git Bash opened as administrator:
+
+```shell
+git clone https://github.com/dqrobotics/cpp.git dqrobotics && cd dqrobotics
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+cmake --build build --config Release --parallel
+cmake --install build --config Release
+```
+
+If you install it in another folder, give it to `build.sh` with `-DCMAKE_PREFIX_PATH=<folder>`. Then, in the folder of
+mujoco_stage:
+
+```shell
+./build.sh
+cd build/bin/Release && ./demo
+```
+
+The programs and the DLL files are in `build/bin/Release`, not in `build/examples`. To install the library, use
+`cmake --install build --config Release --prefix <folder>`. The programs that use it need the DLL files of `<folder>/bin` and
+`dqrobotics.dll` next to them, or their folders in the `PATH`.
+
+These are not available on Windows yet:
+
+- the [realistic images](gui.md#realistic-images) (Filament)
+- the [videos](gui.md#screenshots-and-videos)
+- the [cameras](sensors_and_cameras.md) in HEADLESS mode
+
+If Smart App Control is on, Windows can block the programs that you build, since they are not signed.
 
 ## Realistic images (Filament)
 
