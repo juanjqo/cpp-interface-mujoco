@@ -246,8 +246,9 @@ public:
         PLOTS,
         NAVIGATION_GIZMO,
         MESSAGES,
-        LIBRARY  ///< the objects of SceneBuilder::add_asset() the models of add_library_folder() and the robots of
-                 ///< add_library_robot(), with an image. Only an editor shows it at first
+        LIBRARY,  ///< the objects of SceneBuilder::add_asset() the models of add_library_folder() and the robots of
+                  ///< add_library_robot(), with an image. Only an editor shows it at first
+        PHYSICS   ///< the integrator and the timestep of the model. Only an editor has it (see set_editor_enabled())
     };
 
     /**

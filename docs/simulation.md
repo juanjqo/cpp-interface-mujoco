@@ -55,6 +55,8 @@ time. If the computer cannot keep up with real time, `get_real_time_factor()` is
 
 In stepped mode, each `trigger_next_simulation_step()` advances the new timestep: change also the period of your loop, if it has one.
 
+The **Physics** panel of the [editor](gui.md#editor) changes the integrator and the timestep. In a program, its code decides them.
+
 ## Save and restore the state
 
 `get_state()` keeps an instant of the simulation, and `set_state()` goes back to it as many times as you want. For example, to

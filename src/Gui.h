@@ -699,6 +699,8 @@ private:
     bool show_sensors_ = true;
     bool show_visualization_ = true;
     bool show_profiler_ = true;
+    bool show_physics_ = false;
+    std::optional<double> edited_timestep_;  // in ms, while it is edited in the Physics panel
     bool show_about_ = false;
 
     // The Library panel
@@ -746,7 +748,7 @@ private:
     std::string library_folder_;           // the one that is shown (empty: library_category_)
     std::string library_new_folder_;       // the one chosen in the dialog, which is shown when it is added
     bool show_library_ = false;
-    bool library_by_default_ = false;
+    bool editor_panels_ = false;  // an editor shows the Library and Physics panels from the start
     bool library_in_front_ = false;     // it was already put in front of the panels with which it shares its place
     std::atomic<bool> wants_thumbnails_{false};
     int library_category_ = 0;
@@ -917,6 +919,7 @@ private:
     void _visualization_panel(const Frame& frame);
     void _update_profiler(const State& state);
     void _profiler_panel(const Frame& frame);
+    void _physics_panel(const Frame& frame);
     void _joint_plot_menu(const mjModel* m, const int& joint);
     void _plots_panel(const Frame& frame);
     void _messages_panel();

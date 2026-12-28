@@ -8918,6 +8918,43 @@ static void library_panel_in_window()
     CHECK(glfw_errors == 0);
 }
 
+// The Physics panel, which only an editor has
+static void physics_panel_in_window()
+{
+    using PANEL = Simulator::PANEL;
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    SceneBuilder scene("physics");
+    scene.add_floor();
+    Simulator mi;
+    mi.load_model(scene.build());
+    CHECK(!mi.is_panel_visible(PANEL::PHYSICS));
+    mi.set_panel_visible(PANEL::PHYSICS, true);  // the code of a program decides its physics
+    CHECK(!mi.is_panel_visible(PANEL::PHYSICS));
+
+    mi.set_editor_enabled(true);
+    CHECK(mi.is_panel_visible(PANEL::PHYSICS));
+    show_for(mi, 0.1);
+    mi.set_panel_visible(PANEL::PHYSICS, false);
+    CHECK(!mi.is_panel_visible(PANEL::PHYSICS));
+    show_for(mi, 0.05);
+    mi.reset_panels();
+    CHECK(mi.is_panel_visible(PANEL::PHYSICS));
+
+    // It is drawn while what it shows changes
+    mi.start_simulation();
+    mi.set_integrator(SceneBuilder::INTEGRATOR::RK4);
+    mi.set_timestep(0.001);
+    show_for(mi, 0.1);
+    CHECK(mi.get_integrator() == SceneBuilder::INTEGRATOR::RK4);
+    CHECK(mi.get_timestep() == 0.001);
+    mi.set_editor_enabled(false);
+    CHECK(!mi.is_panel_visible(PANEL::PHYSICS));
+    show_for(mi, 0.05);
+    CHECK(glfw_errors == 0);
+}
+
 // The folders of the Library panel: the images and the details of their models
 static void library_folders_in_window()
 {
@@ -9448,6 +9485,7 @@ int main(int argc, char** argv)
         {"screens_change_in_window", screens_change_in_window},
 #endif
         {"library_folders_in_window", library_folders_in_window},
+        {"physics_panel_in_window", physics_panel_in_window},
     };
 
     std::vector<std::string> selected;

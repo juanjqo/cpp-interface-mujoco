@@ -22,7 +22,8 @@ contact forces, frames, labels, groups, ...). The **Profiler** shows what takes 
 (the average is also a line in the chart), and the number of contacts,
 constraints and solver iterations. It measures the physics, not the program. **Plots** draws joints, sensors and signals
 of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). **Library** has
-the objects that can be added, with their images (see [Library](#library)). The panels can be moved, docked elsewhere
+the objects that can be added, with their images (see [Library](#library)). An editor also has **Physics**, with the integrator and the
+timestep of the model (see [Editor](#editor)). The panels can be moved, docked elsewhere
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
 [Cameras](sensors_and_cameras.md#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About mujoco_stage), and
@@ -252,6 +253,7 @@ window does the same as the function in each frame.
 | Pose and values of a site, a camera or a light | `set_site_properties()`, `set_camera_properties()`, `set_light_properties()`, `set_light_intensity()` |
 | Ctrl + drag while the simulation runs | `set_external_wrench()`, with the force that you compute, expressed in the body frame |
 | Joints panel | `set_joint_positions()` |
+| Physics panel, only in an editor | `set_integrator()`, `set_timestep()` |
 | Harness | `set_harness()` |
 | Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
 | Camera menu, mouse and navigation gizmo | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
@@ -335,6 +337,10 @@ file is opened, what you type searches in the folder. The keys:
 How bright a light is depends on its color, and the lights add up. **Intensity**, in the Properties panel of a light, makes its
 color brighter or darker. **Visualization > Headlight** does it with the light that moves with the camera, and turns it off at 0.
 Both are saved with the model (see [Lights](visualization.md#lights)).
+
+The **Physics** panel has the [integrator](simulation.md#integrator) and the [timestep](simulation.md#timestep), which are also saved
+with the model. Drag the timestep, or double-click to type it. After a change of any of them, the previous changes of the scene can no
+longer be undone, nor can that one.
 
 The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a
 light, a floor and a background for those models, so that they can be seen well. They are only a preview: they are not saved,

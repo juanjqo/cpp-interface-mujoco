@@ -10971,7 +10971,7 @@ bool Simulator::is_gui_enabled() const
  * should_close_window(). A program that controls a robot can save its scene with File > Save, or with save_model(),
  * without it.
  *
- * An editor also shows the Library panel at first (see PANEL::LIBRARY).
+ * An editor also shows the Library panel at first, and has the Physics panel (see PANEL).
  *
  * @throws std::runtime_error If flag is true and the library has no GUI (see is_gui_available())
  */
@@ -11142,7 +11142,8 @@ void Simulator::set_file_history(const std::string& file)
  * @param panel See PANEL.
  * @param flag true to show it.
  *
- * Call it after load_model(), which opens the window. Without the GUI (see is_gui_enabled()) it has no effect.
+ * Call it after load_model(), which opens the window. Without the GUI (see is_gui_enabled()) it has no effect, and PANEL::PHYSICS is
+ * only shown in an editor (see set_editor_enabled()).
  * @throws std::runtime_error If no model is loaded
  */
 void Simulator::set_panel_visible([[maybe_unused]] const PANEL& panel, [[maybe_unused]] const bool& flag)
@@ -11150,7 +11151,7 @@ void Simulator::set_panel_visible([[maybe_unused]] const PANEL& panel, [[maybe_u
     _check_model();
 #ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    if (impl_->gui_)
+    if (impl_->gui_ && (panel != PANEL::PHYSICS || impl_->editor_enabled_))
         impl_->gui_->panel(panel) = flag;
 #endif
 }

@@ -1463,6 +1463,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _sensors_panel(frame);
     _visualization_panel(frame);
     _profiler_panel(frame);
+    _physics_panel(frame);
     _plots_panel(frame);
     _messages_panel();
     _library_panel(frame);
@@ -1631,6 +1632,7 @@ bool& MujocoGui::panel(const Simulator::PANEL& panel)
     case PANEL::PLOTS:         return show_plots_;
     case PANEL::MESSAGES:      return show_messages_;
     case PANEL::LIBRARY:       return show_library_;
+    case PANEL::PHYSICS:       return show_physics_;
     case PANEL::NAVIGATION_GIZMO: break;
     }
     return show_navigation_;
@@ -1640,7 +1642,7 @@ void MujocoGui::reset_panels()
 {
     show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = show_profiler_ = true;
     show_messages_ = true;
-    show_library_ = library_by_default_;
+    show_library_ = show_physics_ = editor_panels_;
     library_in_front_ = false;
     reset_layout_ = true;
     camera_windows_moved_ = true;
@@ -1654,7 +1656,7 @@ void MujocoGui::read_library_folder(const std::string& folder)
 
 void MujocoGui::set_editor(const bool& flag)
 {
-    library_by_default_ = show_library_ = flag;
+    editor_panels_ = show_library_ = show_physics_ = flag;
 }
 
 void MujocoGui::select_site(const mjModel* m, const int& site)
@@ -2164,6 +2166,7 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     ImGui::DockBuilderDockWindow("Joints", left_top);
     ImGui::DockBuilderDockWindow("Sensors", left_top);
     ImGui::DockBuilderDockWindow("Profiler", right_bottom);
+    ImGui::DockBuilderDockWindow("Physics", right_bottom);
     ImGui::DockBuilderDockWindow("Plots", bottom);
     ImGui::DockBuilderDockWindow("Messages", below_view);
     ImGui::DockBuilderDockWindow("Library", below_view);
@@ -3569,6 +3572,8 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::MenuItem("Sensors", nullptr, &show_sensors_);
         ImGui::MenuItem("Visualization", nullptr, &show_visualization_);
         ImGui::MenuItem("Profiler", nullptr, &show_profiler_);
+        if (is_editor_)
+            ImGui::MenuItem("Physics", nullptr, &show_physics_);
         ImGui::MenuItem("Plots", nullptr, &show_plots_);
         if (ImGui::MenuItem("Messages", nullptr, &show_messages_))
             open_messages_ = show_messages_;
@@ -3889,8 +3894,10 @@ void MujocoGui::_status_bar(const Frame& frame)
                     "View > Profiler shows what takes the time.");
             ImGui::TextDisabled("|");
             ImGui::TextUnformatted(integrator_name(frame.m->opt.integrator));
-            explain("Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
-                    "The program changes it with set_integrator().");
+            explain(is_editor_ ? "Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
+                                 "The Physics panel changes it."
+                               : "Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
+                                 "The program changes it with set_integrator().");
             ImGui::TextDisabled("|");
             ImGui::Text("%.0f FPS", s.fps);
             explain("Frames per second: how often the window is drawn (the simulation steps do not depend on it)");
@@ -6862,6 +6869,72 @@ void MujocoGui::_profiler_chart(const float& height, const double& mean)
         ImGui::EndTooltip();
     }
     draw->PopClipRect();
+}
+
+/**
+ * @brief _physics_panel shows how the simulation is computed, which is part of the model, to change it. Only in an editor: in a
+ *        program, its code decides it.
+ */
+void MujocoGui::_physics_panel(const Frame& frame)
+{
+    if (!show_physics_ || !is_editor_)
+        return;
+    if (ImGui::Begin("Physics", &show_physics_))
+    {
+        using INTEGRATOR = SceneBuilder::INTEGRATOR;
+        struct Choice
+        {
+            INTEGRATOR integrator;
+            int value;  // mjtIntegrator
+            const char* description;
+        };
+        static constexpr Choice CHOICES[] = {
+            {INTEGRATOR::IMPLICITFAST, mjINT_IMPLICITFAST, "Stable with stiff actuators, damping and contacts: the best one for robots"},
+            {INTEGRATOR::IMPLICIT, mjINT_IMPLICIT, "As implicitfast, with more terms in its derivatives. It is slower"},
+            {INTEGRATOR::EULER, mjINT_EULER, "The default of MuJoCo: that of the files that do not have one"},
+            {INTEGRATOR::RK4, mjINT_RK4, "Computes the forces four times per step. It is slower, but much more accurate\n"
+                                         "for smooth motions without contacts"}};
+        const mjOption& option = frame.m->opt;
+        ImGui::BeginDisabled(frame.replay.active);
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Integrator");
+        ImGui::SetItemTooltip("How MuJoCo computes the velocities and the positions after each step");
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##integrator", integrator_name(option.integrator)))
+        {
+            for (const Choice& choice : CHOICES)
+            {
+                const bool selected = option.integrator == choice.value;
+                if (ImGui::Selectable(integrator_name(choice.value), selected) && !selected)
+                    _call([integrator = choice.integrator](Simulator& sim) { sim.set_integrator(integrator); },
+                          "The integrator was not changed");
+                ImGui::SetItemTooltip("%s", choice.description);
+                if (selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+
+        // It changes when the edit ends: each change stops the simulation for an instant, and ends its recording
+        double timestep = edited_timestep_.value_or(1000 * option.timestep);
+        scalar_row("Timestep", &timestep, 0.01f, "%.4g ms");
+        const bool changed = ImGui::IsItemDeactivatedAfterEdit();
+        edited_timestep_ = ImGui::IsItemActive() ? std::optional<double>(timestep) : std::nullopt;
+        ImGui::SetItemTooltip("The simulated time of each step. With a smaller one, the simulation is more accurate and more\n"
+                              "stable, but it needs more steps for the same time.\n"
+                              "Drag it, or double-click to type it. It ends the recording of the simulation, if there is one.");
+        if (changed && timestep > 0 && timestep / 1000 != option.timestep)  // with 0, it stays as it was
+            _call([timestep](Simulator& sim) { sim.set_timestep(timestep / 1000); }, "The timestep was not changed");
+        ImGui::EndDisabled();
+
+        if (frame.replay.active)
+            ImGui::TextDisabled("Those of the recording");
+        else if (timestep > 0)
+            ImGui::TextDisabled("%.0f steps per second", 1000 / timestep);
+    }
+    ImGui::End();
 }
 
 /**
