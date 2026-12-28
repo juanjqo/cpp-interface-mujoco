@@ -55,7 +55,8 @@ Simulator::CameraImage image = sim.get_camera_image("head");
 // image.rgb:   3*width*height bytes (R, G, B), rows from top to bottom
 // image.depth: width*height distances in meters along the optical axis (if started with depth)
 // image.time:  simulation time of the state in the image
-// image.count: images rendered so far (read the image again when it changes)
+// image.count: images rendered so far (read the image again when it changes). It is 0 until the first one is
+//              ready, which can take more than a second: the image is empty then
 sim.stop_camera("head");
 ```
 

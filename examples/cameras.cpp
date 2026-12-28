@@ -112,7 +112,8 @@ int main(int argc, char** argv)
         q << front, -2.0*front, front, -2.0*front, rear, -2.0*rear, rear, -2.0*rear;
         sim.set_joint_target_positions(dog.joint_names, q);
 
-        if (t >= next_save_time)
+        // The first images can take more than a second (e.g., with a slow driver): until then, they are empty
+        if (t >= next_save_time && sim.get_camera_image("head").count > 0 && sim.get_camera_image("overview").count > 0)
         {
             std::cout << "t = " << t;
             for (const std::string camera : {"head", "overview"})
