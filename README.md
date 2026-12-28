@@ -39,6 +39,11 @@ Programs that use the library can be written in C++17.
 - **Robots library**: generic arms, quadrupeds, humanoids and mobile bases, with their DQ Robotics kinematics,
   and the [UMIRobot](docs/robots.md#umirobot) (GPL). Models of other real robots are in [mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots)
 
+The [editor](docs/gui.md#editor), with two robots of [mujoco_menagerie](https://github.com/google-deepmind/mujoco_menagerie) in the industrial
+plant of [mujoco_stage_assets](https://github.com/juanjqo/mujoco_stage_assets):
+
+![The editor, with its panels: in an industrial plant with white tanks and pumps, a yellow quadruped, which is selected, has its arm next to the red wheel of a valve. Behind it, a traffic cone and a black quadruped. Below, the Library panel shows the robots of mujoco_menagerie](docs/images/editor.jpg)
+
 [Realistic images](docs/gui.md#realistic-images), also while the simulation runs (the [laboratory](examples/laboratory.cpp)
 example):
 
