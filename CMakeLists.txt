@@ -104,6 +104,13 @@ add_library(${PROJECT_NAME}
 )
 add_library(mujoco_stage::mujoco_stage ALIAS ${PROJECT_NAME})
 set_target_properties(${PROJECT_NAME} PROPERTIES EXPORT_NAME mujoco_stage)
+if(WIN32)
+    # The headers do not say which symbols the DLL exports, so it exports all of them, as on Linux
+    set_target_properties(${PROJECT_NAME} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:dqrobotics> $<TARGET_FILE_DIR:${PROJECT_NAME}>
+        VERBATIM)
+endif()
 
 target_include_directories(${PROJECT_NAME} PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -334,6 +341,7 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake
     cmake/MujocoStageEmbedModel.cmake
+    cmake/DQRoboticsWindows.cmake
     DESTINATION ${CONFIG_INSTALL_DIR}
 )
 
