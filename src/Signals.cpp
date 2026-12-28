@@ -193,7 +193,7 @@ void SignalHistory::points(const std::size_t& line, const double& a, const doubl
 
 void write_signals(const std::string& file, const std::vector<SignalColumns>& signals, const double& a, const double& b)
 {
-    std::ofstream out(file);
+    std::ofstream out(file, std::ios::binary);  // the same file on Windows, without "\r\n"
     out.imbue(std::locale::classic());  // decimal points, whatever the language of the program
     out.precision(12);
     auto text = [&](const std::string& name) {  // in quotes, as it can have commas
