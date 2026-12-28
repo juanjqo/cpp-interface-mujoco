@@ -27,6 +27,7 @@ set(ROBOT_EXAMPLES
     save_signals
     record_and_replay
     dodge_ball
+    flying_kick
     cameras
     mobile_manipulator
     demo

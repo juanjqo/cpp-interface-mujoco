@@ -14,6 +14,7 @@ cd ~/git/mujoco_stage/build/examples
 ./save_signals
 ./record_and_replay
 ./dodge_ball
+./flying_kick
 ./demo
 ./stress_demo
 ./christmas
@@ -33,6 +34,7 @@ cd ~/git/mujoco_stage/build/examples
 | [`save_signals`](../examples/save_signals.cpp) | The shortest way to [save data in a `.csv` file](simulation.md#signals-in-a-csv-file): an arm follows a circle without a window, and only its joints, the pose of its end effector and two signals of the controller are saved |
 | [`record_and_replay`](../examples/record_and_replay.cpp) | [Records a simulation and replays it](simulation.md#record-and-replay-a-simulation). First, without a window, an arm knocks down a wall of boxes, and the simulation is recorded in `record_and_replay.mjrec`. Then the file is read: its joints and sensors, the instant of the strongest hit, and its signals in a `.csv` file. The window shows it in real time, and that hit in slow motion. `./record_and_replay experiment.mjrec` replays any other recording |
 | [`dodge_ball`](../examples/dodge_ball.cpp) | A machine throws tennis balls, which leave a trail, at a humanoid driven by torques: it bends backwards to dodge them, one hits its leg, and it falls on its back. It is simulated without a window and recorded in `dodge_ball.mjrec`; then the recording is shown, 20 times slower while the balls pass, with the camera going around the humanoid, and then backwards. `./dodge_ball headless` only records it |
+| [`flying_kick`](../examples/flying_kick.cpp) | A humanoid jumps while it turns, opens its arms, and kicks a ball in the air against a wall of cardboard boxes, on a football pitch. The joints are driven by torques; only the jump and the throw of the ball are pushes, given with `set_base_twist()`. First it looks for the best throw: it goes back to that instant again and again with `get_state()` and `set_state()`, to try 63 of them. That one is recorded in `flying_kick.mjrec` and shown, 40 times slower while the humanoid is in the air, with the camera going around it. `./flying_kick headless` only records it |
 | [`cameras`](../examples/cameras.cpp) | Renders two cameras while the simulation runs: one on the trunk of a quadruped (RGB and depth, 30 Hz) and one fixed in the world (FAST quality, 10 Hz); writes their latest images to PPM files once per second. Also in HEADLESS mode (`./cameras headless`) |
 | [`scene_builder`](../examples/scene_builder.cpp) | Builds a scene in code (a table, two quadrupeds, an arm and a kinematic block moved with `set_body_pose`) and edits it while it runs in real time: a ball is dropped every 2 s and the oldest is removed; the arm's kinematics, moved to where it was placed, are drawn on its end effector |
 | [`gui`](../examples/gui.cpp) | The GUI of the viewer with a scene built in code (an arm, a quadruped, a rangefinder, a camera and free objects): select bodies to see their poses, watch the joints and sensors, change the visualization options, and pause, step and reset the simulation from the menu bar |
@@ -50,7 +52,7 @@ cd ~/git/mujoco_stage/build/examples
 All the examples, except `save_signals`, show the [GUI](gui.md), if the library was built with it. The first three
 examples use `GenericManipulatorRobot`, a generic 6-DoF arm, `floating_base` uses
 `GenericQuadrupedRobot`, `force_sensor`, `save_signals` and `record_and_replay` use the arm, `scene_builder` and `gui` use both, `mobile_manipulator` uses
-`GenericManipulatorRobot` on a `GenericDifferentialRobot`, `demo` uses all of them and `GenericHumanoidRobot`, `christmas` uses the humanoid and the quadruped, and `dodge_ball` and `stress_demo` use only the humanoid. They are from the
+`GenericManipulatorRobot` on a `GenericDifferentialRobot`, `demo` uses all of them and `GenericHumanoidRobot`, `christmas` uses the humanoid and the quadruped, and `dodge_ball`, `flying_kick` and `stress_demo` use only the humanoid. They are from the
 [robots library](robots.md), so they need no model files.
 `twist_open_loop` uses [`examples/models/floating_box.xml`](../examples/models/floating_box.xml), a box with gravity
 compensation, which is copied next to the executables at build time.
