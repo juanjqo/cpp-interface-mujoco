@@ -3803,7 +3803,7 @@ void MujocoGui::_replay_bar(const Frame& frame, const float view_rect[4])
                     _call([s](Simulator& sim) { sim.set_replay_speed(s); }, "The speed was not changed");
                 };
                 const double sign = replay.speed < 0 ? -1 : 1;
-                for (const double s : {4.0, 2.0, 1.0, 0.5, 0.25, 0.1})
+                for (const double s : {8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.1, 0.05})
                 {
                     char text[32];
                     std::snprintf(text, sizeof(text), "%gx", s);
