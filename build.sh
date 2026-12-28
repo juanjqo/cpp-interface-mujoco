@@ -9,7 +9,7 @@
 #
 #   ./build.sh -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$HOME/opt"
 #
-# It works on Linux and macOS. On Windows, which the library does not support yet, it would run in Git Bash.
+# It works on Linux and macOS, and on Windows in Git Bash (see docs/installation.md#windows).
 set -eu
 
 run_tests=no

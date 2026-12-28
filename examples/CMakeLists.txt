@@ -1,8 +1,12 @@
 # Built from the top-level CMakeLists.txt (MUJOCO_STAGE_BUILD_EXAMPLES=ON)
 
 # Copy the models next to the executables, so the examples can be run from the build directory
+set(EXAMPLES_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+if(WIN32)
+    set(EXAMPLES_DIRECTORY $<TARGET_FILE_DIR:twist_open_loop>)  # any of them
+endif()
 add_custom_target(copy_example_models
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/models ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/models ${EXAMPLES_DIRECTORY}
 )
 
 set(EXAMPLES

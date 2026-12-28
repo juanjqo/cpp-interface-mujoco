@@ -25,7 +25,7 @@ add_library(${ROBOTS_TARGET}
     src/GenericDifferentialRobot.cpp
 )
 add_library(mujoco_stage::generic_robots ALIAS ${ROBOTS_TARGET})
-set_target_properties(${ROBOTS_TARGET} PROPERTIES EXPORT_NAME generic_robots)
+set_target_properties(${ROBOTS_TARGET} PROPERTIES EXPORT_NAME generic_robots WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
 mujoco_stage_embed_model(${ROBOTS_TARGET}
     FUNCTION  generic_manipulator
@@ -82,7 +82,7 @@ if(MUJOCO_STAGE_BUILD_UMIROBOT)
     set(UMIROBOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/models/umirobot)
     add_library(${UMIROBOT_TARGET} src/UMIRobot.cpp)
     add_library(mujoco_stage::umirobot ALIAS ${UMIROBOT_TARGET})
-    set_target_properties(${UMIROBOT_TARGET} PROPERTIES EXPORT_NAME umirobot)
+    set_target_properties(${UMIROBOT_TARGET} PROPERTIES EXPORT_NAME umirobot WINDOWS_EXPORT_ALL_SYMBOLS ON)
     file(GLOB umirobot_meshes RELATIVE ${UMIROBOT_DIR} CONFIGURE_DEPENDS ${UMIROBOT_DIR}/assets/*.obj)
     mujoco_stage_embed_model(${UMIROBOT_TARGET}
         FUNCTION  umirobot

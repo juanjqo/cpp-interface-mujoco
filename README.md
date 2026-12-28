@@ -2,7 +2,7 @@
 
 # mujoco_stage
 
-[![CI](https://github.com/juanjqo/mujoco_stage/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/mujoco_stage/actions/workflows/ci.yml)[![Docs](https://img.shields.io/badge/docs-GitHub_Pages-green)](https://juanjqo.github.io/mujoco_stage/)![Version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2FCMakeLists.txt&search=%5Cn%5Cs%2BVERSION%20%28%5B0-9.%5D%2B%29&replace=%241&label=version&color=blue)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Built with](https://img.shields.io/badge/Built_with-555555)[![DQ Robotics](https://img.shields.io/badge/DQ_Robotics-blue)](https://github.com/dqrobotics/cpp)[![MuJoCo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=MUJOCO_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=MuJoCo&color=orange)](https://github.com/google-deepmind/mujoco)[![sas_core](https://img.shields.io/badge/sas__core-blue)](https://github.com/MarinhoLab/sas_cpp)[![Dear ImGui](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMGUI_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=Dear%20ImGui&color=blueviolet)](https://github.com/ocornut/imgui)[![ImPlot](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMPLOT_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=ImPlot&color=blueviolet)](https://github.com/epezent/implot)[![ImGuizmo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMGUIZMO_COMMIT%20%22%28%5B0-9a-f%5D%7B7%7D%29&replace=%241&label=ImGuizmo&color=blueviolet)](https://github.com/CedricGuillemet/ImGuizmo)[![ImOGuizmo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMOGUIZMO_COMMIT%20%22%28%5B0-9a-f%5D%7B7%7D%29&replace=%241&label=ImOGuizmo&color=blueviolet)](https://github.com/fknfilewalker/imoguizmo)[![Eigen](https://img.shields.io/badge/Eigen-3-blue)](https://eigen.tuxfamily.org)[![GLFW](https://img.shields.io/badge/GLFW-3-blue)](https://www.glfw.org)
+[![CI](https://github.com/juanjqo/mujoco_stage/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjqo/mujoco_stage/actions/workflows/ci.yml)[![Docs](https://img.shields.io/badge/docs-GitHub_Pages-green)](https://juanjqo.github.io/mujoco_stage/)![Version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2FCMakeLists.txt&search=%5Cn%5Cs%2BVERSION%20%28%5B0-9.%5D%2B%29&replace=%241&label=version&color=blue)![Static Badge](https://img.shields.io/badge/status-experimental-critical)![Static Badge](https://img.shields.io/badge/Written_in-C%2B%2B20-blue)![Built with](https://img.shields.io/badge/Built_with-555555)[![DQ Robotics](https://img.shields.io/badge/DQ_Robotics-blue)](https://github.com/dqrobotics/cpp)[![MuJoCo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=MUJOCO_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=MuJoCo&color=orange)](https://github.com/google-deepmind/mujoco)[![sas_cpp](https://img.shields.io/badge/sas__core-blue)](https://github.com/MarinhoLab/sas_cpp)[![Dear ImGui](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMGUI_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=Dear%20ImGui&color=blueviolet)](https://github.com/ocornut/imgui)[![ImPlot](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMPLOT_VERSION%20%22%28%5B0-9.%5D%2B%29&replace=%241&label=ImPlot&color=blueviolet)](https://github.com/epezent/implot)[![ImGuizmo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMGUIZMO_COMMIT%20%22%28%5B0-9a-f%5D%7B7%7D%29&replace=%241&label=ImGuizmo&color=blueviolet)](https://github.com/CedricGuillemet/ImGuizmo)[![ImOGuizmo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuanjqo%2Fmujoco_stage%2Fmain%2Fdependencies.cmake&search=IMOGUIZMO_COMMIT%20%22%28%5B0-9a-f%5D%7B7%7D%29&replace=%241&label=ImOGuizmo&color=blueviolet)](https://github.com/fknfilewalker/imoguizmo)[![Eigen](https://img.shields.io/badge/Eigen-3-blue)](https://eigen.tuxfamily.org)[![GLFW](https://img.shields.io/badge/GLFW-3-blue)](https://www.glfw.org)
 
 
 ¡Feliz Navidad!
@@ -79,6 +79,19 @@ Then run an [example](docs/examples.md):
 ```shell
 cd build/examples && ./demo
 ```
+
+### Windows
+
+The support of Windows is experimental: see [how to build it](docs/installation.md#windows). Smart App Control, of Windows 11,
+can block the programs that you build, since they are not signed. To turn it off:
+
+1. Open **Windows Security** from the Start menu.
+2. Go to **App & browser control** > **Smart App Control settings**.
+3. Select **Off**.
+
+> [!WARNING]
+> This removes a protection from the whole computer, not only for these programs. Turn it on again in the same place when you
+> finish. Some versions of Windows 11 only let you do it after reinstalling Windows: read the message before you accept.
 
 ## Usage
 

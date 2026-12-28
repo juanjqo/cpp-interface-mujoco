@@ -4,6 +4,13 @@ endif()
 
 include(FetchContent)
 
+if(WIN32)
+    # Windows looks for the DLL files in the folder of the program: all of them, and the programs, go to the same one
+    if(NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+        set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    endif()
+endif()
+
 # Only the MuJoCo library is needed: skip its own tests, samples and simulate app
 set(MUJOCO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(MUJOCO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -128,6 +135,36 @@ if(APPLE)
     )
 endif()
 
+if(WIN32)
+    find_package(OpenGL REQUIRED)
+    find_package(Eigen3 REQUIRED)  # Find it here after MuJoCo to avoid conflict
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/DQRoboticsWindows.cmake)
+    # GLFW, unless it is installed (e.g., with vcpkg). It is a DLL, since a program that uses GLFW too has to share its state
+    find_package(glfw3 CONFIG QUIET)
+    if(NOT glfw3_FOUND)
+        set(GLFW_LIBRARY_TYPE SHARED CACHE STRING "" FORCE)
+        set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+        set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(
+            glfw
+            URL https://github.com/glfw/glfw/archive/refs/tags/3.4.tar.gz
+        )
+        FetchContent_MakeAvailable(glfw)
+    endif()
+    set(TOOL_LIBS
+        glfw
+        OpenGL::GL
+        Eigen3::Eigen
+    )
+    if(MSVC)
+        # The sources are in UTF-8, and /MP compiles several files at the same time. Without the warnings about conversions of
+        # numbers, which GCC and Clang do not give with -Wall -Wextra, and about the functions of C
+        add_compile_options(/utf-8 /bigobj /MP /W3 /wd4244 /wd4267 /wd4305)
+        add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+    endif()
+endif()
+
 # sas (https://github.com/MarinhoLab/sas_cpp): the ThreadManager runs the physics and viewer threads.
 # Use the installed package (libmarinholab-sas-core) if found, otherwise build it from source.
 find_package(marinholab_sas_core QUIET)
@@ -137,8 +174,16 @@ if(NOT marinholab_sas_core_FOUND)
     FetchContent_Declare(
         sas_cpp
         GIT_REPOSITORY https://github.com/MarinhoLab/sas_cpp.git
-        # The same sources as the previous pin (78cf20c), which a rewrite of sas_cpp's history removed
-        GIT_TAG 3160476f66b47fe53daab09cb4d619f021cd395b
+        # The first commit whose Clock keeps sampling times under 15.6 ms on Windows
+        GIT_TAG 838f8883b58c0c14c9e94fcad77cbb46ebd51e3f
     )
-    FetchContent_MakeAvailable(sas_cpp)
+    if(WIN32)
+        # It does not export its symbols, so it cannot be a DLL
+        set(SHARED_LIBS ${BUILD_SHARED_LIBS})
+        set(BUILD_SHARED_LIBS OFF)
+        FetchContent_MakeAvailable(sas_cpp)
+        set(BUILD_SHARED_LIBS ${SHARED_LIBS})
+    else()
+        FetchContent_MakeAvailable(sas_cpp)
+    endif()
 endif()

@@ -6246,6 +6246,20 @@ static void plots_in_window()
     std::filesystem::remove_all(folder);
 }
 
+#ifdef _WIN32
+#define popen _popen
+#define pclose _pclose
+#endif
+
+static void set_environment_variable(const std::string& name, const std::string& value)
+{
+#ifdef _WIN32
+    _putenv_s(name.c_str(), value.c_str());
+#else
+    setenv(name.c_str(), value.c_str(), 1);
+#endif
+}
+
 // The number of frames of a video, counted by ffprobe, which is installed with ffmpeg
 static int count_frames(const std::string& file)
 {
@@ -6280,9 +6294,9 @@ static void window_recording()
 
         // Without ffmpeg
         const std::string path = std::getenv("PATH");
-        setenv("PATH", folder.c_str(), 1);
+        set_environment_variable("PATH", folder.string());
         CHECK_THROWS(std::runtime_error, mi.start_recording(file("a.mp4")));
-        setenv("PATH", path.c_str(), 1);
+        set_environment_variable("PATH", path);
         CHECK(!mi.is_recording());
         if (std::system("ffprobe -version > /dev/null 2>&1") != 0)
         {

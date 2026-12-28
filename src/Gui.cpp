@@ -36,6 +36,10 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <optional>
 #include <set>
 
+#ifndef GL_CLAMP_TO_EDGE  // of OpenGL 1.2: gl.h of Windows only has 1.1
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
+
 // The current ImGui and ImPlot contexts of each thread (see mujoco_stage_imconfig.h)
 thread_local ImGuiContext* MujocoStageImGuiContext = nullptr;
 thread_local ImPlotContext* MujocoStageImPlotContext = nullptr;

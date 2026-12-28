@@ -2,8 +2,8 @@ name: CI
 
 # Builds the library, the examples and the tests, runs the tests, and checks the installation.
 # MuJoCo is built from source (FetchContent), and ccache keeps it between runs. sas_cpp is the
-# installed libmarinholab-sas-core, from the SmartArmStack apt repository, as users install it. On macOS,
-# where there is no package of it, CMake builds it from source.
+# installed libmarinholab-sas-core, from the SmartArmStack apt repository, as users install it. On macOS
+# and Windows, where there is no package of it, CMake builds it from source.
 
 on:
   push:
@@ -181,3 +181,53 @@ jobs:
           test -f "${{ runner.temp }}/install/lib/libmujoco_stage_generic_robots.dylib"
           test -f "${{ runner.temp }}/install/lib/libmujoco_stage_umirobot.dylib"
           test -f "${{ runner.temp }}/install/lib/mujoco_stage/libmujoco_filament.dylib"
+
+  # Without Filament and without videos, which are not available on Windows yet. The virtual machine has no OpenGL, so the
+  # tests of the window do not run.
+  build-and-test-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash  # it stops at the first command that fails
+    steps:
+      - uses: actions/checkout@v7
+
+      # CMakeLists.txt and DQ Robotics look for vcpkg in C:/vcpkg, where the virtual machine has it
+      - name: Install Eigen
+        run: C:/vcpkg/vcpkg.exe install eigen3:x64-windows
+
+      - name: Install DQ Robotics from source
+        run: |
+          git clone --depth 1 https://github.com/dqrobotics/cpp.git "$RUNNER_TEMP/dqrobotics"
+          cmake -S "$RUNNER_TEMP/dqrobotics" -B "$RUNNER_TEMP/dqrobotics/build" -DCMAKE_INSTALL_PREFIX=C:/dqrobotics \
+            -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+          cmake --build "$RUNNER_TEMP/dqrobotics/build" --config Release --parallel
+          cmake --install "$RUNNER_TEMP/dqrobotics/build" --config Release
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_PREFIX_PATH=C:/dqrobotics
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error --timeout 120 -LE "real_time|window"
+
+      # As on macOS, the virtual machine may not keep real time: these tests only give a warning
+      - name: Test the real time
+        run: |
+          if ! ctest --test-dir build -C Release --output-on-failure --timeout 120 -L real_time > real_time.log 2>&1; then
+            sed -n 's/^FAIL /::warning::Real time: /p' real_time.log
+          fi
+          cat real_time.log
+
+      - name: Install
+        run: |
+          cmake --install build --config Release --prefix C:/install
+          test -f C:/install/lib/cmake/mujoco_stage/mujoco_stageConfig.cmake
+          test -f C:/install/lib/cmake/mujoco_stage/DQRoboticsWindows.cmake
+          test -f C:/install/bin/mujoco_stage.dll
+          test -f C:/install/bin/mujoco_stage_generic_robots.dll
+          test -f C:/install/bin/mujoco_stage_umirobot.dll
+          test -f C:/install/bin/mujoco.dll
+          test -f C:/install/bin/glfw3.dll
