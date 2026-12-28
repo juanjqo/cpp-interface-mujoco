@@ -2482,7 +2482,7 @@ SceneBuilder& SceneBuilder::operator=(SceneBuilder&&) noexcept = default;
  */
 void SceneBuilder::set_timestep(const double& timestep)
 {
-    if (timestep <= 0)
+    if (!std::isfinite(timestep) || timestep <= 0)
         throw std::invalid_argument(error_msg_layout_ + "set_timestep. The timestep must be positive.");
     impl_->spec_->option.timestep = timestep;
 }

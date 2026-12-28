@@ -148,6 +148,12 @@ void pose_to_mujoco(const DQ& pose, mjtNum pos[3], mjtNum quat[4])
     mju_copy4(quat, r);
 }
 
+// How many steps the physics thread computes at most each time that it wakes up, to catch up with real time: 50 ms of simulation
+int max_steps_per_tick(const double& timestep)
+{
+    return std::max(1, static_cast<int>(0.05 / timestep));
+}
+
 /**
  * @brief same_gpu_resources checks if two models have the same data in the GPU context of MuJoCo
  *        (mjr_makeContext()): textures, materials, meshes, height fields and planes. The number of
@@ -1163,8 +1169,7 @@ public:
             });
         }
         xfrc_before_wrenches_.assign(6 * m_->nbody, 0);
-        // Catch up at most 50 ms of simulation per wake-up of the physics thread
-        max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
+        max_steps_per_tick_ = max_steps_per_tick(m_->opt.timestep);
         xml_model_ = xml_model;
         eq_data0_.assign(m_->eq_data, m_->eq_data + mjNEQDATA * m_->neq);
         site_pos0_.assign(m_->site_pos, m_->site_pos + 3 * m_->nsite);
@@ -1855,7 +1860,7 @@ public:
             // Those of the GUI are edited with their body: they are removed with it
             std::erase_if(trajectories_, [](const auto& t) { return !t.second.has_source && is_gui_trail(t.first); });
         }
-        max_steps_per_tick_ = std::max(1, static_cast<int>(0.05 / m_->opt.timestep));
+        max_steps_per_tick_ = max_steps_per_tick(m_->opt.timestep);
         if (m_->opt.timestep != old_timestep)
             physics_thread_.reset();  // its period is the timestep (edit_scene() stopped it)
         {
@@ -5965,6 +5970,36 @@ public:
             real_time_factor_ = 0;
     }
 
+    /**
+     * @brief _set_timestep changes the timestep, which is the period of the physics thread. Main thread only.
+     */
+    void _set_timestep(const double& timestep)
+    {
+        if (timestep == m_->opt.timestep)  // only this thread changes it
+            return;
+        _end_state_recording("the timestep was changed");
+        struct Pause  // the simulation continues also if the change fails
+        {
+            Impl& impl;
+            const bool running;
+            explicit Pause(Impl& simulator) : impl(simulator), running(simulator.simulation_running_) { impl._stop_simulation(true); }
+            Pause(const Pause&) = delete;
+            Pause& operator=(const Pause&) = delete;
+            ~Pause()
+            {
+                if (running)
+                    impl._start_simulation(true);
+            }
+        };
+        const Pause pause(*this);
+        _change_model([&]() {
+            m_->opt.timestep = timestep;
+            spec_->option.timestep = timestep;
+            max_steps_per_tick_ = max_steps_per_tick(timestep);
+        });
+        physics_thread_.reset();
+    }
+
     //----------------------------------------------------------------------------------------------
     // Recordings of the simulation
     //----------------------------------------------------------------------------------------------
@@ -7615,6 +7650,43 @@ SceneBuilder::INTEGRATOR Simulator::get_integrator() const
         if (to_mujoco(integrator) == impl_->m_->opt.integrator)
             return integrator;
     throw std::runtime_error(error_msg_layout_ + "get_integrator. The integrator of the model is unknown.");
+}
+
+/**
+ * @brief Set the timestep, the simulated time of each step
+ * @param timestep In seconds (default of SceneBuilder and of MuJoCo: 0.002). With a smaller one, the simulation is more accurate and
+ *        more stable, but needs more steps for the same time: if the computer cannot keep up, get_real_time_factor() is below 1.
+ *
+ * It takes effect in the next step. If the simulation runs in real time, it stops for an instant and continues with the new one.
+ * It is part of the model, as the integrator (see set_integrator()).
+ *
+ * All the steps of a recording have the same timestep: start_state_recording() ends, with a warning, if it changes.
+ *
+ * @code
+ * sim.set_timestep(0.001);
+ * @endcode
+ *
+ * @throws std::invalid_argument If it is not positive
+ * @throws std::runtime_error If no model is loaded, or if a recording is being replayed
+ */
+void Simulator::set_timestep(const double& timestep)
+{
+    _check_model();
+    if (!std::isfinite(timestep) || timestep <= 0)
+        throw std::invalid_argument(error_msg_layout_ + "set_timestep. The timestep must be positive.");
+    impl_->_check_not_replaying("set_timestep");
+    impl_->_set_timestep(timestep);
+}
+
+/**
+ * @brief The timestep of the model, in seconds (see set_timestep())
+ * @throws std::runtime_error If no model is loaded
+ */
+double Simulator::get_timestep() const
+{
+    _check_model();
+    std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
+    return impl_->m_->opt.timestep;
 }
 
 /**

@@ -473,6 +473,9 @@ public:
     // How MuJoCo computes each step. RK4 is the most accurate one for bodies that turn freely, e.g., in space
     void set_integrator(const SceneBuilder::INTEGRATOR& integrator);
     SceneBuilder::INTEGRATOR get_integrator() const;
+    // The simulated time of each step, in seconds. It ends the recording of the simulation, if there is one
+    void set_timestep(const double& timestep);
+    double get_timestep() const;
 
     // Processes the window events: call it regularly from the main thread (e.g., as the loop condition)
     bool should_close_window() const;
