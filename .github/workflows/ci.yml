@@ -204,17 +204,8 @@ jobs:
           cmake --build "$RUNNER_TEMP/dqrobotics/build" --config Release --parallel
           cmake --install "$RUNNER_TEMP/dqrobotics/build" --config Release
 
-      # The commit of dependencies.cmake does not keep sampling times under 15.6 ms on Windows. Until sas_cpp has the
-      # fix, it comes from its branch windows-clock
-      - name: Download sas_cpp
-        run: |
-          git clone https://github.com/juanjqo/sas_cpp.git "$RUNNER_TEMP/sas_cpp"
-          git -C "$RUNNER_TEMP/sas_cpp" checkout 089ef24c754fb109a5a01eaa2de5339cb3ca22e2
-
       - name: Configure
-        run: |
-          cmake -S . -B build -DCMAKE_PREFIX_PATH=C:/dqrobotics \
-            -DFETCHCONTENT_SOURCE_DIR_SAS_CPP="$(cygpath -m "$RUNNER_TEMP/sas_cpp")"
+        run: cmake -S . -B build -DCMAKE_PREFIX_PATH=C:/dqrobotics
 
       - name: Build
         run: cmake --build build --config Release --parallel

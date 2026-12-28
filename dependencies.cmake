@@ -174,8 +174,8 @@ if(NOT marinholab_sas_core_FOUND)
     FetchContent_Declare(
         sas_cpp
         GIT_REPOSITORY https://github.com/MarinhoLab/sas_cpp.git
-        # The same sources as the previous pin (78cf20c), which a rewrite of sas_cpp's history removed
-        GIT_TAG 3160476f66b47fe53daab09cb4d619f021cd395b
+        # The first commit whose Clock keeps sampling times under 15.6 ms on Windows
+        GIT_TAG 838f8883b58c0c14c9e94fcad77cbb46ebd51e3f
     )
     if(WIN32)
         # It does not export its symbols, so it cannot be a DLL
