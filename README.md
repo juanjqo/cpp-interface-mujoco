@@ -17,6 +17,10 @@ as unit dual quaternions, using [DQ Robotics](https://dqrobotics.github.io).
 
 Programs that use the library can be written in C++17.
 
+**Web page: [juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/)**, with the [installation](https://juanjqo.github.io/mujoco_stage/installation.html), a
+[first program](https://juanjqo.github.io/mujoco_stage/first_program.html), the [guides](https://juanjqo.github.io/mujoco_stage/guides.html), the [examples](https://juanjqo.github.io/mujoco_stage/gallery.html)
+and the [API reference](https://juanjqo.github.io/mujoco_stage/api/).
+
 > [!NOTE]
 > This project was called `cpp-interface-mujoco`. Version 2.0 also changes the names in the code: see
 > [how to update your programs](docs/migration.md). The last version with the previous names is `v1.16.0`.
@@ -55,7 +59,8 @@ example):
 
 ## Quick start
 
-On Ubuntu (for macOS, Docker, a Debian package or an installation without sudo, see [Installation](docs/installation.md)):
+These are the steps on Ubuntu. For the other systems, Docker, a Debian package or an installation without sudo, see
+**[Installation](https://juanjqo.github.io/mujoco_stage/installation.html)** in the web page.
 
 Dependencies
 
@@ -79,19 +84,6 @@ Then run an [example](docs/examples.md):
 ```shell
 cd build/examples && ./demo
 ```
-
-### Windows
-
-The support of Windows is experimental: see [how to build it](docs/installation.md#windows). Smart App Control, of Windows 11,
-can block the programs that you build, since they are not signed. To turn it off:
-
-1. Open **Windows Security** from the Start menu.
-2. Go to **App & browser control** > **Smart App Control settings**.
-3. Select **Off**.
-
-> [!WARNING]
-> This removes a protection from the whole computer, not only for these programs. Turn it on again in the same place when you
-> finish. Some versions of Windows 11 only let you do it after reinstalling Windows: read the message before you accept.
 
 ## Usage
 
@@ -152,7 +144,7 @@ pacing the loop works too.)
 
 | Guide | What it explains |
 |---|---|
-| [Installation](docs/installation.md) | Prerequisites, installation with and without sudo, options of the build, Docker, Debian package |
+| [Installation](https://juanjqo.github.io/mujoco_stage/installation.html) | Prerequisites, installation with and without sudo, options of the build, Docker, Debian package |
 | [Examples](docs/examples.md) | What each example shows |
 | [Simulation and robot state](docs/simulation.md) | Real time and stepped simulation, headless mode, joint commands and dynamics, sites, floating bases, models in memory |
 | [Sensors and cameras](docs/sensors_and_cameras.md) | Reading sensors and images, and adding them to a scene |
