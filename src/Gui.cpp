@@ -6362,10 +6362,11 @@ void MujocoGui::_trajectories_section(const Frame& frame)
 }
 
 /**
- * @brief _effects_section has a checkbox and the intensity of each smoke, or of each laser, of the program. Nothing if there are none.
+ * @brief _effects_section has a checkbox for each smoke, laser, arrow or text of the program, and its intensity if there is an input for it.
+ *        Nothing if there are none.
  */
 void MujocoGui::_effects_section(const char* title, const std::vector<Effect>& effects, const char* tooltip,
-                                 void (Simulator::*set_enabled)(const std::string&, const bool&), EffectInput& input)
+                                 void (Simulator::*set_enabled)(const std::string&, const bool&), EffectInput* input)
 {
     if (effects.empty())
         return;
@@ -6378,12 +6379,15 @@ void MujocoGui::_effects_section(const char* title, const std::vector<Effect>& e
         if (ImGui::Checkbox(effect.name.c_str(), &enabled))
             _call([name = effect.name, enabled, set_enabled](Simulator& sim) { (sim.*set_enabled)(name, enabled); });
         ImGui::SetItemTooltip("%s", tooltip);
-        ImGui::Indent();
-        float intensity = effect.intensity;
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::SliderFloat("##intensity", &intensity, 0, 1, "Intensity %.2f", ImGuiSliderFlags_AlwaysClamp))
-            input = {true, effect.name, intensity};
-        ImGui::Unindent();
+        if (input)
+        {
+            ImGui::Indent();
+            float intensity = effect.intensity;
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::SliderFloat("##intensity", &intensity, 0, 1, "Intensity %.2f", ImGuiSliderFlags_AlwaysClamp))
+                *input = {true, effect.name, intensity};
+            ImGui::Unindent();
+        }
         ImGui::PopID();
     }
     ImGui::PopID();
@@ -6801,8 +6805,10 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         ImGui::SeparatorText("Trajectories");
         _trajectories_section(frame);
 
-        _effects_section("Smoke", frame.smokes, "Whether the smoke comes out", &Simulator::set_smoke_enabled, smoke_);
-        _effects_section("Lasers", frame.lasers, "Turn the laser on or off", &Simulator::set_laser_enabled, laser_);
+        _effects_section("Smoke", frame.smokes, "Whether the smoke comes out", &Simulator::set_smoke_enabled, &smoke_);
+        _effects_section("Lasers", frame.lasers, "Turn the laser on or off", &Simulator::set_laser_enabled, &laser_);
+        _effects_section("Arrows", frame.arrows, "Show or hide the arrow", &Simulator::set_arrow_visible, nullptr);
+        _effects_section("Texts", frame.texts, "Show or hide the text", &Simulator::set_text_visible, nullptr);
 
         ImGui::SeparatorText("Show");
         const bool centers_of_mass = opt.flags[mjVIS_COM] != 0;

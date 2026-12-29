@@ -52,7 +52,7 @@ CameraRenderer::~CameraRenderer()
     if (gpu_created_ && !_context_is_lost())
         _with_context([&]() {
             mjr_freeContext(&gpu_);
-            particle_painter_.free_texture();
+            particle_painter_.free_textures();
         });
     _destroy_context();
 }
@@ -242,7 +242,7 @@ void CameraRenderer::_make_gpu_resources(const bool& rebuild)
     if (_context_is_lost())
     {
         mjr_defaultContext(&gpu_);  // its resources were lost with it
-        particle_painter_.forget_texture();
+        particle_painter_.forget_textures();
         gpu_created_ = false;
         _destroy_context();
         _create_context();
@@ -559,8 +559,8 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
             shot = filament_->take_shot(d_, option_, camera.camera);
 #endif
         time = d_->time;
-        if (!filament_ && particles_.in_cameras)
-            particles = particles_.snapshot(m_, d_);
+        if (!filament_)
+            particles = particles_.snapshot(m_, d_, particles_.in_cameras, particles_.annotations_in_cameras);
     }
     std::vector<unsigned char> filament_rgb;  // rows from top to bottom
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
@@ -581,9 +581,14 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
         const mjrRect viewport = {0, 0, camera.width, camera.height};
         mjr_setBuffer(mjFB_OFFSCREEN, &gpu_);
         mjr_render(viewport, &camera.scene, &gpu_);
-        particle_painter_.draw(camera.scene, particles);
-        mjr_readPixels(filament_ ? nullptr : camera.rgb.data(),
-                       camera.settings.with_depth ? camera.depth.data() : nullptr, viewport, &gpu_);
+        // The depth is that of the scene, without what is only drawn
+        if (camera.settings.with_depth)
+            mjr_readPixels(nullptr, camera.depth.data(), viewport, &gpu_);
+        if (!filament_)
+        {
+            particle_painter_.draw(camera.scene, particles);
+            mjr_readPixels(camera.rgb.data(), nullptr, viewport, &gpu_);
+        }
     }
 
     // OpenGL rows go from bottom to top; images from top to bottom. The depth buffer holds values in

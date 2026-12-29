@@ -803,6 +803,39 @@ public:
     // Where it ends now, in the world (a pure quaternion), and the distance to what it hits (-1: nothing)
     DQ_robotics::DQ get_laser_point(const std::string& name) const;
     double get_laser_distance(const std::string& name) const;
+    // Arrows: a vector that starts at a body, a site or a reference frame, e.g., a force. Only drawn. The vector is a
+    // pure quaternion, in the world, and the scale, the meters per unit of the vector
+    void add_arrow(const std::string& name,
+                   const std::string& source_name,
+                   const TRAIL_SOURCE& source,
+                   const DQ_robotics::DQ& vector = DQ_robotics::DQ(0),
+                   const double& scale = 1.0,
+                   const Eigen::Vector4d& rgba = Eigen::Vector4d(1.0, 0.55, 0.1, 1.0),
+                   const double& width = 0.01);
+    void set_arrow(const std::string& name, const DQ_robotics::DQ& vector);
+    DQ_robotics::DQ get_arrow(const std::string& name) const;
+    void set_arrow_visible(const std::string& name, const bool& flag);
+    bool is_arrow_visible(const std::string& name) const;
+    void remove_arrow(const std::string& name);
+    std::vector<std::string> get_arrow_names() const;
+    // Texts that follow a body, a site or a reference frame, and face the camera, e.g., a name or a value. Only drawn.
+    // The offset is a pure quaternion, in the world, and the size, the height of the capital letters
+    void add_text(const std::string& name,
+                  const std::string& source_name,
+                  const TRAIL_SOURCE& source,
+                  const std::string& text,
+                  const DQ_robotics::DQ& offset = 0.1*DQ_robotics::k_,
+                  const double& size = 0.04,
+                  const Eigen::Vector4d& rgba = Eigen::Vector4d(1.0, 1.0, 1.0, 1.0));
+    void set_text(const std::string& name, const std::string& text);
+    std::string get_text(const std::string& name) const;
+    void set_text_visible(const std::string& name, const bool& flag);
+    bool is_text_visible(const std::string& name) const;
+    void remove_text(const std::string& name);
+    std::vector<std::string> get_text_names() const;
+    // Whether the images of the cameras have the arrows and the texts (the default). The depth never does
+    void set_annotations_in_cameras(const bool& flag);
+    bool are_annotations_in_cameras() const;
     // Whether the images of the cameras have the smoke, the sparks and the lasers (the default). The depth never does
     void set_particles_in_cameras(const bool& flag);
     bool are_particles_in_cameras() const;

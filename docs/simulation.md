@@ -114,7 +114,7 @@ forgot to read, with the same functions as in a simulation.
 - **The commands have no effect** in a replay, nor the teleports and the forces, so the program that made the recording can also
   replay it. The **Messages** panel says so once. The scene cannot be edited.
 - **Also recorded:** what the program gives to `plot()` and `log_message()`, its reference frames, its trajectories, the
-  harnesses, the [smoke, the sparks](visualization.md#smoke-and-sparks) and the [lasers](visualization.md#lasers). **Not recorded:** the point of view, and the changes of
+  harnesses, the [smoke, the sparks](visualization.md#smoke-and-sparks), the [lasers](visualization.md#lasers), the [arrows](visualization.md#arrows) and the [texts](visualization.md#texts). **Not recorded:** the point of view, and the changes of
   the colors, the lights and the cameras after the start.
 - **Cost:** some tenths of a microsecond per step, since another thread writes the file. One minute at 500 Hz takes about 7 MB for
   a UR5e and 35 MB for a Unitree G1, plus the meshes of the model.

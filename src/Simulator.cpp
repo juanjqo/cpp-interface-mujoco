@@ -55,6 +55,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <iostream>
 #include <map>
 #include <thread>
+#include <tuple>
 #include "mujoco/mujoco.h"
 #include "GLFW/glfw3.h"
 #include <marinholab/sas/core/sas_thread_manager.hpp>
@@ -478,7 +479,7 @@ public:
     // What the program draws (the reference frames, the trajectories and the harnesses) changed, or only the poses of
     // the frames. And the last versions in the recording, protected by physics_mutex_.
     std::atomic<long> drawings_version_{0}, frame_poses_version_{0};
-    long recorded_drawings_ = -1, recorded_frame_poses_ = -1, recorded_smokes_ = -1;  // their versions
+    long recorded_drawings_ = -1, recorded_frame_poses_ = -1, recorded_smokes_ = -1, recorded_vectors_ = -1, recorded_words_ = -1;  // their versions
 
     // The recording that is replayed instead of simulating (load_state_recording()). The main thread changes the pointer,
     // with physics_mutex_, which protects all of them.
@@ -487,7 +488,10 @@ public:
     mjData* replay_data_ = nullptr;     // where the plots and the trails of the last seconds are computed
     double anchor_replay_step_ = 0;     // as anchor_simulation_time_
     int replay_drawings_ = -1;          // the ones shown
-    int replay_smokes_ = -1;           // the same with the smokes
+    int replay_smokes_ = -1;           // the same with the smokes, the lasers, the arrows and the texts
+    int replay_vectors_ = -1;          // and with the vectors of the arrows
+    int replay_words_ = -1;            // and with what the texts say
+    std::vector<std::string> replay_arrows_, replay_texts_;  // those of replay_smokes_, in the order of the vectors and of the words
     std::atomic<bool> replay_has_particles_{false};
     steady_clock::time_point last_replay_history_;
     steady_clock::duration replay_history_time_{};  // how long it took
@@ -497,7 +501,7 @@ public:
     std::atomic<double> replay_speed_{1};
     std::atomic<double> replay_timestep_{0};
     // The names that are of the recording: those of the program are ignored
-    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers; };
+    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts; };
     ReplayNames replay_names_;
     std::mutex replay_names_mutex_;  // a leaf
 
@@ -1030,7 +1034,7 @@ public:
             // mjr_freeContext releases OpenGL resources, so it needs this window's context
             glfwMakeContextCurrent(window_);
             mjr_freeContext(&con_);
-            particle_painter_.free_texture();
+            particle_painter_.free_textures();
         }
         mjv_freeScene(&scn_);
     }
@@ -2716,7 +2720,7 @@ public:
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _gui_effects(particles_.smokes()),
-                                             _gui_effects(particles_.lasers()), _is_recording(),
+                                             _gui_effects(particles_.lasers()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
@@ -3637,6 +3641,16 @@ public:
                 g.hidden = t.hidden;
             }
         return trajectories;
+    }
+
+    // The arrows or the texts
+    template<typename T>
+    static std::vector<MujocoGui::Effect> _gui_annotations(const std::map<std::string, T>& annotations)
+    {
+        std::vector<MujocoGui::Effect> list;
+        for (const auto& [name, annotation] : annotations)
+            list.push_back({name, annotation.enabled, 0});
+        return list;
     }
 
     template<typename T>
@@ -5931,6 +5945,31 @@ public:
         return it->second;
     }
 
+    Particles::Arrow _arrow(const std::string& name, const std::string& function_name)
+    {
+        const auto arrows = particles_.arrows();
+        const auto it = arrows.find(name);
+        if (it == arrows.end())
+            throw std::runtime_error(function_name + ". The arrow \"" + name + "\" does not exist.");
+        return it->second;
+    }
+
+    // What a text says
+    static void _check_words(const std::string& text, const std::string& function_name)
+    {
+        if (text.size() > 1000)
+            throw std::invalid_argument(function_name + ". The text can have up to 1000 bytes.");
+    }
+
+    Particles::Text _text(const std::string& name, const std::string& function_name)
+    {
+        const auto texts = particles_.texts();
+        const auto it = texts.find(name);
+        if (it == texts.end())
+            throw std::runtime_error(function_name + ". The text \"" + name + "\" does not exist.");
+        return it->second;
+    }
+
     ParticleSnapshot::Beam _beam(const std::string& name, const std::string& function_name)
     {
         const Particles::Laser laser = _laser(name, function_name);
@@ -6208,7 +6247,7 @@ public:
 
         std::lock_guard<std::mutex> lock(physics_mutex_);
         auto recorder = std::make_shared<StateRecorder>(file, m_, std::move(model));
-        recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = -1;
+        recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = recorded_vectors_ = recorded_words_ = -1;
         std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
         state_recorder_ = std::move(recorder);
         state_recording_error_.clear();
@@ -6344,12 +6383,15 @@ public:
      */
     void _record_drawings()
     {
-        const long smokes_version = particles_.version();
+        const long smokes_version = particles_.version(), vectors_version = particles_.vectors_version(),
+                   words_version = particles_.words_version();
         if (recorded_smokes_ != smokes_version)
         {
             const std::map<std::string, Particles::Smoke> smokes = particles_.smokes();
             const std::map<std::string, Particles::Laser> lasers = particles_.lasers();
-            if (!smokes.empty() || !lasers.empty() || recorded_smokes_ >= 0)
+            const std::map<std::string, Particles::Arrow> arrows = particles_.arrows();
+            const std::map<std::string, Particles::Text> texts = particles_.texts();
+            if (!smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || recorded_smokes_ >= 0)
             {
                 ByteWriter w;
                 w.value(static_cast<std::uint64_t>(smokes.size()));
@@ -6372,9 +6414,54 @@ public:
                         w.value(v);
                     w.value(static_cast<std::uint8_t>(laser.enabled));
                 }
+                w.value(static_cast<std::uint64_t>(arrows.size()));
+                for (const auto& [name, arrow] : arrows)
+                {
+                    w.text(name);
+                    w.value(static_cast<std::int32_t>(arrow.source));
+                    w.text(arrow.source_name);
+                    w.value(arrow.vector);
+                    w.value(arrow.scale);
+                    w.value(arrow.rgba);
+                    w.value(arrow.width);
+                    w.value(static_cast<std::uint8_t>(arrow.enabled));
+                }
+                w.value(static_cast<std::uint64_t>(texts.size()));
+                for (const auto& [name, text] : texts)
+                {
+                    w.text(name);
+                    w.value(static_cast<std::int32_t>(text.source));
+                    w.text(text.source_name);
+                    w.text(text.text);
+                    w.value(text.offset);
+                    w.value(text.size);
+                    w.value(text.rgba);
+                    w.value(static_cast<std::uint8_t>(text.enabled));
+                }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
+                recorded_vectors_ = vectors_version;
+                recorded_words_ = words_version;
             }
+        }
+        if (recorded_smokes_ >= 0 && recorded_words_ != words_version)
+        {
+            // Of all the texts, in the order of their names
+            ByteWriter w;
+            for (const auto& [name, text] : particles_.texts())
+                w.text(text.text);
+            state_recorder_->add_texts(std::move(w.bytes));
+            recorded_words_ = words_version;
+        }
+        if (recorded_smokes_ >= 0 && recorded_vectors_ != vectors_version)
+        {
+            // Of all the arrows, in the order of their names
+            ByteWriter w;
+            for (const auto& [name, arrow] : particles_.arrows())
+                for (const double& v : arrow.vector)
+                    w.value(static_cast<float>(v));
+            state_recorder_->add_vectors(std::move(w.bytes));
+            recorded_vectors_ = vectors_version;
         }
         const long drawings = drawings_version_, poses = frame_poses_version_;
         if (recorded_drawings_ != drawings)
@@ -6491,14 +6578,19 @@ public:
             // Of the whole recording: those of the program with the same names do not appear before their time
             for (int i = recording->smokes_index(recording->steps()); i >= 0; i--)
             {
-                const auto [smokes, lasers] = _read_smokes(*recording, i);
+                const auto [smokes, lasers, arrows, texts] = _read_smokes(*recording, i);
                 for (const auto& [name, smoke] : smokes)
                     replay_names_.smokes.insert(name);
                 for (const auto& [name, laser] : lasers)
                     replay_names_.lasers.insert(name);
+                for (const auto& [name, arrow] : arrows)
+                    replay_names_.arrows.insert(name);
+                for (const auto& [name, text] : texts)
+                    replay_names_.texts.insert(name);
             }
         }
         replay_smokes_ = -2;  // none was applied yet
+        replay_vectors_ = replay_words_ = -1;
         replay_ = std::move(recording);
         replay_layout_ = std::make_unique<RowLayout>(m_);
         replay_steps_ = replay_->steps();
@@ -6523,7 +6615,7 @@ public:
             mj_deleteData(replay_data_);
         replay_data_ = nullptr;
         replay_step_ = replay_steps_ = 0;
-        replay_drawings_ = replay_smokes_ = -1;
+        replay_drawings_ = replay_smokes_ = replay_vectors_ = replay_words_ = -1;
         replay_has_particles_ = false;
         std::lock_guard<std::mutex> lock(replay_names_mutex_);
         replay_names_ = ReplayNames();
@@ -6600,6 +6692,8 @@ public:
         replay_step_++;
         _apply_replay_drawings(replay_step_);
         _apply_replay_smokes(replay_step_);
+        _apply_replay_vectors(replay_step_);
+        _apply_replay_words(replay_step_);
         _apply_replay_events(replay_step_, true, true);
     }
 
@@ -6619,25 +6713,81 @@ public:
         if (index == replay_smokes_)
             return;
         replay_smokes_ = index;
-        std::set<std::string> smoke_names, laser_names;
+        replay_vectors_ = replay_words_ = -1;  // the arrows and the texts have those of that moment
+        std::set<std::string> smoke_names, laser_names, arrow_names, text_names;
         {
             std::lock_guard<std::mutex> lock(replay_names_mutex_);
             smoke_names = replay_names_.smokes;
             laser_names = replay_names_.lasers;
+            arrow_names = replay_names_.arrows;
+            text_names = replay_names_.texts;
         }
-        const auto [smokes, lasers] = _read_smokes(*replay_, index);
+        const auto [smokes, lasers, arrows, texts] = _read_smokes(*replay_, index);
         particles_.replace_smokes(smoke_names, smokes);
         particles_.replace_lasers(laser_names, lasers);
+        particles_.replace_arrows(arrow_names, arrows);
+        replay_arrows_.clear();
+        for (const auto& [name, arrow] : arrows)
+            replay_arrows_.push_back(name);
+        particles_.replace_texts(text_names, texts);
+        replay_texts_.clear();
+        for (const auto& [name, text] : texts)
+            replay_texts_.push_back(name);
     }
 
-    // The smokes and the lasers of a recording
-    static std::pair<std::map<std::string, Particles::Smoke>, std::map<std::string, Particles::Laser>>
+    /**
+     * @brief _apply_replay_vectors gives the arrows the vectors that they had after some steps, when _apply_replay_smokes() already
+     *        put them. The caller must hold physics_mutex_.
+     */
+    void _apply_replay_vectors(const long& step)
+    {
+        const int index = replay_->vectors_index(step);
+        if (index < 0 || index == replay_vectors_ || replay_smokes_ < 0
+            || replay_->vectors_step(index) < replay_->smokes_step(replay_smokes_))
+            return;
+        replay_vectors_ = index;
+        const std::vector<char> bytes = replay_->vectors(index);
+        ByteReader r(bytes);
+        for (const std::string& name : replay_arrows_)
+        {
+            if (r.left() < 3*sizeof(float))
+                break;
+            const auto v = r.value<std::array<float, 3>>();
+            particles_.set_arrow(name, {v[0], v[1], v[2]});
+        }
+    }
+
+    /**
+     * @brief _apply_replay_words does the same with what the texts said.
+     */
+    void _apply_replay_words(const long& step)
+    {
+        const int index = replay_->texts_index(step);
+        if (index < 0 || index == replay_words_ || replay_smokes_ < 0
+            || replay_->texts_step(index) < replay_->smokes_step(replay_smokes_))
+            return;
+        replay_words_ = index;
+        const std::vector<char> bytes = replay_->texts(index);
+        ByteReader r(bytes);
+        for (const std::string& name : replay_texts_)
+        {
+            if (r.at_end())
+                break;
+            particles_.set_text(name, r.text());
+        }
+    }
+
+    // The smokes, the lasers, the arrows and the texts of a recording
+    static std::tuple<std::map<std::string, Particles::Smoke>, std::map<std::string, Particles::Laser>,
+                      std::map<std::string, Particles::Arrow>, std::map<std::string, Particles::Text>>
     _read_smokes(const StateRecording& recording, const int& index)
     {
         std::map<std::string, Particles::Smoke> smokes;
         std::map<std::string, Particles::Laser> lasers;
+        std::map<std::string, Particles::Arrow> arrows;
+        std::map<std::string, Particles::Text> texts;
         if (index < 0)
-            return {smokes, lasers};
+            return {smokes, lasers, arrows, texts};
         const std::vector<char> bytes = recording.smokes(index);
         ByteReader r(bytes);
         for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -6658,7 +6808,29 @@ public:
                 *v = r.value<float>();
             laser.enabled = r.value<std::uint8_t>() != 0;
         }
-        return {smokes, lasers};
+        for (std::uint64_t n = r.at_end() ? 0 : r.value<std::uint64_t>(); n > 0; n--)
+        {
+            Particles::Arrow& arrow = arrows[r.text()];
+            arrow.source = static_cast<TRAIL_SOURCE>(r.value<std::int32_t>());
+            arrow.source_name = r.text();
+            arrow.vector = r.value<std::array<double, 3>>();
+            arrow.scale = r.value<float>();
+            arrow.rgba = r.value<std::array<float, 4>>();
+            arrow.width = r.value<float>();
+            arrow.enabled = r.value<std::uint8_t>() != 0;
+        }
+        for (std::uint64_t n = r.at_end() ? 0 : r.value<std::uint64_t>(); n > 0; n--)
+        {
+            Particles::Text& text = texts[r.text()];
+            text.source = static_cast<TRAIL_SOURCE>(r.value<std::int32_t>());
+            text.source_name = r.text();
+            text.text = r.text();
+            text.offset = r.value<std::array<double, 3>>();
+            text.size = r.value<float>();
+            text.rgba = r.value<std::array<float, 4>>();
+            text.enabled = r.value<std::uint8_t>() != 0;
+        }
+        return {smokes, lasers, arrows, texts};
     }
 
     /**
@@ -6752,6 +6924,8 @@ public:
         now.plots = before.plots;
         now.smokes = before.smokes;
         now.lasers = before.lasers;
+        now.arrows = before.arrows;
+        now.texts = before.texts;
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -6833,6 +7007,8 @@ public:
         if (with_history)
             _replay_history(step);
         _apply_replay_smokes(step);
+        _apply_replay_vectors(step);
+        _apply_replay_words(step);
         _apply_replay_row(d_, replay_->row(std::max(0L, step - 1)));
         messages_.set_simulation_time(d_->time);
         if (step > 0)
@@ -9893,6 +10069,265 @@ double Simulator::get_laser_distance(const std::string& name) const
 {
     const auto beam = impl_->_beam(name, error_msg_layout_ + "get_laser_distance");
     return beam.hits ? std::hypot(beam.end[0] - beam.start[0], beam.end[1] - beam.start[1], beam.end[2] - beam.start[2]) : -1.0;
+}
+
+/**
+ * @brief Add an arrow: a vector that starts at a body, a site or a reference frame, e.g., a force or a velocity, only drawn
+ * @param name Unique name of the arrow.
+ * @param source_name Name of the body, site or reference frame where it starts.
+ * @param source What source_name is.
+ * @param vector The vector, in the world (a pure quaternion). See set_arrow().
+ * @param scale Meters per unit of the vector, e.g., 0.01 to draw 10 N with 0.1 m.
+ * @param rgba Color and opacity, between 0 and 1.
+ * @param width That of its line, in meters, up to 1. Far away it is wider, and an arrow shorter than its head is smaller.
+ *
+ * It follows its source, but it does not turn with it. The objects in front hide it. It is removed with its source, as the smoke.
+ *
+ * Example usage:
+ * @code
+ * sim.add_arrow("weight", "box", Simulator::TRAIL_SOURCE::BODY, -9.81*mass*k_, 0.01);
+ *
+ * // A force in the frame of its sensor, in each iteration of the control loop
+ * const DQ r = sim.get_site_pose("wrist").P();
+ * sim.set_arrow("force", r*sim.get_wrench("wrist").P()*conj(r));
+ * @endcode
+ *
+ * @throws std::invalid_argument if an argument is out of range, or the name is used.
+ * @throws std::runtime_error if the source does not exist.
+ */
+void Simulator::add_arrow(const std::string& name,
+                          const std::string& source_name,
+                          const TRAIL_SOURCE& source,
+                          const DQ& vector,
+                          const double& scale,
+                          const Vector4d& rgba,
+                          const double& width)
+{
+    const std::string function_name = error_msg_layout_ + "add_arrow";
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    if (!is_pure_quaternion(vector) || !vector.q.allFinite())
+        throw std::invalid_argument(function_name + ". The vector must be a pure quaternion.");
+    if (!(scale > 0 && std::isfinite(scale)) || !(width > 0 && width <= 1))
+        throw std::invalid_argument(function_name + ". The scale and the width must be positive, and the width up to 1 m.");
+    if (!rgba.allFinite() || rgba.minCoeff() < 0 || rgba.maxCoeff() > 1)
+        throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+    impl_->_check_source(source_name, source, function_name);
+    Particles::Arrow arrow;
+    arrow.source_name = source_name;
+    arrow.source = source;
+    arrow.vector = {vector.q(1), vector.q(2), vector.q(3)};
+    arrow.scale = static_cast<float>(scale);
+    arrow.width = static_cast<float>(width);
+    for (int k = 0; k < 4; k++)
+        arrow.rgba[k] = static_cast<float>(rgba(k));
+    if (impl_->_is_replayed(&Impl::ReplayNames::arrows, name))
+        return;
+    if (!impl_->particles_.add_arrow(name, arrow))
+        throw std::invalid_argument(function_name + ". The arrow \"" + name + "\" already exists.");
+}
+
+/**
+ * @brief Change the vector of an arrow, also while the simulation runs
+ * @param name Name of the arrow.
+ * @param vector The vector, in the world (a pure quaternion). The arrow is not seen with DQ(0).
+ * @throws std::invalid_argument if it is not a pure quaternion.
+ * @throws std::runtime_error if the arrow does not exist.
+ */
+void Simulator::set_arrow(const std::string& name, const DQ& vector)
+{
+    const std::string function_name = error_msg_layout_ + "set_arrow";
+    if (!is_pure_quaternion(vector) || !vector.q.allFinite())
+        throw std::invalid_argument(function_name + ". The vector must be a pure quaternion.");
+    if (impl_->_is_replayed(&Impl::ReplayNames::arrows, name))
+        return;
+    if (!impl_->particles_.set_arrow(name, {vector.q(1), vector.q(2), vector.q(3)}))
+        throw std::runtime_error(function_name + ". The arrow \"" + name + "\" does not exist.");
+}
+
+/**
+ * @brief Get the vector of an arrow, in the world (a pure quaternion)
+ * @throws std::runtime_error if the arrow does not exist.
+ */
+DQ Simulator::get_arrow(const std::string& name) const
+{
+    const std::array<double, 3> v = impl_->_arrow(name, error_msg_layout_ + "get_arrow").vector;
+    return DQ(0, v[0], v[1], v[2]);
+}
+
+/**
+ * @brief Show or hide an arrow
+ * @throws std::runtime_error if the arrow does not exist.
+ */
+void Simulator::set_arrow_visible(const std::string& name, const bool& flag)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::arrows, name))
+        return;
+    if (!impl_->particles_.set_arrow_visible(name, flag))
+        throw std::runtime_error(error_msg_layout_ + "set_arrow_visible. The arrow \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the arrow does not exist.
+ */
+bool Simulator::is_arrow_visible(const std::string& name) const
+{
+    return impl_->_arrow(name, error_msg_layout_ + "is_arrow_visible").enabled;
+}
+
+/**
+ * @throws std::runtime_error if the arrow does not exist.
+ */
+void Simulator::remove_arrow(const std::string& name)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::arrows, name))
+        return;
+    if (!impl_->particles_.remove_arrow(name))
+        throw std::runtime_error(error_msg_layout_ + "remove_arrow. The arrow \"" + name + "\" does not exist.");
+}
+
+std::vector<std::string> Simulator::get_arrow_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, arrow] : impl_->particles_.arrows())
+        names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief Add a text next to a body, a site or a reference frame, e.g., its name or a value, only drawn
+ * @param name Unique name of the text.
+ * @param source_name Name of the body, site or reference frame that it follows.
+ * @param source What source_name is.
+ * @param text What it says (UTF-8), up to 1000 bytes. It can have several lines, separated by \\n. See set_text().
+ * @param offset From the source to the text, below it and in its middle, in meters and in the world (a pure quaternion).
+ * @param size Height of the capital letters, in meters, up to 10. Far away they are greater, so that the text can be read.
+ * @param rgba Color and opacity, between 0 and 1. The letters have a black outline.
+ *
+ * It always faces the camera. The objects in front hide it, so the offset must take it out of its body. It is removed with its
+ * source, as the arrows. The letters are Latin, Greek and Cyrillic, with a few symbols: the others are shown as "?".
+ *
+ * Example usage:
+ * @code
+ * sim.add_text("state", "arm_link6", Simulator::TRAIL_SOURCE::BODY, "Waiting", 0.2*k_);
+ * sim.set_text("state", "Grasping");
+ * @endcode
+ *
+ * @throws std::invalid_argument if an argument is out of range, or the name is used.
+ * @throws std::runtime_error if the source does not exist.
+ */
+void Simulator::add_text(const std::string& name,
+                         const std::string& source_name,
+                         const TRAIL_SOURCE& source,
+                         const std::string& text,
+                         const DQ& offset,
+                         const double& size,
+                         const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "add_text";
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    impl_->_check_words(text, function_name);
+    if (!is_pure_quaternion(offset) || !offset.q.allFinite())
+        throw std::invalid_argument(function_name + ". The offset must be a pure quaternion.");
+    if (!(size > 0 && size <= 10))
+        throw std::invalid_argument(function_name + ". The size must be positive, up to 10 m.");
+    if (!rgba.allFinite() || rgba.minCoeff() < 0 || rgba.maxCoeff() > 1)
+        throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+    impl_->_check_source(source_name, source, function_name);
+    Particles::Text t;
+    t.source_name = source_name;
+    t.source = source;
+    t.text = text;
+    t.offset = {offset.q(1), offset.q(2), offset.q(3)};
+    t.size = static_cast<float>(size);
+    for (int k = 0; k < 4; k++)
+        t.rgba[k] = static_cast<float>(rgba(k));
+    if (impl_->_is_replayed(&Impl::ReplayNames::texts, name))
+        return;
+    if (!impl_->particles_.add_text(name, t))
+        throw std::invalid_argument(function_name + ". The text \"" + name + "\" already exists.");
+}
+
+/**
+ * @brief Change what a text says, also while the simulation runs
+ * @param name Name of the text.
+ * @param text What it says (UTF-8), up to 1000 bytes. It is not seen with "".
+ * @throws std::invalid_argument if it is too long.
+ * @throws std::runtime_error if the text does not exist.
+ */
+void Simulator::set_text(const std::string& name, const std::string& text)
+{
+    const std::string function_name = error_msg_layout_ + "set_text";
+    impl_->_check_words(text, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::texts, name))
+        return;
+    if (!impl_->particles_.set_text(name, text))
+        throw std::runtime_error(function_name + ". The text \"" + name + "\" does not exist.");
+}
+
+/**
+ * @brief Get what a text says
+ * @throws std::runtime_error if the text does not exist.
+ */
+std::string Simulator::get_text(const std::string& name) const
+{
+    return impl_->_text(name, error_msg_layout_ + "get_text").text;
+}
+
+/**
+ * @brief Show or hide a text
+ * @throws std::runtime_error if the text does not exist.
+ */
+void Simulator::set_text_visible(const std::string& name, const bool& flag)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::texts, name))
+        return;
+    if (!impl_->particles_.set_text_visible(name, flag))
+        throw std::runtime_error(error_msg_layout_ + "set_text_visible. The text \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the text does not exist.
+ */
+bool Simulator::is_text_visible(const std::string& name) const
+{
+    return impl_->_text(name, error_msg_layout_ + "is_text_visible").enabled;
+}
+
+/**
+ * @throws std::runtime_error if the text does not exist.
+ */
+void Simulator::remove_text(const std::string& name)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::texts, name))
+        return;
+    if (!impl_->particles_.remove_text(name))
+        throw std::runtime_error(error_msg_layout_ + "remove_text. The text \"" + name + "\" does not exist.");
+}
+
+std::vector<std::string> Simulator::get_text_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, text] : impl_->particles_.texts())
+        names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief Choose whether the images of the cameras have the arrows and the texts (the default)
+ *
+ * A real camera would not see them: turn them off if a program processes the images. The depth never has them, nor the images
+ * rendered with Filament (set_image_renderer()).
+ */
+void Simulator::set_annotations_in_cameras(const bool& flag)
+{
+    impl_->particles_.annotations_in_cameras = flag;
+}
+
+bool Simulator::are_annotations_in_cameras() const
+{
+    return impl_->particles_.annotations_in_cameras;
 }
 
 /**

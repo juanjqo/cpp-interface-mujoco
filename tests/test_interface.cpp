@@ -6403,6 +6403,244 @@ static void lasers()
     CHECK(same_colors(image(), clean));
 }
 
+static void arrows()
+{
+    using Names = std::vector<std::string>;
+    const TestDirectory folder("mujoco_stage_test_arrows");
+    const std::string file = (folder.path / "a.mjrec").string();
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.add_arrow("1", "a", TRAIL::BODY));  // no model
+    SceneBuilder scene = smoking_scene();
+    scene.add_sphere("a", 1 + 0.5*E_*(1.0*i_ + 1.0*k_), 0.05, SceneBuilder::BODY::KINEMATIC);
+    scene.add_site("top", 1 + 0.5*E_*(0.45*k_));
+    mi.load_model(scene.build());
+    mi.add_reference_frame("x");
+    mi.add_arrow("1", "a", TRAIL::BODY);
+    mi.add_arrow("2", "top", TRAIL::SITE, 3*i_ - 2*k_, 0.1, {0, 1, 0, 0.5}, 1);
+    mi.add_arrow("3", "x", TRAIL::REFERENCE_FRAME);
+    CHECK((mi.get_arrow_names() == Names{"1", "2", "3"}));
+    CHECK(error_of(mi.get_arrow("1")) < 1e-12);
+    CHECK(error_of(mi.get_arrow("2") - (3*i_ - 2*k_)) < 1e-12);
+    mi.set_arrow("2", 0.1*j_);
+    CHECK(error_of(mi.get_arrow("2") - 0.1*j_) < 1e-12);
+    mi.set_arrow_visible("2", false);
+    CHECK(!mi.is_arrow_visible("2") && mi.is_arrow_visible("1"));
+
+    CHECK_THROWS(std::invalid_argument, mi.add_arrow("1", "a", TRAIL::BODY));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_arrow("", "a", TRAIL::BODY));
+    CHECK_THROWS(std::runtime_error, mi.add_arrow("4", "top", TRAIL::BODY));  // it is a site
+    CHECK_THROWS(std::runtime_error, mi.add_arrow("4", "unknown", TRAIL::REFERENCE_FRAME));
+    CHECK_THROWS(std::invalid_argument, mi.add_arrow("4", "a", TRAIL::BODY, DQ(1)));  // not pure
+    CHECK_THROWS(std::invalid_argument, mi.add_arrow("4", "a", TRAIL::BODY, i_, 1, {0, 0, 0, 1.1}));
+    for (const double& bad : {0.0, -1.0, std::nan("")})
+    {
+        CHECK_THROWS(std::invalid_argument, mi.add_arrow("4", "a", TRAIL::BODY, i_, bad));
+        CHECK_THROWS(std::invalid_argument, mi.add_arrow("4", "a", TRAIL::BODY, i_, 1, {0, 0, 0, 1}, bad));
+    }
+    CHECK_THROWS(std::invalid_argument, mi.set_arrow("1", 1 + E_*k_));
+    CHECK_THROWS(std::invalid_argument, mi.set_arrow("1", std::nan("")*k_));
+    CHECK_THROWS(std::runtime_error, mi.set_arrow("4", k_));
+    CHECK_THROWS(std::runtime_error, mi.get_arrow("4"));
+    CHECK_THROWS(std::runtime_error, mi.set_arrow_visible("4", true));
+    CHECK_THROWS(std::runtime_error, mi.is_arrow_visible("4"));
+    CHECK_THROWS(std::runtime_error, mi.remove_arrow("4"));
+
+    // They follow a source that is renamed, and are removed with it
+    mi.edit_scene([](SceneBuilder& s) { s.rename("a", "c"); });
+    CHECK((mi.get_arrow_names() == Names{"1", "2", "3"}));
+    mi.edit_scene([](SceneBuilder& s) { s.remove("c"); });
+    CHECK((mi.get_arrow_names() == Names{"2", "3"}));
+    mi.remove_reference_frame("x");
+    mi.remove_arrow("2");
+    CHECK(mi.get_arrow_names().empty());
+
+    // In the images: in the colors, not in the depth
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto clean = image();
+    mi.add_arrow("green", "top", TRAIL::SITE, 30*k_, 0.01, {0, 1, 0, 1}, 0.05);  // 0.3 m, above the box
+    const auto arrow = image();
+    CHECK(!same_colors(arrow, clean) && arrow.depth == clean.depth);
+    CHECK(is_green(pixel(arrow, 48, 80)) && !is_green(pixel(clean, 48, 80)));
+    CHECK(mi.are_annotations_in_cameras());
+    mi.set_particles_in_cameras(false);  // it is another switch
+    CHECK(same_colors(image(), arrow));
+    mi.set_annotations_in_cameras(false);
+    CHECK(!mi.are_annotations_in_cameras() && same_colors(image(), clean));
+    mi.set_annotations_in_cameras(true);
+    mi.set_arrow("green", DQ(0));
+    CHECK(same_colors(image(), clean));
+    mi.set_arrow("green", 30*k_);
+    mi.set_arrow_visible("green", false);
+    CHECK(same_colors(image(), clean));
+    mi.remove_arrow("green");
+    mi.stop_camera("cam");
+
+    // In a recording: the vector of "b" changes at each step, there is another arrow from 0.2 s to 0.6 s, and "b" is hidden at 0.7 s
+    auto vector = [](const int& k) { return 0.5*k*i_ - 1.0*k_; };
+    mi.add_arrow("b", "top", TRAIL::SITE);
+    mi.start_state_recording(file);
+    for (int k = 0; k < 500; k++)
+    {
+        if (k == 100)
+            mi.add_arrow("a", "top", TRAIL::SITE, j_, 0.5);
+        if (k == 300)
+            mi.remove_arrow("a");
+        if (k == 350)
+            mi.set_arrow_visible("b", false);
+        if (k < 400)
+            mi.set_arrow("b", vector(k));
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+    mi.add_arrow("mine", "top", TRAIL::SITE, k_);
+    mi.add_arrow("a", "top", TRAIL::SITE, k_);  // of the program, with the name of one of the recording
+    mi.load_state_recording(file);
+    auto check = [&](const int& k) {
+        CHECK((mi.get_arrow_names() == (k >= 100 && k < 300 ? Names{"a", "b", "mine"} : Names{"b", "mine"})));
+        CHECK(error_of(mi.get_arrow("b") - vector(std::min(k, 399))) < 1e-5);
+        CHECK(error_of(mi.get_arrow("mine") - k_) < 1e-12);
+        CHECK(mi.is_arrow_visible("b") == (k < 350));
+        if (k >= 100 && k < 300)
+            CHECK(error_of(mi.get_arrow("a") - j_) < 1e-6);
+    };
+    for (const int k : {450, 50, 200, 100, 99, 300, 299, 350, 0, 399})
+    {
+        mi.set_replay_time(k*0.002);
+        check(k);
+    }
+    mi.set_replay_time(0);
+    for (int k = 0; k < 499; k++)
+    {
+        mi.set_arrow("b", 7*k_);  // they do nothing
+        mi.set_arrow_visible("b", true);
+        mi.trigger_next_simulation_step();
+        check(k + 1);
+    }
+}
+
+static void texts()
+{
+    using Names = std::vector<std::string>;
+    const TestDirectory folder("mujoco_stage_test_texts");
+    const std::string file = (folder.path / "a.mjrec").string();
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.add_text("1", "a", TRAIL::BODY, "x"));  // no model
+    SceneBuilder scene = smoking_scene();
+    scene.add_sphere("a", 1 + 0.5*E_*(1.0*i_ + 1.0*k_), 0.05, SceneBuilder::BODY::KINEMATIC);
+    scene.add_site("top", 1 + 0.5*E_*(0.45*k_));
+    mi.load_model(scene.build());
+    mi.add_reference_frame("x");
+    mi.add_text("1", "a", TRAIL::BODY, "Ñandú, 30° ± 2\nΔq");
+    mi.add_text("2", "top", TRAIL::SITE, "", 0.1*i_, 10, {0, 1, 0, 0.5});
+    mi.add_text("3", "x", TRAIL::REFERENCE_FRAME, std::string(1000, 'x'));
+    CHECK((mi.get_text_names() == Names{"1", "2", "3"}));
+    CHECK(mi.get_text("1") == "Ñandú, 30° ± 2\nΔq" && mi.get_text("2").empty());
+    mi.set_text("2", "hello");
+    CHECK(mi.get_text("2") == "hello");
+    mi.set_text_visible("2", false);
+    CHECK(!mi.is_text_visible("2") && mi.is_text_visible("1"));
+
+    CHECK_THROWS(std::invalid_argument, mi.add_text("1", "a", TRAIL::BODY, "x"));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_text("", "a", TRAIL::BODY, "x"));
+    CHECK_THROWS(std::runtime_error, mi.add_text("4", "top", TRAIL::BODY, "x"));  // it is a site
+    CHECK_THROWS(std::runtime_error, mi.add_text("4", "unknown", TRAIL::REFERENCE_FRAME, "x"));
+    CHECK_THROWS(std::invalid_argument, mi.add_text("4", "a", TRAIL::BODY, std::string(1001, 'x')));
+    CHECK_THROWS(std::invalid_argument, mi.add_text("4", "a", TRAIL::BODY, "x", DQ(1)));  // not pure
+    CHECK_THROWS(std::invalid_argument, mi.add_text("4", "a", TRAIL::BODY, "x", k_, 1, {0, 0, -0.1, 1}));
+    for (const double& bad : {0.0, -1.0, 10.1, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, mi.add_text("4", "a", TRAIL::BODY, "x", k_, bad));
+    CHECK_THROWS(std::invalid_argument, mi.set_text("1", std::string(1001, 'x')));
+    CHECK_THROWS(std::runtime_error, mi.set_text("4", "x"));
+    CHECK_THROWS(std::runtime_error, mi.get_text("4"));
+    CHECK_THROWS(std::runtime_error, mi.set_text_visible("4", true));
+    CHECK_THROWS(std::runtime_error, mi.is_text_visible("4"));
+    CHECK_THROWS(std::runtime_error, mi.remove_text("4"));
+
+    // They follow a source that is renamed, and are removed with it
+    mi.edit_scene([](SceneBuilder& s) { s.rename("a", "c"); });
+    CHECK((mi.get_text_names() == Names{"1", "2", "3"}));
+    mi.edit_scene([](SceneBuilder& s) { s.remove("c"); });
+    CHECK((mi.get_text_names() == Names{"2", "3"}));
+    mi.remove_reference_frame("x");
+    mi.remove_text("2");
+    CHECK(mi.get_text_names().empty());
+
+    // In the images: in the colors, not in the depth
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto clean = image();
+    auto image_of = [&](const std::string& text) {
+        mi.set_text("t", text);
+        return image();
+    };
+    mi.add_text("t", "top", TRAIL::SITE, "HHH", DQ(0), 0.2, {0, 1, 0, 1});
+    const auto text = image();
+    CHECK(!same_colors(text, clean) && text.depth == clean.depth);
+    int green = 0;
+    for (int row = 0; row < text.height; row++)
+        for (int column = 0; column < text.width; column++)
+            green += is_green(pixel(text, row, column)) && !is_green(pixel(clean, row, column));
+    CHECK(green > 100);
+    // The letters with accents are other ones, and those that the font does not have, or that are not UTF-8, are a "?"
+    CHECK(!same_colors(image_of("Ñ"), image_of("N")) && !same_colors(image_of("Ñ"), image_of("?")));
+    CHECK(same_colors(image_of("☃"), image_of("?")) && same_colors(image_of("\xff"), image_of("?")));
+    CHECK(same_colors(image_of("\xc3"), image_of("?")) && same_colors(image_of("\xe2\x98" "A"), image_of("?A")));
+    CHECK(!same_colors(image_of("a\nb"), image_of("ab")));
+    CHECK(same_colors(image_of(""), clean) && same_colors(image_of("\n \t"), clean));
+    CHECK(same_colors(image_of("HHH"), text));
+    mi.set_annotations_in_cameras(false);
+    CHECK(same_colors(image(), clean));
+    mi.set_annotations_in_cameras(true);
+    mi.set_text_visible("t", false);
+    CHECK(same_colors(image(), clean));
+    mi.remove_text("t");
+    mi.stop_camera("cam");
+
+    // In a recording, with an arrow whose vector changes at other steps
+    auto words = [](const int& k) { return "step " + std::to_string(k/10); };
+    mi.add_text("b", "top", TRAIL::SITE, "");
+    mi.add_arrow("v", "top", TRAIL::SITE);
+    mi.start_state_recording(file);
+    for (int k = 0; k < 500; k++)
+    {
+        if (k == 100)
+            mi.add_text("a", "top", TRAIL::SITE, "Ñ");
+        if (k == 300)
+            mi.remove_text("a");
+        if (k == 350)
+            mi.set_text_visible("b", false);
+        mi.set_text("b", words(k));
+        if (k % 7 == 0)
+            mi.set_arrow("v", 1.0*k*i_);
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+    mi.add_text("mine", "top", TRAIL::SITE, "mine");
+    mi.add_text("a", "top", TRAIL::SITE, "of the program");  // with the name of one of the recording
+    mi.load_state_recording(file);
+    auto check = [&](const int& k) {
+        CHECK((mi.get_text_names() == (k >= 100 && k < 300 ? Names{"a", "b", "mine"} : Names{"b", "mine"})));
+        CHECK(mi.get_text("b") == words(k) && mi.get_text("mine") == "mine");
+        CHECK(error_of(mi.get_arrow("v") - 1.0*(k - k % 7)*i_) < 1e-4);
+        CHECK(mi.is_text_visible("b") == (k < 350));
+        if (k >= 100 && k < 300)
+            CHECK(mi.get_text("a") == "Ñ");
+    };
+    for (const int k : {450, 50, 200, 100, 99, 300, 299, 350, 0, 399})
+    {
+        mi.set_replay_time(k*0.002);
+        check(k);
+    }
+    mi.set_replay_time(0);
+    for (int k = 0; k < 499; k++)
+    {
+        mi.set_text("b", "of the program");  // it does nothing
+        mi.trigger_next_simulation_step();
+        check(k + 1);
+    }
+}
+
 /*********************************************
  * PLOTS
  * *******************************************/
@@ -10122,6 +10360,8 @@ int main(int argc, char** argv)
         {"smoke_and_sparks_in_cameras", smoke_and_sparks_in_cameras},
         {"smoke_and_sparks_in_recordings", smoke_and_sparks_in_recordings},
         {"lasers", lasers},
+        {"arrows", arrows},
+        {"texts", texts},
         {"center_of_mass", center_of_mass},
         {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
         {"center_of_mass_in_window", center_of_mass_in_window},

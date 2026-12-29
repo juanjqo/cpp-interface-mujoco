@@ -101,6 +101,7 @@ add_library(${PROJECT_NAME}
     src/Recording.cpp
     src/Signals.cpp
     src/SupportPolygon.cpp
+    src/TextFont.cpp
     src/Thumbnails.cpp
     src/ViewMode.cpp
 )
@@ -172,6 +173,14 @@ set(LOGO_SOURCES
 target_sources(${PROJECT_NAME} PRIVATE ${LOGO_SOURCES})
 if(NOT WIN32)
     set_source_files_properties(${LOGO_SOURCES} PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
+endif()
+
+# The letters of the texts of the 3D view, which do not need the GUI (see tools/text_font/text_font.py)
+embed_as_array(${CMAKE_CURRENT_SOURCE_DIR}/resources/text_font.bin mujoco_stage_text_font "resources/text_font.bin")
+target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated/mujoco_stage_text_font.cpp)
+if(NOT WIN32)
+    set_source_files_properties(src/TextFont.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/mujoco_stage_text_font.cpp
+                                PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
 endif()
 
 # The objects of SceneBuilder::add_asset(): each one is an MJCF file of the folder assets, with a body named object.
@@ -310,10 +319,8 @@ while(BUNDLED_LICENSES)
         install(FILES ${source_dir}/${license_file} DESTINATION ${CMAKE_INSTALL_DOCDIR}/third_party/${dependency})
     endif()
 endwhile()
-# The font of the GUI (Roboto, from ImGui's sources) is embedded in the library
-if(MUJOCO_STAGE_BUILD_GUI)
-    install(FILES cmake/third_party/roboto/NOTICE DESTINATION ${CMAKE_INSTALL_DOCDIR}/third_party/roboto)
-endif()
+# The font of the texts and of the GUI (Roboto, from ImGui's sources) is embedded in the library
+install(FILES cmake/third_party/roboto/NOTICE DESTINATION ${CMAKE_INSTALL_DOCDIR}/third_party/roboto)
 
 # The icon of the windows in the docks of Linux desktops
 if(UNIX AND NOT APPLE)
