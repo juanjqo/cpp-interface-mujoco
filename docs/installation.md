@@ -191,10 +191,10 @@ On Linux, the icon of the simulator in the dock comes from two files that the in
 do not look for them in `$HOME/opt`, nor in the build folder. To see the icon there, copy them to your user folder:
 
 ```shell
-install -Dm644 resources/mujoco_stage.desktop -t ~/.local/share/applications
 install -Dm644 docs/images/logo.png ~/.local/share/icons/hicolor/512x512/apps/mujoco_stage.png
 rm -f ~/.local/share/icons/hicolor/scalable/apps/mujoco_stage.svg   # the old logo, if you copied it
 touch ~/.local/share/icons/hicolor   # so that the desktop looks for new icons: without it, it shows a gear
+install -Dm644 resources/mujoco_stage.desktop -t ~/.local/share/applications   # the last one: GNOME reads the icons again after it
 ```
 
 ## What each dependency is for
