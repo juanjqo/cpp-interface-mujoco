@@ -32,7 +32,8 @@ parts:
   The scene is the file that **File > Save** writes. `docs/live/get_packages.sh` downloads both packages, with fixed versions. The
   version of MuJoCo should be that of the library. The view does not load meshes nor textures from files yet.
 
-  `tennis_racket` is simulated in the browser. `dodge_ball` is a recording, because its controller is in C++. If you change that
+  `tennis_racket` and `solar_system` are simulated in the browser. The images of the planets are those of
+  `examples/models/solar_system_scene`, smaller and in WebP. `dodge_ball` is a recording, because its controller is in C++. If you change that
   example, run it and convert its recording again, with the library installed. The distances of the balls, which the program prints,
   are in `dodge_ball.js`:
 

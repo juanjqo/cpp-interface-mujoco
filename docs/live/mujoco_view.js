@@ -29,8 +29,8 @@ function geometry(type, size) {
 }
 
 export class MujocoView {
-  /** Loads MuJoCo and the model in the file, and draws it in the canvas */
-  static async create(canvas, file) {
+  /** Loads MuJoCo and the model in the file, and draws it in the canvas. Without lights, the page adds its own ones to the scene */
+  static async create(canvas, file, { lights = true } = {}) {
     const [mujoco, xml] = await Promise.all([
       loadMujoco(),
       fetch(file).then((answer) => {
@@ -38,10 +38,10 @@ export class MujocoView {
         return answer.text();
       }),
     ]);
-    return new MujocoView(canvas, mujoco, xml);
+    return new MujocoView(canvas, mujoco, xml, lights);
   }
 
-  constructor(canvas, mujoco, xml) {
+  constructor(canvas, mujoco, xml, lights) {
     this.mujoco = mujoco;
     this.model = mujoco.MjModel.from_xml_string(xml);
     this.data = new mujoco.MjData(this.model);
@@ -58,7 +58,7 @@ export class MujocoView {
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enablePan = false;
     this._makeSky();
-    this._makeLights();
+    if (lights) this._makeLights();
     this._makeGeoms();
   }
 
@@ -279,9 +279,9 @@ export class MujocoView {
     return hit ? { body: hit.object.userData.body, point: hit.point.toArray(), direction: ray.ray.direction.toArray() } : null;
   }
 
-  /** Where a point of the world is seen, in pixels of the canvas */
+  /** Where a point of the world is seen, in pixels of the canvas. The third value is more than 1 if it is behind the camera */
   project(point) {
     const v = new THREE.Vector3(...point).project(this.camera);
-    return [(v.x + 1) / 2 * this.canvas.clientWidth, (1 - v.y) / 2 * this.canvas.clientHeight];
+    return [(v.x + 1) / 2 * this.canvas.clientWidth, (1 - v.y) / 2 * this.canvas.clientHeight, v.z];
   }
 }

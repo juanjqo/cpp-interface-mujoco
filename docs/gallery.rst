@@ -47,6 +47,10 @@ They are built with the library, in ``build/examples``. These are some of them: 
 
       The Sun and its eight planets, moved only by Newton's law of universal gravitation.
 
+      .. raw:: html
+
+         <a class="live" href="live/solar_system.html">Try it live in your browser</a>
+
    .. grid-item-card:: sun_earth_moon
       :img-top: _static/sun_earth_moon.jpg
       :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/sun_earth_moon.cpp

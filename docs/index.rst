@@ -28,8 +28,15 @@ visualize, record and replay simulations. Poses are unit dual quaternions, with
 
 There is nothing to install: MuJoCo runs in the page.
 
-.. grid:: 1 2 2 2
+.. grid:: 1 2 3 3
    :gutter: 3
+
+   .. grid-item-card:: The solar system
+      :img-top: _static/solar_system.jpg
+      :img-alt: The Sun and the eight planets, with their orbits
+      :link: live/solar_system.html
+
+      Fly to the planets, and change the mass of the Sun.
 
    .. grid-item-card:: Dodging tennis balls
       :img-top: _static/dodge_ball.jpg

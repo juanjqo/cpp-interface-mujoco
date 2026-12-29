@@ -1,0 +1,43 @@
+<!-- The scene of examples/solar_system.cpp, only with the bodies that the physics moves: solar_system.js draws them.
+     The units are those of the example: 1e24 kg, 1e10 m and 20 days -->
+<mujoco model="solar_system">
+  <option timestep="0.001" gravity="0 0 0" integrator="implicitfast"/>
+  <worldbody>
+    <body name="Sun">
+      <inertial pos="0 0 0" mass="1988410" diaginertia="795364 795364 795364"/>
+      <joint type="free"/>
+    </body>
+    <body name="Mercury">
+      <inertial pos="0 0 0" mass="0.3301" diaginertia="7.861133439999999e-09 7.861133439999999e-09 7.861133439999999e-09"/>
+      <joint type="free"/>
+    </body>
+    <body name="Venus">
+      <inertial pos="0 0 0" mass="4.8673" diaginertia="7.130926255167999e-07 7.130926255167999e-07 7.130926255167999e-07"/>
+      <joint type="free"/>
+    </body>
+    <body name="Earth">
+      <inertial pos="0 0 0" mass="5.9722" diaginertia="9.696378159208003e-07 9.696378159208003e-07 9.696378159208003e-07"/>
+      <joint type="free"/>
+    </body>
+    <body name="Mars">
+      <inertial pos="0 0 0" mass="0.64169" diaginertia="2.9497462595999997e-08 2.9497462595999997e-08 2.9497462595999997e-08"/>
+      <joint type="free"/>
+    </body>
+    <body name="Jupiter">
+      <inertial pos="0 0 0" mass="1898.13" diaginertia="0.03710880534115092 0.03710880534115092 0.03710880534115092"/>
+      <joint type="free"/>
+    </body>
+    <body name="Saturn">
+      <inertial pos="0 0 0" mass="568.32" diaginertia="0.00770861478838272 0.00770861478838272 0.00770861478838272"/>
+      <joint type="free"/>
+    </body>
+    <body name="Uranus">
+      <inertial pos="0 0 0" mass="86.81099999999999" diaginertia="0.000223358120642736 0.000223358120642736 0.000223358120642736"/>
+      <joint type="free"/>
+    </body>
+    <body name="Neptune">
+      <inertial pos="0 0 0" mass="102.409" diaginertia="0.000248338910030224 0.000248338910030224 0.000248338910030224"/>
+      <joint type="free"/>
+    </body>
+  </worldbody>
+</mujoco>
