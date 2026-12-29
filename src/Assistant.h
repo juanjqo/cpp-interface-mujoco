@@ -50,6 +50,8 @@ public:
         bool selected_fixed = false;  // it could move if the user changed its type
         bool modified = false;      // there are changes that are not saved
         bool realistic_available = false;  // the view mode REALISTIC, and it is not the current one
+        bool without_menagerie = false;    // mujoco_menagerie could be in the Library panel, and it is not
+        bool without_more_assets = false;  // nor mujoco_stage_assets
     };
 
     struct Tip
@@ -57,6 +59,8 @@ public:
         std::string id;
         std::string text;
         POSE pose = POSE::TIP;
+        std::string link = {};  // a web page about it, and its text
+        std::string link_text = {};
     };
 
     static constexpr double FIRST_WAIT = 3;    // seconds until the first tip, and from one to the next

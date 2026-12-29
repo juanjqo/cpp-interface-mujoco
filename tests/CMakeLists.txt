@@ -219,6 +219,7 @@ set(TESTS
     large_scene_in_window
     window_functions_without_window
     gui_functions_in_window
+    library_has_collection
     assistant_tips
     assistant_explains_errors
     library_panel_in_window

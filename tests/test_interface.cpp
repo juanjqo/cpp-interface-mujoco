@@ -8261,6 +8261,23 @@ static void write_library(const std::filesystem::path& folder)
     }
 }
 
+static void library_has_collection()
+{
+    const TestDirectory folder("mujoco_stage_test_collection");
+    const std::filesystem::path root = folder.path;
+    const std::string name = "collection", content = "robot/robot.xml";
+    for (const char* path : {"downloads/Collection-main/hand", "renamed/robot", "others/my_collection", "file"})
+        std::filesystem::create_directories(root / path);
+    std::ofstream(root / "renamed/robot/robot.xml") << "<mujoco/>";
+    std::ofstream(root / "file/collection.zip") << "not a folder";
+    auto has = [&](const std::string& path) { return has_collection({(root / path).string()}, name, content); };
+    CHECK(has("downloads/Collection-main") && has("downloads/Collection-main/") && has("downloads/Collection-main/hand"));
+    CHECK(has("downloads") && has("renamed"));
+    CHECK(!has("others") && !has("others/my_collection") && !has("file") && !has("none"));
+    CHECK(!has_collection({}, name, content));
+    CHECK(has_collection({(root / "others").string(), (root / "renamed").string()}, name, content));
+}
+
 static void library_folders()
 {
     const TestDirectory folder("mujoco_stage_test_library");
@@ -8968,8 +8985,11 @@ static void assistant_tips()
     now.reading = false;
     advance(11);
     CHECK(says("") && !assistant.is_shrunk());
-    // It is not said again
+    // It is not said again. The documentation is for when there is nothing else
     now.bodies = now.added = 0;
+    advance(200);
+    CHECK(says("documentation") && !assistant.tip().link.empty() && !assistant.tip().link_text.empty());
+    assistant.close();
     advance(200);
     CHECK(says(""));
 
@@ -9021,6 +9041,28 @@ static void assistant_tips()
         assistant.next();
     CHECK(given.size() > 5);
     CHECK(says("empty_scene"));
+
+    // More robots and objects, only for those who do not have them
+    Assistant collections;
+    collections.set_seen({"empty_scene"});
+    now = Assistant::Situation();
+    now.without_menagerie = now.without_more_assets = true;
+    for (; now.now < 25; now.now += 0.1)
+        collections.update(now);
+    CHECK(collections.tip().id == "more_robots" && collections.tip().link.find("mujoco_menagerie") != std::string::npos);
+    now.without_menagerie = false;
+    collections.update(now);
+    CHECK(collections.tip().text.empty());
+    for (const double end = now.now + 50; now.now < end; now.now += 0.1)
+        collections.update(now);
+    CHECK(collections.tip().id == "more_assets" && collections.tip().link.find("mujoco_stage_assets") != std::string::npos);
+    now.without_more_assets = false;
+    collections.update(now);
+    for (int i = 0; i < 30; i++)
+    {
+        collections.next();
+        CHECK(collections.tip().id != "more_robots" && collections.tip().id != "more_assets");
+    }
 
     // Those of another program are not said either
     Assistant other;
@@ -9156,6 +9198,29 @@ static void assistant_in_window()
         mi.set_panel_visible(PANEL::ASSISTANT, false);
         mi.reset_panels();
         CHECK(!mi.is_panel_visible(PANEL::ASSISTANT));
+    }
+    {
+        // It recommends the collections of models that are not in the library
+        Simulator mi;
+        mi.set_editor_enabled(true);
+        mi.load_model(model);
+        auto recommends = [&mi](const std::string& name) {
+            show_for(mi, 0.1);
+            bool found = false;
+            for (int i = 0; i < 25; i++)
+            {
+                mi.show_assistant_tip();
+                found = found || mi.get_assistant_tip().find(name) != std::string::npos;
+            }
+            return found;
+        };
+        CHECK(recommends("MuJoCo Menagerie") && recommends("mujoco_stage_assets") && recommends("documentation"));
+        const std::string menagerie = (folder.path / "mujoco_menagerie").string();
+        std::filesystem::create_directories(menagerie);
+        mi.add_library_folder(menagerie);
+        CHECK(!recommends("MuJoCo Menagerie") && recommends("mujoco_stage_assets"));
+        mi.remove_library_folder(menagerie);
+        CHECK(recommends("MuJoCo Menagerie"));
     }
     for (const bool shown : {false, true})
     {
@@ -9733,6 +9798,7 @@ int main(int argc, char** argv)
         {"window_functions_without_window", window_functions_without_window},
         {"gui_functions_in_window", gui_functions_in_window},
         {"library_panel_in_window", library_panel_in_window},
+        {"library_has_collection", library_has_collection},
         {"assistant_tips", assistant_tips},
         {"assistant_explains_errors", assistant_explains_errors},
         {"assistant_in_window", assistant_in_window},

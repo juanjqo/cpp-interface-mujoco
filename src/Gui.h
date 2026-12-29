@@ -718,6 +718,9 @@ private:
     Assistant assistant_;
     bool assistant_read_ = false;          // the mouse is over what it says
     long assistant_message_ = 0;           // the last one of messages_ that it read
+    std::optional<std::vector<std::string>> assistant_folders_;  // of the library, when the next two were found
+    bool has_menagerie_ = false;
+    bool has_more_assets_ = false;
     int assistant_image_ = -1;             // in the texture of the fonts, as logo_
     std::vector<std::string> seen_tips_;   // see take_seen_tips() (requests_mutex_)
 

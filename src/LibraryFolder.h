@@ -41,6 +41,14 @@ std::vector<LibraryModel> find_library_models(const std::string& folder, const s
  */
 bool is_environment_file(const std::string& file);
 
+/**
+ * @brief has_collection returns whether the folders of a library have a collection of models, e.g., mujoco_menagerie: it is one of
+ *        them, or it is inside one of them, or the other way around.
+ * @param name The name of its folder, which can have something after it, as in mujoco_menagerie-main.
+ * @param content A path that is in it, which tells that it is that one if the user gave its folder another name.
+ */
+bool has_collection(const std::vector<std::string>& folders, const std::string& name, const std::string& content);
+
 /// The name of an environment without its prefix: kitchen, for environment_kitchen. Other names stay as they are
 std::string without_environment_prefix(const std::string& name);
 

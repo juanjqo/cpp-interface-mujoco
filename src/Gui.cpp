@@ -8322,6 +8322,13 @@ std::vector<std::string> MujocoGui::take_seen_tips()
     return std::exchange(seen_tips_, {});
 }
 
+/// A text that opens a web page in the browser
+static void web_link(const char* text, const char* address)
+{
+    if (ImGui::TextLink(text) && !open_url(address))
+        std::cerr << "mujoco_stage: no program was found to open " << address << std::endl;
+}
+
 /**
  * @brief _update_assistant tells the assistant what the user is doing, and the new errors.
  */
@@ -8357,6 +8364,18 @@ void MujocoGui::_update_assistant(const Frame& frame)
     situation.modified = document.editor && document.modified;
     situation.realistic_available = frame.view_mode != Simulator::VIEW_MODE::REALISTIC
                                     && Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT);
+    if (editor_panels_ || show_library_)
+    {
+        const std::vector<std::string> folders = file_history_.library_folders();
+        if (assistant_folders_ != folders)
+        {
+            has_menagerie_ = has_collection(folders, "mujoco_menagerie", "franka_emika_panda/panda.xml");
+            has_more_assets_ = has_collection(folders, "mujoco_stage_assets", "environments/plant/environment_plant.xml");
+            assistant_folders_ = folders;
+        }
+        situation.without_menagerie = !has_menagerie_;
+        situation.without_more_assets = !has_more_assets_;
+    }
     const std::set<std::string> seen = assistant_.seen();
     assistant_.update(situation);
     for (const MessageLog::Entry& entry : entries_)
@@ -8500,6 +8519,11 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
         ImGui::TextUnformatted(tip.text.c_str());
         ImGui::PopTextWrapPos();
         const float text_width = ImGui::GetItemRectSize().x;
+        if (!tip.link.empty())
+        {
+            web_link(tip.link_text.c_str(), tip.link.c_str());
+            ImGui::SetItemTooltip("%s", tip.link.c_str());
+        }
         if (ImGui::TextLink("Another tip"))
             assistant_.next();
         ImGui::SameLine(0, 1.2f * font);
@@ -8536,10 +8560,7 @@ void MujocoGui::_about_window()
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse
                      | ImGuiWindowFlags_NoSavedSettings))
     {
-        auto link = [](const char* address) {
-            if (ImGui::TextLink(address) && !open_url(address))
-                std::cerr << "mujoco_stage: no program was found to open " << address << std::endl;
-        };
+        auto link = [](const char* address) { web_link(address, address); };
         _draw_logo(96 * content_scale_);
         ImGui::SameLine(0, 14 * content_scale_);
         ImGui::BeginGroup();

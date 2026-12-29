@@ -51,6 +51,17 @@ const std::vector<SituationTip>& situation_tips()
          [](const Situation& s) { return s.sensors > 0 && !s.plots && s.running; }, 5},
         {{"realistic", "For better images, try the last button above the 3D view: it draws the scene with a physically based renderer.", POSE::TIP},
          [](const Situation& s) { return s.realistic_available && s.added >= 3; }, 5},
+        {{"more_robots", "Do you need more robots? MuJoCo Menagerie has many: arms, hands, quadrupeds, humanoids... Download it, and choose "
+                         "its folder with Add folder... in the Library panel.", POSE::TIP,
+          "https://github.com/google-deepmind/mujoco_menagerie", "Get mujoco_menagerie"},
+         [](const Situation& s) { return s.without_menagerie && !s.running && !s.replaying; }, 20},
+        {{"more_assets", "Do you need more objects? mujoco_stage_assets has furniture, tools, valves, a kitchen, a plant... Download it, and "
+                         "choose its folder with Add folder... in the Library panel.", POSE::TIP,
+          "https://github.com/juanjqo/mujoco_stage_assets", "Get mujoco_stage_assets"},
+         [](const Situation& s) { return s.without_more_assets && !s.running && !s.replaying; }, 20},
+        {{"documentation", "The documentation of mujoco_stage has a guide of this window, tutorials, examples, and all the functions to do "
+                           "the same from your code.", POSE::NOTES, "https://juanjqo.github.io/mujoco_stage/", "Open the documentation"},
+         [](const Situation& s) { return !s.running && !s.replaying; }, 120},
     };
     return tips;
 }

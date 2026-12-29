@@ -366,6 +366,9 @@ Cappy is a capybara in the bottom-left corner of the 3D view of the editor:
 
 - It gives a tip about what you are doing, e.g., that an object does not fall because it is fixed. It gives each one only once,
   and not while you drag something, write or record a video.
+- If they are not in [your folders](#your-folders), it recommends [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie),
+  for more robots, and [mujoco_stage_assets](https://github.com/juanjqo/mujoco_stage_assets), for more objects and environments. It also has a
+  link to this documentation.
 - It explains some errors of MuJoCo in other words, e.g., a body without mass or an unstable simulation.
 - What it says shrinks to a small cloud when there was time to read it: with a **1** if it is a tip, or a **!** if it explains an
   error. A click on the cloud opens it again, and then it is closed on its own.

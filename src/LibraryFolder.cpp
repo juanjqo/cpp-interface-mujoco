@@ -147,6 +147,25 @@ bool is_environment_file(const std::string& file)
            && name.rfind(ENVIRONMENT_PREFIX, 0) == 0;
 }
 
+bool has_collection(const std::vector<std::string>& folders, const std::string& name, const std::string& content)
+{
+    auto has_name = [&](const fs::path& path) { return lower_case(path.filename().string()).rfind(name, 0) == 0; };
+    for (const std::string& folder : folders)
+    {
+        std::error_code error;
+        const fs::path path(folder);
+        if (std::any_of(path.begin(), path.end(), has_name) || fs::exists(path / content, error))
+            return true;
+        for (fs::directory_iterator it(path, error); !error && it != fs::directory_iterator(); it.increment(error))
+        {
+            std::error_code ignored;
+            if (has_name(it->path()) && it->is_directory(ignored))
+                return true;
+        }
+    }
+    return false;
+}
+
 std::string without_environment_prefix(const std::string& name)
 {
     return name.size() > ENVIRONMENT_PREFIX.size() && name.rfind(ENVIRONMENT_PREFIX, 0) == 0
