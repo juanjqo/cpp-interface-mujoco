@@ -31,6 +31,12 @@ They are built with the library, in ``build/examples``. These are some of them: 
 
       The UMIRobot on a bench, in a room made for the realistic images.
 
+   .. grid-item-card:: free_flying_robot
+      :img-top: _static/free_flying_robot.jpg
+      :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/free_flying_robot.cpp
+
+      A cup of coffee flies between spheres without touching them, with a quadratic program and dual quaternions.
+
    .. grid-item-card:: solar_system
       :img-top: _static/solar_system.jpg
       :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/solar_system.cpp

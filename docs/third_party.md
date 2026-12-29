@@ -7,7 +7,8 @@ This project uses [DQ Robotics](https://github.com/dqrobotics/cpp) (LGPL-3.0-or-
 [MuJoCo](https://github.com/google-deepmind/mujoco) (Apache-2.0), which is downloaded at
 build time and installed with the library; the mouse and scroll handling of the viewer is adapted from MuJoCo's
 `sample/basic.cc`. Its threads are run by [sas_cpp](https://github.com/MarinhoLab/sas_cpp) (LGPL-3.0), which prints
-its license notice when a thread is created. The model of `GenericHumanoidRobot` has the data (not the meshes) of the
+its license notice when a thread is created. The example `free_flying_robot` uses
+[solver-qpoases](https://github.com/MarinhoLab/solver-qpoases) (LGPL-2.1), with qpOASES (LGPL-2.1), which is not installed with the library. The model of `GenericHumanoidRobot` has the data (not the meshes) of the
 G1 model of [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco) (BSD-3-Clause, see
 [its license](../cmake/third_party/unitree_mujoco/LICENSE)). It is not a product of Unitree Robotics.
 
@@ -16,8 +17,8 @@ The model of the [UMIRobot](https://github.com/mmmarinho/umirobot), of Murilo Ma
 `mujoco_stage_editor` links: with it, that program is distributed under the GPL-3.0-or-later. Its
 files are installed in `share/mujoco_stage/models/umirobot`, with the license.
 
-The [assets](scene_builder.md#assets), and the laboratory, the Christmas scene and the solar system of the examples, were made for this
-project, with the scripts of `tools/laboratory`, `tools/christmas` and `tools/solar_system`, and have its license. Suzanne is the monkey of [Blender](https://www.blender.org).
+The [assets](scene_builder.md#assets), and the laboratory, the Christmas scene, the solar system and the cup of coffee of the examples, were made for this
+project, with the scripts of `tools/laboratory`, `tools/christmas`, `tools/solar_system` and `tools/coffee_cup`, and have its license. Suzanne is the monkey of [Blender](https://www.blender.org).
 
 The GUI is made with [Dear ImGui](https://github.com/ocornut/imgui), [ImPlot](https://github.com/epezent/implot),
 [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) and [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) (all

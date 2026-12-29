@@ -1,9 +1,10 @@
 name: CI
 
 # Builds the library, the examples and the tests, runs the tests, and checks the installation.
-# MuJoCo is built from source (FetchContent), and ccache keeps it between runs. sas_cpp is the
-# installed libmarinholab-sas-core, from the SmartArmStack apt repository, as users install it. On macOS
-# and Windows, where there is no package of it, CMake builds it from source.
+# MuJoCo is built from source (FetchContent), and ccache keeps it between runs. sas_cpp and
+# solver-qpoases (for an example) are the installed libmarinholab-sas-core and libmarinholab-solver-qpoases, from the
+# SmartArmStack apt repository, as users install them. On macOS and Windows, where there are no packages of them, CMake
+# builds them from source.
 
 on:
   push:
@@ -43,6 +44,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake libeigen3-dev libglfw3-dev libgl1-mesa-dev \
             libgl1-mesa-dri libegl-dev libegl-mesa0 mesa-vulkan-drivers libdqrobotics libmarinholab-sas-core \
+            libmarinholab-solver-qpoases \
             xvfb valgrind ffmpeg ninja-build ccache
 
       - name: Cache the compilation (ccache)
@@ -51,12 +53,13 @@ jobs:
           key: ${{ matrix.os }}-${{ matrix.filament }}-${{ hashFiles('dependencies.cmake') }}
           max-size: 2G
 
-      # The installed sas_cpp is required: the run fails instead of building it from source
+      # The installed sas_cpp and solver-qpoases are required: the run fails instead of building them from source
       - name: Configure
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_REQUIRE_FIND_PACKAGE_marinholab_sas_core=ON \
+            -DCMAKE_REQUIRE_FIND_PACKAGE_marinholab_solver_qpoases=ON \
             ${{ !matrix.filament && '-DMUJOCO_STAGE_BUILD_FILAMENT=OFF' || '' }}
 
       - name: Build

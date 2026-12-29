@@ -14,6 +14,7 @@ set(EXAMPLES
     sun_earth_moon
     solar_system
     tennis_racket
+    free_flying_robot
 )
 # Examples that use the robots library (MUJOCO_STAGE_BUILD_ROBOTS=ON)
 set(ROBOT_EXAMPLES
@@ -47,6 +48,23 @@ if(TARGET mujoco_stage::umirobot)
     list(APPEND EXAMPLES laboratory)
 endif()
 
+# The solver of quadratic programs of free_flying_robot: qpOASES, with the C++ interface of the Marinho Lab. The installed package
+# (libmarinholab-solver-qpoases) is used if found, otherwise it is built from source. Only the example uses it: it is not installed
+find_package(marinholab_solver_qpoases QUIET)
+if(NOT marinholab_solver_qpoases_FOUND)
+    message(STATUS "marinholab_solver_qpoases not found: fetching solver-qpoases")
+    FetchContent_Declare(
+        solver_qpoases
+        GIT_REPOSITORY https://github.com/MarinhoLab/solver-qpoases.git
+        GIT_TAG 3ebf31e1327b36a433410a94d6199262d0d9affd
+        GIT_SUBMODULES qpOASES  # without pybind11, which is for Python
+        SOURCE_SUBDIR none      # only download it: it is added below, without its installation
+    )
+    FetchContent_MakeAvailable(solver_qpoases)
+    set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)  # it does not export its symbols
+    add_subdirectory(${solver_qpoases_SOURCE_DIR} ${solver_qpoases_BINARY_DIR} EXCLUDE_FROM_ALL)
+endif()
+
 foreach(example IN LISTS EXAMPLES)
     add_executable(${example} ${example}.cpp)
     if(example IN_LIST ROBOT_EXAMPLES)
@@ -56,6 +74,9 @@ foreach(example IN LISTS EXAMPLES)
     endif()
     if(example STREQUAL "laboratory")
         target_link_libraries(${example} PRIVATE mujoco_stage::umirobot)
+    endif()
+    if(example STREQUAL "free_flying_robot")
+        target_link_libraries(${example} PRIVATE marinholab::solvers::qpoases)
     endif()
     # The examples pace their loops with a sas Clock
     target_link_libraries(${example} PRIVATE marinholab::sas::core)
