@@ -287,6 +287,8 @@ install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 # of the libraries built into it. Licenses of sources that were not fetched (e.g., a MuJoCo found on
 # the system) are skipped.
 install(FILES LICENSE COPYING DESTINATION ${CMAKE_INSTALL_DOCDIR})
+# The capybaras (CC BY 4.0) of the logo and of the assistant of the GUI are embedded in the library
+install(FILES docs/_static/capybaras/LICENSE.txt DESTINATION ${CMAKE_INSTALL_DOCDIR}/third_party/capybaras)
 set(BUNDLED_LICENSES  # <fetched dependency> <its license file>
     mujoco          LICENSE
     ccd             BSD-LICENSE

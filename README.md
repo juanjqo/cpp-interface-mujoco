@@ -160,20 +160,23 @@ They are also in the [web page](https://juanjqo.github.io/mujoco_stage/), with t
 [documentation of all the classes and methods](https://juanjqo.github.io/mujoco_stage/api/).
 
 > [!WARNING]
-> <img src="https://github.com/juanjqo/capybara_toolkit/assets/23158313/2e0dbd2d-9b12-4930-9ffe-511d8270de03" alt="A capybara" width="250"><br>
-> <sub>Capybara designed by Camila Andrea Quiroz Omana</sub>
+> <img src="https://github.com/juanjqo/capybara_toolkit/assets/23158313/2e0dbd2d-9b12-4930-9ffe-511d8270de03" alt="A capybara" width="250">
 >
 > This project is experimental and under active development. Do not use it for production or important demos.
 
 ## Credits
 
-The capybaras of the logo, of the assistant of the editor, of this page and of the web page were designed by Camila Andrea Quiroz Omana.
+The capybaras of the logo, of the assistant of the editor, of this page and of the web page were designed by Camila Andrea Quiroz Omana,
+and are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): if you use them, say who designed them. For example:
+
+> Capybaras by Camila Andrea Quiroz Omana, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 ## License
 
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana. Licensed under the [LGPL-3.0-or-later](LICENSE), which supplements
 the [GPL-3.0](COPYING). The model of the UMIRobot, which is in a library of its own, is under the
 [GPL-3.0-or-later](robots/models/umirobot/LICENSE), and so is `mujoco_stage_editor` when it is distributed with it.
+The capybaras have [their own license](docs/_static/capybaras/LICENSE.txt), CC BY 4.0 (see [Credits](#credits)).
 
 This project uses [MuJoCo](https://github.com/google-deepmind/mujoco),
 [DQ Robotics](https://github.com/dqrobotics/cpp) and other libraries: see

@@ -5,6 +5,7 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
 Makes the logo with NumPy and Pillow: the capybara of capybara.webp, designed by Camila Andrea Quiroz Omana, between the
 curtains of a stage.
+The drawing and the logo are licensed under CC BY 4.0: see docs/_static/capybaras/LICENSE.txt.
 It writes these files. Run it after changing the drawing or the curtains:
 
     docs/images/logo.png        512 x 512: the icon of the Linux desktops, and the lid of tools/coffee_cup

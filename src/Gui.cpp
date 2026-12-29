@@ -8573,8 +8573,10 @@ void MujocoGui::_about_window()
         link("https://github.com/juanjqo/mujoco_stage");
         ImGui::Spacing();
         ImGui::TextUnformatted("Copyright (C) 2025-2026 Juan Jose Quiroz Omana\n"
-                               "License: LGPL-3.0-or-later. It comes with ABSOLUTELY NO WARRANTY.\n"
-                               "The capybaras were designed by Camila Andrea Quiroz Omana.");
+                               "License: LGPL-3.0-or-later. It comes with ABSOLUTELY NO WARRANTY.");
+        ImGui::TextUnformatted("The capybaras were designed by Camila Andrea Quiroz Omana, and are licensed under");
+        ImGui::SameLine();
+        web_link("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/");
         ImGui::EndGroup();
 
         ImGui::SeparatorText("Libraries");

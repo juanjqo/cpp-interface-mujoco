@@ -7,6 +7,7 @@ Makes the image of the assistant of the GUI with NumPy and Pillow: the capybaras
 Quiroz Omana. It writes resources/assistant.rgba, which CMakeLists.txt embeds in the library (rows from top to bottom, 4 bytes
 per pixel): the drawings of 120 x 200 pixels, one beside the other, in the order of Simulator::CAPPY. The last
 one has only the closed eyes, which are drawn over any of them: eyelids.webp, made for these drawings, whose faces are the same.
+The drawings and the image are licensed under CC BY 4.0: see docs/_static/capybaras/LICENSE.txt.
 
     python3 tools/assistant/assistant.py
 """
