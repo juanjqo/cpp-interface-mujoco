@@ -21,6 +21,9 @@ Programs that use the library can be written in C++17.
 [first program](https://juanjqo.github.io/mujoco_stage/first_program.html), the [guides](https://juanjqo.github.io/mujoco_stage/guides.html), the [examples](https://juanjqo.github.io/mujoco_stage/gallery.html)
 and the [API reference](https://juanjqo.github.io/mujoco_stage/api/).
 
+**Try it in your browser**, without installing anything: [dodging tennis balls](https://juanjqo.github.io/mujoco_stage/live/dodge_ball.html)
+and the [tennis racket theorem](https://juanjqo.github.io/mujoco_stage/live/tennis_racket.html).
+
 > [!NOTE]
 > This project was called `cpp-interface-mujoco`. Version 2.0 also changes the names in the code: see
 > [how to update your programs](docs/migration.md). The last version with the previous names is `v1.16.0`.

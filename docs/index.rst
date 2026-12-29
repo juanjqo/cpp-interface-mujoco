@@ -23,9 +23,34 @@ visualize, record and replay simulations. Poses are unit dual quaternions, with
 
    Get started
 
+.. rubric:: Try it in your browser
+   :heading-level: 2
+
+There is nothing to install: MuJoCo runs in the page.
+
+.. grid:: 1 2 2 2
+   :gutter: 3
+
+   .. grid-item-card:: Dodging tennis balls
+      :img-top: _static/dodge_ball.jpg
+      :img-alt: A humanoid bends backwards while tennis balls pass over it
+      :link: live/dodge_ball.html
+
+      Replay a simulation in slow motion, and look at it from any side.
+
+   .. grid-item-card:: The tennis racket theorem
+      :img-top: _static/tennis_racket.jpg
+      :img-alt: Three tennis rackets that float, each one turning about a different axis
+      :link: live/tennis_racket.html
+
+      Tap a racket that spins in the air, and see which one turns over.
+
+.. rubric:: What you can do
+   :heading-level: 2
+
 .. grid:: 1 2 3 3
    :gutter: 3
-   :margin: 4 4 0 0
+   :margin: 0 4 0 0
 
    .. grid-item-card:: Simulate
       :link: simulation
