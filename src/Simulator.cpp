@@ -497,7 +497,7 @@ public:
     std::atomic<double> replay_speed_{1};
     std::atomic<double> replay_timestep_{0};
     // The names that are of the recording: those of the program are ignored
-    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes; };
+    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers; };
     ReplayNames replay_names_;
     std::mutex replay_names_mutex_;  // a leaf
 
@@ -810,7 +810,10 @@ public:
     bool preview_view_{false};
     bool preview_view_chosen_{false};  // with set_view_option(). Otherwise, it is shown in the editor.
 
-    Particles particles_;  // the smoke and the sparks
+    // The smoke, the sparks and the lasers
+    Particles particles_{[this](const Particles::Source& source, const mjData* d, Particles::Place& place) {
+        return _place_of(source, d, place);
+    }};
     ParticlePainter particle_painter_;  // of the window
 
     std::mutex trajectories_mutex_;  // the trails grow in the physics thread while the viewer draws them
@@ -1176,7 +1179,7 @@ public:
             });
         }
         if (!same_model)
-            particles_.update_sources([](const Particles::Smoke& smoke) { return smoke.source == TRAIL_SOURCE::REFERENCE_FRAME; });
+            particles_.update_sources([](const Particles::Source& s) { return s.source == TRAIL_SOURCE::REFERENCE_FRAME; });
         particles_.clear(d_->time);
         xfrc_before_wrenches_.assign(6 * m_->nbody, 0);
         max_steps_per_tick_ = max_steps_per_tick(m_->opt.timestep);
@@ -1869,13 +1872,13 @@ public:
                         trail.key() = gui_trail_name(of_site, new_name);
                         trajectories_.insert(std::move(trail));
                     }
-            particles_.update_sources([&](Particles::Smoke& smoke) {
-                if (smoke.source == TRAIL_SOURCE::REFERENCE_FRAME)
+            particles_.update_sources([&](Particles::Source& source) {
+                if (source.source == TRAIL_SOURCE::REFERENCE_FRAME)
                     return true;
-                const bool of_body = smoke.source == TRAIL_SOURCE::BODY;
+                const bool of_body = source.source == TRAIL_SOURCE::BODY;
                 const mjtObj type = of_body ? mjOBJ_BODY : mjOBJ_SITE;
-                smoke.source_name = new_name_of(of_body ? scene.renamed_bodies_ : scene.renamed_sites_, smoke.source_name);
-                return mj_name2id(m_, type, smoke.source_name.c_str()) >= 0 && !scene.was_removed(type, smoke.source_name);
+                source.source_name = new_name_of(of_body ? scene.renamed_bodies_ : scene.renamed_sites_, source.source_name);
+                return mj_name2id(m_, type, source.source_name.c_str()) >= 0 && !scene.was_removed(type, source.source_name);
             });
             // Those of the GUI are edited with their body: they are removed with it
             std::erase_if(trajectories_, [](const auto& t) { return !t.second.has_source && is_gui_trail(t.first); });
@@ -2635,7 +2638,7 @@ public:
                 }
 #endif
                 simulation_time = d_->time;
-                particles = particles_.snapshot(d_->time);
+                particles = particles_.snapshot(m_, d_);
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
                         _harness_point(harnesses[i].second, harness_points.data() + 3 * i);
@@ -5858,32 +5861,88 @@ public:
         avg_computation_time_microseconds_ = (1.0/N)*computation_time_ + ((N-1.0)/N)*avg_computation_time_microseconds_;
     }
 
+    void _check_source(const std::string& source_name, const TRAIL_SOURCE& source, const std::string& function_name)
+    {
+        if (source == TRAIL_SOURCE::REFERENCE_FRAME)
+        {
+            std::lock_guard<std::mutex> lock(reference_frames_mutex_);
+            if (!reference_frames_.count(source_name))
+                throw std::runtime_error(function_name + ". The reference frame \"" + source_name
+                                         + "\" does not exist. Add it with add_reference_frame() first.");
+            return;
+        }
+        if (!model_loaded_)
+            throw std::runtime_error(function_name + ". There is no model. Load it with load_model() first.");
+        const bool is_body = source == TRAIL_SOURCE::BODY;
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        if (mj_name2id(m_, is_body ? mjOBJ_BODY : mjOBJ_SITE, source_name.c_str()) < 0)
+            throw std::runtime_error(function_name + ". The " + (is_body ? "body" : "site") + " \"" + source_name
+                                     + "\" does not exist in the model.");
+    }
+
+    /**
+     * @brief _place_of finds where the source of a smoke or of a laser is. The caller must hold physics_mutex_.
+     */
+    bool _place_of(const Particles::Source& source, const mjData* d, Particles::Place& place)
+    {
+        const mjtNum* p = nullptr;
+        const mjtNum* R = nullptr;
+        std::unique_lock<std::mutex> lock(reference_frames_mutex_, std::defer_lock);
+        place.body = -1;
+        if (source.source == TRAIL_SOURCE::REFERENCE_FRAME)
+        {
+            lock.lock();
+            const auto it = reference_frames_.find(source.source_name);
+            if (it == reference_frames_.end())
+                return false;
+            p = it->second.pos;
+            R = it->second.mat;
+        }
+        else
+        {
+            const bool is_body = source.source == TRAIL_SOURCE::BODY;
+            const int id = mj_name2id(m_, is_body ? mjOBJ_BODY : mjOBJ_SITE, source.source_name.c_str());
+            if (id < 0)
+                return false;
+            p = (is_body ? d->xpos : d->site_xpos) + 3 * id;
+            R = (is_body ? d->xmat : d->site_xmat) + 9 * id;
+            place.body = is_body ? id : m_->site_bodyid[id];
+        }
+        for (int k = 0; k < 3; k++)
+        {
+            place.position[k] = p[k];
+            place.z[k] = R[3 * k + 2];
+        }
+        return true;
+    }
+
+    Particles::Laser _laser(const std::string& name, const std::string& function_name)
+    {
+        const auto lasers = particles_.lasers();
+        const auto it = lasers.find(name);
+        if (it == lasers.end())
+            throw std::runtime_error(function_name + ". The laser \"" + name + "\" does not exist.");
+        return it->second;
+    }
+
+    ParticleSnapshot::Beam _beam(const std::string& name, const std::string& function_name)
+    {
+        const Particles::Laser laser = _laser(name, function_name);
+        if (!model_loaded_)
+            throw std::runtime_error(function_name + ". There is no model. Load it with load_model() first.");
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        ParticleSnapshot::Beam beam;
+        if (!particles_.beam(laser, m_, d_, beam))
+            throw std::runtime_error(function_name + ". The source of the laser \"" + name + "\" does not exist.");
+        return beam;
+    }
+
     /**
      * @brief _step_particles advances the smoke and the sparks to the time of the data. The caller must hold physics_mutex_.
      */
     void _step_particles(const mjData* d, const double& max_elapsed = 0.5)
     {
-        particles_.step(m_, d, [&](const Particles::Smoke& smoke, Particles::Vector& position) {
-            const mjtNum* p = nullptr;
-            std::unique_lock<std::mutex> lock(reference_frames_mutex_, std::defer_lock);
-            if (smoke.source == TRAIL_SOURCE::REFERENCE_FRAME)
-            {
-                lock.lock();
-                const auto it = reference_frames_.find(smoke.source_name);
-                if (it != reference_frames_.end())
-                    p = it->second.pos;
-            }
-            else
-            {
-                const bool is_body = smoke.source == TRAIL_SOURCE::BODY;
-                const int id = mj_name2id(m_, is_body ? mjOBJ_BODY : mjOBJ_SITE, smoke.source_name.c_str());
-                if (id >= 0)
-                    p = (is_body ? d->xpos : d->site_xpos) + 3 * id;
-            }
-            if (p)
-                std::copy_n(p, 3, position.begin());
-            return p != nullptr;
-        }, max_elapsed);
+        particles_.step(m_, d, max_elapsed);
     }
 
     void _finish_step()
@@ -6283,7 +6342,8 @@ public:
         if (recorded_smokes_ != smokes_version)
         {
             const std::map<std::string, Particles::Smoke> smokes = particles_.smokes();
-            if (!smokes.empty() || recorded_smokes_ >= 0)
+            const std::map<std::string, Particles::Laser> lasers = particles_.lasers();
+            if (!smokes.empty() || !lasers.empty() || recorded_smokes_ >= 0)
             {
                 ByteWriter w;
                 w.value(static_cast<std::uint64_t>(smokes.size()));
@@ -6295,6 +6355,16 @@ public:
                     for (const float v : {smoke.intensity, smoke.size, smoke.duration, smoke.rgb[0], smoke.rgb[1], smoke.rgb[2]})
                         w.value(v);
                     w.value(static_cast<std::uint8_t>(smoke.enabled));
+                }
+                w.value(static_cast<std::uint64_t>(lasers.size()));
+                for (const auto& [name, laser] : lasers)
+                {
+                    w.text(name);
+                    w.value(static_cast<std::int32_t>(laser.source));
+                    w.text(laser.source_name);
+                    for (const float v : {laser.intensity, laser.rgb[0], laser.rgb[1], laser.rgb[2], laser.width, laser.range})
+                        w.value(v);
+                    w.value(static_cast<std::uint8_t>(laser.enabled));
                 }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
@@ -6414,8 +6484,13 @@ public:
             replay_names_.plots.insert(recording->plots().begin(), recording->plots().end());
             // Of the whole recording: those of the program with the same names do not appear before their time
             for (int i = recording->smokes_index(recording->steps()); i >= 0; i--)
-                for (const auto& [name, smoke] : _read_smokes(*recording, i))
+            {
+                const auto [smokes, lasers] = _read_smokes(*recording, i);
+                for (const auto& [name, smoke] : smokes)
                     replay_names_.smokes.insert(name);
+                for (const auto& [name, laser] : lasers)
+                    replay_names_.lasers.insert(name);
+            }
         }
         replay_smokes_ = -2;  // none was applied yet
         replay_ = std::move(recording);
@@ -6538,19 +6613,25 @@ public:
         if (index == replay_smokes_)
             return;
         replay_smokes_ = index;
-        std::set<std::string> names;
+        std::set<std::string> smoke_names, laser_names;
         {
             std::lock_guard<std::mutex> lock(replay_names_mutex_);
-            names = replay_names_.smokes;
+            smoke_names = replay_names_.smokes;
+            laser_names = replay_names_.lasers;
         }
-        particles_.replace_smokes(names, _read_smokes(*replay_, index));
+        const auto [smokes, lasers] = _read_smokes(*replay_, index);
+        particles_.replace_smokes(smoke_names, smokes);
+        particles_.replace_lasers(laser_names, lasers);
     }
 
-    static std::map<std::string, Particles::Smoke> _read_smokes(const StateRecording& recording, const int& index)
+    // The smokes and the lasers of a recording
+    static std::pair<std::map<std::string, Particles::Smoke>, std::map<std::string, Particles::Laser>>
+    _read_smokes(const StateRecording& recording, const int& index)
     {
         std::map<std::string, Particles::Smoke> smokes;
+        std::map<std::string, Particles::Laser> lasers;
         if (index < 0)
-            return smokes;
+            return {smokes, lasers};
         const std::vector<char> bytes = recording.smokes(index);
         ByteReader r(bytes);
         for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -6562,7 +6643,16 @@ public:
                 *v = r.value<float>();
             smoke.enabled = r.value<std::uint8_t>() != 0;
         }
-        return smokes;
+        for (std::uint64_t n = r.at_end() ? 0 : r.value<std::uint64_t>(); n > 0; n--)
+        {
+            Particles::Laser& laser = lasers[r.text()];
+            laser.source = static_cast<TRAIL_SOURCE>(r.value<std::int32_t>());
+            laser.source_name = r.text();
+            for (float* v : {&laser.intensity, &laser.rgb[0], &laser.rgb[1], &laser.rgb[2], &laser.width, &laser.range})
+                *v = r.value<float>();
+            laser.enabled = r.value<std::uint8_t>() != 0;
+        }
+        return {smokes, lasers};
     }
 
     /**
@@ -6655,6 +6745,7 @@ public:
         ReplayNames now;
         now.plots = before.plots;
         now.smokes = before.smokes;
+        now.lasers = before.lasers;
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -9266,8 +9357,8 @@ void Simulator::remove_reference_frame(const std::string& name)
             throw std::runtime_error(error_msg_layout_ + "remove_reference_frame. The reference frame \""
                                      + name + "\" does not exist.");
     }
-    impl_->particles_.update_sources([&name](const Particles::Smoke& smoke) {
-        return smoke.source != TRAIL_SOURCE::REFERENCE_FRAME || smoke.source_name != name;
+    impl_->particles_.update_sources([&name](const Particles::Source& source) {
+        return source.source != TRAIL_SOURCE::REFERENCE_FRAME || source.source_name != name;
     });
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     for (auto& [trajectory_name, t] : impl_->trajectories_)
@@ -9570,22 +9661,7 @@ void Simulator::add_smoke(const std::string& name,
     if (!rgb.allFinite() || rgb.minCoeff() < 0 || rgb.maxCoeff() > 1)
         throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
 
-    if (source == TRAIL_SOURCE::REFERENCE_FRAME)
-    {
-        std::lock_guard<std::mutex> lock(impl_->reference_frames_mutex_);
-        if (!impl_->reference_frames_.count(source_name))
-            throw std::runtime_error(function_name + ". The reference frame \"" + source_name
-                                     + "\" does not exist. Add it with add_reference_frame() first.");
-    }
-    else
-    {
-        _check_model();
-        const bool is_body = source == TRAIL_SOURCE::BODY;
-        std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
-        if (mj_name2id(impl_->m_, is_body ? mjOBJ_BODY : mjOBJ_SITE, source_name.c_str()) < 0)
-            throw std::runtime_error(function_name + ". The " + (is_body ? "body" : "site") + " \"" + source_name
-                                     + "\" does not exist in the model.");
-    }
+    impl_->_check_source(source_name, source, function_name);
     Particles::Smoke smoke;
     smoke.source_name = source_name;
     smoke.source = source;
@@ -9674,7 +9750,147 @@ std::vector<std::string> Simulator::get_smoke_names() const
 }
 
 /**
- * @brief Choose whether the images of the cameras have the smoke and the sparks (the default), as those of a real camera
+ * @brief Add a laser: a ray of light along the z axis of a body, a site or a reference frame, up to the first object, only drawn
+ * @param name Unique name of the laser.
+ * @param source_name Name of the body, site or reference frame.
+ * @param source What source_name is.
+ * @param intensity How bright it is, from 0 (nothing) to 1. See set_laser_intensity().
+ * @param rgb Color, between 0 and 1.
+ * @param width In meters, up to 0.1. From far away it is drawn as thin as a pixel or two.
+ * @param range How far it goes if nothing stops it, in meters, up to 1000.
+ *
+ * It does not heat, cut or push anything, and no sensor detects it. The objects that are seen by default stop it, except those of
+ * its body, as a rangefinder, and that in which it starts. There are no reflections. The smoke that it crosses shines. It is
+ * removed with its source, as the smoke.
+ *
+ * Example usage:
+ * @code
+ * sim.add_laser("laser", "torch_tip", Simulator::TRAIL_SOURCE::SITE, 0.5, {1, 0, 0});
+ * DQ p = sim.get_laser_point("laser");  // where it hits
+ * @endcode
+ *
+ * @throws std::invalid_argument if an argument is out of range, or the name is used.
+ * @throws std::runtime_error if the source does not exist.
+ */
+void Simulator::add_laser(const std::string& name,
+                          const std::string& source_name,
+                          const TRAIL_SOURCE& source,
+                          const double& intensity,
+                          const Vector3d& rgb,
+                          const double& width,
+                          const double& range)
+{
+    const std::string function_name = error_msg_layout_ + "add_laser";
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    _check_intensity(intensity, function_name);
+    if (!(width > 0 && width <= 0.1) || !(range > 0 && range <= 1000))
+        throw std::invalid_argument(function_name + ". The width must be up to 0.1 m, and the range up to 1000 m, both positive.");
+    if (!rgb.allFinite() || rgb.minCoeff() < 0 || rgb.maxCoeff() > 1)
+        throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+    impl_->_check_source(source_name, source, function_name);
+    Particles::Laser laser;
+    laser.source_name = source_name;
+    laser.source = source;
+    laser.intensity = static_cast<float>(intensity);
+    laser.width = static_cast<float>(width);
+    laser.range = static_cast<float>(range);
+    for (int k = 0; k < 3; k++)
+        laser.rgb[k] = static_cast<float>(rgb(k));
+    if (impl_->_is_replayed(&Impl::ReplayNames::lasers, name))
+        return;
+    if (!impl_->particles_.add_laser(name, laser))
+        throw std::invalid_argument(function_name + ". The laser \"" + name + "\" already exists.");
+}
+
+/**
+ * @brief Change how bright a laser is, also while the simulation runs
+ * @param name Name of the laser.
+ * @param intensity From 0 (it is not seen) to 1.
+ * @throws std::invalid_argument if the intensity is out of range.
+ * @throws std::runtime_error if the laser does not exist.
+ */
+void Simulator::set_laser_intensity(const std::string& name, const double& intensity)
+{
+    const std::string function_name = error_msg_layout_ + "set_laser_intensity";
+    _check_intensity(intensity, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::lasers, name))
+        return;
+    if (!impl_->particles_.change_laser(name, [&](Particles::Laser& l) { l.intensity = static_cast<float>(intensity); }))
+        throw std::runtime_error(function_name + ". The laser \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the laser does not exist.
+ */
+double Simulator::get_laser_intensity(const std::string& name) const
+{
+    return impl_->_laser(name, error_msg_layout_ + "get_laser_intensity").intensity;
+}
+
+/**
+ * @brief Turn a laser on or off
+ * @throws std::runtime_error if the laser does not exist.
+ */
+void Simulator::set_laser_enabled(const std::string& name, const bool& flag)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::lasers, name))
+        return;
+    if (!impl_->particles_.change_laser(name, [&](Particles::Laser& l) { l.enabled = flag; }))
+        throw std::runtime_error(error_msg_layout_ + "set_laser_enabled. The laser \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the laser does not exist.
+ */
+bool Simulator::is_laser_enabled(const std::string& name) const
+{
+    return impl_->_laser(name, error_msg_layout_ + "is_laser_enabled").enabled;
+}
+
+/**
+ * @throws std::runtime_error if the laser does not exist.
+ */
+void Simulator::remove_laser(const std::string& name)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::lasers, name))
+        return;
+    if (!impl_->particles_.remove_laser(name))
+        throw std::runtime_error(error_msg_layout_ + "remove_laser. The laser \"" + name + "\" does not exist.");
+}
+
+std::vector<std::string> Simulator::get_laser_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, laser] : impl_->particles_.lasers())
+        names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief Get where a laser ends, now, also if it is off: the point that it hits, or that of its range if there is nothing
+ * @return A pure quaternion, in the world.
+ * @throws std::runtime_error if the laser does not exist.
+ */
+DQ Simulator::get_laser_point(const std::string& name) const
+{
+    const auto beam = impl_->_beam(name, error_msg_layout_ + "get_laser_point");
+    return DQ(0, beam.end[0], beam.end[1], beam.end[2]);
+}
+
+/**
+ * @brief Get the distance from the source of a laser to what it hits, now, also if it is off
+ * @return In meters, or -1 if it hits nothing, as get_range().
+ * @throws std::runtime_error if the laser does not exist.
+ */
+double Simulator::get_laser_distance(const std::string& name) const
+{
+    const auto beam = impl_->_beam(name, error_msg_layout_ + "get_laser_distance");
+    return beam.hits ? std::hypot(beam.end[0] - beam.start[0], beam.end[1] - beam.start[1], beam.end[2] - beam.start[2]) : -1.0;
+}
+
+/**
+ * @brief Choose whether the images of the cameras have the smoke, the sparks and the lasers (the default), as those of a real camera
  *
  * The depth never has them, nor the images rendered with Filament (set_image_renderer()).
  */

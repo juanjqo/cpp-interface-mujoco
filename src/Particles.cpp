@@ -29,6 +29,7 @@ constexpr int MAX_BOUNCES = 4;
 constexpr double KEPT = 0.5;                  // seconds that what vanished is kept, for a replay that goes backwards
 constexpr float FLASH_DURATION = 0.04f;
 constexpr float PI = 3.14159265f;
+constexpr int BEAM_PARTS = 24;                // a laser is as thin as a pixel at least, so its width changes along it
 
 Vector operator+(const Vector& a, const Vector& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 Vector operator-(const Vector& a, const Vector& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
@@ -60,6 +61,42 @@ void add_quad(std::vector<Vertex>& vertices, const Vector& center, const Vector&
         vertices.push_back({{p[0], p[1], p[2]}, {0.5f + 0.5f*c[0], 0.5f + 0.5f*c[1]},
                             {byte(rgba[0]), byte(rgba[1]), byte(rgba[2]), byte(rgba[3])}});
     }
+}
+
+// A line that faces the camera, brighter in its middle, with round ends (the last one, only if it is open). It is not thinner
+// than about a pixel
+void add_beam(std::vector<Vertex>& vertices, const Vector& start, const Vector& end, const Vector& eye, const Vector& right,
+              const float& width, const float& pixels, const bool& open, const std::array<float, 4>& rgba)
+{
+    const Vector along = end - start;
+    Vector side = cross(along, eye - start);  // the same in all the line
+    side = norm(side) > 1e-6f*norm(along) ? (1/norm(side))*side : right;
+    const std::array<GLubyte, 4> color = {byte(rgba[0]), byte(rgba[1]), byte(rgba[2]), byte(rgba[3])};
+    auto add = [&](const Vector& a, const float& v_a, const Vector& b, const float& v_b, const Vector& half_a, const Vector& half_b) {
+        const Vector corners[4] = {a - half_a, a + half_a, b + half_b, b - half_b};
+        const float uv[4][2] = {{0, v_a}, {1, v_a}, {1, v_b}, {0, v_b}};
+        for (int i = 0; i < 4; i++)
+            vertices.push_back({{corners[i][0], corners[i][1], corners[i][2]}, {uv[i][0], uv[i][1]},
+                                {color[0], color[1], color[2], color[3]}});
+    };
+    // The parts are shorter near the point of the line that is nearest to the camera
+    const float length = norm(along);
+    const float nearest = std::clamp(dot(eye - start, along)/(length*length), 0.0f, 1.0f);
+    auto point = [&](const int& i) {
+        const float t = 2.0f*i/BEAM_PARTS - 1;
+        return t < 0 ? nearest*(1 - t*t) : nearest + (1 - nearest)*t*t;
+    };
+    auto width_at = [&](const Vector& p) { return std::max(width, pixels*0.0012f*norm(eye - p)); };
+    for (int i = 0; i < BEAM_PARTS; i++)
+    {
+        const Vector a = start + point(i)*along, b = start + point(i + 1)*along;
+        add(a, 0.5f, b, 0.5f, width_at(a)*side, width_at(b)*side);
+    }
+    // The ends are the halves of the round glow
+    const float first = width_at(start), last = width_at(end);
+    add(start - (first/length)*along, 0, start, 0.5f, first*side, first*side);
+    if (open)
+        add(end, 0.5f, end + (last/length)*along, 1, last*side, last*side);
 }
 
 void draw_quads(const std::vector<Vertex>& vertices)
@@ -191,11 +228,87 @@ std::map<std::string, Particles::Smoke> Particles::smokes()
     return smokes_;
 }
 
-void Particles::update_sources(const std::function<bool(Smoke&)>& update)
+void Particles::update_sources(const std::function<bool(Source&)>& update)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     version_++;
     std::erase_if(smokes_, [&update](auto& s) { return !update(s.second); });
+    std::erase_if(lasers_, [&update](auto& l) { return !update(l.second); });
+}
+
+bool Particles::add_laser(const std::string& name, const Laser& laser)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return lasers_.try_emplace(name, laser).second;
+}
+
+bool Particles::change_laser(const std::string& name, const std::function<void(Laser&)>& change)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = lasers_.find(name);
+    if (it == lasers_.end())
+        return false;
+    const auto [intensity, enabled] = std::pair(it->second.intensity, it->second.enabled);
+    change(it->second);
+    if (it->second.intensity != intensity || it->second.enabled != enabled)
+        version_++;
+    return true;
+}
+
+bool Particles::remove_laser(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return lasers_.erase(name) > 0;
+}
+
+std::map<std::string, Particles::Laser> Particles::lasers()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return lasers_;
+}
+
+void Particles::replace_lasers(const std::set<std::string>& removed, const std::map<std::string, Laser>& lasers)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    for (const std::string& name : removed)
+        lasers_.erase(name);
+    for (const auto& [name, laser] : lasers)
+        lasers_[name] = laser;
+}
+
+bool Particles::beam(const Laser& laser, const mjModel* m, const mjData* d, ParticleSnapshot::Beam& beam) const
+{
+    Place place;
+    if (!place_of_(laser, d, place))
+        return false;
+    // The groups that are seen by default. Its body does not stop it, nor the object in which it starts
+    static constexpr mjtByte GROUPS[mjNGROUP] = {1, 1, 1, 0, 0, 0};
+    double range = laser.range, start = 0;
+    beam.hits = false;
+    for (int i = 0; i < 8 && !beam.hits; i++)
+    {
+        mjtNum from[3], normal[3] = {0, 0, 0};
+        mju_addScl3(from, place.position.data(), place.z.data(), start);
+        const mjtNum distance = mj_ray(m, d, from, place.z.data(), GROUPS, 1, place.body > 0 ? place.body : -1, nullptr, normal);
+        if (distance < 0 || start + distance > range)
+            break;
+        beam.hits = mju_dot3(normal, place.z.data()) <= 0;
+        start += distance + (beam.hits ? 0 : 1e-5);
+    }
+    if (beam.hits)
+        range = start;
+    for (int k = 0; k < 3; k++)
+    {
+        beam.start[k] = static_cast<float>(place.position[k]);
+        beam.end[k] = static_cast<float>(place.position[k] + range*place.z[k]);
+    }
+    beam.width = laser.width;
+    beam.intensity = laser.intensity;
+    beam.rgb = laser.rgb;
+    return true;
 }
 
 void Particles::replace_smokes(const std::set<std::string>& removed, const std::map<std::string, Smoke>& smokes)
@@ -276,7 +389,7 @@ void Particles::_clear(const double& time)
         smoke.placed = false;
 }
 
-void Particles::step(const mjModel* m, const mjData* d, const PositionOf& position_of, const double& max_elapsed)
+void Particles::step(const mjModel* m, const mjData* d, const double& max_elapsed)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     const double time = d->time;
@@ -297,8 +410,10 @@ void Particles::step(const mjModel* m, const mjData* d, const PositionOf& positi
 
     for (auto& [name, smoke] : smokes_)
     {
-        Vector position{};
-        const bool exists = position_of(smoke, position);
+        Place place{};
+        const bool exists = place_of_(smoke, d, place);
+        Vector position;
+        std::copy(place.position.begin(), place.position.end(), position.begin());
         _emit_smoke(smoke, exists, position, time);
     }
     time_ = time;
@@ -377,10 +492,17 @@ void Particles::_advance(Spark& s, const mjModel* m, const mjData* d, const Vect
         s.end = std::min(s.end, SPARK_STEP*static_cast<float>(s.path.size() - 1));
 }
 
-ParticleSnapshot Particles::snapshot(const double& time)
+ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d)
 {
+    const double time = d->time;
     ParticleSnapshot snapshot;
     std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& [name, laser] : lasers_)
+    {
+        ParticleSnapshot::Beam b;
+        if (laser.enabled && laser.intensity > 0 && beam(laser, m, d, b))
+            snapshot.beams.push_back(b);
+    }
     snapshot.puffs.reserve(puffs_.size());
     for (const Puff& p : puffs_)
     {
@@ -425,9 +547,9 @@ ParticleSnapshot Particles::snapshot(const double& time)
 
 void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes] = snapshot;
+    auto& [puffs, sparks, flashes, beams] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
-    if ((puffs.empty() && sparks.empty() && flashes.empty()) || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
+    if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty()) || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
     Vector eye, forward, up;
@@ -527,6 +649,40 @@ void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
         const Vector center = towards_eye(f.position, 4*f.size, scale);
         add_quad(glow, center, 2.2f*scale*f.size*right, 2.2f*scale*f.size*up, {0.45f, 0.65f, 1.0f, 0.45f*alpha});
         add_quad(glow, center, 0.6f*scale*f.size*right, 0.6f*scale*f.size*up, {1, 1, 1, alpha});
+    }
+    // The lasers: a line that covers what is behind, almost white in its middle, and its glow. The smoke that they cross shines
+    for (const ParticleSnapshot::Beam& b : beams)
+    {
+        const std::array<float, 3>& c = b.rgb;
+        auto white = [&c](const float& part, const float& alpha) {
+            return std::array<float, 4>{c[0] + part*(1 - c[0]), c[1] + part*(1 - c[1]), c[2] + part*(1 - c[2]), alpha};
+        };
+        const float intensity = b.intensity, length = norm(b.end - b.start);
+        if (length < 1e-6f)
+            continue;
+        add_beam(vertices, b.start, b.end, eye, right, b.width, 2, !b.hits, white(0.6f*intensity, std::min(1.0f, 0.25f + intensity)));
+        add_beam(glow, b.start, b.end, eye, right, 4*b.width, 6, !b.hits, white(0, 0.7f*intensity));
+        const Vector z = (1/length)*(b.end - b.start);
+        for (const Puff& p : puffs)
+        {
+            const float along = dot(p.position - b.start, z);
+            const float d = norm(p.position - b.start - along*z), radius = 0.8f*p.size;
+            if (d >= radius || along < 0 || along > length)
+                continue;
+            const float half = std::sqrt(radius*radius - d*d);
+            const float from = std::max(0.0f, along - half), to = std::min(length, along + half);
+            Vector side = cross(z, eye - p.position);
+            side = norm(side) > 1e-6f ? (1/norm(side))*side : right;
+            add_quad(glow, b.start + 0.5f*(from + to)*z, 0.5f*(to - from)*z, (3*b.width + 0.25f*half)*side,
+                     white(0, intensity*std::min(1.0f, 1.5f*p.rgba[3]*(1 - d/radius))));
+        }
+        if (!b.hits)
+            continue;
+        const float size = std::max(2.5f*b.width, 0.005f*norm(eye - b.end))*(0.6f + 0.8f*intensity);
+        float scale;
+        const Vector center = towards_eye(b.end, 4*size, scale);
+        add_quad(vertices, center, scale*size*right, scale*size*up, white(0.7f, 1));
+        add_quad(glow, center, 4*scale*size*right, 4*scale*size*up, white(0.1f, 0.3f + 0.7f*intensity));
     }
     use_half(vertices, 0, true);
     use_half(glow, 0, true);

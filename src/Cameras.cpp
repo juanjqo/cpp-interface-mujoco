@@ -560,7 +560,7 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
 #endif
         time = d_->time;
         if (!filament_ && particles_.in_cameras)
-            particles = particles_.snapshot(time);
+            particles = particles_.snapshot(m_, d_);
     }
     std::vector<unsigned char> filament_rgb;  // rows from top to bottom
 #ifdef MUJOCO_STAGE_HAS_FILAMENT

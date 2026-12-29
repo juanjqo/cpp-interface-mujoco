@@ -6304,6 +6304,105 @@ static void smoke_and_sparks_in_recordings()
     CHECK(!same_colors(image(), before));
 }
 
+static void lasers()
+{
+    using Names = std::vector<std::string>;
+    const TestDirectory folder("mujoco_stage_test_lasers");
+    const std::string file = (folder.path / "a.mjrec").string();
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.add_laser("1", "a", TRAIL::BODY));  // no model
+    SceneBuilder scene = smoking_scene();
+    scene.add_sphere("a", 1 + 0.5*E_*(1.0*i_ + 1.0*k_), 0.05, SceneBuilder::BODY::KINEMATIC);
+    scene.add_site("down", (1 + 0.5*E_*(1.0*k_))*i_);    // above the box, whose top is at 0.4 m
+    scene.add_site("inside", (1 + 0.5*E_*(0.3*k_))*i_);  // the box does not stop it, but the floor does
+    mi.load_model(scene.build());
+    mi.add_reference_frame("x");
+    mi.add_laser("1", "a", TRAIL::BODY);  // up: nothing, and its body does not stop it
+    mi.add_laser("2", "down", TRAIL::SITE, 1, {0, 1, 0}, 0.1, 1000);  // the limits
+    mi.add_laser("3", "inside", TRAIL::SITE);
+    mi.add_laser("4", "x", TRAIL::REFERENCE_FRAME, 0, {0, 0, 1}, 0.01, 0.5);
+    CHECK((mi.get_laser_names() == Names{"1", "2", "3", "4"}));
+
+    CHECK_NEAR(mi.get_laser_distance("1"), -1.0);
+    CHECK(error_of(mi.get_laser_point("1") - (1.0*i_ + 101.0*k_)) < 1e-4);
+    CHECK(std::abs(mi.get_laser_distance("2") - 0.6) < 1e-6);
+    CHECK(error_of(mi.get_laser_point("2") - 0.4*k_) < 1e-6);
+    CHECK(std::abs(mi.get_laser_distance("3") - 0.3) < 1e-4);
+    mi.set_reference_frame_pose("x", (1 + 0.5*E_*(2.0*i_ + 0.4*k_))*i_);
+    CHECK(std::abs(mi.get_laser_distance("4") - 0.4) < 1e-6);
+    mi.set_reference_frame_pose("x", (1 + 0.5*E_*(2.0*i_ + 0.6*k_))*i_);
+    CHECK_NEAR(mi.get_laser_distance("4"), -1.0);  // out of its range
+
+    mi.set_laser_intensity("4", 0.25);
+    CHECK_NEAR(mi.get_laser_intensity("4"), 0.25);
+    mi.set_laser_enabled("4", false);
+    CHECK(!mi.is_laser_enabled("4") && mi.is_laser_enabled("1"));
+    CHECK_THROWS(std::invalid_argument, mi.add_laser("1", "a", TRAIL::BODY));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_laser("", "a", TRAIL::BODY));
+    CHECK_THROWS(std::runtime_error, mi.add_laser("5", "down", TRAIL::BODY));  // it is a site
+    CHECK_THROWS(std::runtime_error, mi.add_laser("5", "unknown", TRAIL::REFERENCE_FRAME));
+    CHECK_THROWS(std::invalid_argument, mi.add_laser("5", "a", TRAIL::BODY, 0.5, {0, 0, 1.1}));
+    for (const double& bad : {-0.1, 1000.1, std::nan("")})
+    {
+        CHECK_THROWS(std::invalid_argument, mi.add_laser("5", "a", TRAIL::BODY, bad));
+        CHECK_THROWS(std::invalid_argument, mi.set_laser_intensity("1", bad));
+        CHECK_THROWS(std::invalid_argument, mi.add_laser("5", "a", TRAIL::BODY, 0.5, {1, 0, 0}, bad));
+        CHECK_THROWS(std::invalid_argument, mi.add_laser("5", "a", TRAIL::BODY, 0.5, {1, 0, 0}, 0.01, bad));
+    }
+    CHECK_THROWS(std::runtime_error, mi.set_laser_intensity("5", 0.5));
+    CHECK_THROWS(std::runtime_error, mi.get_laser_intensity("5"));
+    CHECK_THROWS(std::runtime_error, mi.set_laser_enabled("5", true));
+    CHECK_THROWS(std::runtime_error, mi.is_laser_enabled("5"));
+    CHECK_THROWS(std::runtime_error, mi.get_laser_point("5"));
+    CHECK_THROWS(std::runtime_error, mi.get_laser_distance("5"));
+    CHECK_THROWS(std::runtime_error, mi.remove_laser("5"));
+
+    // They follow a source that is renamed, and are removed with it
+    mi.edit_scene([](SceneBuilder& s) { s.rename("a", "c"); });
+    CHECK((mi.get_laser_names() == Names{"1", "2", "3", "4"}));
+    mi.edit_scene([](SceneBuilder& s) { s.remove("c"); });
+    CHECK((mi.get_laser_names() == Names{"2", "3", "4"}));
+    mi.remove_reference_frame("x");
+    mi.remove_laser("3");
+    CHECK((mi.get_laser_names() == Names{"2"}));
+    mi.remove_laser("2");
+
+    // In a recording: green from 0.2 s to 0.6 s, and off from 0.4 s
+    mi.start_state_recording(file);
+    for (int k = 0; k < 400; k++)
+    {
+        if (k == 100)
+            mi.add_laser("green", "down", TRAIL::SITE, 1, {0, 1, 0}, 0.05);
+        if (k == 200)
+            mi.set_laser_enabled("green", false);
+        if (k == 300)
+            mi.remove_laser("green");
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+    mi.add_laser("green", "down", TRAIL::SITE, 0.1);  // of the program, with the same name
+    mi.load_state_recording(file);
+    mi.remove_laser("green");  // it does nothing
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto clean = image();
+    for (const double t : {0.3, 0.1, 0.5, 0.35, 0.7})
+    {
+        mi.set_replay_time(t);
+        CHECK(mi.get_laser_names().size() == (t > 0.2 && t < 0.6 ? 1U : 0U));
+        if (t > 0.2 && t < 0.6)
+            CHECK(mi.is_laser_enabled("green") == (t < 0.4) && mi.get_laser_intensity("green") == 1);
+        const auto now = image();
+        CHECK(now.depth == clean.depth);
+        CHECK(same_colors(now, clean) != (t > 0.2 && t < 0.4));
+    }
+    mi.set_replay_time(0.3);
+    const auto a = pixel(clean, 40, 80), b = pixel(image(), 40, 80);  // above the box
+    CHECK(b[1] > a[1] + 50);
+    mi.set_particles_in_cameras(false);
+    CHECK(same_colors(image(), clean));
+}
+
 /*********************************************
  * PLOTS
  * *******************************************/
@@ -10022,6 +10121,7 @@ int main(int argc, char** argv)
         {"smoke_and_sparks_in_window", smoke_and_sparks_in_window},
         {"smoke_and_sparks_in_cameras", smoke_and_sparks_in_cameras},
         {"smoke_and_sparks_in_recordings", smoke_and_sparks_in_recordings},
+        {"lasers", lasers},
         {"center_of_mass", center_of_mass},
         {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
         {"center_of_mass_in_window", center_of_mass_in_window},

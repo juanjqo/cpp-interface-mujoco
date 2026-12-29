@@ -35,6 +35,7 @@ set(ROBOT_EXAMPLES
     stress_demo
     christmas
     welding
+    laser_cutting
     realistic_images
 )
 if(MUJOCO_STAGE_BUILD_GUI)

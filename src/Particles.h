@@ -24,7 +24,7 @@ namespace mujoco_stage
 {
 
 /**
- * @brief ParticleSnapshot is what is seen of the smoke and of the sparks at an instant.
+ * @brief ParticleSnapshot is what is seen of the smoke, of the sparks and of the lasers at an instant.
  */
 struct ParticleSnapshot
 {
@@ -45,9 +45,17 @@ struct ParticleSnapshot
         Vector position;
         float size, age;
     };
+    struct Beam
+    {
+        Vector start, end;
+        bool hits;  // something, at its end
+        float width, intensity;
+        std::array<float, 3> rgb;
+    };
     std::vector<Puff> puffs;
     std::vector<Spark> sparks;
     std::vector<Flash> flashes;
+    std::vector<Beam> beams;
 };
 
 /**
@@ -66,7 +74,7 @@ private:
 };
 
 /**
- * @brief Particles has the smoke and the sparks. They are only drawn: they push nothing, and no sensor detects them.
+ * @brief Particles has the smoke, the sparks and the lasers. They are only drawn: they push nothing, and no sensor detects them.
  *
  * They advance with each step of the simulation, and what is seen only depends on the time that is asked, not on when it is
  * drawn. So the window, the cameras and a replay that goes backwards show the same.
@@ -77,11 +85,23 @@ public:
     using Vector = ParticleSnapshot::Vector;
     static constexpr double SPARKS_LAST = 0.9;  // seconds, at most
 
-    // Where smoke comes out
-    struct Smoke
+    // What the smoke and the lasers come out of
+    struct Source
     {
         std::string source_name;
         Simulator::TRAIL_SOURCE source = Simulator::TRAIL_SOURCE::BODY;
+    };
+    // Where it is: its position, its z axis and its body (-1: none). False if it does not exist
+    struct Place
+    {
+        std::array<mjtNum, 3> position, z;
+        int body;
+    };
+    using PlaceOf = std::function<bool(const Source&, const mjData*, Place&)>;
+    explicit Particles(PlaceOf place_of) : place_of_(std::move(place_of)) {}
+
+    struct Smoke : Source
+    {
         float size = 0.04f;  // of the puffs when they come out: they grow
         float duration = 2.5f;
         float intensity = 0.4f;  // from 0 to 1
@@ -93,16 +113,36 @@ public:
         double pending = 0;  // fraction of the next puff
     };
 
+    // A ray along the z axis of its source, up to the first thing that it finds. It has no state: it is where its source is
+    struct Laser : Source
+    {
+        float intensity = 0.5f;  // from 0 to 1
+        std::array<float, 3> rgb{};
+        float width = 0.004f;
+        float range = 100;
+        bool enabled = true;
+    };
+
     // The smokes: from any thread
     bool add_smoke(const std::string& name, const Smoke& smoke);  // false if the name is used
     bool set_smoke_intensity(const std::string& name, const float& intensity);  // false if it does not exist
     bool set_smoke_enabled(const std::string& name, const bool& flag);
     bool remove_smoke(const std::string& name);
     std::map<std::string, Smoke> smokes();
-    void update_sources(const std::function<bool(Smoke&)>& update);  // removes the smoke for which it returns false
+    /// Removes the smokes and the lasers for which it returns false
+    void update_sources(const std::function<bool(Source&)>& update);
     /// Removes some smokes and puts others, which go on if they were there
     void replace_smokes(const std::set<std::string>& removed, const std::map<std::string, Smoke>& smokes);
-    long version() const { return version_; }  // it changes with the smokes
+    long version() const { return version_; }  // it changes with the smokes and the lasers
+
+    // The lasers: from any thread
+    bool add_laser(const std::string& name, const Laser& laser);            // false if the name is used
+    bool change_laser(const std::string& name, const std::function<void(Laser&)>& change);  // false if it does not exist
+    bool remove_laser(const std::string& name);
+    std::map<std::string, Laser> lasers();
+    void replace_lasers(const std::set<std::string>& removed, const std::map<std::string, Laser>& lasers);
+    /// Where it goes, although it is disabled. False if its source does not exist. The caller must hold the physics lock
+    bool beam(const Laser& laser, const mjModel* m, const mjData* d, ParticleSnapshot::Beam& beam) const;
 
     /**
      * @brief emit_sparks makes sparks jump now, or at a given time. From any thread.
@@ -111,18 +151,17 @@ public:
     void emit_sparks(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
                      const double& time);
 
-    // Where the source of a smoke is. False if it does not exist
-    using PositionOf = std::function<bool(const Smoke&, Vector&)>;
     /**
      * @brief step advances to the time of the data. The caller must hold the physics lock: the sparks bounce on the geometries of
      *        the model.
      * @param max_elapsed If the time advanced more than this, it is a jump, and everything starts again.
      */
-    void step(const mjModel* m, const mjData* d, const PositionOf& position_of, const double& max_elapsed = 0.5);
+    void step(const mjModel* m, const mjData* d, const double& max_elapsed = 0.5);
     /// Removes the smoke and the sparks in the air: the time jumped
     void clear(const double& time);
 
-    ParticleSnapshot snapshot(const double& time);
+    /// What is seen with that data. The caller must hold the physics lock
+    ParticleSnapshot snapshot(const mjModel* m, const mjData* d);
 
     std::atomic<bool> in_cameras{true};  // the images of the cameras have them
 
@@ -160,8 +199,10 @@ private:
     void _emit_smoke(Smoke& smoke, const bool& exists, const Vector& position, const double& time);
     void _advance(Spark& spark, const mjModel* m, const mjData* d, const Vector& gravity);
 
+    const PlaceOf place_of_;
     std::mutex mutex_;  // of everything
     std::map<std::string, Smoke> smokes_;
+    std::map<std::string, Laser> lasers_;
     std::atomic<long> version_{0};
     std::vector<Puff> puffs_;
     std::vector<Spark> sparks_;

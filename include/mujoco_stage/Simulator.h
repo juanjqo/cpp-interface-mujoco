@@ -785,7 +785,25 @@ public:
                      const DQ_robotics::DQ& direction,
                      const double& intensity = 0.4,
                      const double& speed = 2.5);
-    // Whether the images of the cameras have them (the default). The depth never does
+    // Lasers: a ray along the z axis of a body, a site or a reference frame, up to the first object. Only drawn, as the
+    // smoke, which shines where they cross it
+    void add_laser(const std::string& name,
+                   const std::string& source_name,
+                   const TRAIL_SOURCE& source,
+                   const double& intensity = 0.5,
+                   const Eigen::Vector3d& rgb = Eigen::Vector3d(1.0, 0.05, 0.05),
+                   const double& width = 0.003,
+                   const double& range = 100.0);
+    void set_laser_intensity(const std::string& name, const double& intensity);
+    double get_laser_intensity(const std::string& name) const;
+    void set_laser_enabled(const std::string& name, const bool& flag);
+    bool is_laser_enabled(const std::string& name) const;
+    void remove_laser(const std::string& name);
+    std::vector<std::string> get_laser_names() const;
+    // Where it ends now, in the world (a pure quaternion), and the distance to what it hits (-1: nothing)
+    DQ_robotics::DQ get_laser_point(const std::string& name) const;
+    double get_laser_distance(const std::string& name) const;
+    // Whether the images of the cameras have the smoke, the sparks and the lasers (the default). The depth never does
     void set_particles_in_cameras(const bool& flag);
     bool are_particles_in_cameras() const;
 
