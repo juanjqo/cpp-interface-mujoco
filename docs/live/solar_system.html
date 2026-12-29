@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The solar system, live - mujoco_stage</title>
-<meta name="description" content="The Sun and its eight planets, moved only by Newton's law of gravitation, in your browser. Change the mass of the Sun and see what happens.">
+<meta name="description" content="The Sun and its eight planets, moved only by Newton's law of gravitation, in your browser. Make the Sun up to 100 times heavier, and see how they fall into it.">
 <link rel="icon" href="../_static/logo_small.png">
 <link rel="stylesheet" href="live.css">
 <script type="importmap">
@@ -41,9 +41,10 @@
     <button id="reset" disabled>Start again</button>
     <label>One second is
       <select id="speed" disabled>
+        <option value="auto">Automatic</option>
         <option value="1">1 day</option>
         <option value="5">5 days</option>
-        <option value="20" selected>20 days</option>
+        <option value="20">20 days</option>
         <option value="100">100 days</option>
         <option value="365.25">1 year</option>
       </select>
@@ -51,12 +52,12 @@
     <label>Look at
       <select id="followed" disabled><option value="-1">All</option><option value="0">Sun</option></select>
     </label>
-    <label>Mass of the Sun <input id="mass" type="range" min="0" max="2" step="0.05" value="1" disabled> <output id="mass_text"></output></label>
+    <label>Mass of the Sun <input id="mass" type="range" min="-1" max="1" step="0.01" value="0" disabled> <output id="mass_text"></output></label>
     <p id="now"></p>
   </section>
 </main>
 <footer>
-  Not real: the square roots of the distances and of the sizes are drawn, so that they all can be seen. All the orbits are in the
+  Not real: the drawing. The planets are drawn larger and closer to each other, so that they all can be seen. All the orbits are in the
   same plane, and each planet starts where it is closest to the Sun.
   <a href="licenses.txt">Made with MuJoCo and three.js</a>. Capybara by Camila Andrea Quiroz Omana,
   <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>

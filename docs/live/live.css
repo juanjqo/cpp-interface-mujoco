@@ -75,7 +75,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 .pair button { min-width: 2.4rem; padding: 0; }
 select { min-height: 2.4rem; padding: 0 0.6rem; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--raised); color: var(--text); font: inherit; }
 #details { position: absolute; left: 0; bottom: 0; margin: 0; padding: 0.6rem 1rem; pointer-events: none; font-variant-numeric: tabular-nums; }
+.controls #mass { width: 10rem; }
 #names span[hidden] { display: none; }
 @media (max-width: 40rem) {
+  .controls #mass { width: 8rem; }
   #details { top: 6.3rem; bottom: auto; padding: 0 0.8rem; font-size: 0.9rem; }
 }
