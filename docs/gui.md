@@ -211,6 +211,7 @@ names `gui:body:NAME` and `gui:site:NAME`, and they are removed with their body.
 [trajectories](visualization.md#trajectories) of the program, to hide them or to start the trails again.
 
 If the program adds [smoke](visualization.md#smoke-and-sparks), **Visualization > Smoke** turns it on and off, and changes its intensity.
+**Visualization > Lasers** does the same with its [lasers](visualization.md#lasers).
 
 ## Exact poses and joint positions
 
@@ -259,7 +260,7 @@ window does the same as the function in each frame.
 | Physics panel, only in an editor | `set_integrator()`, `set_timestep()` |
 | Harness | `set_harness()` |
 | Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
-| Smoke | `set_smoke_enabled()`, `set_smoke_intensity()` |
+| Smoke, lasers | `set_smoke_enabled()`, `set_smoke_intensity()`, `set_laser_enabled()`, `set_laser_intensity()` |
 | Camera menu, mouse and navigation gizmo | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |

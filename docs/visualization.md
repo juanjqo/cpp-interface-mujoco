@@ -180,6 +180,35 @@ call `emit_sparks()` many times per second with a low intensity, e.g., 0.08 each
 - The [recordings](simulation.md#record-and-replay-a-simulation) have them: when each smoke starts, changes and stops, and each
   call to `emit_sparks()`. A replay makes them again, so they look the same, but each particle can follow another path.
 
+## Lasers
+
+![An arm cuts a plate with a red laser: sparks fall below the plate, and a black line shows the cut](_static/laser_cutting.jpg)
+
+A laser is a ray of light that goes along the z axis of a body, a site or a reference frame, up to the first object. As the smoke,
+it is only drawn: it does not heat, cut or push anything.
+
+```cpp
+//            name     source      what that is        intensity  color             width (m)  range (m)
+sim.add_laser("laser", "head_tip", TRAIL_SOURCE::SITE, 0.5,       {1, 0.05, 0.05},  0.003,     100);  // the defaults
+sim.set_laser_intensity("laser", 0.8);   // from 0 (it is not seen) to 1, also while the simulation runs
+sim.set_laser_enabled("laser", false);   // off
+DQ p = sim.get_laser_point("laser");         // where it ends, in the world, a pure quaternion. Also while it is off
+double d = sim.get_laser_distance("laser");  // to what it hits, or -1 if it hits nothing
+sim.remove_laser("laser");
+```
+
+- The smoke that it crosses shines. With a short range and a greater width, it is a bar of light.
+- Its body does not stop it, nor the object in which it starts, nor what is not seen by default (the groups 3 to 5 of
+  geometries). Mirrors do not reflect it.
+- To measure distances, a [rangefinder](sensors_and_cameras.md#sensors) is a sensor of the model, which is computed at each step.
+- The width is up to 0.1 m, and the range, up to 1000 m. From far away, it is drawn as thin as a pixel or two.
+- It is removed with its body, site or reference frame.
+- It is seen where the [smoke](#smoke-and-sparks) is: in the window, in the images of the cameras (unless
+  `set_particles_in_cameras(false)`) and in the recordings, but not in the images rendered with Filament.
+
+The example [`laser_cutting`](examples.md) makes smoke and sparks at `get_laser_point()`. The piece that falls was apart from the
+start: a [weld](scene_builder.md) holds it until the program releases it.
+
 ## Center of mass
 
 ```cpp

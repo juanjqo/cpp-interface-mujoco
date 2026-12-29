@@ -2715,7 +2715,8 @@ public:
                                              center_of_mass_projection_, support_polygon_view_, statistics,
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
-                                             _gui_trajectories(), _gui_smoke(), _is_recording(),
+                                             _gui_trajectories(), _gui_effects(particles_.smokes()),
+                                             _gui_effects(particles_.lasers()), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
@@ -2767,6 +2768,10 @@ public:
                 _trajectory_input(gui->trajectory_input());
                 if (gui->smoke_input().changed && !_is_replayed(&ReplayNames::smokes, gui->smoke_input().name))
                     particles_.set_smoke_intensity(gui->smoke_input().name, gui->smoke_input().intensity);
+                if (gui->laser_input().changed && !_is_replayed(&ReplayNames::lasers, gui->laser_input().name))
+                    particles_.change_laser(gui->laser_input().name, [&](Particles::Laser& laser) {
+                        laser.intensity = gui->laser_input().intensity;
+                    });
                 _camera_input(gui->camera_input());
                 if (gui->plots_changed())
                 {
@@ -3634,12 +3639,13 @@ public:
         return trajectories;
     }
 
-    std::vector<MujocoGui::Smoke> _gui_smoke()
+    template<typename T>
+    static std::vector<MujocoGui::Effect> _gui_effects(const std::map<std::string, T>& effects)
     {
-        std::vector<MujocoGui::Smoke> smokes;
-        for (const auto& [name, smoke] : particles_.smokes())
-            smokes.push_back({name, smoke.enabled, smoke.intensity});
-        return smokes;
+        std::vector<MujocoGui::Effect> list;
+        for (const auto& [name, effect] : effects)
+            list.push_back({name, effect.enabled, effect.intensity});
+        return list;
     }
 
     /**
