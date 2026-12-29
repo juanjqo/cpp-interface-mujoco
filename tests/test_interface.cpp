@@ -38,6 +38,7 @@ ffmpeg (it is skipped without it).
 #include "FitView.h"  // internal: from where an object is seen whole
 #include "NearPlane.h"  // internal: from where the view draws the objects
 #include "Placement.h"  // internal: where an object is dropped
+#include "SaveFolder.h"  // internal: where the dialog of the GUI saves a file
 #include "Preview.h"  // internal: the light and the floor that are only drawn
 #include "Signals.h"  // internal: the samples of the plots
 #include "Thumbnails.h"  // internal: the images of the Library panel
@@ -9114,6 +9115,70 @@ static void assistant_explains_errors()
 }
 
 // The assistant of the GUI, and what an editor remembers of it
+// The dialog of File > Save: a folder selected with one click is where the file is saved
+static void folder_to_save()
+{
+    const TestDirectory folder("mujoco_stage_test_folder_to_save");
+    const std::string shown = folder.path.string(), selected = (folder.path / "test").string();
+    CHECK(file_to_save(shown, "", "scene.xml") == folder.path / "scene.xml");
+    CHECK(file_to_save(shown, selected, "scene.xml") == folder.path / "test" / "scene.xml");
+    CHECK(file_to_save(shown, selected, (folder.path / "other.xml").string()) == folder.path / "other.xml");  // a path
+
+    CHECK(make_folder(shown, "with spaces") == (folder.path / "with spaces").string());
+    CHECK(std::filesystem::is_directory(folder.path / "with spaces"));
+    std::ofstream(folder.path / "file") << "text";
+    for (const char* name : {"with spaces", "file", "", "  ", ".", "..", "a/b", "/a", "../a"})
+        CHECK_THROWS(std::runtime_error, make_folder(shown, name));
+    CHECK_THROWS(std::runtime_error, make_folder((folder.path / "none").string(), "a"));
+    CHECK(!std::filesystem::exists(folder.path / "a") && !std::filesystem::exists(folder.path.parent_path() / "a"));
+}
+
+// open_file() opens it as the File menu. The editor needs it for the files that macOS gives to an app
+static void open_file_in_window()
+{
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    const TestDirectory folder("mujoco_stage_test_open_file");
+    const std::string file = (folder.path / "with spaces.xml").string(), other = (folder.path / "other.xml").string();
+    std::ofstream(file) << "<mujoco><worldbody><body><joint name='opened'/><geom size='0.1'/></body></worldbody></mujoco>";
+    std::ofstream(other) << "<mujoco><worldbody><body><joint name='other'/><geom size='0.1'/></body></worldbody></mujoco>";
+    SceneBuilder scene("scene");
+    scene.add_floor();
+    auto has = [](const Simulator& mi, const std::string& joint) {
+        const std::vector<std::string> names = mi.get_joint_names();
+        return std::find(names.begin(), names.end(), joint) != names.end();
+    };
+
+    Simulator program;
+    program.load_model(scene.build());
+    CHECK_THROWS(std::runtime_error, program.open_file(file));  // it is not an editor
+
+    Simulator mi;
+    mi.set_editor_enabled(true);
+    CHECK_THROWS(std::runtime_error, mi.open_file(file));  // there is no window yet
+    mi.load_model(scene.build());
+    mi.open_file(file);
+    show_for(mi, 0.5);
+    CHECK(has(mi, "opened"));
+    // With changes that are not saved, it asks first
+    mi.edit_scene([](SceneBuilder& s) { s.add_box("box", 1 + 0.5*E_*k_, {0.1, 0.1, 0.1}); });
+    mi.open_file(other);
+    show_for(mi, 0.5);
+    CHECK(has(mi, "opened") && !has(mi, "other"));
+
+    Simulator second;
+    second.set_editor_enabled(true);
+    second.load_model(scene.build());
+    second.open_file((folder.path / "none.xml").string());
+    show_for(second, 0.5);
+    const auto messages = second.get_messages();
+    CHECK(!messages.empty() && messages.back().type == Simulator::MESSAGE::FAILURE);
+    second.open_file(other);
+    show_for(second, 0.5);
+    CHECK(has(second, "other"));
+}
+
 static void assistant_in_window()
 {
     using PANEL = Simulator::PANEL;
@@ -9823,6 +9888,8 @@ int main(int argc, char** argv)
         {"assistant_tips", assistant_tips},
         {"assistant_explains_errors", assistant_explains_errors},
         {"assistant_in_window", assistant_in_window},
+        {"open_file_in_window", open_file_in_window},
+        {"folder_to_save", folder_to_save},
 #ifdef __APPLE__
         {"screens_change_in_window", screens_change_in_window},
 #endif

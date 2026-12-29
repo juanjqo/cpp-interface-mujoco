@@ -550,6 +550,7 @@ public:
     void add_library_folder(const std::string& folder);
     void remove_library_folder(const std::string& folder);
     std::vector<std::string> get_library_folders() const;
+    void open_file(const std::string& file);  // in an editor, as File > Open
     void set_file_history(const std::string& file);  // keeps all of them between programs
     // The robots of that panel, e.g., those of the robots library
     void add_library_robot(const std::string& name, const RobotDescription& robot, const std::string& description = "");

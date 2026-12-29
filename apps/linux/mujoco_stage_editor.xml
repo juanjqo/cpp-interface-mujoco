@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The files of Simulator::start_state_recording(), which the editor opens with a double click -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-mujoco-stage-recording">
+    <comment>Recording of a simulation</comment>
+    <icon name="mujoco_stage"/>
+    <glob pattern="*.mjrec"/>
+  </mime-type>
+</mime-info>

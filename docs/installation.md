@@ -197,6 +197,24 @@ touch ~/.local/share/icons/hicolor   # so that the desktop looks for new icons: 
 install -Dm644 resources/mujoco_stage.desktop -t ~/.local/share/applications   # the last one: GNOME reads the icons again after it
 ```
 
+## The editor as an application
+
+The installation adds [`mujoco_stage_editor`](gui.md#editor) to the menu of applications:
+
+- On Linux, search for "mujoco_stage editor". Desktops look for applications in `/usr/local`, but not in a folder of your own. For
+  `$HOME/opt`, copy the icon as shown [above](#installation-without-sudo), and then these files (the second one is for the
+  double click on recordings):
+
+  ```shell
+  install -Dm644 ~/opt/share/applications/mujoco_stage_editor.desktop -t ~/.local/share/applications
+  install -Dm644 ~/opt/share/mime/packages/mujoco_stage_editor.xml -t ~/.local/share/mime/packages
+  update-mime-database ~/.local/share/mime && update-desktop-database ~/.local/share/applications
+  ```
+
+- On macOS, `mujoco_stage_editor.app` is in `/Applications`, or in `~/Applications` if the library is in a folder of your own.
+  `-DMUJOCO_STAGE_APPLICATIONS_DIR=<folder>` changes it. The app uses the installed library, so it does not work if you copy it to
+  another computer.
+
 ## What each dependency is for
 
 | Dependency | How it is obtained |

@@ -311,6 +311,11 @@ mujoco_stage_editor model.xml          # or without a file, to start with a new 
 mujoco_stage_editor experiment.mjrec   # to replay a recording
 ```
 
+On Linux and macOS, it is also in the menu of applications, as **mujoco_stage editor** (macOS: `mujoco_stage_editor`, in the folder of
+applications). A double click on a recording (`.mjrec`) opens it with the editor. For a model, right-click its XML file and choose the
+editor in **Open with**: the program that opens your XML files does not change.
+See [The editor as an application](installation.md#the-editor-as-an-application).
+
 The simulation is paused, so the model is edited as it starts. Add what you need (see [above](#adding-and-changing-objects)), place it with the
 gizmo or in the Properties panel, and save it with **File > Save** (Ctrl+S). The first time, it asks for the name of a new
 file, so that the original is not replaced by accident. Play the simulation to try the model, and reset it to go on.
@@ -324,13 +329,17 @@ window, which asks whether to add it to the scene or to open it, or a mesh to ad
 
 The dialog to open and save files has at its left the recent files, some folders and your favorites: the star adds the folder
 that it shows, and a right click removes a favorite. Click a part of the path to go there, or next to it to write one. When a
-file is opened, what you type searches in the folder. The keys:
+file is opened, what you type searches in the folder.
+
+To save in a folder of the list, click it once to select it, or double-click to go into it: the line below the name says where the
+file is saved. **New folder...** makes one in the folder that the dialog shows, and goes to it. The keys:
 
 | Key | What it does |
 |---|---|
 | Up, Down, Enter | Select a file or a folder, and open it |
 | Alt+Up, Alt+Left, Alt+Right | The folder above, back, forward |
 | Ctrl+F, Ctrl+L | Search, write the path |
+| Ctrl+Shift+N | Make a folder, when saving |
 | Esc | Clear the search, or close the dialog |
 
 `mujoco_stage_editor` keeps the recent files, the favorites and the folders of the library for the next time, in

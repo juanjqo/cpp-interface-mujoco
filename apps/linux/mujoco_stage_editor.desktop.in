@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=mujoco_stage editor
+GenericName=Editor of MuJoCo models
+Comment=Build scenes and edit models of MuJoCo, and replay simulations
+Exec="@EDITOR@" %f
+Icon=mujoco_stage
+StartupWMClass=mujoco_stage_editor
+Terminal=false
+Categories=Science;Robotics;
+Keywords=MuJoCo;MJCF;robot;simulation;physics;
+MimeType=application/x-mujoco-stage-recording;application/xml;text/xml;

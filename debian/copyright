@@ -26,6 +26,7 @@ Files: docs/_static/capybaras/*
        examples/models/coffee_cup/lid.png
        resources/assistant.rgba
        resources/logo_*.rgba
+       apps/macos/mujoco_stage.icns
        tools/assistant/eyelids.webp
        tools/logo/capybara.webp
 Copyright: Camila Andrea Quiroz Omana

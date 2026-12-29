@@ -200,6 +200,7 @@ set(TESTS
     replay_in_real_time
     recent_files
     library_folders
+    folder_to_save
     library_robots
     camera_cursors
     near_plane_of_view
@@ -224,6 +225,7 @@ set(TESTS
     assistant_explains_errors
     library_panel_in_window
     assistant_in_window
+    open_file_in_window
     physics_panel_in_window
     library_folders_in_window
     library_robots_in_window
@@ -280,6 +282,7 @@ set_tests_properties(
     gui_functions_in_window
     library_panel_in_window
     assistant_in_window
+    open_file_in_window
     physics_panel_in_window
     library_folders_in_window
     library_robots_in_window

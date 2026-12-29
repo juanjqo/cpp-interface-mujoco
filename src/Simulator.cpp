@@ -1419,7 +1419,7 @@ public:
         if (!window_)
         {
             _acquire_glfw();
-            set_window_class_hints(WINDOW_CLASS);
+            set_window_class_hints(editor_enabled_ ? EDITOR_WINDOW_CLASS : WINDOW_CLASS);
             window_ =  glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
             set_window_class_hints("");  // the program can create its own windows
             if (window_ == nullptr)
@@ -11258,6 +11258,25 @@ void Simulator::show_assistant_message(const std::string& text, const MESSAGE& t
     if (text.empty())
         throw std::invalid_argument("Bad call in Simulator::show_assistant_message. The text is empty.");
     impl_->_log_message(text, type, cappy);
+}
+
+/**
+ * @brief Open a model or a recording in the window of an editor, as File > Open does: it asks first, if there are changes that are
+ *        not saved
+ * @param file An XML file (MJCF), or a recording of start_state_recording(). If it cannot be opened, the window says why.
+ *
+ * The file is opened later, in should_close_window(). To open a model without asking, see load_model().
+ *
+ * @throws std::runtime_error If the window is not an editor (see set_editor_enabled()), or no model was loaded yet
+ */
+void Simulator::open_file(const std::string& file)
+{
+#ifdef MUJOCO_STAGE_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->editor_enabled_ && impl_->gui_)
+        return impl_->gui_->open_file(FileHistory::absolute_path(file));
+#endif
+    throw std::runtime_error("Bad call in Simulator::open_file. The window of an editor is needed: see set_editor_enabled() and load_model().");
 }
 
 /**
