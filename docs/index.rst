@@ -36,7 +36,7 @@ There is nothing to install: MuJoCo runs in the page.
       :img-alt: The Sun and the eight planets, with their orbits
       :link: live/solar_system.html
 
-      Fly to the planets, or make them fall into a Sun that is 100 times heavier.
+      Fly to the planets, or make them fall into a Sun that is 500 times heavier.
 
    .. grid-item-card:: Dodging tennis balls
       :img-top: _static/dodge_ball.jpg

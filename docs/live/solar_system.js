@@ -395,10 +395,10 @@ function startAgain() {
   say('Nothing makes the planets follow the lines, the ellipses of Kepler. But they do!');
 }
 
-/** The control goes from -1 to 1: no Sun, the real one in the middle, and 100 times heavier */
+/** The control goes from -1 to 1: no Sun, the real one in the middle, and 500 times heavier, so that all the planets fall into it */
 function chosenMass() {
   const at = Number(get('mass').value);
-  return at <= 0 ? 1 + at : Number((100 ** at).toPrecision(2));
+  return at <= 0 ? 1 + at : Number((500 ** at).toPrecision(2));
 }
 function showMass() {
   const text = `${sunMass < 10 ? sunMass.toFixed(sunMass < 1 ? 2 : 1) : sunMass}x`;
@@ -406,8 +406,13 @@ function showMass() {
   get('mass').setAttribute('aria-valuetext', text);
   [...get('followed').options].forEach((choice) => { choice.disabled = fallen[choice.value] ?? false; });
 }
-/** With a heavier Sun, everything is faster: the automatic speed is slower, so that it can be seen */
-const daysPerSecond = () => (get('speed').value === 'auto' ? DAYS_PER_SECOND / Math.sqrt(Math.max(1, sunMass)) : Number(get('speed').value));
+/** With a heavier Sun, everything is faster: the automatic speed is slower, so that it can be seen. When the planets that are close
+    have fallen, it is faster again, since the others need much longer */
+function daysPerSecond() {
+  if (get('speed').value !== 'auto') return Number(get('speed').value);
+  const next = PLANETS.find((_, i) => !fallen[i + 1]);
+  return DAYS_PER_SECOND / Math.sqrt(Math.max(1, sunMass)) * (next ? Math.max(1, next.year / 680) : 1);
+}
 const showPlaying = () => { get('play').textContent = playing ? 'Pause' : 'Play'; };
 
 function changeMass() {
@@ -425,6 +430,7 @@ function changeMass() {
   else if (away.length === left) say('This Sun is too weak: all the planets escape');
   else if (away.length > 3) say(`This Sun is too weak: ${away.length} planets escape`);
   else if (away.length) say(`This Sun is too weak for ${list(away)}: ${away.length > 1 ? 'they escape' : 'it escapes'}`);
+  else if (falling.length === left) say('This Sun attracts so much that all the planets fall into it');
   else if (falling.length > 3) say(`This Sun attracts so much that ${falling.length} planets fall into it`);
   else if (falling.length) say(`This Sun attracts so much that ${list(falling)} ${falling.length > 1 ? 'fall' : 'falls'} into it`);
   else if (sunMass >= 10) say('The planets fall towards this Sun, miss it, and go back to where they were');
