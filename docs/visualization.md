@@ -304,6 +304,41 @@ sim.add_zone("workspace", "world", TRAIL_SOURCE::BODY, ZONE::BOX, {0.5, 0.4, 0.3
 In the example [`free_flying_robot`](examples.md), a zone shows the safe distance of each sphere, and turns red while its constraint is
 active.
 
+## Ghosts
+
+![A humanoid with its arms down, and a transparent blue copy of it, on the same place, with its arms raised](_static/ghosts.jpg)
+
+A ghost is a transparent copy of a robot with other joint positions, e.g., the desired ones: the difference between both is the error.
+
+```cpp
+//            name       the body that is copied, with everything attached below it
+sim.add_ghost("desired", "base");                      // of the default color
+sim.add_ghost("desired", "base", {1, 0.6, 0.1, 0.5});  // or with its color and its opacity
+
+// In the control loop
+sim.set_joint_target_positions(joint_names, q_desired);
+sim.set_ghost_joint_positions("desired", joint_names, q_desired);
+
+DQ x = sim.get_ghost_body_pose("desired", "hand");  // where the hand would be
+sim.set_ghost_color("desired", {1, 0, 0, 0.5});     // e.g., when the error is too large
+sim.set_ghost_visible("desired", false);
+sim.remove_ghost("desired");
+```
+
+- With the **base** of a robot, the ghost is of all of it. With another body, e.g., a shoulder, it is only of the arm, which moves with
+  the robot.
+- The joints that were not set are where those of the robot are. Without `set_ghost_joint_positions()`, the ghost is where its robot is.
+- The base of a **floating robot**, such as a humanoid, moves with the robot too, so that only the joints are compared. Set where it
+  should be with `set_ghost_base_pose("desired", x_base)`.
+- It is **only drawn**: it has no physics, and nothing collides with it. It has the shapes that are seen by default (the geometry groups
+  from 0 to 2), without their materials.
+- It is not seen where it coincides with the robot, and the objects in front hide it. It is removed with its body.
+- It is drawn where the [arrows](#arrows), the [texts](#texts) and the [zones](#zones) are: in the window, in the images of the cameras
+  (unless `set_annotations_in_cameras(false)`) and in the [recordings](simulation.md#record-and-replay-a-simulation), with its joints at
+  each step, but not in the depth nor in the images rendered with Filament.
+
+In the example [`joint_control`](examples.md), a ghost of the arm shows the reference of its joints.
+
 ## Center of mass
 
 ```cpp

@@ -242,6 +242,112 @@ void add_zone(std::vector<Vertex>& faces, std::vector<Vertex>& edges, const Part
     }
 }
 
+/**
+ * @brief draw_round draws a surface around the z axis, with its normals: at(t) gives its radius and its height, from the top (0) to
+ *        the bottom (1).
+ */
+template<typename F>
+void draw_round(const int& rings, const float& scale_y, F&& at)
+{
+    constexpr int SIDES = 32;
+    glBegin(GL_QUADS);
+    for (int i = 0; i < rings; i++)
+    {
+        const std::array<float, 4> top = at(i), bottom = at(i + 1);  // radius, height, and the normal: outwards and up
+        for (int k = 0; k < SIDES; k++)
+        {
+            const float a = 2*PI*k/SIDES, b = 2*PI*(k + 1)/SIDES;
+            for (const auto& [p, angle] : {std::pair(&top, a), std::pair(&bottom, a), std::pair(&bottom, b), std::pair(&top, b)})
+            {
+                glNormal3f((*p)[2]*std::cos(angle), (*p)[2]*std::sin(angle)/scale_y, (*p)[3]);
+                glVertex3f((*p)[0]*std::cos(angle), scale_y*(*p)[0]*std::sin(angle), (*p)[1]);
+            }
+        }
+    }
+    glEnd();
+}
+
+/**
+ * @brief draw_part draws a geometry of a ghost, with its normals. The meshes are those that MuJoCo has in the context.
+ */
+void draw_part(const ParticleSnapshot::Ghost::Part& part, const mjrContext& con)
+{
+    using Point = std::array<float, 4>;
+    const auto& [a, b, c] = part.size;
+    const float radius = a, half_length = b, height = c, width = a, depth = b;
+    glPushMatrix();
+    glMultMatrixf(part.pose.data());
+    switch (part.type)
+    {
+    case mjGEOM_MESH:
+        if (part.mesh >= 0 && 2*part.mesh < con.rangeMesh)
+            glCallList(con.baseMesh + 2*part.mesh);
+        break;
+    case mjGEOM_SPHERE:
+    case mjGEOM_ELLIPSOID:
+    {
+        const bool round = part.type == mjGEOM_SPHERE;
+        const float z = round ? radius : height;
+        draw_round(16, round ? 1 : depth/width, [&](const int& i) {
+            const float s = std::sin(PI*i/16), k = std::cos(PI*i/16);
+            return Point{radius*s, z*k, s/radius, k/z};
+        });
+        break;
+    }
+    case mjGEOM_CAPSULE:
+        draw_round(17, 1, [&](const int& i) {
+            const int ring = i <= 8 ? i : i - 1;
+            const float s = std::sin(PI*ring/16), k = std::cos(PI*ring/16);
+            return Point{radius*s, radius*k + (i <= 8 ? half_length : -half_length), s, k};
+        });
+        break;
+    case mjGEOM_CYLINDER:
+        draw_round(5, 1, [&](const int& i) {
+            static constexpr float SHAPE[6][4] = {{0, 1, 0, 1}, {1, 1, 0, 1}, {1, 1, 1, 0}, {1, -1, 1, 0}, {1, -1, 0, -1}, {0, -1, 0, -1}};
+            return Point{radius*SHAPE[i][0], half_length*SHAPE[i][1], SHAPE[i][2], SHAPE[i][3]};
+        });
+        break;
+    case mjGEOM_BOX:
+        glBegin(GL_QUADS);
+        for (int k = 0; k < 3; k++)
+            for (const float side : {1.0f, -1.0f})
+            {
+                Vector normal{};
+                normal[k] = side;
+                glNormal3fv(normal.data());
+                for (const auto& [u, v] : {std::pair(-1.0f, -1.0f), std::pair(1.0f, -1.0f), std::pair(1.0f, 1.0f), std::pair(-1.0f, 1.0f)})
+                {
+                    Vector p = normal;
+                    p[(k + 1) % 3] = side*u;
+                    p[(k + 2) % 3] = v;
+                    glVertex3f(width*p[0], depth*p[1], height*p[2]);
+                }
+            }
+        glEnd();
+        break;
+    default:
+        break;
+    }
+    glPopMatrix();
+}
+
+/**
+ * @brief draw_ghost draws only the surface of a ghost that is nearest to the camera, so that its parts are not seen one inside the
+ *        other. What is at the same place hides it: a ghost is not seen where it coincides with its body.
+ */
+void draw_ghost(const ParticleSnapshot::Ghost& ghost, const mjrContext& con)
+{
+    glDepthMask(GL_TRUE);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    for (const auto& part : ghost.parts)
+        draw_part(part, con);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_FALSE);
+    glColor4fv(ghost.rgba.data());
+    for (const auto& part : ghost.parts)
+        draw_part(part, con);
+}
+
 void draw_quads(const std::vector<Vertex>& vertices)
 {
     if (vertices.empty())
@@ -415,6 +521,7 @@ void Particles::update_sources(const std::function<bool(Source&)>& update)
     std::erase_if(arrows_, [&update](auto& a) { return !update(a.second); });
     std::erase_if(texts_, [&update](auto& t) { return !update(t.second); });
     std::erase_if(zones_, [&update](auto& z) { return !update(z.second); });
+    std::erase_if(ghosts_, [&update](auto& g) { return !update(g.second); });
 }
 
 bool Particles::add_laser(const std::string& name, const Laser& laser)
@@ -632,6 +739,135 @@ void Particles::replace_zones(const std::set<std::string>& removed, const std::m
         zones_.erase(name);
     for (const auto& [name, zone] : zones)
         zones_[name] = zone;
+}
+
+bool Particles::add_ghost(const std::string& name, const Ghost& ghost)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return ghosts_.try_emplace(name, ghost).second;
+}
+
+bool Particles::change_ghost(const std::string& name, const std::function<bool(Ghost&)>& change)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = ghosts_.find(name);
+    if (it == ghosts_.end())
+        return false;
+    Ghost& ghost = it->second;
+    const bool enabled = ghost.enabled, has_base = ghost.has_base;
+    const std::size_t joints = ghost.joints.size();
+    if (change(ghost))
+    {
+        // The recordings have what changes at every step apart
+        const bool same_kind = ghost.enabled == enabled && ghost.has_base == has_base && ghost.joints.size() == joints;
+        (same_kind ? postures_version_ : version_)++;
+    }
+    return true;
+}
+
+bool Particles::remove_ghost(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return ghosts_.erase(name) > 0;
+}
+
+std::map<std::string, Particles::Ghost> Particles::ghosts()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return ghosts_;
+}
+
+void Particles::replace_ghosts(const std::set<std::string>& removed, const std::map<std::string, Ghost>& ghosts)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    for (const std::string& name : removed)
+        ghosts_.erase(name);
+    for (const auto& [name, ghost] : ghosts)
+        ghosts_[name] = ghost;
+}
+
+std::vector<Particles::BodyPose> Particles::ghost_poses(const Ghost& ghost, const mjModel* m, const mjData* d, const int& root)
+{
+    std::vector<std::pair<int, double>> joints;
+    for (const auto& [name, position] : ghost.joints)
+        if (const int id = mj_name2id(m, mjOBJ_JOINT, name.c_str()); id >= 0)
+            joints.push_back({id, position});
+    auto position_of = [&](const int& joint) {
+        for (const auto& [id, position] : joints)
+            if (id == joint)
+                return static_cast<mjtNum>(position);
+        return d->qpos[m->jnt_qposadr[joint]];
+    };
+
+    // As mj_kinematics(). What was not moved is exactly where the body is: after a step, the poses of the bodies are those of the
+    // joints before it
+    std::vector<BodyPose> poses;
+    std::vector<bool> moved;
+    for (int body = root; body < m->nbody && (body == root || m->body_parentid[body] >= root); body++)
+    {
+        BodyPose pose;
+        mjtNum* p = pose.position.data();
+        mjtNum* q = pose.rotation.data();
+        const int first = m->body_jntadr[body], count = m->body_jntnum[body];
+        const bool is_free = count == 1 && m->jnt_type[first] == mjJNT_FREE;
+        moved.push_back((body == root ? ghost.has_base : moved[m->body_parentid[body] - root])
+                        || std::any_of(joints.begin(), joints.end(), [&](const auto& joint) {
+                               return joint.first >= first && joint.first < first + count;
+                           }));
+        if (!moved.back())
+        {
+            mju_copy3(p, d->xpos + 3*body);
+            mju_copy4(q, d->xquat + 4*body);
+            poses.push_back(pose);
+            continue;
+        }
+        if (body == root && ghost.has_base)
+        {
+            std::copy_n(ghost.base.data(), 3, p);
+            std::copy_n(ghost.base.data() + 3, 4, q);
+        }
+        else
+        {
+            const int parent = m->body_parentid[body], mocap = m->body_mocapid[body];
+            const mjtNum* parent_position = body == root ? d->xpos + 3*parent : poses[parent - root].position.data();
+            const mjtNum* parent_rotation = body == root ? d->xquat + 4*parent : poses[parent - root].rotation.data();
+            mju_rotVecQuat(p, mocap >= 0 ? d->mocap_pos + 3*mocap : m->body_pos + 3*body, parent_rotation);
+            mju_addTo3(p, parent_position);
+            mju_mulQuat(q, parent_rotation, mocap >= 0 ? d->mocap_quat + 4*mocap : m->body_quat + 4*body);
+        }
+        mju_normalize4(q);
+        for (int j = first; j < first + count && !is_free; j++)
+        {
+            const mjtNum* at = m->jnt_pos + 3*j;
+            const mjtNum moved = m->jnt_type[j] == mjJNT_BALL ? 0 : position_of(j) - m->qpos0[m->jnt_qposadr[j]];
+            if (m->jnt_type[j] == mjJNT_SLIDE)
+            {
+                mjtNum axis[3];
+                mju_rotVecQuat(axis, m->jnt_axis + 3*j, q);
+                mju_addToScl3(p, axis, moved);
+                continue;
+            }
+            mjtNum turn[4], anchor[3], back[3];
+            if (m->jnt_type[j] == mjJNT_BALL)
+            {
+                mju_copy4(turn, d->qpos + m->jnt_qposadr[j]);
+                mju_normalize4(turn);
+            }
+            else
+                mju_axisAngle2Quat(turn, m->jnt_axis + 3*j, moved);
+            mju_rotVecQuat(anchor, at, q);
+            mju_addTo3(anchor, p);
+            mju_mulQuat(q, q, turn);
+            mju_rotVecQuat(back, at, q);
+            mju_sub3(p, anchor, back);
+        }
+        mju_normalize4(q);
+        poses.push_back(pose);
+    }
+    return poses;
 }
 
 bool Particles::beam(const Laser& laser, const mjModel* m, const mjData* d, ParticleSnapshot::Beam& beam) const
@@ -901,6 +1137,41 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
         z.rgba = zone.rgba;
         snapshot.zones.push_back(z);
     }
+    for (const auto& [name, ghost] : ghosts_)
+    {
+        Place place;
+        if (!with_annotations || !ghost.enabled || !place_of_(ghost, d, place))
+            continue;
+        const int root = place.body;
+        ParticleSnapshot::Ghost g;
+        g.rgba = ghost.rgba;
+        const std::vector<BodyPose> poses = ghost_poses(ghost, m, d, root);
+        for (int body = root; body < root + static_cast<int>(poses.size()); body++)
+            for (int i = m->body_geomadr[body]; i < m->body_geomadr[body] + m->body_geomnum[body]; i++)
+            {
+                const float alpha = m->geom_matid[i] >= 0 ? m->mat_rgba[4*m->geom_matid[i] + 3] : m->geom_rgba[4*i + 3];
+                // Those that are seen by default: the other groups have, e.g., the shapes of the collisions
+                if (m->geom_group[i] > 2 || alpha == 0)
+                    continue;
+                mjtNum position[3], rotation[4], matrix[9];
+                const BodyPose& pose = poses[body - root];
+                mju_rotVecQuat(position, m->geom_pos + 3*i, pose.rotation.data());
+                mju_addTo3(position, pose.position.data());
+                mju_mulQuat(rotation, pose.rotation.data(), m->geom_quat + 4*i);
+                mju_quat2Mat(matrix, rotation);
+                ParticleSnapshot::Ghost::Part part{m->geom_type[i], m->geom_dataid[i], {}, {}};
+                for (int k = 0; k < 3; k++)
+                {
+                    for (int axis = 0; axis < 3; axis++)
+                        part.pose[4*axis + k] = static_cast<float>(matrix[3*k + axis]);
+                    part.pose[12 + k] = static_cast<float>(position[k]);
+                    part.size[k] = static_cast<float>(m->geom_size[3*i + k]);
+                }
+                part.pose[15] = 1;
+                g.parts.push_back(part);
+            }
+        snapshot.ghosts.push_back(std::move(g));
+    }
     if (!with_particles)
         return snapshot;
     for (const auto& [name, laser] : lasers_)
@@ -951,11 +1222,12 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
 // ParticlePainter
 //--------------------------------------------------------------------------------------------------
 
-void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
+void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes, beams, arrows, texts, zones] = snapshot;
+    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
-    if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty() && zones.empty())
+    if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty() && zones.empty()
+         && ghosts.empty())
         || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
@@ -997,14 +1269,15 @@ void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
     glPushMatrix();
     glLoadIdentity();
 
+    Vector light = 0.7f*up - forward + 0.3f*right;
+    light = (1/norm(light))*light;
+
     // The arrows, first, as they are solid: from the farthest one, for those that are not opaque
     if (!arrows.empty())
     {
         std::sort(arrows.begin(), arrows.end(), [&](const ParticleSnapshot::Arrow& a, const ParticleSnapshot::Arrow& b) {
             return dot(forward, a.start + a.end) > dot(forward, b.start + b.end);
         });
-        Vector light = 0.7f*up - forward + 0.3f*right;
-        light = (1/norm(light))*light;
         std::vector<Vertex> solid;
         for (const ParticleSnapshot::Arrow& arrow : arrows)
             add_arrow(solid, arrow, eye, light);
@@ -1149,6 +1422,42 @@ void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
     draw_quads(vertices);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     draw_quads(glow);
+
+    // The ghosts, after everything that is seen through them
+    if (!ghosts.empty())
+    {
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
+        glFrontFace(GL_CCW);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(-1, -4);  // farther from the camera than what is at the same place
+        const float ambient[4] = {0.65f, 0.65f, 0.65f, 1}, diffuse[4] = {0.65f, 0.65f, 0.65f, 1}, none[4] = {0, 0, 0, 1};
+        const float towards_light[4] = {light[0], light[1], light[2], 0};
+        glLightModelfv(GL_LIGHT_MODEL_AMBIENT, ambient);
+        for (int i = 0; i < 8; i++)
+            glDisable(GL_LIGHT0 + i);
+        glEnable(GL_LIGHT0);
+        glMatrixMode(GL_MODELVIEW);
+        glLightfv(GL_LIGHT0, GL_POSITION, towards_light);
+        glLightfv(GL_LIGHT0, GL_DIFFUSE, diffuse);
+        glLightfv(GL_LIGHT0, GL_AMBIENT, none);
+        glLightfv(GL_LIGHT0, GL_SPECULAR, none);
+        glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, none);
+        glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, none);
+        glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
+        glEnable(GL_COLOR_MATERIAL);
+        glEnable(GL_NORMALIZE);
+        glEnable(GL_LIGHTING);
+        for (const ParticleSnapshot::Ghost& ghost : ghosts)
+            draw_ghost(ghost, con);
+        glDisable(GL_LIGHTING);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_TEXTURE_2D);
+        glMatrixMode(GL_TEXTURE);
+    }
 
     // The texts, at the end, so that they can be read: from the farthest one
     if (!texts.empty())

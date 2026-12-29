@@ -80,7 +80,12 @@ The documentation of each class and method, with all its details, is at
 | `set_zone_size(name, size)` / `get_zone_size(name)` / `get_zone_names()` | The size of a zone, which depends on its shape / the names of all |
 | `set_zone_color(name, rgba)` / `get_zone_color(name)` | The color and the opacity of a zone |
 | `set_zone_visible(name, flag)` / `is_zone_visible(name)` | Show or hide a zone / whether it is shown |
-| `set_annotations_in_cameras(flag)` / `are_annotations_in_cameras()` | Whether the images of the cameras have the arrows, the texts and the zones (the default) |
+| `add_ghost(name, bodyname, rgba)` / `remove_ghost(name)` | A [ghost](visualization.md#ghosts): a transparent copy of a robot with other joint positions, e.g., the desired ones, only drawn / remove it |
+| `set_ghost_joint_positions(name, jointnames, positions)` / `get_ghost_joint_positions(name, jointnames)` | The positions of its joints: those that were not set are those of the robot |
+| `set_ghost_base_pose(name, pose)` / `get_ghost_body_pose(name, bodyname)` | Set where the base of a ghost is, e.g., of a humanoid / where one of its bodies is |
+| `set_ghost_color(name, rgba)` / `get_ghost_color(name)` | The color and the opacity of a ghost |
+| `set_ghost_visible(name, flag)` / `is_ghost_visible(name)` / `get_ghost_names()` | Show or hide a ghost / whether it is shown / the names of all |
+| `set_annotations_in_cameras(flag)` / `are_annotations_in_cameras()` | Whether the images of the cameras have the arrows, the texts, the zones and the ghosts (the default) |
 | `set_particles_in_cameras(flag)` / `are_particles_in_cameras()` | Whether the images of the cameras have the smoke, the sparks and the lasers (the default) |
 | `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
 | `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |

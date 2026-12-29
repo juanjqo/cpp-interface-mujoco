@@ -6793,6 +6793,215 @@ static void zones()
     }
 }
 
+static void ghosts()
+{
+    using Names = std::vector<std::string>;
+    const TestDirectory folder("mujoco_stage_test_ghosts");
+    const std::string file = (folder.path / "a.mjrec").string();
+    // A robot with all the types of joints, some of them away from the origin of their body and with a reference position, and all
+    // the types of geometries
+    RobotDescription robot;
+    robot.model.name = "robot.xml";
+    robot.model.xml = R"(<mujoco>
+      <compiler angle="radian"/>
+      <asset><mesh name="m" vertex="0 0 0  0.1 0 0  0 0.1 0  0 0 0.1"/></asset>
+      <worldbody>
+        <body name="base" pos="0 0 0.6" quat="0.9 0.1 0.2 0.3">
+          <freejoint name="free"/>
+          <geom type="box" size="0.05 0.04 0.03"/>
+          <body name="b1" pos="0.1 0.02 0" quat="0.8 0 0.3 0.1">
+            <joint name="turn" axis="0.2 1 0.3" pos="0.03 -0.02 0.05" ref="0.4"/>
+            <joint name="slide" type="slide" axis="1 0.5 0" ref="-0.1"/>
+            <geom type="capsule" size="0.02 0.05" pos="0.05 0 0" quat="0.7 0 0.7 0"/>
+            <body name="b2" pos="0.1 0 0.05">
+              <joint name="ball" type="ball" pos="0.01 0.02 0.03"/>
+              <geom type="mesh" mesh="m"/>
+              <geom type="ellipsoid" size="0.02 0.03 0.05" pos="0.05 0.05 0"/>
+              <body name="b3" pos="0.1 0.1 0">
+                <joint name="end" axis="0 0 1" pos="-0.05 0 0"/>
+                <geom type="cylinder" size="0.02 0.05"/>
+                <geom type="sphere" size="0.03" pos="0 0 0.05"/>
+              </body>
+            </body>
+          </body>
+          <body name="other" pos="-0.1 0 0"><joint name="far"/><geom size="0.04"/></body>
+        </body>
+      </worldbody>
+    </mujoco>)";
+    RobotDescription alone;
+    alone.model.name = "alone.xml";
+    alone.model.xml = R"(<mujoco><worldbody><body name="alone" pos="1 1 1"><joint name="lonely"/><geom size="0.02"/></body>
+      </worldbody></mujoco>)";
+    const Names joints = {"r_turn", "r_slide", "r_end", "r_far"}, bodies = {"r_base", "r_b1", "r_b2", "r_b3", "r_other"};
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.add_ghost("g", "r_base"));  // no model
+    SceneBuilder scene("scene");
+    scene.add_robot(robot, "r_");
+    scene.add_robot(alone, "s_");
+    scene.add_camera("cam", SceneBuilder::look_at(1.0*k_ - 1.5*j_, 0.6*k_), "", 50, 160, 120);
+    mi.load_model(scene.build());
+
+    mi.add_ghost("g", "r_base");
+    mi.add_ghost("part", "r_b2", {1, 0, 0, 0.25});
+    CHECK((mi.get_ghost_names() == Names{"g", "part"}));
+    CHECK(mi.get_ghost_color("part") == Vector4d(1, 0, 0, 0.25));
+    mi.set_ghost_color("part", {0, 1, 0, 0.5});
+    CHECK(mi.get_ghost_color("part") == Vector4d(0, 1, 0, 0.5));
+    mi.set_ghost_visible("part", false);
+    CHECK(!mi.is_ghost_visible("part") && mi.is_ghost_visible("g"));
+
+    CHECK_THROWS(std::invalid_argument, mi.add_ghost("g", "r_base"));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_ghost("", "r_base"));
+    CHECK_THROWS(std::invalid_argument, mi.add_ghost("w", "world"));
+    CHECK_THROWS(std::invalid_argument, mi.add_ghost("w", "r_base", {0, 0, 0, 1.1}));
+    CHECK_THROWS(std::runtime_error, mi.add_ghost("w", "unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.set_ghost_joint_positions("g", {"r_turn"}, VectorXd::Zero(2)));
+    CHECK_THROWS(std::invalid_argument, mi.set_ghost_joint_positions("g", {"r_turn"}, VectorXd::Constant(1, std::nan(""))));
+    CHECK_THROWS(std::invalid_argument, mi.set_ghost_joint_positions("g", {"r_ball"}, VectorXd::Zero(1)));
+    CHECK_THROWS(std::invalid_argument, mi.set_ghost_joint_positions("g", {"s_lonely"}, VectorXd::Zero(1)));
+    CHECK_THROWS(std::invalid_argument, mi.set_ghost_joint_positions("part", {"r_far"}, VectorXd::Zero(1)));  // above it
+    CHECK_THROWS(std::runtime_error, mi.set_ghost_joint_positions("g", {"unknown"}, VectorXd::Zero(1)));
+    CHECK_THROWS(std::invalid_argument, mi.get_ghost_joint_positions("part", {"r_far"}));
+    CHECK_THROWS(std::invalid_argument, mi.set_ghost_base_pose("g", DQ(2)));
+    CHECK_THROWS(std::invalid_argument, mi.get_ghost_body_pose("part", "r_other"));
+    CHECK_THROWS(std::invalid_argument, mi.set_ghost_color("g", {0, 0, -0.1, 1}));
+    CHECK_THROWS(std::runtime_error, mi.get_ghost_body_pose("g", "unknown"));
+    CHECK_THROWS(std::runtime_error, mi.set_ghost_joint_positions("w", {"r_turn"}, VectorXd::Zero(1)));
+    CHECK_THROWS(std::runtime_error, mi.get_ghost_joint_positions("w", {"r_turn"}));
+    CHECK_THROWS(std::runtime_error, mi.set_ghost_base_pose("w", DQ(1)));
+    CHECK_THROWS(std::runtime_error, mi.get_ghost_body_pose("w", "r_base"));
+    CHECK_THROWS(std::runtime_error, mi.set_ghost_color("w", {0, 0, 0, 1}));
+    CHECK_THROWS(std::runtime_error, mi.get_ghost_color("w"));
+    CHECK_THROWS(std::runtime_error, mi.set_ghost_visible("w", true));
+    CHECK_THROWS(std::runtime_error, mi.is_ghost_visible("w"));
+    CHECK_THROWS(std::runtime_error, mi.remove_ghost("w"));
+
+    // A rotation and its opposite are the same pose
+    auto distance = [](const DQ& a, const DQ& b) { return std::min((a.q - b.q).norm(), (a.q + b.q).norm()); };
+    // It is where the robot is, also while it falls (and its ball joint turns)
+    for (int k = 0; k < 100; k++)
+        mi.trigger_next_simulation_step();
+    for (const std::string& body : bodies)
+        CHECK(distance(mi.get_ghost_body_pose("g", body), mi.get_body_pose(body)) < 1e-9);
+    CHECK(distance(mi.get_ghost_body_pose("part", "r_b3"), mi.get_body_pose("r_b3")) < 1e-9);
+    CHECK((mi.get_ghost_joint_positions("g", joints) - mi.get_joint_positions(joints)).norm() < 1e-12);
+
+    // It goes where the robot would go, and the robot does not move
+    const VectorXd q = (VectorXd(4) << 0.9, 0.05, -1.2, 0.3).finished();
+    const DQ r = normalize(DQ(1, 0.3, -0.2, 0.5)), x = r + 0.5*E_*(0.1*i_ - 0.1*j_ + 0.5*k_)*r;
+    mi.set_joint_positions(joints, mi.get_joint_positions(joints));  // the poses are those of the joints after the step
+    const DQ before = mi.get_body_pose("r_b3");
+    mi.set_ghost_joint_positions("part", {"r_end"}, q.segment(2, 1));
+    const DQ hand = mi.get_ghost_body_pose("part", "r_b3");
+    CHECK(distance(hand, before) > 0.01);
+    mi.set_ghost_joint_positions("g", joints, q);
+    mi.set_ghost_base_pose("g", x);
+    CHECK(mi.get_ghost_joint_positions("g", joints) == q);
+    CHECK(mi.get_body_pose("r_b3") == before);
+    std::vector<DQ> poses;
+    for (const std::string& body : bodies)
+        poses.push_back(mi.get_ghost_body_pose("g", body));
+    mi.set_joint_positions({"r_end"}, q.segment(2, 1));
+    CHECK(distance(mi.get_body_pose("r_b3"), hand) < 1e-9);
+    mi.set_joint_positions(joints, q);
+    mi.set_base_pose("r_base", x);
+    for (std::size_t i = 0; i < bodies.size(); i++)
+        CHECK(distance(mi.get_body_pose(bodies[i]), poses[i]) < 1e-9);
+    mi.remove_ghost("part");
+    mi.remove_ghost("g");
+    CHECK(mi.get_ghost_names().empty());
+
+    // In the images: in the colors, not in the depth. It is not seen where the robot is
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto clean = image();
+    auto greener = [&](const auto& a) {
+        int count = 0;
+        for (int i = 0; i < a.width*a.height; i++)
+            count += a.rgb[3*i + 1] > clean.rgb[3*i + 1] + 5;
+        return count;
+    };
+    mi.add_ghost("g", "r_base", {0, 1, 0, 0.5});
+    CHECK(greener(image()) < 20);
+    mi.set_ghost_base_pose("g", x + 0.5*E_*(0.4*i_)*r);
+    const auto moved = image();
+    CHECK(greener(moved) > 100 && moved.depth == clean.depth);
+    for (const std::string& body : bodies)  // each one is seen
+    {
+        mi.add_ghost("part", body, {0, 1, 0, 1});
+        mi.set_ghost_visible("g", false);
+        mi.set_ghost_base_pose("part", mi.get_body_pose(body) + 0.5*E_*(-0.4*i_)*mi.get_body_pose(body).P());
+        CHECK(greener(image()) > 20);
+        mi.remove_ghost("part");
+    }
+    CHECK(same_colors(image(), clean));
+    mi.set_ghost_visible("g", true);
+    mi.set_annotations_in_cameras(false);
+    CHECK(same_colors(image(), clean));
+    mi.set_annotations_in_cameras(true);
+    CHECK(same_colors(image(), moved));
+    mi.stop_camera("cam");
+    mi.remove_ghost("g");
+
+    // In a recording
+    auto position = [](const int& k) { return (VectorXd(2) << 0.01*k, -0.002*k).finished(); };
+    auto pose = [&](const int& k) { return r + 0.5*E_*((0.001*k)*i_)*r; };
+    auto color = [](const int& k) { return k/50 % 2 ? Vector4d(1, 0, 0, 0.5) : Vector4d(0, 1, 0, 0.25); };
+    const Names two = {"r_turn", "r_end"};
+    mi.add_ghost("b", "r_base");
+    mi.start_state_recording(file);
+    for (int k = 0; k < 500; k++)
+    {
+        if (k == 100)
+            mi.add_ghost("a", "r_b1");
+        if (k == 300)
+            mi.remove_ghost("a");
+        if (k == 350)
+            mi.set_ghost_visible("b", false);
+        mi.set_ghost_joint_positions("b", two, position(k));
+        if (k >= 200)
+            mi.set_ghost_base_pose("b", pose(k));
+        mi.set_ghost_color("b", color(k));
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+    mi.add_ghost("mine", "s_alone");
+    mi.add_ghost("a", "s_alone");  // with the name of one of the recording
+    mi.load_state_recording(file);
+    auto check = [&](const int& k) {
+        CHECK((mi.get_ghost_names() == (k >= 100 && k < 300 ? Names{"a", "b", "mine"} : Names{"b", "mine"})));
+        CHECK((mi.get_ghost_joint_positions("b", two) - position(k)).norm() < 1e-6 && mi.get_ghost_color("b") == color(k));
+        CHECK(distance(mi.get_ghost_body_pose("b", "r_base"), k >= 200 ? pose(k) : mi.get_body_pose("r_base")) < 1e-6);
+        CHECK(mi.is_ghost_visible("b") == (k < 350));
+    };
+    for (const int k : {450, 50, 200, 199, 100, 99, 300, 299, 350, 0, 399})
+    {
+        mi.set_replay_time(k*0.002);
+        check(k);
+        mi.set_ghost_joint_positions("a", two, position(1));  // they do nothing, also when the recording does not have it yet
+        mi.set_ghost_base_pose("b", DQ(1));
+        mi.set_ghost_color("b", {1, 1, 1, 1});
+        check(k);
+    }
+    mi.set_replay_time(0);
+    for (int k = 0; k < 499; k++)
+    {
+        mi.trigger_next_simulation_step();
+        check(k + 1);
+    }
+
+    // They follow a body that is renamed, and are removed with it
+    Simulator other(HEADLESS);
+    other.load_model(scene.build());
+    other.add_ghost("g", "r_base");
+    other.add_ghost("s", "s_alone");
+    other.edit_scene([](SceneBuilder& s) { s.rename("s_alone", "c"); });
+    CHECK((other.get_ghost_names() == Names{"g", "s"}));
+    CHECK(distance(other.get_ghost_body_pose("s", "c"), other.get_body_pose("c")) < 1e-9);
+    other.edit_scene([](SceneBuilder& s) { s.remove("c"); });
+    CHECK((other.get_ghost_names() == Names{"g"}));
+}
+
 /*********************************************
  * PLOTS
  * *******************************************/
@@ -10515,6 +10724,7 @@ int main(int argc, char** argv)
         {"arrows", arrows},
         {"texts", texts},
         {"zones", zones},
+        {"ghosts", ghosts},
         {"center_of_mass", center_of_mass},
         {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
         {"center_of_mass_in_window", center_of_mass_in_window},

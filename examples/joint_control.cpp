@@ -10,7 +10,8 @@ Joint space control example.
 
 Moves every joint of the generic manipulator with a sinusoidal reference around a home
 configuration, using MuJoCo's position actuators, and prints the joint positions,
-velocities and actuator torques.
+velocities and actuator torques. A transparent copy of the arm, its ghost, shows the reference,
+so that the delay of the arm is seen.
 
 The model is embedded in the robots library (GenericManipulatorRobot), so the example runs from any
 directory.
@@ -63,6 +64,9 @@ int main()
     sim.reset_simulation(robot.home_keyframe);
     const VectorXd q_home = sim.get_joint_positions(jointnames);
 
+    // A ghost of the arm, from its base, shows the reference
+    sim.add_ghost("reference", "base");
+
     // The simulation runs in real time in its own thread, and the window is drawn automatically
     sim.start_simulation();
 
@@ -75,6 +79,7 @@ int main()
         const double t = sim.get_simulation_time();
         VectorXd q_ref = q_home + VectorXd::Constant(q_home.size(), 0.3 * sin(2.0 * t));
         sim.set_joint_target_positions(jointnames, q_ref);
+        sim.set_ghost_joint_positions("reference", jointnames, q_ref);
 
         if (t >= next_print_time)
         {

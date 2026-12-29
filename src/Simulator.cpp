@@ -480,7 +480,7 @@ public:
     // the frames. And the last versions in the recording, protected by physics_mutex_.
     std::atomic<long> drawings_version_{0}, frame_poses_version_{0};
     long recorded_drawings_ = -1, recorded_frame_poses_ = -1, recorded_smokes_ = -1, recorded_vectors_ = -1, recorded_words_ = -1,
-         recorded_looks_ = -1;  // their versions
+         recorded_looks_ = -1, recorded_postures_ = -1;  // their versions
 
     // The recording that is replayed instead of simulating (load_state_recording()). The main thread changes the pointer,
     // with physics_mutex_, which protects all of them.
@@ -489,11 +489,12 @@ public:
     mjData* replay_data_ = nullptr;     // where the plots and the trails of the last seconds are computed
     double anchor_replay_step_ = 0;     // as anchor_simulation_time_
     int replay_drawings_ = -1;          // the ones shown
-    int replay_smokes_ = -1;           // the same with the smokes, the lasers, the arrows, the texts and the zones
+    int replay_smokes_ = -1;           // the same with the smokes, the lasers, the arrows, the texts, the zones and the ghosts
     int replay_vectors_ = -1;          // and with the vectors of the arrows
     int replay_words_ = -1;            // and with what the texts say
     int replay_looks_ = -1;            // and with the sizes and the colors of the zones
-    std::vector<std::string> replay_arrows_, replay_texts_, replay_zones_;  // those of replay_smokes_, in the order of what changes
+    int replay_postures_ = -1;         // and with the joints, the poses and the colors of the ghosts
+    std::vector<std::string> replay_arrows_, replay_texts_, replay_zones_, replay_ghosts_;  // those of replay_smokes_, in the order of what changes
     std::atomic<bool> replay_has_particles_{false};
     steady_clock::time_point last_replay_history_;
     steady_clock::duration replay_history_time_{};  // how long it took
@@ -503,7 +504,7 @@ public:
     std::atomic<double> replay_speed_{1};
     std::atomic<double> replay_timestep_{0};
     // The names that are of the recording: those of the program are ignored
-    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones; };
+    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones, ghosts; };
     ReplayNames replay_names_;
     std::mutex replay_names_mutex_;  // a leaf
 
@@ -2699,7 +2700,7 @@ public:
                 _draw_polylines(polylines);
                 draw_support_polygons(scn_, support_polygons);
                 draw_centers_of_mass(scn_, centers_of_mass);
-                particle_painter_.draw(scn_, particles);
+                particle_painter_.draw(scn_, con_, particles);
                 _read_window(capture, CAPTURE_AREA::VIEW_3D, rect);
             };
 
@@ -2723,7 +2724,7 @@ public:
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _gui_effects(particles_.smokes()),
                                              _gui_effects(particles_.lasers()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
-                                             _gui_annotations(particles_.zones()), _is_recording(),
+                                             _gui_annotations(particles_.zones()), _gui_annotations(particles_.ghosts()), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
@@ -3646,7 +3647,7 @@ public:
         return trajectories;
     }
 
-    // The arrows, the texts or the zones
+    // The arrows, the texts, the zones or the ghosts
     template<typename T>
     static std::vector<MujocoGui::Effect> _gui_annotations(const std::map<std::string, T>& annotations)
     {
@@ -5979,6 +5980,46 @@ public:
         return {static_cast<float>(rgba(0)), static_cast<float>(rgba(1)), static_cast<float>(rgba(2)), static_cast<float>(rgba(3))};
     }
 
+    Particles::Ghost _ghost(const std::string& name, const std::string& function_name)
+    {
+        const auto ghosts = particles_.ghosts();
+        const auto it = ghosts.find(name);
+        if (it == ghosts.end())
+            throw std::runtime_error(function_name + ". The ghost \"" + name + "\" does not exist.");
+        return it->second;
+    }
+
+    void _change_ghost(const std::string& name, const std::string& function_name, const std::function<bool(Particles::Ghost&)>& change)
+    {
+        if (_is_replayed(&ReplayNames::ghosts, name))
+            return;
+        if (!particles_.change_ghost(name, change))
+            throw std::runtime_error(function_name + ". The ghost \"" + name + "\" does not exist.");
+    }
+
+    // The joint of a ghost of a body. The caller must hold a lock of the state
+    int _ghost_joint(const std::string& source, const std::string& joint, const std::string& function_name) const
+    {
+        const int id = mj_name2id(m_, mjOBJ_JOINT, joint.c_str());
+        if (id < 0)
+            throw std::runtime_error(function_name + ". The joint \"" + joint + "\" does not exist in the model.");
+        if (m_->jnt_type[id] != mjJNT_HINGE && m_->jnt_type[id] != mjJNT_SLIDE)
+            throw std::invalid_argument(function_name + ". The joint \"" + joint + "\" has several degrees of freedom.");
+        const int root = mj_name2id(m_, mjOBJ_BODY, source.c_str());
+        if (root < 0 || !_is_below(m_->jnt_bodyid[id], root))
+            throw std::invalid_argument(function_name + ". The joint \"" + joint + "\" is not in the body \"" + source
+                                        + "\" nor below it.");
+        return id;
+    }
+
+    // Whether a body is another one, or is attached below it
+    bool _is_below(int body, const int& root) const
+    {
+        while (body > root)
+            body = m_->body_parentid[body];
+        return body == root;
+    }
+
     Particles::Zone _zone(const std::string& name, const std::string& function_name)
     {
         const auto zones = particles_.zones();
@@ -6281,7 +6322,7 @@ public:
 
         std::lock_guard<std::mutex> lock(physics_mutex_);
         auto recorder = std::make_shared<StateRecorder>(file, m_, std::move(model));
-        recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = recorded_vectors_ = recorded_words_ = recorded_looks_ = -1;
+        recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = recorded_vectors_ = recorded_words_ = recorded_looks_ = recorded_postures_ = -1;
         std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
         state_recorder_ = std::move(recorder);
         state_recording_error_.clear();
@@ -6418,7 +6459,11 @@ public:
     void _record_drawings()
     {
         const long smokes_version = particles_.version(), vectors_version = particles_.vectors_version(),
-                   words_version = particles_.words_version(), looks_version = particles_.looks_version();
+                   words_version = particles_.words_version(), looks_version = particles_.looks_version(),
+                   postures_version = particles_.postures_version();
+        // What changes at every step is recorded in the order of the names, those of smokes_version. If the program added or removed
+        // something meanwhile, it is recorded at the next step, with the new names
+        auto same_names = [&]() { return particles_.version() == smokes_version; };
         if (recorded_smokes_ != smokes_version)
         {
             const std::map<std::string, Particles::Smoke> smokes = particles_.smokes();
@@ -6426,7 +6471,9 @@ public:
             const std::map<std::string, Particles::Arrow> arrows = particles_.arrows();
             const std::map<std::string, Particles::Text> texts = particles_.texts();
             const std::map<std::string, Particles::Zone> zones = particles_.zones();
-            if (!smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || !zones.empty() || recorded_smokes_ >= 0)
+            const std::map<std::string, Particles::Ghost> ghosts = particles_.ghosts();
+            if (!smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || !zones.empty() || !ghosts.empty()
+                || recorded_smokes_ >= 0)
             {
                 ByteWriter w;
                 w.value(static_cast<std::uint64_t>(smokes.size()));
@@ -6486,11 +6533,48 @@ public:
                     w.value(zone.rgba);
                     w.value(static_cast<std::uint8_t>(zone.enabled));
                 }
+                w.value(static_cast<std::uint64_t>(ghosts.size()));
+                for (const auto& [name, ghost] : ghosts)
+                {
+                    w.text(name);
+                    w.value(static_cast<std::int32_t>(ghost.source));
+                    w.text(ghost.source_name);
+                    w.value(ghost.rgba);
+                    w.value(static_cast<std::uint8_t>(ghost.has_base));
+                    w.value(ghost.base);
+                    w.value(static_cast<std::uint64_t>(ghost.joints.size()));
+                    for (const auto& [joint, position] : ghost.joints)
+                    {
+                        w.text(joint);
+                        w.value(position);
+                    }
+                    w.value(static_cast<std::uint8_t>(ghost.enabled));
+                }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
                 recorded_vectors_ = vectors_version;
                 recorded_words_ = words_version;
                 recorded_looks_ = looks_version;
+                recorded_postures_ = postures_version;
+            }
+        }
+        if (recorded_smokes_ >= 0 && recorded_postures_ != postures_version)
+        {
+            // Of all the ghosts, in the order of their names and of those of their joints
+            ByteWriter w;
+            for (const auto& [name, ghost] : particles_.ghosts())
+            {
+                w.value(ghost.rgba);
+                if (ghost.has_base)
+                    for (const double& v : ghost.base)
+                        w.value(static_cast<float>(v));
+                for (const auto& [joint, position] : ghost.joints)
+                    w.value(static_cast<float>(position));
+            }
+            if (same_names())
+            {
+                state_recorder_->add_ghosts(std::move(w.bytes));
+                recorded_postures_ = postures_version;
             }
         }
         if (recorded_smokes_ >= 0 && recorded_looks_ != looks_version)
@@ -6502,8 +6586,11 @@ public:
                 w.value(zone.size);
                 w.value(zone.rgba);
             }
-            state_recorder_->add_zones(std::move(w.bytes));
-            recorded_looks_ = looks_version;
+            if (same_names())
+            {
+                state_recorder_->add_zones(std::move(w.bytes));
+                recorded_looks_ = looks_version;
+            }
         }
         if (recorded_smokes_ >= 0 && recorded_words_ != words_version)
         {
@@ -6511,8 +6598,11 @@ public:
             ByteWriter w;
             for (const auto& [name, text] : particles_.texts())
                 w.text(text.text);
-            state_recorder_->add_texts(std::move(w.bytes));
-            recorded_words_ = words_version;
+            if (same_names())
+            {
+                state_recorder_->add_texts(std::move(w.bytes));
+                recorded_words_ = words_version;
+            }
         }
         if (recorded_smokes_ >= 0 && recorded_vectors_ != vectors_version)
         {
@@ -6521,8 +6611,11 @@ public:
             for (const auto& [name, arrow] : particles_.arrows())
                 for (const double& v : arrow.vector)
                     w.value(static_cast<float>(v));
-            state_recorder_->add_vectors(std::move(w.bytes));
-            recorded_vectors_ = vectors_version;
+            if (same_names())
+            {
+                state_recorder_->add_vectors(std::move(w.bytes));
+                recorded_vectors_ = vectors_version;
+            }
         }
         const long drawings = drawings_version_, poses = frame_poses_version_;
         if (recorded_drawings_ != drawings)
@@ -6639,7 +6732,7 @@ public:
             // Of the whole recording: those of the program with the same names do not appear before their time
             for (int i = recording->smokes_index(recording->steps()); i >= 0; i--)
             {
-                const auto [smokes, lasers, arrows, texts, zones] = _read_smokes(*recording, i);
+                const auto [smokes, lasers, arrows, texts, zones, ghosts] = _read_smokes(*recording, i);
                 for (const auto& [name, smoke] : smokes)
                     replay_names_.smokes.insert(name);
                 for (const auto& [name, laser] : lasers)
@@ -6650,10 +6743,12 @@ public:
                     replay_names_.texts.insert(name);
                 for (const auto& [name, zone] : zones)
                     replay_names_.zones.insert(name);
+                for (const auto& [name, ghost] : ghosts)
+                    replay_names_.ghosts.insert(name);
             }
         }
         replay_smokes_ = -2;  // none was applied yet
-        replay_vectors_ = replay_words_ = replay_looks_ = -1;
+        replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;
         replay_ = std::move(recording);
         replay_layout_ = std::make_unique<RowLayout>(m_);
         replay_steps_ = replay_->steps();
@@ -6678,7 +6773,7 @@ public:
             mj_deleteData(replay_data_);
         replay_data_ = nullptr;
         replay_step_ = replay_steps_ = 0;
-        replay_drawings_ = replay_smokes_ = replay_vectors_ = replay_words_ = replay_looks_ = -1;
+        replay_drawings_ = replay_smokes_ = replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;
         replay_has_particles_ = false;
         std::lock_guard<std::mutex> lock(replay_names_mutex_);
         replay_names_ = ReplayNames();
@@ -6758,6 +6853,7 @@ public:
         _apply_replay_vectors(replay_step_);
         _apply_replay_words(replay_step_);
         _apply_replay_looks(replay_step_);
+        _apply_replay_postures(replay_step_);
         _apply_replay_events(replay_step_, true, true);
     }
 
@@ -6777,8 +6873,8 @@ public:
         if (index == replay_smokes_)
             return;
         replay_smokes_ = index;
-        replay_vectors_ = replay_words_ = replay_looks_ = -1;  // they have those of that moment
-        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names;
+        replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;  // they have those of that moment
+        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names, ghost_names;
         {
             std::lock_guard<std::mutex> lock(replay_names_mutex_);
             smoke_names = replay_names_.smokes;
@@ -6786,8 +6882,9 @@ public:
             arrow_names = replay_names_.arrows;
             text_names = replay_names_.texts;
             zone_names = replay_names_.zones;
+            ghost_names = replay_names_.ghosts;
         }
-        const auto [smokes, lasers, arrows, texts, zones] = _read_smokes(*replay_, index);
+        const auto [smokes, lasers, arrows, texts, zones, ghosts] = _read_smokes(*replay_, index);
         particles_.replace_smokes(smoke_names, smokes);
         particles_.replace_lasers(laser_names, lasers);
         particles_.replace_arrows(arrow_names, arrows);
@@ -6802,6 +6899,10 @@ public:
         replay_zones_.clear();
         for (const auto& [name, zone] : zones)
             replay_zones_.push_back(name);
+        particles_.replace_ghosts(ghost_names, ghosts);
+        replay_ghosts_.clear();
+        for (const auto& [name, ghost] : ghosts)
+            replay_ghosts_.push_back(name);
     }
 
     /**
@@ -6867,10 +6968,36 @@ public:
         }
     }
 
-    // The smokes, the lasers, the arrows, the texts and the zones of a recording
+    /**
+     * @brief _apply_replay_postures does the same with the joints, the poses and the colors of the ghosts.
+     */
+    void _apply_replay_postures(const long& step)
+    {
+        const int index = replay_->ghosts_index(step);
+        if (index < 0 || index == replay_postures_ || replay_smokes_ < 0
+            || replay_->ghosts_step(index) < replay_->smokes_step(replay_smokes_))
+            return;
+        replay_postures_ = index;
+        const std::vector<char> bytes = replay_->ghosts(index);
+        ByteReader r(bytes);
+        for (const std::string& name : replay_ghosts_)
+            particles_.change_ghost(name, [&r](Particles::Ghost& ghost) {
+                if (r.at_end())
+                    return false;
+                ghost.rgba = r.value<std::array<float, 4>>();
+                if (ghost.has_base)
+                    for (double& v : ghost.base)
+                        v = r.value<float>();
+                for (auto& [joint, position] : ghost.joints)
+                    position = r.value<float>();
+                return true;
+            });
+    }
+
+    // The smokes, the lasers, the arrows, the texts, the zones and the ghosts of a recording
     static std::tuple<std::map<std::string, Particles::Smoke>, std::map<std::string, Particles::Laser>,
                       std::map<std::string, Particles::Arrow>, std::map<std::string, Particles::Text>,
-                      std::map<std::string, Particles::Zone>>
+                      std::map<std::string, Particles::Zone>, std::map<std::string, Particles::Ghost>>
     _read_smokes(const StateRecording& recording, const int& index)
     {
         std::map<std::string, Particles::Smoke> smokes;
@@ -6878,8 +7005,9 @@ public:
         std::map<std::string, Particles::Arrow> arrows;
         std::map<std::string, Particles::Text> texts;
         std::map<std::string, Particles::Zone> zones;
+        std::map<std::string, Particles::Ghost> ghosts;
         if (index < 0)
-            return {smokes, lasers, arrows, texts, zones};
+            return {smokes, lasers, arrows, texts, zones, ghosts};
         const std::vector<char> bytes = recording.smokes(index);
         ByteReader r(bytes);
         for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -6934,7 +7062,22 @@ public:
             zone.rgba = r.value<std::array<float, 4>>();
             zone.enabled = r.value<std::uint8_t>() != 0;
         }
-        return {smokes, lasers, arrows, texts, zones};
+        for (std::uint64_t n = r.at_end() ? 0 : r.value<std::uint64_t>(); n > 0; n--)
+        {
+            Particles::Ghost& ghost = ghosts[r.text()];
+            ghost.source = static_cast<TRAIL_SOURCE>(r.value<std::int32_t>());
+            ghost.source_name = r.text();
+            ghost.rgba = r.value<std::array<float, 4>>();
+            ghost.has_base = r.value<std::uint8_t>() != 0;
+            ghost.base = r.value<std::array<double, 7>>();
+            for (std::uint64_t joints = r.value<std::uint64_t>(); joints > 0; joints--)
+            {
+                const std::string joint = r.text();
+                ghost.joints[joint] = r.value<double>();
+            }
+            ghost.enabled = r.value<std::uint8_t>() != 0;
+        }
+        return {smokes, lasers, arrows, texts, zones, ghosts};
     }
 
     /**
@@ -7031,6 +7174,7 @@ public:
         now.arrows = before.arrows;
         now.texts = before.texts;
         now.zones = before.zones;
+        now.ghosts = before.ghosts;
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -7115,6 +7259,7 @@ public:
         _apply_replay_vectors(step);
         _apply_replay_words(step);
         _apply_replay_looks(step);
+        _apply_replay_postures(step);
         _apply_replay_row(d_, replay_->row(std::max(0L, step - 1)));
         messages_.set_simulation_time(d_->time);
         if (step > 0)
@@ -10569,7 +10714,220 @@ std::vector<std::string> Simulator::get_zone_names() const
 }
 
 /**
- * @brief Choose whether the images of the cameras have the arrows, the texts and the zones (the default)
+ * @brief Add a ghost: a transparent copy of a robot, or of a part of it, with other joint positions, e.g., the desired ones, only drawn
+ * @param name Unique name of the ghost.
+ * @param bodyname Name of the body that is copied, with everything attached below it: the base of a robot for all of it.
+ * @param rgba Color and opacity, between 0 and 1. See set_ghost_color().
+ *
+ * The ghost is where its robot is, and moves with it, until the program changes its joints with set_ghost_joint_positions(), or
+ * its base with set_ghost_base_pose(). It is not seen where it coincides with the robot. Nothing collides with it. It is removed
+ * with its body, as the arrows.
+ *
+ * Example usage:
+ * @code
+ * sim.add_ghost("desired", "arm_base");
+ * while (...)
+ * {
+ *     sim.set_joint_target_positions(robot.joint_names, q_desired);
+ *     sim.set_ghost_joint_positions("desired", robot.joint_names, q_desired);
+ * }
+ * @endcode
+ *
+ * @throws std::invalid_argument if an argument is out of range, the name is used, or the body is the world.
+ * @throws std::runtime_error if the body does not exist.
+ */
+void Simulator::add_ghost(const std::string& name, const std::string& bodyname, const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "add_ghost";
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    Particles::Ghost ghost;
+    ghost.source_name = bodyname;
+    ghost.source = TRAIL_SOURCE::BODY;
+    ghost.rgba = Impl::_color(rgba, function_name);
+    impl_->_check_source(bodyname, TRAIL_SOURCE::BODY, function_name);
+    if (bodyname == "world")
+        throw std::invalid_argument(function_name + ". The world cannot have a ghost.");
+    if (impl_->_is_replayed(&Impl::ReplayNames::ghosts, name))
+        return;
+    if (!impl_->particles_.add_ghost(name, ghost))
+        throw std::invalid_argument(function_name + ". The ghost \"" + name + "\" already exists.");
+}
+
+/**
+ * @brief Set the positions of some joints of a ghost, also while the simulation runs
+ * @param name Name of the ghost.
+ * @param jointnames Names of joints of its robot with one degree of freedom. The others keep their positions.
+ * @param positions Their positions, in radians or meters.
+ * @throws std::invalid_argument if the sizes are different, a position is not finite, or a joint is not of its robot or has several
+ *         degrees of freedom.
+ * @throws std::runtime_error if the ghost or a joint does not exist.
+ */
+void Simulator::set_ghost_joint_positions(const std::string& name, const std::vector<std::string>& jointnames,
+                                          const VectorXd& positions)
+{
+    const std::string function_name = error_msg_layout_ + "set_ghost_joint_positions";
+    check_vector_size(jointnames, positions, "set_ghost_joint_positions");
+    if (!positions.allFinite())
+        throw std::invalid_argument(function_name + ". The positions must be finite.");
+    if (impl_->_is_replayed(&Impl::ReplayNames::ghosts, name))
+        return;
+    const std::string source = impl_->_ghost(name, function_name).source_name;
+    impl_->read_state([&](const mjData*) {
+        for (const std::string& joint : jointnames)
+            impl_->_ghost_joint(source, joint, function_name);  // it throws if the ghost does not have it
+    });
+    impl_->_change_ghost(name, function_name, [&](Particles::Ghost& ghost) {
+        bool changed = false;
+        for (std::size_t i = 0; i < jointnames.size(); i++)
+        {
+            const auto [it, is_new] = ghost.joints.try_emplace(jointnames[i], positions(i));
+            changed = changed || is_new || it->second != positions(i);
+            it->second = positions(i);
+        }
+        return changed;
+    });
+}
+
+/**
+ * @brief Get the positions of some joints of a ghost: those that were set, and those of its robot for the others
+ * @param name Name of the ghost.
+ * @param jointnames Names of joints of its robot with one degree of freedom.
+ * @return Their positions, in radians or meters.
+ * @throws std::invalid_argument if a joint is not of its robot or has several degrees of freedom.
+ * @throws std::runtime_error if the ghost or a joint does not exist.
+ */
+VectorXd Simulator::get_ghost_joint_positions(const std::string& name, const std::vector<std::string>& jointnames) const
+{
+    const std::string function_name = error_msg_layout_ + "get_ghost_joint_positions";
+    const Particles::Ghost ghost = impl_->_ghost(name, function_name);
+    VectorXd positions(jointnames.size());
+    impl_->read_state([&](const mjData* d) {
+        for (std::size_t i = 0; i < jointnames.size(); i++)
+        {
+            const int joint = impl_->_ghost_joint(ghost.source_name, jointnames[i], function_name);
+            const auto it = ghost.joints.find(jointnames[i]);
+            positions(i) = it != ghost.joints.end() ? it->second : d->qpos[impl_->m_->jnt_qposadr[joint]];
+        }
+    });
+    return positions;
+}
+
+/**
+ * @brief Set the pose of the base of a ghost, also while the simulation runs, e.g., the desired one of a humanoid
+ * @param name Name of the ghost.
+ * @param pose Pose of its body in the world (a unit dual quaternion). If the body has joints of one degree of freedom, the pose is
+ *        that with them at their reference position, which is usually 0.
+ * @throws std::invalid_argument if the pose is not a unit dual quaternion.
+ * @throws std::runtime_error if the ghost does not exist.
+ */
+void Simulator::set_ghost_base_pose(const std::string& name, const DQ& pose)
+{
+    const std::string function_name = error_msg_layout_ + "set_ghost_base_pose";
+    if (!pose.q.allFinite() || !is_unit(pose))
+        throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion.");
+    const DQ p = pose.translation(), r = pose.P();
+    const std::array<double, 7> base = {p.q(1), p.q(2), p.q(3), r.q(0), r.q(1), r.q(2), r.q(3)};
+    impl_->_change_ghost(name, function_name, [&base](Particles::Ghost& ghost) {
+        const bool changed = !ghost.has_base || ghost.base != base;
+        ghost.has_base = true;
+        ghost.base = base;
+        return changed;
+    });
+}
+
+/**
+ * @brief Get the pose of a body of a ghost in the world, e.g., the desired pose of the hand that results from the desired joints
+ * @param name Name of the ghost.
+ * @param bodyname Name of a body of its robot.
+ * @return A unit dual quaternion.
+ * @throws std::invalid_argument if the body is not of its robot.
+ * @throws std::runtime_error if the ghost or the body does not exist.
+ */
+DQ Simulator::get_ghost_body_pose(const std::string& name, const std::string& bodyname) const
+{
+    const std::string function_name = error_msg_layout_ + "get_ghost_body_pose";
+    const Particles::Ghost ghost = impl_->_ghost(name, function_name);
+    return impl_->read_state([&](const mjData* d) {
+        const int body = impl_->_get_body_handle(bodyname), root = mj_name2id(impl_->m_, mjOBJ_BODY, ghost.source_name.c_str());
+        if (root < 0 || !impl_->_is_below(body, root))
+            throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" is not \"" + ghost.source_name
+                                        + "\" nor below it.");
+        const Particles::BodyPose pose = Particles::ghost_poses(ghost, impl_->m_, d, root).at(body - root);
+        return pose_from_mujoco(pose.position.data(), pose.rotation.data());
+    });
+}
+
+/**
+ * @brief Change the color of a ghost, also while the simulation runs, e.g., if the error is too large
+ * @param name Name of the ghost.
+ * @param rgba Color and opacity, between 0 and 1.
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the ghost does not exist.
+ */
+void Simulator::set_ghost_color(const std::string& name, const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "set_ghost_color";
+    const std::array<float, 4> color = Impl::_color(rgba, function_name);
+    impl_->_change_ghost(name, function_name, [&color](Particles::Ghost& ghost) {
+        const bool changed = ghost.rgba != color;
+        ghost.rgba = color;
+        return changed;
+    });
+}
+
+/**
+ * @brief Get the color and the opacity of a ghost
+ * @throws std::runtime_error if the ghost does not exist.
+ */
+Vector4d Simulator::get_ghost_color(const std::string& name) const
+{
+    const std::array<float, 4> rgba = impl_->_ghost(name, error_msg_layout_ + "get_ghost_color").rgba;
+    return {rgba[0], rgba[1], rgba[2], rgba[3]};
+}
+
+/**
+ * @brief Show or hide a ghost
+ * @throws std::runtime_error if the ghost does not exist.
+ */
+void Simulator::set_ghost_visible(const std::string& name, const bool& flag)
+{
+    impl_->_change_ghost(name, error_msg_layout_ + "set_ghost_visible", [&flag](Particles::Ghost& ghost) {
+        const bool changed = ghost.enabled != flag;
+        ghost.enabled = flag;
+        return changed;
+    });
+}
+
+/**
+ * @throws std::runtime_error if the ghost does not exist.
+ */
+bool Simulator::is_ghost_visible(const std::string& name) const
+{
+    return impl_->_ghost(name, error_msg_layout_ + "is_ghost_visible").enabled;
+}
+
+/**
+ * @throws std::runtime_error if the ghost does not exist.
+ */
+void Simulator::remove_ghost(const std::string& name)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::ghosts, name))
+        return;
+    if (!impl_->particles_.remove_ghost(name))
+        throw std::runtime_error(error_msg_layout_ + "remove_ghost. The ghost \"" + name + "\" does not exist.");
+}
+
+std::vector<std::string> Simulator::get_ghost_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, ghost] : impl_->particles_.ghosts())
+        names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief Choose whether the images of the cameras have the arrows, the texts, the zones and the ghosts (the default)
  *
  * A real camera would not see them: turn them off if a program processes the images. The depth never has them, nor the images
  * rendered with Filament (set_image_renderer()).

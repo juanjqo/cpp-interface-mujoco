@@ -586,7 +586,7 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
             mjr_readPixels(nullptr, camera.depth.data(), viewport, &gpu_);
         if (!filament_)
         {
-            particle_painter_.draw(camera.scene, particles);
+            particle_painter_.draw(camera.scene, gpu_, particles);
             mjr_readPixels(camera.rgb.data(), nullptr, viewport, &gpu_);
         }
     }

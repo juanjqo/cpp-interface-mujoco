@@ -866,7 +866,23 @@ public:
     bool is_zone_visible(const std::string& name) const;
     void remove_zone(const std::string& name);
     std::vector<std::string> get_zone_names() const;
-    // Whether the images of the cameras have the arrows, the texts and the zones (the default). The depth never does
+    // Ghosts: a transparent copy of a body and of everything attached below it (the base: all the robot), with other joint
+    // positions, e.g., the desired ones. Only drawn. It is where the robot is until its joints or its base are set
+    void add_ghost(const std::string& name, const std::string& bodyname,
+                   const Eigen::Vector4d& rgba = Eigen::Vector4d(0.2, 0.75, 1.0, 0.5));
+    void set_ghost_joint_positions(const std::string& name, const std::vector<std::string>& jointnames,
+                                   const Eigen::VectorXd& positions);
+    Eigen::VectorXd get_ghost_joint_positions(const std::string& name, const std::vector<std::string>& jointnames) const;
+    void set_ghost_base_pose(const std::string& name, const DQ_robotics::DQ& pose);
+    DQ_robotics::DQ get_ghost_body_pose(const std::string& name, const std::string& bodyname) const;
+    void set_ghost_color(const std::string& name, const Eigen::Vector4d& rgba);
+    Eigen::Vector4d get_ghost_color(const std::string& name) const;
+    void set_ghost_visible(const std::string& name, const bool& flag);
+    bool is_ghost_visible(const std::string& name) const;
+    void remove_ghost(const std::string& name);
+    std::vector<std::string> get_ghost_names() const;
+    // Whether the images of the cameras have the arrows, the texts, the zones and the ghosts (the default). The depth never
+    // does
     void set_annotations_in_cameras(const bool& flag);
     bool are_annotations_in_cameras() const;
     // Whether the images of the cameras have the smoke, the sparks and the lasers (the default). The depth never does

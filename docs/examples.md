@@ -27,7 +27,7 @@ cd ~/git/mujoco_stage/build/examples
 
 | Example | What it shows |
 |---|---|
-| [`joint_control`](../examples/joint_control.cpp) | Real-time simulation with a 500 Hz control loop: sinusoidal joint references tracked by position actuators; prints joint positions, velocities, torques and the real-time factor |
+| [`joint_control`](../examples/joint_control.cpp) | Real-time simulation with a 500 Hz control loop: sinusoidal joint references tracked by position actuators. A [ghost](visualization.md#ghosts), a transparent copy of the arm, shows the reference, so that the delay is seen; prints joint positions, velocities, torques and the real-time factor |
 | [`site_poses`](../examples/site_poses.cpp) | Moves a free-standing `target` frame with `set_site_pose` and reads the `end_effector` frame with `get_site_pose` |
 | [`reference_frames`](../examples/reference_frames.cpp) | Draws desired, measured and fixed reference frames, the desired path, and the trail of the end effector |
 | [`floating_base`](../examples/floating_base.cpp) | A quadruped starts from its `home` keyframe, rocks its trunk with the leg actuators and gets pushed with `set_base_twist`; the camera follows it |

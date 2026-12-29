@@ -24,7 +24,8 @@ namespace mujoco_stage
 {
 
 /**
- * @brief ParticleSnapshot is what is seen of the smoke, of the sparks, of the lasers of the arrows, of the texts and of the zones at an instant.
+ * @brief ParticleSnapshot is what is seen of the smoke, of the sparks, of the lasers of the arrows, of the texts, of the zones and of the ghosts at an
+ *        instant.
  */
 struct ParticleSnapshot
 {
@@ -80,16 +81,28 @@ struct ParticleSnapshot
         std::array<float, 4> rgba;
     };
     std::vector<Zone> zones;
+    struct Ghost
+    {
+        struct Part  // a geometry of the model
+        {
+            int type, mesh;
+            std::array<float, 16> pose;  // as OpenGL reads it
+            Vector size;
+        };
+        std::vector<Part> parts;
+        std::array<float, 4> rgba;
+    };
+    std::vector<Ghost> ghosts;
 };
 
 /**
  * @brief ParticlePainter draws a snapshot on the scene that mjr_render() just drew, with OpenGL. The objects in front hide it.
- *        Only the arrows change the depth of the image. Each OpenGL context needs its own painter.
+ *        Only the arrows and the ghosts change the depth of the image. Each OpenGL context needs its own painter.
  */
 class ParticlePainter
 {
 public:
-    void draw(const mjvScene& scn, ParticleSnapshot& snapshot);  // it sorts the puffs
+    void draw(const mjvScene& scn, const mjrContext& con, ParticleSnapshot& snapshot);  // it sorts the puffs
     void free_textures();                                    // the context must be current
     void forget_textures() { texture_ = text_texture_ = 0; }  // the context was lost, with its textures
 
@@ -98,7 +111,7 @@ private:
 };
 
 /**
- * @brief Particles has the smoke, the sparks, the lasers, the arrows, the texts and the zones. They are only drawn: they push nothing, and no sensor detects them.
+ * @brief Particles has the smoke, the sparks, the lasers, the arrows, the texts, the zones and the ghosts. They are only drawn: they push nothing, and no sensor detects them.
  *
  * They advance with each step of the simulation, and what is seen only depends on the time that is asked, not on when it is
  * drawn. So the window, the cameras and a replay that goes backwards show the same.
@@ -109,7 +122,7 @@ public:
     using Vector = ParticleSnapshot::Vector;
     static constexpr double SPARKS_LAST = 0.9;  // seconds, at most
 
-    // What the smoke, the lasers, the arrows, the texts and the zones come out of
+    // What the smoke, the lasers, the arrows, the texts, the zones and the ghosts come out of
     struct Source
     {
         std::string source_name;
@@ -179,13 +192,24 @@ public:
         bool enabled = true;  // it is seen
     };
 
+    // A transparent copy of its source, which is a body, and of everything attached below it, with other joint positions. What was
+    // not set is that of the source
+    struct Ghost : Source
+    {
+        std::array<float, 4> rgba{};
+        bool has_base = false;
+        std::array<double, 7> base{0, 0, 0, 1, 0, 0, 0};  // the pose of the body in the world: position and quaternion
+        std::map<std::string, double> joints;             // only of one degree of freedom
+        bool enabled = true;                              // it is seen
+    };
+
     // The smokes: from any thread
     bool add_smoke(const std::string& name, const Smoke& smoke);  // false if the name is used
     bool set_smoke_intensity(const std::string& name, const float& intensity);  // false if it does not exist
     bool set_smoke_enabled(const std::string& name, const bool& flag);
     bool remove_smoke(const std::string& name);
     std::map<std::string, Smoke> smokes();
-    /// Removes the smokes, the lasers, the arrows, the texts and the zones for which it returns false
+    /// Removes the smokes, the lasers, the arrows, the texts, the zones and the ghosts for which it returns false
     void update_sources(const std::function<bool(Source&)>& update);
     /// Removes some smokes and puts others, which go on if they were there
     void replace_smokes(const std::set<std::string>& removed, const std::map<std::string, Smoke>& smokes);
@@ -225,6 +249,24 @@ public:
     void replace_zones(const std::set<std::string>& removed, const std::map<std::string, Zone>& zones);
     long looks_version() const { return looks_version_; }  // it changes with the sizes and the colors of the zones
 
+    // The ghosts: from any thread
+    bool add_ghost(const std::string& name, const Ghost& ghost);  // false if the name is used
+    /// change returns whether it changed something. False if it does not exist
+    bool change_ghost(const std::string& name, const std::function<bool(Ghost&)>& change);
+    bool remove_ghost(const std::string& name);
+    std::map<std::string, Ghost> ghosts();
+    void replace_ghosts(const std::set<std::string>& removed, const std::map<std::string, Ghost>& ghosts);
+    long postures_version() const { return postures_version_; }  // it changes with their joints, their poses and their colors
+
+    struct BodyPose
+    {
+        std::array<mjtNum, 3> position;
+        std::array<mjtNum, 4> rotation;
+    };
+    /// The poses of the bodies of a ghost, which are consecutive in the model: the first one is root, its source. The caller must
+    /// hold the lock of the data
+    static std::vector<BodyPose> ghost_poses(const Ghost& ghost, const mjModel* m, const mjData* d, const int& root);
+
     /// Where a laser goes, although it is disabled. False if its source does not exist. The caller must hold the physics lock
     bool beam(const Laser& laser, const mjModel* m, const mjData* d, ParticleSnapshot::Beam& beam) const;
 
@@ -247,13 +289,13 @@ public:
     /**
      * @brief snapshot gives what is seen with that data. The caller must hold the physics lock.
      * @param with_particles The smoke, the sparks and the lasers.
-     * @param with_annotations The arrows, the texts and the zones.
+     * @param with_annotations The arrows, the texts, the zones and the ghosts.
      */
     ParticleSnapshot snapshot(const mjModel* m, const mjData* d, const bool& with_particles = true,
                               const bool& with_annotations = true);
 
     std::atomic<bool> in_cameras{true};              // the images of the cameras have the smoke, the sparks and the lasers
-    std::atomic<bool> annotations_in_cameras{true};  // and the arrows, the texts and the zones
+    std::atomic<bool> annotations_in_cameras{true};  // and the arrows, the texts, the zones and the ghosts
 
 private:
     struct Puff
@@ -296,7 +338,8 @@ private:
     std::map<std::string, Arrow> arrows_;
     std::map<std::string, Text> texts_;
     std::map<std::string, Zone> zones_;
-    std::atomic<long> version_{0}, vectors_version_{0}, words_version_{0}, looks_version_{0};
+    std::map<std::string, Ghost> ghosts_;
+    std::atomic<long> version_{0}, vectors_version_{0}, words_version_{0}, looks_version_{0}, postures_version_{0};
     std::vector<Puff> puffs_;
     std::vector<Spark> sparks_;
     std::vector<Flash> flashes_;
