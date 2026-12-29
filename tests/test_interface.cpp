@@ -8998,7 +8998,16 @@ static void assistant_tips()
     assistant.explain("Another error");
     CHECK(says(""));
     assistant.explain(unstable);
-    CHECK(says("unstable") && assistant.tip().pose == Assistant::POSE::WARNING);
+    CHECK(says("unstable") && assistant.tip().is_warning && assistant.tip().pose == Assistant::POSE::NEWTON);  // it is about physics
+    assistant.say("A message", Assistant::POSE::NOTES);
+    CHECK(says("program") && !assistant.tip().is_warning);
+    assistant.say("A warning", Assistant::POSE::WARNING);
+    CHECK(says("program") && assistant.tip().is_warning);
+    assistant.explain("Error: repeated name 'a' in body");
+    CHECK(says("repeated_name") && assistant.tip().is_warning && assistant.tip().pose == Assistant::POSE::WARNING);
+    advance(Assistant::WAIT + 1);
+    assistant.explain(unstable);
+    CHECK(says("unstable"));
     advance(11);
     CHECK(says("unstable") && assistant.is_shrunk());
     assistant.close();

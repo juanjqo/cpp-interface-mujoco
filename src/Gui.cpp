@@ -8411,8 +8411,8 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
 
     const Assistant::Tip tip = assistant_.tip();
     const bool shrunk = assistant_.is_shrunk();
-    const char* const cloud_tooltip = tip.pose == Assistant::POSE::WARNING ? "Cappy has a warning: click to read it"
-                                                                          : "Cappy has a message: click to read it";
+    const char* const cloud_tooltip = tip.is_warning ? "Cappy has a warning: click to read it"
+                                                    : "Cappy has a message: click to read it";
     const double time = ImGui::GetTime();
     const float room = 10 * content_scale_;  // for its jump
     const ImVec2 corner(view_rect[0] + margin, view_rect[3] - margin - size.y);
@@ -8483,7 +8483,7 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
                 draw->AddCircleFilled(center + ImVec2(circle[0], circle[1]) * (grown * content_scale_), circle[2] * grown * content_scale_, fill);
             if (grown == 1)
             {
-                const char* text = tip.pose == Assistant::POSE::WARNING ? "!" : "1";
+                const char* text = tip.is_warning ? "!" : "1";
                 draw->AddText(center - ImGui::CalcTextSize(text) * 0.5f - ImVec2(0, content_scale_), IM_COL32(150, 30, 36, 255), text);
             }
         }

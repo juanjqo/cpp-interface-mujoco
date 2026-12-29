@@ -360,7 +360,7 @@ Your own programs with the GUI have **File > Save** too, e.g., to place a site b
 
 ### Cappy, the assistant
 
-![A capybara in the corner of the 3D view, with a yellow sign, says that the simulation became unstable, and what to do](images/assistant.jpg)
+![A capybara in the corner of the 3D view, dressed as Newton, says that the simulation became unstable, and what to do](images/assistant.jpg)
 
 Cappy is a capybara in the bottom-left corner of the 3D view of the editor:
 
@@ -370,6 +370,7 @@ Cappy is a capybara in the bottom-left corner of the 3D view of the editor:
   for more robots, and [mujoco_stage_assets](https://github.com/juanjqo/mujoco_stage_assets), for more objects and environments. It also has a
   link to this documentation.
 - It explains some errors of MuJoCo in other words, e.g., a body without mass or an unstable simulation.
+- It dresses as Newton when it speaks about physics.
 - What it says shrinks to a small cloud when there was time to read it: with a **1** if it is a tip, or a **!** if it explains an
   error. A click on the cloud opens it again, and then it is closed on its own.
 - A click on Cappy gives another tip, which is also closed on its own. While the mouse is over the text, it stays.

@@ -28,7 +28,7 @@ namespace mujoco_stage
 class Assistant
 {
 public:
-    /// The drawings of resources/assistant.rgba, in their order (see tools/assistant/assistant.py)
+    /// The drawings of resources/assistant.rgba, in their order (see tools/assistant/assistant.py). NEWTON is for what is about physics
     enum class POSE { CALM, TIP, NOTES, WARNING, NEWTON };
 
     /// What the user is doing, in a frame
@@ -61,6 +61,7 @@ public:
         POSE pose = POSE::TIP;
         std::string link = {};  // a web page about it, and its text
         std::string link_text = {};
+        bool is_warning = false;    // an error, or a warning
     };
 
     static constexpr double FIRST_WAIT = 3;    // seconds until the first tip, and from one to the next

@@ -43,7 +43,7 @@ const std::vector<SituationTip>& situation_tips()
         {{"tools", "Press W to move the selected object, E to rotate it, and F to look at it closely.", POSE::TIP},
          [](const Situation& s) { return !s.running && !s.replaying && s.selected; }, 4},
         {{"perturb", "While the simulation runs, you can pull the selected object: hold Ctrl and drag it with the right button. "
-                     "The left button turns it.", POSE::TIP},
+                     "The left button turns it.", POSE::NEWTON},
          [](const Situation& s) { return s.running && !s.replaying && s.selected_moves; }, 3},
         {{"save", "You have changes that are not saved. Ctrl+S saves the scene in a file.", POSE::NOTES},
          [](const Situation& s) { return s.modified && s.added > 0; }, 180},
@@ -75,7 +75,7 @@ const std::vector<Assistant::Tip>& other_tips()
         {"drop", "You can drop a model on this window, to open it or to add it to the scene.", POSE::TIP},
         {"folders", "Do you have a folder with models? Add folder... in the Library panel shows them with their images.", POSE::TIP},
         {"state", "F5 saves the state of the simulation, and F9 goes back to it.", POSE::NOTES},
-        {"record", "Capture > Record the simulation keeps every step. Replay it later from any point of view, also backwards.", POSE::NEWTON},
+        {"record", "Capture > Record the simulation keeps every step. Replay it later from any point of view, also backwards.", POSE::NOTES},
     };
     return tips;
 }
@@ -85,11 +85,11 @@ const std::vector<std::pair<const char*, Assistant::Tip>>& known_errors()
 {
     static const std::vector<std::pair<const char*, Assistant::Tip>> errors = {
         {"huge value in Q", {"unstable", "The simulation became unstable: something moves too fast. Try a shorter timestep "
-                                         "in the Physics panel, and check that no object starts inside another one.", POSE::WARNING}},
+                                         "in the Physics panel, and check that no object starts inside another one.", POSE::NEWTON}},
         {"mass and inertia of moving bodies", {"no_mass", "A body that moves has no mass. In the file, give it a geometry, or a mass with "
-                                                          "<inertial>.", POSE::WARNING}},
+                                                          "<inertial>.", POSE::NEWTON}},
         {"inertia must satisfy", {"inertia", "The inertia of a body is not possible in the real world. Check its <inertial>, or add "
-                                             "balanceinertia=\"true\" to <compiler> to correct it.", POSE::WARNING}},
+                                             "balanceinertia=\"true\" to <compiler> to correct it.", POSE::NEWTON}},
         {"repeated name", {"repeated_name", "Two elements of the same type have the same name. Rename one of them in the file.", POSE::WARNING}},
         {"Error opening file", {"missing_file", "The model needs a file that was not found. Its meshes and images are looked for in the folder of "
                                                 "the model, or in the meshdir and texturedir of its <compiler>.", POSE::WARNING}},
@@ -170,6 +170,7 @@ void Assistant::explain(const std::string& error)
         {
             explained_[tip.id] = situation_.now;
             _say(tip, false);
+            tip_.is_warning = true;
         }
         return;
     }
@@ -178,6 +179,7 @@ void Assistant::explain(const std::string& error)
 void Assistant::say(const std::string& text, const POSE& pose)
 {
     _say({"program", text, pose}, false);
+    tip_.is_warning = pose == POSE::WARNING;
 }
 
 void Assistant::click()
