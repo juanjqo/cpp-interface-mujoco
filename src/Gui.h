@@ -147,7 +147,7 @@ public:
     };
 
     /**
-     * @brief A smoke or a laser of the program (Simulator::add_smoke() and add_laser()).
+     * @brief A smoke, a laser or an arrow of the program (Simulator::add_smoke(), add_laser() and add_arrow()).
      */
     struct Effect
     {
@@ -193,6 +193,7 @@ public:
         const std::vector<Trajectory>& trajectories;
         const std::vector<Effect>& smokes;
         const std::vector<Effect>& lasers;
+        const std::vector<Effect>& arrows;  // without intensity
         bool recording;      // the window is being recorded
         bool capture_busy;   // a screenshot or a video is being started or written
         bool screenshot;     // this frame is a screenshot
@@ -1012,7 +1013,7 @@ private:
     void _trails_section(const Frame& frame, const int& body);
     void _trajectories_section(const Frame& frame);
     void _effects_section(const char* title, const std::vector<Effect>& effects, const char* tooltip,
-                          void (Simulator::*set_enabled)(const std::string&, const bool&), EffectInput& input);
+                          void (Simulator::*set_enabled)(const std::string&, const bool&), EffectInput* input);
     void _viewport_overlay(const Frame& frame, const float view_rect[4]);
     void _viewport_toolbar(const Frame& frame, const float view_rect[4]);
     void _fit_view(const mjModel* m);  // to the selection, or to the whole scene

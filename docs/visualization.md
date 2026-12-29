@@ -209,6 +209,34 @@ sim.remove_laser("laser");
 The example [`laser_cutting`](examples.md) makes smoke and sparks at `get_laser_point()`. The piece that falls was apart from the
 start: a [weld](scene_builder.md) holds it until the program releases it.
 
+## Arrows
+
+![A paddle pushes a box: a red arrow in front of the box shows the force of the paddle, and a green one, next to the floor and in the opposite direction, the friction](_static/arrows.jpg)
+
+An arrow is a vector that starts at a body, a site or a reference frame, e.g., a force, a velocity or an error.
+
+```cpp
+//            name    source      what that is        vector scale  color               width (m)
+sim.add_arrow("push", "box_side", TRAIL_SOURCE::SITE, DQ(0), 1.0,   {1, 0.55, 0.1, 1}, 0.01);  // the defaults
+sim.set_arrow("push", 8*i_);              // in each iteration of the control loop, for example
+sim.set_arrow_visible("push", false);
+sim.remove_arrow("push");
+```
+
+- The **vector** is a pure quaternion, in the world. The arrow follows its source, but does not turn with it. What a sensor measures
+  is in the frame of its site, so turn it: with `r = sim.get_site_pose("wrist").P()`, the force is
+  `r*sim.get_wrench("wrist").P()*conj(r)`.
+- The **scale** is how many meters a unit of the vector measures: with 0.02, a force of 10 N is an arrow of 0.2 m.
+- The objects in front hide it, so start it at the surface of a body, e.g., at a site. An arrow that is shorter than its head is
+  smaller, and it is not seen with `DQ(0)`.
+- It is removed with its body, site or reference frame.
+- It is drawn in the window and in the images of the [cameras](sensors_and_cameras.md#cameras), but not in their depth. A real camera
+  would not see it: `set_annotations_in_cameras(false)` leaves the images without arrows, e.g., for a program that processes them.
+- The [recordings](simulation.md#record-and-replay-a-simulation) have the arrows, with their vectors at each step. They are not in
+  the images rendered with Filament.
+
+The example [`force_sensor`](examples.md) draws the force that pushes a box, and the friction with the floor.
+
 ## Center of mass
 
 ```cpp

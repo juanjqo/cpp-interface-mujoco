@@ -14,6 +14,7 @@ flange and a force/torque sensor between both. The Plots panel of the GUI shows:
     and z has the weight of the paddle, which hangs from the sensor.
   - the force that pushes the box, without the weight of the paddle and with a low-pass filter, and the
     friction between the box and the floor, friction*mass*g. They are similar while the box slides.
+Two arrows in front of the box show the force that pushes it (red) and the friction of the floor (green).
 A floating window shows the images of a camera on the last link, which sees the paddle and the box.
 
 The robot has kinematic control: it follows a path, and does not control the force.
@@ -47,6 +48,7 @@ using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
 using mujoco_stage::robots::GenericManipulatorRobot;
 using BODY = SceneBuilder::BODY;
+using TRAIL_SOURCE = Simulator::TRAIL_SOURCE;
 
 /*********************************************
  * SIGNAL HANDLER
@@ -134,6 +136,9 @@ int main()
 
     scene.add_box("box", x_base*pose(DQ(1), 0.5*i_ + 0.06*k_), {0.06, 0.08, 0.06}, BODY::FREE,
                   {0.9, 0.6, 0.2, 1.0}, BOX_MASS);
+    // Where the arrows of the forces start: in front of the box, and the friction next to the floor
+    scene.add_site("box_middle", pose(DQ(1), 0.1*i_ + 0.02*k_), 0.001, {0, 0, 0, 0}, "box");
+    scene.add_site("box_bottom", pose(DQ(1), 0.1*i_ - 0.04*k_), 0.001, {0, 0, 0, 0}, "box");
     scene.set_friction("floor", FLOOR_FRICTION);
 
     Simulator sim(Simulator::DISPLAY::WINDOW, "", 1920, 1080);
@@ -142,6 +147,9 @@ int main()
     sim.reset_simulation("home");
     sim.set_site_frame_view(false);
     sim.set_camera_window("hand_camera", true);  // a floating window with its images
+    sim.add_arrow("push", "box_middle", TRAIL_SOURCE::SITE, DQ(0), 0.02, {0.9, 0.15, 0.1, 1.0});  // 0.02 m per N
+    sim.add_arrow("friction", "box_bottom", TRAIL_SOURCE::SITE, DQ(0), 0.02, {0.2, 0.85, 0.3, 1.0});
+    sim.set_annotations_in_cameras(false);  // a real camera would not see the arrows
 
     //--------------------------------------------------------------------------------------------
     // Run it in real time
@@ -156,7 +164,7 @@ int main()
     DQ previous_position = kinematics.fkm(q_home).translation();
     std::size_t waypoint = 0;
     double waypoint_time = 0.0, previous_time = 0.0, next_print_time = 0.5;
-    double push = 0.0;  // the filtered force that pushes the box
+    DQ push(0), friction(0);  // the filtered forces on the box, horizontal
 
     sim.start_simulation();
     Clock clock(SAMPLING_TIME);
@@ -171,7 +179,8 @@ int main()
             q_target = q_home;
             previous_position = kinematics.fkm(q_home).translation();
             waypoint = 0;
-            waypoint_time = previous_time = push = 0.0;
+            waypoint_time = previous_time = 0.0;
+            push = friction = DQ(0);
             next_print_time = 0.5;
             continue;
         }
@@ -207,16 +216,24 @@ int main()
         // In the world, that force holds the paddle and pushes the box (the inertia of the paddle is small)
         const DQ r = sim.get_site_pose("flange").P();
         const DQ box_force = r*force*conj(r) - PADDLE_MASS*GRAVITY*k_;
-        push += (1 - std::exp(-2*M_PI*CUTOFF*elapsed_time))*(std::hypot(box_force.q(1), box_force.q(2)) - push);
+        DQ floor_force(0);
+        for (const auto& contact : sim.get_contacts("box"))
+            if (contact.other_body == "world")  // the floor
+                floor_force = floor_force + contact.force;
+        const double filter = 1 - std::exp(-2*M_PI*CUTOFF*elapsed_time);
+        push = push + filter*(box_force.q(1)*i_ + box_force.q(2)*j_ - push);
+        friction = friction + filter*(floor_force.q(1)*i_ + floor_force.q(2)*j_ - friction);
+        sim.set_arrow("push", push);
+        sim.set_arrow("friction", friction);
 
         sim.plot("force sensor: x, y, z (N)", force.vec3());
-        sim.plot("push force, friction of the box (N)", Vector2d(push, FLOOR_FRICTION*BOX_MASS*GRAVITY));
+        sim.plot("push force, friction of the box (N)", Vector2d(push.q.norm(), FLOOR_FRICTION*BOX_MASS*GRAVITY));
 
         if (t >= next_print_time)
         {
             const DQ box_position = (conj(x_base)*sim.get_body_pose("box")).translation();  // seen from the robot
             std::cout << "t = " << t << "  force sensor: (" << force.q(1) << ", " << force.q(2) << ", " << force.q(3)
-                      << ") N  push force: " << push << " N  y of the box: "
+                      << ") N  push force: " << push.q.norm() << " N  y of the box: "
                       << box_position.q(2) << " m" << std::endl;
             next_print_time += 0.5;
         }

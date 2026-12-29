@@ -217,6 +217,8 @@ public:
     void add_drawings(std::vector<char> bytes);
     /// The smokes of the program, all together, when something of them changes
     void add_smokes(std::vector<char> bytes);
+    /// The vectors of the arrows, when only they change, which can be at every step
+    void add_vectors(std::vector<char> bytes);
 
     long steps() const { return head_; }
     long lost_steps() const { return lost_; }
@@ -250,7 +252,7 @@ private:
     std::condition_variable wake_up_;
     std::vector<RecordedEvent> events_;
     std::size_t events_size_ = 0;
-    std::vector<Drawings> drawings_, smokes_;
+    std::vector<Drawings> drawings_, smokes_, vectors_;
     bool has_smokes_ = false;  // something was added to smokes_
     std::map<std::string, int> plot_ids_;
     std::vector<std::string> new_plots_;
@@ -295,6 +297,12 @@ public:
     /// The same with the smokes
     int smokes_index(const long& step) const;
     std::vector<char> smokes(const int& index) const;
+    /// The same with the vectors of the arrows
+    int vectors_index(const long& step) const;
+    std::vector<char> vectors(const int& index) const;
+    /// After how many steps they were recorded
+    long smokes_step(const int& index) const { return smokes_[index].step; }
+    long vectors_step(const int& index) const { return vectors_[index].step; }
     bool has_particles() const { return !smokes_.empty(); }  // smoke or sparks
 
 private:
@@ -315,7 +323,8 @@ private:
     int row_size_ = 0;
     long steps_ = 0;
     std::vector<Block> blocks_;
-    std::vector<DrawingsBlock> drawings_, smokes_;
+    std::vector<DrawingsBlock> drawings_, smokes_, vectors_;
+    static int _index_of(const std::vector<DrawingsBlock>& blocks, const long& step);
     std::vector<std::string> plots_;
 
     // The last blocks used

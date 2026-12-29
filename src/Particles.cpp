@@ -10,6 +10,10 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <algorithm>
 #include <cmath>
 
+#ifndef GL_TEXTURE_CUBE_MAP  // of OpenGL 1.3: gl.h of Windows only has 1.1
+#define GL_TEXTURE_CUBE_MAP 0x8513
+#endif
+
 namespace mujoco_stage
 {
 
@@ -97,6 +101,54 @@ void add_beam(std::vector<Vertex>& vertices, const Vector& start, const Vector& 
     add(start - (first/length)*along, 0, start, 0.5f, first*side, first*side);
     if (open)
         add(end, 0.5f, end + (last/length)*along, 1, last*side, last*side);
+}
+
+/**
+ * @brief add_arrow makes a cylinder and a cone, with the light of the camera. The arrows that are shorter than their head are smaller.
+ */
+void add_arrow(std::vector<Vertex>& vertices, const ParticleSnapshot::Arrow& arrow, const Vector& eye, const Vector& light)
+{
+    constexpr int SIDES = 24;
+    const float length = norm(arrow.end - arrow.start);
+    if (length < 1e-6f)
+        return;
+    const Vector z = (1/length)*(arrow.end - arrow.start);
+    Vector x = cross(z, std::abs(z[2]) < 0.9f ? Vector{0, 0, 1} : Vector{1, 0, 0});
+    x = (1/norm(x))*x;
+    const Vector y = cross(z, x);
+    const float width = std::min(std::max(arrow.width, 0.0025f*norm(eye - arrow.end)), length/4.5f);
+    const float radius = 0.5f*width, head_radius = 1.1f*width;
+    const Vector neck = arrow.end - 3*width*z;
+
+    auto add = [&](const Vector& p, const Vector& normal) {
+        const float shade = 0.45f + 0.6f*std::max(0.0f, dot(normal, light));
+        vertices.push_back({{p[0], p[1], p[2]}, {0, 0}, {byte(shade*arrow.rgba[0]), byte(shade*arrow.rgba[1]),
+                                                         byte(shade*arrow.rgba[2]), byte(arrow.rgba[3])}});
+    };
+    const float slope = head_radius/std::hypot(head_radius, 3*width), side = std::sqrt(1 - slope*slope);  // of the cone
+    for (int i = 0; i < SIDES; i++)
+    {
+        const float a = 2*PI*i/SIDES, b = 2*PI*(i + 1)/SIDES;
+        const Vector u = std::cos(a)*x + std::sin(a)*y, v = std::cos(b)*x + std::sin(b)*y;
+        const Vector back = -1.0f*z, cone_u = side*u + slope*z, cone_v = side*v + slope*z;
+        // The cylinder and its base, and the cone and its base
+        add(arrow.start + radius*u, u);
+        add(arrow.start + radius*v, v);
+        add(neck + radius*v, v);
+        add(neck + radius*u, u);
+        add(arrow.start, back);
+        add(arrow.start, back);
+        add(arrow.start + radius*v, back);
+        add(arrow.start + radius*u, back);
+        add(neck + head_radius*u, cone_u);
+        add(neck + head_radius*v, cone_v);
+        add(arrow.end, cone_v);
+        add(arrow.end, cone_u);
+        add(neck + radius*u, back);
+        add(neck + radius*v, back);
+        add(neck + head_radius*v, back);
+        add(neck + head_radius*u, back);
+    }
 }
 
 void draw_quads(const std::vector<Vertex>& vertices)
@@ -234,6 +286,7 @@ void Particles::update_sources(const std::function<bool(Source&)>& update)
     version_++;
     std::erase_if(smokes_, [&update](auto& s) { return !update(s.second); });
     std::erase_if(lasers_, [&update](auto& l) { return !update(l.second); });
+    std::erase_if(arrows_, [&update](auto& a) { return !update(a.second); });
 }
 
 bool Particles::add_laser(const std::string& name, const Laser& laser)
@@ -277,6 +330,60 @@ void Particles::replace_lasers(const std::set<std::string>& removed, const std::
         lasers_.erase(name);
     for (const auto& [name, laser] : lasers)
         lasers_[name] = laser;
+}
+
+bool Particles::add_arrow(const std::string& name, const Arrow& arrow)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return arrows_.try_emplace(name, arrow).second;
+}
+
+bool Particles::set_arrow(const std::string& name, const std::array<double, 3>& vector)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = arrows_.find(name);
+    if (it == arrows_.end())
+        return false;
+    if (it->second.vector != vector)
+        vectors_version_++;
+    it->second.vector = vector;
+    return true;
+}
+
+bool Particles::set_arrow_visible(const std::string& name, const bool& flag)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = arrows_.find(name);
+    if (it == arrows_.end())
+        return false;
+    if (it->second.enabled != flag)
+        version_++;
+    it->second.enabled = flag;
+    return true;
+}
+
+bool Particles::remove_arrow(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return arrows_.erase(name) > 0;
+}
+
+std::map<std::string, Particles::Arrow> Particles::arrows()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return arrows_;
+}
+
+void Particles::replace_arrows(const std::set<std::string>& removed, const std::map<std::string, Arrow>& arrows)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    for (const std::string& name : removed)
+        arrows_.erase(name);
+    for (const auto& [name, arrow] : arrows)
+        arrows_[name] = arrow;
 }
 
 bool Particles::beam(const Laser& laser, const mjModel* m, const mjData* d, ParticleSnapshot::Beam& beam) const
@@ -492,11 +599,28 @@ void Particles::_advance(Spark& s, const mjModel* m, const mjData* d, const Vect
         s.end = std::min(s.end, SPARK_STEP*static_cast<float>(s.path.size() - 1));
 }
 
-ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d)
+ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bool& with_particles, const bool& with_annotations)
 {
     const double time = d->time;
     ParticleSnapshot snapshot;
     std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& [name, arrow] : arrows_)
+    {
+        Place place;
+        if (!with_annotations || !arrow.enabled || !place_of_(arrow, d, place))
+            continue;
+        ParticleSnapshot::Arrow a;
+        for (int k = 0; k < 3; k++)
+        {
+            a.start[k] = static_cast<float>(place.position[k]);
+            a.end[k] = static_cast<float>(place.position[k] + arrow.scale*arrow.vector[k]);
+        }
+        a.width = arrow.width;
+        a.rgba = arrow.rgba;
+        snapshot.arrows.push_back(a);
+    }
+    if (!with_particles)
+        return snapshot;
     for (const auto& [name, laser] : lasers_)
     {
         ParticleSnapshot::Beam b;
@@ -547,9 +671,9 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d)
 
 void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes, beams] = snapshot;
+    auto& [puffs, sparks, flashes, beams, arrows] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
-    if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty()) || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
+    if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty()) || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
     Vector eye, forward, up;
@@ -589,6 +713,29 @@ void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
     glMatrixMode(GL_TEXTURE);
     glPushMatrix();
     glLoadIdentity();
+
+    // The arrows, first, as they are solid: from the farthest one, for those that are not opaque
+    if (!arrows.empty())
+    {
+        std::sort(arrows.begin(), arrows.end(), [&](const ParticleSnapshot::Arrow& a, const ParticleSnapshot::Arrow& b) {
+            return dot(forward, a.start + a.end) > dot(forward, b.start + b.end);
+        });
+        Vector light = 0.7f*up - forward + 0.3f*right;
+        light = (1/norm(light))*light;
+        std::vector<Vertex> solid;
+        for (const ParticleSnapshot::Arrow& arrow : arrows)
+            add_arrow(solid, arrow, eye, light);
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
+        glFrontFace(GL_CCW);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_TRUE);
+        draw_quads(solid);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_TEXTURE_2D);
+    }
 
     // An image that crosses an object would show the line where they meet. So it is drawn nearer to the camera, by what it
     // measures, and smaller, so that it looks the same
