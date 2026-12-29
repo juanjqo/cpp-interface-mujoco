@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "Particles.h"
+#include "TextFont.h"
 #include "GLFW/glfw3.h"  // the OpenGL 1.1 functions
 #include <algorithm>
 #include <cmath>
@@ -33,6 +34,7 @@ constexpr int MAX_BOUNCES = 4;
 constexpr double KEPT = 0.5;                  // seconds that what vanished is kept, for a replay that goes backwards
 constexpr float FLASH_DURATION = 0.04f;
 constexpr float PI = 3.14159265f;
+constexpr float MIN_TEXT_SIZE = 0.013f;       // of the capital letters, for each meter to the camera, so that they can be read
 constexpr int BEAM_PARTS = 24;                // a laser is as thin as a pixel at least, so its width changes along it
 
 Vector operator+(const Vector& a, const Vector& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
@@ -210,6 +212,41 @@ GLuint make_texture()
     return texture;
 }
 
+/**
+ * @brief make_text_texture puts the letters in a texture, with its smaller versions, for the texts that are far away.
+ */
+GLuint make_text_texture()
+{
+    TextImage image = text_image();
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    for (int level = 0;; level++)
+    {
+        glTexImage2D(GL_TEXTURE_2D, level, GL_LUMINANCE_ALPHA, image.size, image.size, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE,
+                     image.pixels.data());
+        if (image.size == 1)
+            break;
+        const int size = image.size/2;
+        std::vector<GLubyte> smaller(2*size*size);
+        for (int row = 0; row < size; row++)
+            for (int column = 0; column < size; column++)
+                for (int c = 0; c < 2; c++)
+                {
+                    const GLubyte* p = &image.pixels[2*(2*row*image.size + 2*column) + c];
+                    smaller[2*(row*size + column) + c] = static_cast<GLubyte>((p[0] + p[2] + p[2*image.size] + p[2*image.size + 2] + 2)/4);
+                }
+        image = {size, std::move(smaller)};
+    }
+    glPopClientAttrib();
+    return texture;
+}
+
 // The halves of the texture, without the pixels of the other one
 void use_half(std::vector<Vertex>& vertices, const std::size_t& first, const bool& glow)
 {
@@ -287,6 +324,7 @@ void Particles::update_sources(const std::function<bool(Source&)>& update)
     std::erase_if(smokes_, [&update](auto& s) { return !update(s.second); });
     std::erase_if(lasers_, [&update](auto& l) { return !update(l.second); });
     std::erase_if(arrows_, [&update](auto& a) { return !update(a.second); });
+    std::erase_if(texts_, [&update](auto& t) { return !update(t.second); });
 }
 
 bool Particles::add_laser(const std::string& name, const Laser& laser)
@@ -384,6 +422,60 @@ void Particles::replace_arrows(const std::set<std::string>& removed, const std::
         arrows_.erase(name);
     for (const auto& [name, arrow] : arrows)
         arrows_[name] = arrow;
+}
+
+bool Particles::add_text(const std::string& name, const Text& text)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return texts_.try_emplace(name, text).second;
+}
+
+bool Particles::set_text(const std::string& name, const std::string& text)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = texts_.find(name);
+    if (it == texts_.end())
+        return false;
+    if (it->second.text != text)
+        words_version_++;
+    it->second.text = text;
+    return true;
+}
+
+bool Particles::set_text_visible(const std::string& name, const bool& flag)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = texts_.find(name);
+    if (it == texts_.end())
+        return false;
+    if (it->second.enabled != flag)
+        version_++;
+    it->second.enabled = flag;
+    return true;
+}
+
+bool Particles::remove_text(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return texts_.erase(name) > 0;
+}
+
+std::map<std::string, Particles::Text> Particles::texts()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return texts_;
+}
+
+void Particles::replace_texts(const std::set<std::string>& removed, const std::map<std::string, Text>& texts)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    for (const std::string& name : removed)
+        texts_.erase(name);
+    for (const auto& [name, text] : texts)
+        texts_[name] = text;
 }
 
 bool Particles::beam(const Laser& laser, const mjModel* m, const mjData* d, ParticleSnapshot::Beam& beam) const
@@ -619,6 +711,19 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
         a.rgba = arrow.rgba;
         snapshot.arrows.push_back(a);
     }
+    for (const auto& [name, text] : texts_)
+    {
+        Place place;
+        if (!with_annotations || !text.enabled || text.text.empty() || !place_of_(text, d, place))
+            continue;
+        ParticleSnapshot::Text t;
+        for (int k = 0; k < 3; k++)
+            t.position[k] = static_cast<float>(place.position[k] + text.offset[k]);
+        t.text = text.text;
+        t.size = text.size;
+        t.rgba = text.rgba;
+        snapshot.texts.push_back(std::move(t));
+    }
     if (!with_particles)
         return snapshot;
     for (const auto& [name, laser] : lasers_)
@@ -671,9 +776,10 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
 
 void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes, beams, arrows] = snapshot;
+    auto& [puffs, sparks, flashes, beams, arrows, texts] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
-    if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty()) || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
+    if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty())
+        || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
     Vector eye, forward, up;
@@ -837,17 +943,55 @@ void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     draw_quads(glow);
 
+    // The texts, at the end, so that they can be read: from the farthest one
+    if (!texts.empty())
+    {
+        std::sort(texts.begin(), texts.end(), [&forward](const ParticleSnapshot::Text& a, const ParticleSnapshot::Text& b) {
+            return dot(forward, a.position) > dot(forward, b.position);
+        });
+        if (!text_texture_)
+            text_texture_ = make_text_texture();
+        glBindTexture(GL_TEXTURE_2D, text_texture_);
+    }
+    for (const ParticleSnapshot::Text& text : texts)
+    {
+        const float distance = dot(forward, text.position - eye);
+        if (distance <= 0)
+            continue;
+        // Nearer to the camera, so that the floor or the body below it does not cut it
+        float size = std::max(text.size, MIN_TEXT_SIZE*distance), scale;
+        const Vector position = towards_eye(text.position, 2*size, scale);
+        size *= scale;
+        std::vector<Vertex> letters;
+        for (const TextQuad& q : text_quads(text.text))
+            for (const auto& [x, y, u, v] : {std::array{q.x0, q.y0, q.u0, q.v0}, std::array{q.x1, q.y0, q.u1, q.v0},
+                                             std::array{q.x1, q.y1, q.u1, q.v1}, std::array{q.x0, q.y1, q.u0, q.v1}})
+            {
+                const Vector p = position + size*x*right + size*y*up;
+                letters.push_back({{p[0], p[1], p[2]}, {u, v}, {0, 0, 0, byte(text.rgba[3])}});
+            }
+        // First the outlines, in black, so that that of a letter does not cover the previous one, and then the letters
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        draw_quads(letters);
+        for (Vertex& v : letters)
+            for (int k = 0; k < 3; k++)
+                v.rgba[k] = byte(text.rgba[k]);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        draw_quads(letters);
+    }
+
     glPopMatrix();
     glMatrixMode(GL_MODELVIEW);
     glPopClientAttrib();
     glPopAttrib();
 }
 
-void ParticlePainter::free_texture()
+void ParticlePainter::free_textures()
 {
-    if (texture_)
-        glDeleteTextures(1, &texture_);
-    texture_ = 0;
+    for (unsigned int* texture : {&texture_, &text_texture_})
+        if (*texture)
+            glDeleteTextures(1, texture);
+    forget_textures();
 }
 
 }  // namespace mujoco_stage

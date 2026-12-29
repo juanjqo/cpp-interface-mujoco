@@ -302,6 +302,12 @@ void StateRecorder::add_vectors(std::vector<char> bytes)
     vectors_.push_back({head_, std::move(bytes)});
 }
 
+void StateRecorder::add_texts(std::vector<char> bytes)
+{
+    std::lock_guard<std::mutex> lock(events_mutex_);
+    texts_.push_back({head_, std::move(bytes)});
+}
+
 void StateRecorder::finish()
 {
     if (!finished_)
@@ -401,7 +407,7 @@ void StateRecorder::_write_steps(const bool& all)
 
     // First the steps and then the events: those of the steps read here are already in the list
     const long head = head_.load(std::memory_order_acquire);
-    std::vector<Drawings> drawings, smokes, vectors;
+    std::vector<Drawings> drawings, smokes, vectors, texts;
     std::vector<std::string> plots;
     {
         std::lock_guard<std::mutex> lock(events_mutex_);
@@ -412,6 +418,7 @@ void StateRecorder::_write_steps(const bool& all)
         drawings.swap(drawings_);
         smokes.swap(smokes_);
         vectors.swap(vectors_);
+        texts.swap(texts_);
         plots.swap(new_plots_);
     }
     for (const Drawings& d : drawings)
@@ -421,7 +428,7 @@ void StateRecorder::_write_steps(const bool& all)
         bytes.raw(d.bytes.data(), d.bytes.size());
         _write_block("DRAW", bytes.bytes);
     }
-    for (const auto& [type, list] : {std::pair("SMOK", &smokes), std::pair("VECT", &vectors)})
+    for (const auto& [type, list] : {std::pair("SMOK", &smokes), std::pair("VECT", &vectors), std::pair("TEXT", &texts)})
     {
         // Together, as they can change at every step
         ByteWriter bytes;
@@ -562,14 +569,14 @@ StateRecording::StateRecording(const std::string& file) : file_(file)
             drawings_.push_back({offset + bytes.size(), size - bytes.size(),
                                  static_cast<long>(ByteReader(bytes).value<std::int64_t>())});
         }
-        else if (type == "SMOK" || type == "VECT")
+        else if (type == "SMOK" || type == "VECT" || type == "TEXT")
         {
             const std::vector<char> bytes = _read(offset, size);
             for (ByteReader reader(bytes); !reader.at_end();)
             {
                 const long step = static_cast<long>(reader.value<std::int64_t>());
                 const std::uint64_t length = reader.value<std::uint64_t>();
-                (type == "SMOK" ? smokes_ : vectors_).push_back({offset + size - reader.left(), length, step});
+                (type == "SMOK" ? smokes_ : type == "VECT" ? vectors_ : texts_).push_back({offset + size - reader.left(), length, step});
                 reader.raw(length);
             }
         }
@@ -758,6 +765,7 @@ int StateRecording::_index_of(const std::vector<DrawingsBlock>& blocks, const lo
 int StateRecording::drawings_index(const long& step) const { return _index_of(drawings_, step); }
 int StateRecording::smokes_index(const long& step) const { return _index_of(smokes_, step); }
 int StateRecording::vectors_index(const long& step) const { return _index_of(vectors_, step); }
+int StateRecording::texts_index(const long& step) const { return _index_of(texts_, step); }
 
 std::vector<char> StateRecording::drawings(const int& index) const
 {
@@ -772,6 +780,11 @@ std::vector<char> StateRecording::smokes(const int& index) const
 std::vector<char> StateRecording::vectors(const int& index) const
 {
     return _read(vectors_[index].offset, vectors_[index].size);
+}
+
+std::vector<char> StateRecording::texts(const int& index) const
+{
+    return _read(texts_[index].offset, texts_[index].size);
 }
 
 //--------------------------------------------------------------------------------------------------

@@ -71,6 +71,7 @@ set(TESTS
     smoke_and_sparks_in_recordings
     lasers
     arrows
+    texts
     center_of_mass
     center_of_mass_after_edits_and_loads
     center_of_mass_in_window
@@ -246,6 +247,7 @@ if(NOT MUJOCO_STAGE_HAS_EGL)
         smoke_and_sparks_in_recordings
         lasers
         arrows
+        texts
         cameras_headless
         cameras_while_running
         cameras_after_replacing_assets

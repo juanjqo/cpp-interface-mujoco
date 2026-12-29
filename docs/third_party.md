@@ -28,7 +28,8 @@ The GUI is made with [Dear ImGui](https://github.com/ocornut/imgui), [ImPlot](ht
 [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) and [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) (all
 MIT), which are downloaded at build time and built into the library. Its font is
 [Roboto](https://fonts.google.com/specimen/Roboto) (Apache-2.0, see
-[its notice](../cmake/third_party/roboto/NOTICE)), from the sources of Dear ImGui.
+[its notice](../cmake/third_party/roboto/NOTICE)), from the sources of Dear ImGui. The [texts](visualization.md#texts) of the 3D
+view have its letters too, also without the GUI.
 
 The [realistic images](gui.md#realistic-images), if the library was built with them, are rendered with
 [Filament](https://github.com/google/filament) (Apache-2.0), through the library `libmujoco_filament.so` of the official release

@@ -14,7 +14,8 @@ flange and a force/torque sensor between both. The Plots panel of the GUI shows:
     and z has the weight of the paddle, which hangs from the sensor.
   - the force that pushes the box, without the weight of the paddle and with a low-pass filter, and the
     friction between the box and the floor, friction*mass*g. They are similar while the box slides.
-Two arrows in front of the box show the force that pushes it (red) and the friction of the floor (green).
+Two arrows in front of the box show the force that pushes it (red) and the friction of the floor (green),
+with their values in texts.
 A floating window shows the images of a camera on the last link, which sees the paddle and the box.
 
 The robot has kinematic control: it follows a path, and does not control the force.
@@ -30,6 +31,7 @@ The robot has kinematic control: it follows a path, and does not control the for
 #include <csignal>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -136,7 +138,7 @@ int main()
 
     scene.add_box("box", x_base*pose(DQ(1), 0.5*i_ + 0.06*k_), {0.06, 0.08, 0.06}, BODY::FREE,
                   {0.9, 0.6, 0.2, 1.0}, BOX_MASS);
-    // Where the arrows of the forces start: in front of the box, and the friction next to the floor
+    // Where the arrows and the texts of the forces are: in front of the box, and the friction next to the floor
     scene.add_site("box_middle", pose(DQ(1), 0.1*i_ + 0.02*k_), 0.001, {0, 0, 0, 0}, "box");
     scene.add_site("box_bottom", pose(DQ(1), 0.1*i_ - 0.04*k_), 0.001, {0, 0, 0, 0}, "box");
     scene.set_friction("floor", FLOOR_FRICTION);
@@ -149,7 +151,15 @@ int main()
     sim.set_camera_window("hand_camera", true);  // a floating window with its images
     sim.add_arrow("push", "box_middle", TRAIL_SOURCE::SITE, DQ(0), 0.02, {0.9, 0.15, 0.1, 1.0});  // 0.02 m per N
     sim.add_arrow("friction", "box_bottom", TRAIL_SOURCE::SITE, DQ(0), 0.02, {0.2, 0.85, 0.3, 1.0});
-    sim.set_annotations_in_cameras(false);  // a real camera would not see the arrows
+    sim.add_text("push", "box_middle", TRAIL_SOURCE::SITE, "", 0.1*i_ + 0.03*k_, 0.02, {1.0, 0.6, 0.5, 1.0});  // over its arrow
+    sim.add_text("friction", "box_bottom", TRAIL_SOURCE::SITE, "", 0.22*i_ - 0.03*k_, 0.02, {0.6, 1.0, 0.6, 1.0});  // in front of it
+    sim.set_annotations_in_cameras(false);  // a real camera would not see the arrows, nor the texts
+    // What a text says: nothing if there is almost no force
+    auto newtons = [](const std::string& name, const DQ& force) {
+        std::ostringstream text;
+        text << std::fixed << std::setprecision(1) << name << ": " << force.q.norm() << " N";
+        return force.q.norm() < 0.5 ? "" : text.str();
+    };
 
     //--------------------------------------------------------------------------------------------
     // Run it in real time
@@ -225,6 +235,8 @@ int main()
         friction = friction + filter*(floor_force.q(1)*i_ + floor_force.q(2)*j_ - friction);
         sim.set_arrow("push", push);
         sim.set_arrow("friction", friction);
+        sim.set_text("push", newtons("Push", push));
+        sim.set_text("friction", newtons("Friction", friction));
 
         sim.plot("force sensor: x, y, z (N)", force.vec3());
         sim.plot("push force, friction of the box (N)", Vector2d(push.q.norm(), FLOOR_FRICTION*BOX_MASS*GRAVITY));

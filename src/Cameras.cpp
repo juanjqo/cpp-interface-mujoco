@@ -52,7 +52,7 @@ CameraRenderer::~CameraRenderer()
     if (gpu_created_ && !_context_is_lost())
         _with_context([&]() {
             mjr_freeContext(&gpu_);
-            particle_painter_.free_texture();
+            particle_painter_.free_textures();
         });
     _destroy_context();
 }
@@ -242,7 +242,7 @@ void CameraRenderer::_make_gpu_resources(const bool& rebuild)
     if (_context_is_lost())
     {
         mjr_defaultContext(&gpu_);  // its resources were lost with it
-        particle_painter_.forget_texture();
+        particle_painter_.forget_textures();
         gpu_created_ = false;
         _destroy_context();
         _create_context();

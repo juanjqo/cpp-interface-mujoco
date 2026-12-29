@@ -24,7 +24,7 @@ namespace mujoco_stage
 {
 
 /**
- * @brief ParticleSnapshot is what is seen of the smoke, of the sparks, of the lasers and of the arrows at an instant.
+ * @brief ParticleSnapshot is what is seen of the smoke, of the sparks, of the lasers of the arrows and of the texts at an instant.
  */
 struct ParticleSnapshot
 {
@@ -63,6 +63,14 @@ struct ParticleSnapshot
         std::array<float, 4> rgba;
     };
     std::vector<Arrow> arrows;
+    struct Text
+    {
+        Vector position;  // below the text, in the middle
+        std::string text;
+        float size;  // of the capital letters
+        std::array<float, 4> rgba;
+    };
+    std::vector<Text> texts;
 };
 
 /**
@@ -73,15 +81,15 @@ class ParticlePainter
 {
 public:
     void draw(const mjvScene& scn, ParticleSnapshot& snapshot);  // it sorts the puffs
-    void free_texture();                      // the context must be current
-    void forget_texture() { texture_ = 0; }  // the context was lost, with its textures
+    void free_textures();                                    // the context must be current
+    void forget_textures() { texture_ = text_texture_ = 0; }  // the context was lost, with its textures
 
 private:
-    unsigned int texture_ = 0;
+    unsigned int texture_ = 0, text_texture_ = 0;
 };
 
 /**
- * @brief Particles has the smoke, the sparks, the lasers and the arrows. They are only drawn: they push nothing, and no sensor detects them.
+ * @brief Particles has the smoke, the sparks, the lasers, the arrows and the texts. They are only drawn: they push nothing, and no sensor detects them.
  *
  * They advance with each step of the simulation, and what is seen only depends on the time that is asked, not on when it is
  * drawn. So the window, the cameras and a replay that goes backwards show the same.
@@ -92,7 +100,7 @@ public:
     using Vector = ParticleSnapshot::Vector;
     static constexpr double SPARKS_LAST = 0.9;  // seconds, at most
 
-    // What the smoke, the lasers and the arrows come out of
+    // What the smoke, the lasers, the arrows and the texts come out of
     struct Source
     {
         std::string source_name;
@@ -140,17 +148,27 @@ public:
         bool enabled = true;  // it is seen
     };
 
+    // A text near its source, that faces the camera. It has no state either
+    struct Text : Source
+    {
+        std::string text;                // UTF-8
+        std::array<double, 3> offset{};  // from the source, in the world
+        float size = 0.04f;              // height of the capital letters, in meters
+        std::array<float, 4> rgba{};
+        bool enabled = true;  // it is seen
+    };
+
     // The smokes: from any thread
     bool add_smoke(const std::string& name, const Smoke& smoke);  // false if the name is used
     bool set_smoke_intensity(const std::string& name, const float& intensity);  // false if it does not exist
     bool set_smoke_enabled(const std::string& name, const bool& flag);
     bool remove_smoke(const std::string& name);
     std::map<std::string, Smoke> smokes();
-    /// Removes the smokes, the lasers and the arrows for which it returns false
+    /// Removes the smokes, the lasers, the arrows and the texts for which it returns false
     void update_sources(const std::function<bool(Source&)>& update);
     /// Removes some smokes and puts others, which go on if they were there
     void replace_smokes(const std::set<std::string>& removed, const std::map<std::string, Smoke>& smokes);
-    long version() const { return version_; }  // it changes with the smokes, the lasers and the arrows, but not with their vectors
+    long version() const { return version_; }  // it changes with all of them, but not with the vectors nor with what the texts say
 
     // The lasers: from any thread
     bool add_laser(const std::string& name, const Laser& laser);            // false if the name is used
@@ -166,6 +184,15 @@ public:
     std::map<std::string, Arrow> arrows();
     void replace_arrows(const std::set<std::string>& removed, const std::map<std::string, Arrow>& arrows);
     long vectors_version() const { return vectors_version_; }  // it changes with the vectors of the arrows
+
+    // The texts: from any thread
+    bool add_text(const std::string& name, const Text& text);              // false if the name is used
+    bool set_text(const std::string& name, const std::string& text);       // false if it does not exist
+    bool set_text_visible(const std::string& name, const bool& flag);
+    bool remove_text(const std::string& name);
+    std::map<std::string, Text> texts();
+    void replace_texts(const std::set<std::string>& removed, const std::map<std::string, Text>& texts);
+    long words_version() const { return words_version_; }  // it changes with what the texts say
 
     /// Where a laser goes, although it is disabled. False if its source does not exist. The caller must hold the physics lock
     bool beam(const Laser& laser, const mjModel* m, const mjData* d, ParticleSnapshot::Beam& beam) const;
@@ -189,13 +216,13 @@ public:
     /**
      * @brief snapshot gives what is seen with that data. The caller must hold the physics lock.
      * @param with_particles The smoke, the sparks and the lasers.
-     * @param with_annotations The arrows.
+     * @param with_annotations The arrows and the texts.
      */
     ParticleSnapshot snapshot(const mjModel* m, const mjData* d, const bool& with_particles = true,
                               const bool& with_annotations = true);
 
     std::atomic<bool> in_cameras{true};              // the images of the cameras have the smoke, the sparks and the lasers
-    std::atomic<bool> annotations_in_cameras{true};  // and the arrows
+    std::atomic<bool> annotations_in_cameras{true};  // and the arrows and the texts
 
 private:
     struct Puff
@@ -236,7 +263,8 @@ private:
     std::map<std::string, Smoke> smokes_;
     std::map<std::string, Laser> lasers_;
     std::map<std::string, Arrow> arrows_;
-    std::atomic<long> version_{0}, vectors_version_{0};
+    std::map<std::string, Text> texts_;
+    std::atomic<long> version_{0}, vectors_version_{0}, words_version_{0};
     std::vector<Puff> puffs_;
     std::vector<Spark> sparks_;
     std::vector<Flash> flashes_;
