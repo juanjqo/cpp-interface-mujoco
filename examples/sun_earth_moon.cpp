@@ -14,8 +14,9 @@ instant, and from then on, only a wrench acts on it: the attraction of the other
     F = G*m1*m2/d^2
 
 with the real G, masses, distances and speeds. Nothing in this program says how long a year or a month are: they are measured in the
-simulation, and written in the Messages panel next to the real ones. The month is not exact because the Sun deforms the orbit of the Moon
-all the time: with these average values for its start, it is from 27.0 to 27.9 days, depending on where the Moon starts.
+simulation, and written in the Messages panel next to the real ones. Cappy, the capybara of the GUI, tells some of them, dressed as
+Newton. The month is not exact because the Sun deforms the orbit of the Moon all the time: with these average values for its start, it
+is from 27.0 to 27.9 days, depending on where the Moon starts.
 
 - set_base_twist() sets the initial velocities, and makes the Earth turn once per day about its tilted axis.
 - set_external_wrench() applies the forces before each step. The wrenches are expressed in the body frame, and the Earth turns, so
@@ -394,6 +395,7 @@ int main(int argc, char** argv)
         for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,
                                   PANEL::PROFILER, PANEL::PLOTS})
             sim.set_panel_visible(panel, false);
+        sim.set_panel_visible(PANEL::ASSISTANT, true);
         if (!classic && Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
         {
             sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);
@@ -422,6 +424,10 @@ int main(int argc, char** argv)
             std::cout << text << std::endl;
             sim.log_message(text);
         };
+        auto say = [&](const std::string& text) {  // Cappy, the capybara of the GUI, says it too
+            std::cout << text << std::endl;
+            sim.show_assistant_message(text, Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON);
+        };
         auto days_text = [](const double& days) {
             std::ostringstream text;
             text << std::fixed << std::setprecision(1) << days << " days";
@@ -430,6 +436,8 @@ int main(int argc, char** argv)
         log("Real: G, the masses, the distances and the speeds at the start. One second is " + days_text(DAYS_PER_SECOND));
         log("Not real: the sizes, and the distance from the Earth to the Moon, drawn " +
             std::to_string(static_cast<int>(MOON_DISTANCE_SCALE)) + " times longer");
+        say("Is Newton's law of gravitation right? Only that attraction acts on the Sun, the Earth and the Moon. "
+            "Let us measure a month and a year");
 
         // Stepped mode: the forces are those of the positions of each step
         Period year, month;
@@ -456,11 +464,17 @@ int main(int argc, char** argv)
 
             const double days = DAYS_PER_SECOND*sim.get_simulation_time();
             if (month.update(days, gravitation.moon_from_earth()))
-                log("Turn " + std::to_string(month.turns()) + " of the Moon. A month: " + days_text(month.average()) + " (real: "
-                    + days_text(REAL_MONTH) + ")");
+            {
+                const std::string text = "Turn " + std::to_string(month.turns()) + " of the Moon. A month: " + days_text(month.average())
+                                         + " (real: " + days_text(REAL_MONTH) + ")";
+                if (month.turns() == 1)
+                    say(text);
+                else
+                    log(text);  // only in the Messages panel
+            }
             if (year.update(days, gravitation.earth_and_moon()))
             {
-                log("Turn " + std::to_string(year.turns()) + " of the Earth. A YEAR: " + days_text(year.average()) + " (real: "
+                say("Turn " + std::to_string(year.turns()) + " of the Earth. A YEAR: " + days_text(year.average()) + " (real: "
                     + days_text(REAL_YEAR) + ")");
                 log("The Moon always showed the same side to the Earth, within "
                     + std::to_string(static_cast<int>(std::ceil(libration))) + " degrees (real: 8)");

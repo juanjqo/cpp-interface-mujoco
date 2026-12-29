@@ -259,6 +259,7 @@ window does the same as the function in each frame.
 | Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
 | Camera menu, mouse and navigation gizmo | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
+| Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |
 | View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |
 | Messages | `log_message()`, `get_messages()`, `clear_messages()` |
@@ -356,6 +357,54 @@ Your own programs with the GUI have **File > Save** too, e.g., to place a site b
   that the program gave to bodies and sites.
 - It is written again by MuJoCo: the simulation is the same, but the comments, the format and the `<include>` files of
   the original are not kept.
+
+### Cappy, the assistant
+
+![A capybara in the corner of the 3D view, dressed as Newton, says that the simulation became unstable, and what to do](images/assistant.jpg)
+
+Cappy is a capybara in the bottom-left corner of the 3D view of the editor:
+
+- It gives a tip about what you are doing, e.g., that an object does not fall because it is fixed. It gives each one only once,
+  and not while you drag something, write or record a video.
+- If they are not in [your folders](#your-folders), it recommends [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie),
+  for more robots, and [mujoco_stage_assets](https://github.com/juanjqo/mujoco_stage_assets), for more objects and environments. It also has a
+  link to this documentation.
+- It explains some errors of MuJoCo in other words, e.g., a body without mass or an unstable simulation.
+- It dresses as Newton when it speaks about physics.
+- What it says shrinks to a small cloud when there was time to read it: with a **1** if it is a tip, or a **!** if it explains an
+  error. A click on the cloud opens it again, and then it is closed on its own.
+- A click on Cappy gives another tip, which is also closed on its own. While the mouse is over the text, it stays.
+
+It is not shown while the 3D view is too small for it.
+
+**Hide Cappy** hides it for good, and **View > Cappy, the assistant** shows it again. `mujoco_stage_editor` remembers it, and which tips it
+gave, in the same file as the recent files.
+
+Your own programs do not have it, unless they ask for it after `load_model()`:
+
+```cpp
+sim.set_panel_visible(Simulator::PANEL::ASSISTANT, true);
+sim.show_assistant_tip();   // as a click on it
+```
+
+Cappy can also say what happens in your program:
+
+```cpp
+if (distance < 0.05)
+    sim.show_assistant_message("The robot is very close to the wall", Simulator::MESSAGE::WARNING);   // or INFO, or FAILURE
+```
+
+The type chooses the capybara: with a notebook for `INFO`, and with a warning sign for the others. You can also choose it, among `COFFEE`,
+`TIPS`, `NOTES`, `WARNING` and `NEWTON`:
+
+```cpp
+sim.show_assistant_message("The energy is conserved", Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON);
+```
+
+Among the [examples](examples.md), `solar_system`, `sun_earth_moon`, `tennis_racket`, `free_flying_robot` and `gui` use it.
+
+The message is also in the [Messages](#messages) panel, so it is not lost if Cappy is hidden. As `log_message()`, it can be called from any
+thread and in each iteration of a controller: Cappy says it once, and again only if it stops for some seconds.
 
 ## Plots
 

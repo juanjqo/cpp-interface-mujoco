@@ -77,7 +77,7 @@ visualize, record and replay simulations. Poses are unit dual quaternions, with
       :width: 250px
       :align: left
 
-      Capybara designed by Camila Andrea Quiroz Omana
+      Capybara designed by Camila Andrea Quiroz Omana, `CC BY 4.0 <https://creativecommons.org/licenses/by/4.0/>`__
 
    This project is experimental and under active development. Do not use it for production or important demos.
 

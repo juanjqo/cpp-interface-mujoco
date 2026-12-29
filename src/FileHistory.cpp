@@ -19,6 +19,8 @@ namespace
 const std::string RECENT = "recent ";      // the beginning of the lines of the file
 const std::string FAVORITE = "favorite ";
 const std::string LIBRARY = "library ";
+const std::string TIP = "tip ";
+const std::string NO_ASSISTANT = "assistant off";  // all the line
 }  // namespace
 
 std::string FileHistory::absolute_path(const std::string& path)
@@ -102,6 +104,36 @@ std::vector<std::string> FileHistory::library_folders() const
     return library_;
 }
 
+void FileHistory::add_tip(const std::string& id)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    _read();
+    if (tips_.insert(id).second)
+        _write();
+}
+
+std::set<std::string> FileHistory::tips() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return tips_;
+}
+
+void FileHistory::set_assistant(const bool& flag)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    _read();
+    if (assistant_ == flag)
+        return;
+    assistant_ = flag;
+    _write();
+}
+
+bool FileHistory::assistant() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return assistant_;
+}
+
 /**
  * @brief _read reads the file before each change, since another program can have changed it (e.g., two editors).
  */
@@ -115,6 +147,8 @@ void FileHistory::_read()
     recent_.clear();
     favorites_.clear();
     library_.clear();
+    tips_.clear();
+    assistant_ = true;
     for (std::string line; std::getline(in, line);)
     {
         if (line.rfind(RECENT, 0) == 0 && recent_.size() < MAX_RECENT)
@@ -123,6 +157,10 @@ void FileHistory::_read()
             favorites_.push_back(line.substr(FAVORITE.size()));
         else if (line.rfind(LIBRARY, 0) == 0)
             library_.push_back(line.substr(LIBRARY.size()));
+        else if (line.rfind(TIP, 0) == 0)
+            tips_.insert(line.substr(TIP.size()));
+        else if (line == NO_ASSISTANT)
+            assistant_ = false;
     }
 }
 
@@ -142,6 +180,10 @@ void FileHistory::_write() const
         out << FAVORITE << folder << "\n";
     for (const std::string& folder : library_)
         out << LIBRARY << folder << "\n";
+    for (const std::string& tip : tips_)
+        out << TIP << tip << "\n";
+    if (!assistant_)
+        out << NO_ASSISTANT << "\n";
     out.close();
     if (out)
         std::filesystem::rename(unfinished, path, error);

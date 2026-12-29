@@ -8,6 +8,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 #pragma once
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -16,7 +17,7 @@ namespace mujoco_stage
 
 /**
  * @brief The FileHistory class keeps the files that were opened or saved, and the favorite folders, for the File menu and
- *        its dialog, and the folders of the Library panel. They are kept in a file only if set_file() is called.
+ *        its dialog, the folders of the Library panel, and what the assistant remembers. They are kept in a file only if set_file() is called.
  *
  * All its functions can be called from any thread. No other lock is taken while its mutex is held.
  */
@@ -36,6 +37,11 @@ public:
     std::vector<std::string> recent() const;
     std::vector<std::string> favorites() const;
     std::vector<std::string> library_folders() const;
+    // The assistant of the GUI: the tips that it already gave, and whether the user wants it
+    void add_tip(const std::string& id);
+    std::set<std::string> tips() const;
+    void set_assistant(const bool& flag);
+    bool assistant() const;
 
     static std::string absolute_path(const std::string& path);  // as those of the lists
 
@@ -43,6 +49,8 @@ private:
     mutable std::mutex mutex_;
     std::string file_;
     std::vector<std::string> recent_, favorites_, library_;
+    std::set<std::string> tips_;
+    bool assistant_ = true;
 
     void _read();
     void _write() const;

@@ -29,6 +29,8 @@ library, a quadruped (with the IMU of its model), a rangefinder, a camera, and a
     or a sensor in its panel to plot it too.
   - Messages panel: what happened, given by the program with log_message(), the window and MuJoCo. Drop the
     crate from the table to see a warning.
+  - Cappy, the capybara in the corner of the 3D view: it says some of the messages of the program, given with
+    show_assistant_message(). A click on it gives a tip. If you do not see it, make the window larger: it needs some room.
   - Visualization panel: contact forces, joint axes, frames, labels, ...
   - Menu bar: pause, step and reset the simulation (or Space, Right and Backspace), and look
     through the camera of the scene (Camera menu), or see its images in a window (View > Camera windows).
@@ -113,6 +115,7 @@ int main()
     sim.load_model(scene.build());
     sim.reset_simulation("home");  // every robot at its home configuration, where it was placed
     sim.set_site_frame_view(false);
+    sim.set_panel_visible(Simulator::PANEL::ASSISTANT, true);  // Cappy: only an editor has it from the start
     sim.start_simulation();
 
     const VectorXd q_arm_home = sim.get_joint_positions(arm.joint_names);
@@ -140,7 +143,7 @@ int main()
         // A message when something happens, not in each iteration
         const bool on_table = sim.get_body_pose("crate").translation().q(3) > 0.4;
         if (crate_on_table && !on_table)
-            sim.log_message("The crate fell off the table", Simulator::MESSAGE::WARNING);
+            sim.show_assistant_message("The crate fell off the table", Simulator::MESSAGE::WARNING);
         crate_on_table = on_table;
 
         clock.update_and_sleep();

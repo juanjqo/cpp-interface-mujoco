@@ -11,6 +11,7 @@ Solar system example: the Sun and its eight planets, with Newton's law of univer
 They are free bodies in a scene without gravity. set_base_twist() gives each planet the speed that it has where it is closest to the
 Sun, and from then on, only the attraction of all the others acts on it: F = G*m1*m2/d^2, with set_external_wrench(). The masses, the
 distances and the speeds are the real ones. The program measures the year of each planet, and compares it with the real one.
+Cappy, the capybara of the GUI, tells them, dressed as Newton.
 
 The lines are the ellipses of Kepler, drawn before the simulation starts. Nothing makes the planets follow them, but they do.
 
@@ -360,6 +361,7 @@ int main(int argc, char** argv)
         for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,
                                   PANEL::PROFILER, PANEL::PLOTS})
             sim.set_panel_visible(panel, false);
+        sim.set_panel_visible(PANEL::ASSISTANT, true);
         if (!classic && Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
         {
             sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);
@@ -387,6 +389,10 @@ int main(int argc, char** argv)
             std::cout << text << std::endl;
             sim.log_message(text);
         };
+        auto say = [&](const std::string& text) {  // Cappy, the capybara of the GUI, says it too
+            std::cout << text << std::endl;
+            sim.show_assistant_message(text, Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON);
+        };
         auto days_text = [](const double& days) {
             std::ostringstream text;
             text << std::fixed << std::setprecision(1) << days << " days";
@@ -394,6 +400,8 @@ int main(int argc, char** argv)
         };
         log("Real: G, the masses, the distances and the speeds at the start. One second is " + days_text(DAYS_PER_SECOND));
         log("Not real: the drawing. It shows the square roots of the distances and of the sizes");
+        say("Only Newton's law of gravitation moves the planets. The lines are the ellipses of Kepler: nothing makes the planets "
+            "follow them, but they do");
 
         // How much each planet has turned around the Sun, to measure its year: until it completes the first turn
         std::vector<double> turned, previous;
@@ -434,7 +442,7 @@ int main(int argc, char** argv)
                 turned[k] += std::remainder(angle - previous[k], 2*M_PI);
                 previous[k] = angle;
                 if (turned[k] >= 2*M_PI)
-                    log("A year of " + PLANETS[k].name + ": " + days_text(DAYS_PER_SECOND*previous_time) + " (real: "
+                    say("A year of " + PLANETS[k].name + ": " + days_text(DAYS_PER_SECOND*previous_time) + " (real: "
                         + days_text(PLANETS[k].year) + ")");
             }
             clock.update_and_sleep();

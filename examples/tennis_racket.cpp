@@ -18,7 +18,7 @@ the vertical one, and the stick with a ball shows that axis:
 It looks as if it broke the laws of mechanics, but it is what they say: the equations of Euler for a rigid body, I*w' = (I*w) x w.
 A rotation about the intermediate axis is unstable, so the smallest deviation from it (here, 0.2 degrees) grows until the racket turns
 over. The angular momentum does not change: it is the racket that turns around it. The program measures the time between two turns, and
-compares it with the exact solution of those equations.
+compares it with the exact solution of those equations. Cappy, the capybara of the GUI, tells what happens, dressed as Newton.
 
 The integrator matters here: RK4, with set_integrator(). The other ones are better for robots with contacts, but the angular momentum of a body that turns
 freely slowly changes with them (17% in one minute, in a similar case).
@@ -201,15 +201,17 @@ int main()
         sim.load_model(build_scene());
         sim.set_integrator(SceneBuilder::INTEGRATOR::RK4);
         using PANEL = Simulator::PANEL;
-        for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION, PANEL::PROFILER})
+        for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION, PANEL::PROFILER,
+                                  PANEL::MESSAGES})
             sim.set_panel_visible(panel, false);
+        sim.set_panel_visible(PANEL::ASSISTANT, true);
         if (Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
         {
             sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);
             sim.set_image_renderer(Simulator::RENDERER::FILAMENT);
         }
         Simulator::CameraView view;
-        view.target = 0.10*k_;
+        view.target = -0.30*i_ + 0.10*k_;  // the rackets are a bit to the right: Cappy is at the left
         view.distance = 1.55;
         view.azimuth = 90;
         view.elevation = -12;
@@ -234,6 +236,9 @@ int main()
             std::cout << text << std::endl;
             sim.log_message(text);
         };
+        auto say = [&](const std::string& text) {  // Cappy, the capybara of the GUI
+            sim.show_assistant_message(text, Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON);
+        };
         auto seconds = [](const double& t) {
             std::ostringstream text;
             text << std::fixed << std::setprecision(3) << t << " s";
@@ -241,6 +246,7 @@ int main()
         };
         start();
         log("There is no gravity, and nothing touches the rackets. They only differ in the axis about which they started to turn");
+        say("Watch the racket in the middle!");
         const double theory = time_between_flips(initial_velocity(RACKETS.at(1)));
 
         // The speed about the axis of each racket changes its sign when the racket turns over
@@ -274,10 +280,16 @@ int main()
                     first[k] = when;
                     log("The racket that turns about the axis with the " + RACKETS[k].name
                         + " inertia turned over! It is the Dzhanibekov effect, or tennis racket theorem");
+                    say("It turned over! Nothing touched it");
                 }
                 else
-                    log("It turned over " + std::to_string(flips[k]) + " times, once every " + seconds((when - first[k])/(flips[k] - 1))
-                        + " (the equations of Euler: " + seconds(theory) + ")");
+                {
+                    const std::string average = seconds((when - first[k])/(flips[k] - 1));
+                    log("It turned over " + std::to_string(flips[k]) + " times, once every " + average + " (the equations of Euler: "
+                        + seconds(theory) + ")");
+                    if (flips[k] == 3)
+                        say("Once every " + average + ". Euler says " + seconds(theory));
+                }
             }
             previous = speeds;
             sim.plot("speed about the axis (rad/s). Inertia: 0 smallest, 1 intermediate, 2 largest", speeds);

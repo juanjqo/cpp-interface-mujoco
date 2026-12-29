@@ -248,7 +248,8 @@ public:
         MESSAGES,
         LIBRARY,  ///< the objects of SceneBuilder::add_asset() the models of add_library_folder() and the robots of
                   ///< add_library_robot(), with an image. Only an editor shows it at first
-        PHYSICS   ///< the integrator and the timestep of the model. Only an editor has it (see set_editor_enabled())
+        PHYSICS,  ///< the integrator and the timestep of the model. Only an editor has it (see set_editor_enabled())
+        ASSISTANT  ///< Cappy, a capybara over the 3D view that gives tips and explains errors. Only an editor shows it at first
     };
 
     /**
@@ -259,6 +260,18 @@ public:
         INFO,
         WARNING,
         FAILURE
+    };
+
+    /**
+     * @brief The capybaras of Cappy, the assistant of the GUI (see show_assistant_message()).
+     */
+    enum class CAPPY
+    {
+        COFFEE,   ///< with glasses, and a coffee on its head: when it says nothing
+        TIPS,     ///< with a sign that says TIPS
+        NOTES,    ///< with a notebook
+        WARNING,  ///< with a warning sign
+        NEWTON    ///< dressed as Isaac Newton: about physics
     };
 
     /**
@@ -546,6 +559,12 @@ public:
     void set_panel_visible(const PANEL& panel, const bool& flag);
     bool is_panel_visible(const PANEL& panel) const;
     void reset_panels();  // to their places
+    // What Cappy says (see PANEL::ASSISTANT)
+    void show_assistant_message(const std::string& text, const MESSAGE& type = MESSAGE::INFO);  // of the program, from any thread
+    void show_assistant_message(const std::string& text, const MESSAGE& type, const CAPPY& cappy);
+    void show_assistant_tip();  // another one, as a click on it
+    void close_assistant_tip();
+    std::string get_assistant_tip() const;  // empty: nothing
     void select(const std::string& name,  // empty: nothing
                 const SceneBuilder::ELEMENT& type = SceneBuilder::ELEMENT::ANY);
     std::string get_selected_body() const;

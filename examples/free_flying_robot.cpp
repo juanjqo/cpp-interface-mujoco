@@ -202,6 +202,10 @@ int main()
         for (const PANEL panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,
                                   PANEL::PROFILER, PANEL::PLOTS, PANEL::MESSAGES})
             sim.set_panel_visible(panel, false);
+        // Cappy, the capybara of the GUI, tells what happens
+        sim.set_panel_visible(PANEL::ASSISTANT, true);
+        sim.show_assistant_message("The cup flies to the target without touching the spheres. Move one: select it, press W and drag "
+                                   "its arrows", Simulator::MESSAGE::INFO, Simulator::CAPPY::TIPS);
         sim.set_camera_view({0.85*i_ + 0.05*j_ + 0.25*k_, 3.5, 100, -20});
         sim.add_trail_trajectory("path", "coffee_drone", Simulator::TRAIL_SOURCE::BODY, 5000, 0.002, {0.8, 0.1, 0.7, 1});
         sim.set_camera_window("behind_the_cup", true);  // that of "target" is in View > Camera windows
@@ -255,6 +259,8 @@ int main()
             {
                 // No twist satisfies all the constraints, e.g., with the cup between two spheres that were moved: it waits
                 solver = marinholab::solvers::qpoases::Solver();
+                sim.show_assistant_message("The cup has no way to keep its distance from the spheres, so it waits. Move one away",
+                                           Simulator::MESSAGE::WARNING);  // in each step, but Cappy says it once
             }
 
             x = exp(T/2*DQ(uvec))*x;
@@ -266,8 +272,13 @@ int main()
             for (const std::string& obstacle : obstacle_names)
                 closest = std::min(closest, (sim.get_body_pose(obstacle).translation() - x.translation()).vec3().norm());
             if (yerror.norm() < 0.0001 && !at_the_target)
+            {
                 std::cout << "The cup is at the target after " << sim.get_simulation_time() << " s. Its center was never closer than "
                           << closest << " m to that of a sphere (safe distance: " << safe_distances[0] << " m)" << std::endl;
+                sim.show_assistant_message("The coffee is served! The center of the cup was never closer than "
+                                           + std::to_string(static_cast<int>(100*closest)) + " cm to that of a sphere",
+                                           Simulator::MESSAGE::INFO, Simulator::CAPPY::COFFEE);
+            }
             at_the_target = yerror.norm() < 0.0001;
             clock.update_and_sleep();
         }
