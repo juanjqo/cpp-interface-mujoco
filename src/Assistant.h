@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #pragma once
+#include "mujoco_stage/Simulator.h"
 
 #include <map>
 #include <set>
@@ -29,7 +30,7 @@ class Assistant
 {
 public:
     /// The drawings of resources/assistant.rgba, in their order (see tools/assistant/assistant.py). NEWTON is for what is about physics
-    enum class POSE { CALM, TIP, NOTES, WARNING, NEWTON };
+    using CAPPY = Simulator::CAPPY;
 
     /// What the user is doing, in a frame
     struct Situation
@@ -58,7 +59,7 @@ public:
     {
         std::string id;
         std::string text;
-        POSE pose = POSE::TIP;
+        CAPPY cappy = CAPPY::TIPS;
         std::string link = {};  // a web page about it, and its text
         std::string link_text = {};
         bool is_warning = false;    // an error, or a warning
@@ -74,7 +75,7 @@ public:
     void update(const Situation& situation);  // each frame
     /// An error or a warning. It says something only if it can explain it
     void explain(const std::string& error);
-    void say(const std::string& text, const POSE& pose);  // a message of the program
+    void say(const std::string& text, const CAPPY& cappy, const bool& is_warning);  // a message of the program
     void click();  // on it: opens the tip if it is shrunk, or asks for another one
     void next();   // the user asks for a tip: the first ones are about what they are doing
     void close();

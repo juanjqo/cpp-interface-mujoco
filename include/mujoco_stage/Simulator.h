@@ -263,6 +263,18 @@ public:
     };
 
     /**
+     * @brief The capybaras of Cappy, the assistant of the GUI (see show_assistant_message()).
+     */
+    enum class CAPPY
+    {
+        COFFEE,   ///< with glasses, and a coffee on its head: when it says nothing
+        TIPS,     ///< with a sign that says TIPS
+        NOTES,    ///< with a notebook
+        WARNING,  ///< with a warning sign
+        NEWTON    ///< dressed as Isaac Newton: about physics
+    };
+
+    /**
      * @brief A message of the Messages panel (see get_messages()).
      */
     struct LogMessage
@@ -549,6 +561,7 @@ public:
     void reset_panels();  // to their places
     // What Cappy says (see PANEL::ASSISTANT)
     void show_assistant_message(const std::string& text, const MESSAGE& type = MESSAGE::INFO);  // of the program, from any thread
+    void show_assistant_message(const std::string& text, const MESSAGE& type, const CAPPY& cappy);
     void show_assistant_tip();  // another one, as a click on it
     void close_assistant_tip();
     std::string get_assistant_tip() const;  // empty: nothing

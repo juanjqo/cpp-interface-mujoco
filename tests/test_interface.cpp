@@ -8998,13 +8998,13 @@ static void assistant_tips()
     assistant.explain("Another error");
     CHECK(says(""));
     assistant.explain(unstable);
-    CHECK(says("unstable") && assistant.tip().is_warning && assistant.tip().pose == Assistant::POSE::NEWTON);  // it is about physics
-    assistant.say("A message", Assistant::POSE::NOTES);
-    CHECK(says("program") && !assistant.tip().is_warning);
-    assistant.say("A warning", Assistant::POSE::WARNING);
-    CHECK(says("program") && assistant.tip().is_warning);
+    CHECK(says("unstable") && assistant.tip().is_warning && assistant.tip().cappy == Assistant::CAPPY::NEWTON);  // it is about physics
+    assistant.say("A message", Assistant::CAPPY::WARNING, false);
+    CHECK(says("program") && !assistant.tip().is_warning && assistant.tip().cappy == Assistant::CAPPY::WARNING);
+    assistant.say("A warning", Assistant::CAPPY::NEWTON, true);
+    CHECK(says("program") && assistant.tip().is_warning && assistant.tip().cappy == Assistant::CAPPY::NEWTON);
     assistant.explain("Error: repeated name 'a' in body");
-    CHECK(says("repeated_name") && assistant.tip().is_warning && assistant.tip().pose == Assistant::POSE::WARNING);
+    CHECK(says("repeated_name") && assistant.tip().is_warning && assistant.tip().cappy == Assistant::CAPPY::WARNING);
     advance(Assistant::WAIT + 1);
     assistant.explain(unstable);
     CHECK(says("unstable"));
@@ -9170,6 +9170,18 @@ static void assistant_in_window()
         }
         CHECK(mi.get_assistant_tip().empty());
         CHECK(count("100% close to the wall") == 21);
+        // The program can choose the capybara, and it changes with the same text
+        for (const auto cappy : {Simulator::CAPPY::COFFEE, Simulator::CAPPY::TIPS, Simulator::CAPPY::NOTES, Simulator::CAPPY::WARNING,
+                                 Simulator::CAPPY::NEWTON})
+        {
+            mi.show_assistant_message("The energy is conserved", Simulator::MESSAGE::INFO, cappy);
+            show_for(mi, 0.1);
+            CHECK(mi.get_assistant_tip() == "The energy is conserved");
+            mi.close_assistant_tip();
+        }
+        CHECK(count("The energy is conserved") == 5);
+        CHECK(mi.get_messages().back().type == Simulator::MESSAGE::INFO);
+        CHECK_THROWS(std::invalid_argument, mi.show_assistant_message("", Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON));
         // Those of the panel are not for it
         mi.log_message("Only in the panel", Simulator::MESSAGE::WARNING);
         show_for(mi, 0.1);

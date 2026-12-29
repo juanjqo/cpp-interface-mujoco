@@ -6138,9 +6138,9 @@ public:
     /**
      * @brief _log_message keeps a message of the program, also in the recording of the simulation.
      */
-    void _log_message(const std::string& text, const MESSAGE& type, const bool& for_assistant)
+    void _log_message(const std::string& text, const MESSAGE& type, const std::optional<CAPPY>& cappy = std::nullopt)
     {
-        messages_.add(type, text, "", false, for_assistant);
+        messages_.add(type, text, "", false, cappy);
         if (const auto recorder = _state_recorder())
         {
             ByteWriter bytes;
@@ -11213,7 +11213,7 @@ void Simulator::set_panel_visible([[maybe_unused]] const PANEL& panel, [[maybe_u
 /**
  * @brief Make Cappy, the assistant of the GUI, say something, e.g., when an event happens in the program
  * @param text The message.
- * @param type INFO, or WARNING and FAILURE, with which it shows a warning sign.
+ * @param type INFO, with which it has a notebook, or WARNING and FAILURE, with which it has a warning sign.
  *
  * The message is also in the Messages panel, as those of log_message(), so it is not lost if Cappy is not shown, or in HEADLESS mode.
  * Cappy is not shown unless the program asks for it (see set_panel_visible() and PANEL::ASSISTANT): this function does not do it.
@@ -11237,9 +11237,27 @@ void Simulator::set_panel_visible([[maybe_unused]] const PANEL& panel, [[maybe_u
  */
 void Simulator::show_assistant_message(const std::string& text, const MESSAGE& type)
 {
+    show_assistant_message(text, type, type == MESSAGE::INFO ? CAPPY::NOTES : CAPPY::WARNING);
+}
+
+/**
+ * @brief Make Cappy, the assistant of the GUI, say something, with the capybara that the program chooses
+ * @param text The message.
+ * @param type INFO, WARNING or FAILURE: its color in the Messages panel, and the small cloud has a "!" if it is not INFO.
+ * @param cappy The capybara, e.g., NEWTON for a message about physics.
+ *
+ * Example usage:
+ * @code
+ * sim.show_assistant_message("The energy is conserved", Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON);
+ * @endcode
+ *
+ * @throws std::invalid_argument If the text is empty
+ */
+void Simulator::show_assistant_message(const std::string& text, const MESSAGE& type, const CAPPY& cappy)
+{
     if (text.empty())
         throw std::invalid_argument("Bad call in Simulator::show_assistant_message. The text is empty.");
-    impl_->_log_message(text, type, true);
+    impl_->_log_message(text, type, cappy);
 }
 
 /**
@@ -11328,7 +11346,7 @@ bool Simulator::is_panel_visible([[maybe_unused]] const PANEL& panel) const
  */
 void Simulator::log_message(const std::string& text, const MESSAGE& type)
 {
-    impl_->_log_message(text, type, false);
+    impl_->_log_message(text, type);
 }
 
 /**

@@ -392,6 +392,13 @@ if (distance < 0.05)
     sim.show_assistant_message("The robot is very close to the wall", Simulator::MESSAGE::WARNING);   // or INFO, or FAILURE
 ```
 
+The type chooses the capybara: with a notebook for `INFO`, and with a warning sign for the others. You can also choose it, among `COFFEE`,
+`TIPS`, `NOTES`, `WARNING` and `NEWTON`:
+
+```cpp
+sim.show_assistant_message("The energy is conserved", Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON);
+```
+
 The message is also in the [Messages](#messages) panel, so it is not lost if Cappy is hidden. As `log_message()`, it can be called from any
 thread and in each iteration of a controller: Cappy says it once, and again only if it stops for some seconds.
 

@@ -8382,8 +8382,8 @@ void MujocoGui::_update_assistant(const Frame& frame)
     {
         if (entry.id <= assistant_message_)
             continue;
-        if (entry.for_assistant)
-            assistant_.say(entry.text, entry.type == MESSAGE::INFO ? Assistant::POSE::NOTES : Assistant::POSE::WARNING);
+        if (entry.cappy)
+            assistant_.say(entry.text, *entry.cappy, entry.type != MESSAGE::INFO);
         else if (entry.type != MESSAGE::INFO)
             assistant_.explain(entry.text + "\n" + entry.details);
     }
@@ -8438,7 +8438,7 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
         const float jump = spoken < 0.45 ? 0.9f * room * static_cast<float>(std::sin(IM_PI * spoken / 0.45)) : 0.0f;
         const float drawn[2] = {size.x, size.y * (0.985f + breath)};
         const float place[2] = {corner.x, corner.y + size.y - drawn[1] - jump};
-        const int pose = std::min(static_cast<int>(tip.text.empty() ? Assistant::POSE::CALM : tip.pose), POSES - 1);
+        const int pose = std::min(static_cast<int>(tip.text.empty() ? Assistant::CAPPY::COFFEE : tip.cappy), POSES - 1);
         auto draw = [&](const int& column) {
             const float part[4] = {column * IMAGE_WIDTH + 0.5f, 0, (column + 1) * IMAGE_WIDTH - 0.5f, IMAGE_HEIGHT};
             _draw_embedded(assistant_image_, mujoco_stage_assistant, (POSES + 1) * IMAGE_WIDTH, IMAGE_HEIGHT, part, place, drawn);

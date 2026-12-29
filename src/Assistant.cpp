@@ -15,7 +15,7 @@ namespace mujoco_stage
 
 namespace
 {
-using POSE = Assistant::POSE;
+using CAPPY = Assistant::CAPPY;
 using Situation = Assistant::Situation;
 
 struct SituationTip
@@ -29,38 +29,38 @@ struct SituationTip
 const std::vector<SituationTip>& situation_tips()
 {
     static const std::vector<SituationTip> tips = {
-        {{"empty_scene", "The scene is empty. Double-click an object of the Library panel to add it, or drag it to the floor.", POSE::TIP},
+        {{"empty_scene", "The scene is empty. Double-click an object of the Library panel to add it, or drag it to the floor.", CAPPY::TIPS},
          [](const Situation& s) { return s.bodies == 0 && !s.replaying; }, 2},
         {{"slow", "The simulation runs slower than real time. The Profiler panel shows what takes the longest. Fewer contacts or "
-                  "simpler collision meshes usually help.", POSE::NEWTON},
+                  "simpler collision meshes usually help.", CAPPY::NEWTON},
          [](const Situation& s) { return s.running && !s.replaying && s.simulation_time > 1 && s.real_time_factor > 0
                                          && s.real_time_factor < 0.8; }, 5},
         {{"fixed_body", "This object does not fall because it is fixed. To let the physics move it, choose the type Free in the "
-                        "Properties panel.", POSE::NEWTON},
+                        "Properties panel.", CAPPY::NEWTON},
          [](const Situation& s) { return s.running && !s.replaying && s.selected_fixed; }, 3},
-        {{"play", "Press Space to start the simulation, and see what your objects do. Backspace takes them back to the start.", POSE::TIP},
+        {{"play", "Press Space to start the simulation, and see what your objects do. Backspace takes them back to the start.", CAPPY::TIPS},
          [](const Situation& s) { return !s.running && !s.replaying && s.added > 0 && s.simulation_time == 0; }, 8},
-        {{"tools", "Press W to move the selected object, E to rotate it, and F to look at it closely.", POSE::TIP},
+        {{"tools", "Press W to move the selected object, E to rotate it, and F to look at it closely.", CAPPY::TIPS},
          [](const Situation& s) { return !s.running && !s.replaying && s.selected; }, 4},
         {{"perturb", "While the simulation runs, you can pull the selected object: hold Ctrl and drag it with the right button. "
-                     "The left button turns it.", POSE::NEWTON},
+                     "The left button turns it.", CAPPY::NEWTON},
          [](const Situation& s) { return s.running && !s.replaying && s.selected_moves; }, 3},
-        {{"save", "You have changes that are not saved. Ctrl+S saves the scene in a file.", POSE::NOTES},
+        {{"save", "You have changes that are not saved. Ctrl+S saves the scene in a file.", CAPPY::NOTES},
          [](const Situation& s) { return s.modified && s.added > 0; }, 180},
-        {{"plot_sensors", "This scene has sensors. Right-click one in the Scene panel and choose Plot, to see its values over time.", POSE::NOTES},
+        {{"plot_sensors", "This scene has sensors. Right-click one in the Scene panel and choose Plot, to see its values over time.", CAPPY::NOTES},
          [](const Situation& s) { return s.sensors > 0 && !s.plots && s.running; }, 5},
-        {{"realistic", "For better images, try the last button above the 3D view: it draws the scene with a physically based renderer.", POSE::TIP},
+        {{"realistic", "For better images, try the last button above the 3D view: it draws the scene with a physically based renderer.", CAPPY::TIPS},
          [](const Situation& s) { return s.realistic_available && s.added >= 3; }, 5},
         {{"more_robots", "Do you need more robots? MuJoCo Menagerie has many: arms, hands, quadrupeds, humanoids... Download it, and choose "
-                         "its folder with Add folder... in the Library panel.", POSE::TIP,
+                         "its folder with Add folder... in the Library panel.", CAPPY::TIPS,
           "https://github.com/google-deepmind/mujoco_menagerie", "Get mujoco_menagerie"},
          [](const Situation& s) { return s.without_menagerie && !s.running && !s.replaying; }, 20},
         {{"more_assets", "Do you need more objects? mujoco_stage_assets has furniture, tools, valves, a kitchen, a plant... Download it, and "
-                         "choose its folder with Add folder... in the Library panel.", POSE::TIP,
+                         "choose its folder with Add folder... in the Library panel.", CAPPY::TIPS,
           "https://github.com/juanjqo/mujoco_stage_assets", "Get mujoco_stage_assets"},
          [](const Situation& s) { return s.without_more_assets && !s.running && !s.replaying; }, 20},
         {{"documentation", "The documentation of mujoco_stage has a guide of this window, tutorials, examples, and all the functions to do "
-                           "the same from your code.", POSE::NOTES, "https://juanjqo.github.io/mujoco_stage/", "Open the documentation"},
+                           "the same from your code.", CAPPY::NOTES, "https://juanjqo.github.io/mujoco_stage/", "Open the documentation"},
          [](const Situation& s) { return !s.running && !s.replaying; }, 120},
     };
     return tips;
@@ -70,12 +70,12 @@ const std::vector<SituationTip>& situation_tips()
 const std::vector<Assistant::Tip>& other_tips()
 {
     static const std::vector<Assistant::Tip> tips = {
-        {"undo", "Ctrl+Z undoes the last change, and Ctrl+Y does it again. Ctrl+D duplicates the selected object.", POSE::NOTES},
-        {"capture", "F12 saves a screenshot, and F10 starts and stops a video.", POSE::NOTES},
-        {"drop", "You can drop a model on this window, to open it or to add it to the scene.", POSE::TIP},
-        {"folders", "Do you have a folder with models? Add folder... in the Library panel shows them with their images.", POSE::TIP},
-        {"state", "F5 saves the state of the simulation, and F9 goes back to it.", POSE::NOTES},
-        {"record", "Capture > Record the simulation keeps every step. Replay it later from any point of view, also backwards.", POSE::NOTES},
+        {"undo", "Ctrl+Z undoes the last change, and Ctrl+Y does it again. Ctrl+D duplicates the selected object.", CAPPY::NOTES},
+        {"capture", "F12 saves a screenshot, and F10 starts and stops a video.", CAPPY::NOTES},
+        {"drop", "You can drop a model on this window, to open it or to add it to the scene.", CAPPY::TIPS},
+        {"folders", "Do you have a folder with models? Add folder... in the Library panel shows them with their images.", CAPPY::TIPS},
+        {"state", "F5 saves the state of the simulation, and F9 goes back to it.", CAPPY::NOTES},
+        {"record", "Capture > Record the simulation keeps every step. Replay it later from any point of view, also backwards.", CAPPY::NOTES},
     };
     return tips;
 }
@@ -85,18 +85,18 @@ const std::vector<std::pair<const char*, Assistant::Tip>>& known_errors()
 {
     static const std::vector<std::pair<const char*, Assistant::Tip>> errors = {
         {"huge value in Q", {"unstable", "The simulation became unstable: something moves too fast. Try a shorter timestep "
-                                         "in the Physics panel, and check that no object starts inside another one.", POSE::NEWTON}},
+                                         "in the Physics panel, and check that no object starts inside another one.", CAPPY::NEWTON}},
         {"mass and inertia of moving bodies", {"no_mass", "A body that moves has no mass. In the file, give it a geometry, or a mass with "
-                                                          "<inertial>.", POSE::NEWTON}},
+                                                          "<inertial>.", CAPPY::NEWTON}},
         {"inertia must satisfy", {"inertia", "The inertia of a body is not possible in the real world. Check its <inertial>, or add "
-                                             "balanceinertia=\"true\" to <compiler> to correct it.", POSE::NEWTON}},
-        {"repeated name", {"repeated_name", "Two elements of the same type have the same name. Rename one of them in the file.", POSE::WARNING}},
+                                             "balanceinertia=\"true\" to <compiler> to correct it.", CAPPY::NEWTON}},
+        {"repeated name", {"repeated_name", "Two elements of the same type have the same name. Rename one of them in the file.", CAPPY::WARNING}},
         {"Error opening file", {"missing_file", "The model needs a file that was not found. Its meshes and images are looked for in the folder of "
-                                                "the model, or in the meshdir and texturedir of its <compiler>.", POSE::WARNING}},
+                                                "the model, or in the meshdir and texturedir of its <compiler>.", CAPPY::WARNING}},
         {"Schema violation", {"schema", "MuJoCo does not know something that is written in the file. The details of the message have its line: "
-                                        "it is often a spelling mistake.", POSE::WARNING}},
-        {"XML parse error", {"xml", "The file is not valid XML. Look for a tag that is not closed near the line of the message.", POSE::WARNING}},
-        {"unknown transmission target", {"actuator", "An actuator is for a joint that does not exist. Check the name of the joint.", POSE::WARNING}},
+                                        "it is often a spelling mistake.", CAPPY::WARNING}},
+        {"XML parse error", {"xml", "The file is not valid XML. Look for a tag that is not closed near the line of the message.", CAPPY::WARNING}},
+        {"unknown transmission target", {"actuator", "An actuator is for a joint that does not exist. Check the name of the joint.", CAPPY::WARNING}},
     };
     return errors;
 }
@@ -176,10 +176,10 @@ void Assistant::explain(const std::string& error)
     }
 }
 
-void Assistant::say(const std::string& text, const POSE& pose)
+void Assistant::say(const std::string& text, const CAPPY& cappy, const bool& is_warning)
 {
-    _say({"program", text, pose}, false);
-    tip_.is_warning = pose == POSE::WARNING;
+    _say({"program", text, cappy}, false);
+    tip_.is_warning = is_warning;
 }
 
 void Assistant::click()
