@@ -15,6 +15,21 @@ html[data-theme="light"] {
   object-fit: cover;
 }
 
+/* The link to an example that runs in the browser, over that of its card */
+.sd-card a.live {
+  position: relative;
+  z-index: 2;
+  display: inline-block;
+  padding: 0.35rem 0.9rem;
+  border-radius: 0.4rem;
+  background: #0b6e99;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.sd-card a.live:hover { background: #095a7d; }
+
 /* The capybaras: at the right of an introduction, and of the notices */
 img.capybara {
   float: right;

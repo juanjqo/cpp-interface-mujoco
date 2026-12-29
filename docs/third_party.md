@@ -34,6 +34,11 @@ The [realistic images](gui.md#realistic-images), if the library was built with t
 [Filament](https://github.com/google/filament) (Apache-2.0), through the library `libmujoco_filament.so` of the official release
 of MuJoCo, which is installed with this one, with its license and the notices of its dependencies.
 
+The [live examples](https://juanjqo.github.io/mujoco_stage/live/tennis_racket.html) of the web page run MuJoCo in the browser, with
+its official package, and draw the scene with [three.js](https://threejs.org) (MIT). Both are downloaded when the page is built, and
+their licenses are [published with it](https://github.com/juanjqo/mujoco_stage/blob/main/docs/live/licenses.txt). They are not part of
+the library.
+
 The installation includes the licenses, in `share/doc/mujoco_stage`: those of this library, and those
 of MuJoCo and of the libraries built into it (`third_party/`: libccd, LodePNG, MarchingCubeCpp, miniz, Qhull,
 tinyobjloader and TinyXML-2), of the libraries and the font of the GUI, and of the G1 model.

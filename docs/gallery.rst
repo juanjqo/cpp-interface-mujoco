@@ -55,6 +55,10 @@ They are built with the library, in ``build/examples``. These are some of them: 
 
       The Dzhanibekov effect: the racket in the middle turns over again and again, although nothing touches it.
 
+      .. raw:: html
+
+         <a class="live" href="live/tennis_racket.html">Try it live in your browser</a>
+
    .. grid-item-card:: christmas
       :img-top: _static/christmas.jpg
       :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/christmas.cpp

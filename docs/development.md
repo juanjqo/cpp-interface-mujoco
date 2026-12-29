@@ -20,12 +20,17 @@ leaves out the tests that open a window: they have not been run there yet.
 
 ## Building the web page
 
-The web page, [juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/), is updated on every push to `main`. It has two
+The web page, [juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/), is updated on every push to `main`. It has three
 parts:
 
 - **The guides**, made with [Sphinx](https://www.sphinx-doc.org) from the Markdown files of `docs`, which are also read on GitHub. The
   pages that are only in the web page, such as the main one and the gallery of examples, are the `.rst` files.
 - **The API reference**, made with [Doxygen](https://www.doxygen.nl) from the comments in the code.
+
+- **The live examples**, in `docs/live`: pages that simulate a scene in the browser, with the
+  [official package of MuJoCo](https://www.npmjs.com/package/@mujoco/mujoco) for it, and draw it with [three.js](https://threejs.org).
+  The scene is the file that **File > Save** writes. `docs/live/get_packages.sh` downloads both packages, with fixed versions. The
+  version of MuJoCo should be that of the library.
 
 To build it locally (it does not need CMake or the dependencies of the library):
 

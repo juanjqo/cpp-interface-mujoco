@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The tennis racket theorem, live - mujoco_stage</title>
+<meta name="description" content="The Dzhanibekov effect, simulated in your browser with MuJoCo: a racket turns over again and again, although nothing touches it.">
+<link rel="icon" href="../_static/logo_small.png">
+<link rel="stylesheet" href="tennis_racket.css">
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/three.module.js",
+  "three/addons/": "./vendor/three/addons/",
+  "mujoco": "./vendor/mujoco/mujoco.js"
+} }
+</script>
+<script type="module" src="tennis_racket.js"></script>
+</head>
+<body>
+<header>
+  <a href="../index.html">mujoco_stage</a>
+  <a href="https://github.com/juanjqo/mujoco_stage/blob/main/examples/tennis_racket.cpp">The C++ example</a>
+</header>
+<main>
+  <section class="stage">
+    <canvas id="view" aria-label="Three tennis rackets that turn in the air. Click one to tap it"></canvas>
+    <div id="names" aria-hidden="true"></div>
+    <div class="intro">
+      <h1>Why does the middle racket turn over?</h1>
+      <p>There is no gravity, and nothing touches them. They only spin about different axes. Click one to tap it.</p>
+    </div>
+    <p id="state" role="status">Loading MuJoCo...</p>
+    <figure class="newton">
+      <p id="speech" aria-live="polite">Watch the racket in the middle!</p>
+      <img src="../_static/capybaras/newton.webp" alt="A capybara dressed as Newton" width="342" height="560">
+    </figure>
+  </section>
+  <section class="plots" aria-label="Speed of each racket about the axis of its stick, in turns per second">
+    <div class="plot"><h2>Smallest inertia</h2><output></output><canvas></canvas></div>
+    <div class="plot"><h2>Intermediate inertia</h2><output></output><canvas></canvas></div>
+    <div class="plot"><h2>Largest inertia</h2><output></output><canvas></canvas></div>
+  </section>
+  <section class="controls">
+    <button id="play" class="main" disabled>Pause</button>
+    <button id="reset" disabled>Start again</button>
+    <label>Spin <input id="spin" type="range" min="0.5" max="2" step="0.1" value="1"><output id="spin_text"></output></label>
+    <label>Tilt at the start <input id="tilt" type="range" min="0.1" max="5" step="0.1" value="0.2"><output id="tilt_text"></output></label>
+    <label><input id="slow" type="checkbox"> Slow motion</label>
+    <p id="flips"></p>
+  </section>
+</main>
+<footer>
+  <a href="licenses.txt">Made with MuJoCo and three.js</a>. Capybara by Camila Andrea Quiroz Omana,
+  <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>
+</footer>
+</body>
+</html>
