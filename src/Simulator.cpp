@@ -480,7 +480,8 @@ public:
     // the frames. And the last versions in the recording, protected by physics_mutex_.
     std::atomic<long> drawings_version_{0}, frame_poses_version_{0};
     long recorded_drawings_ = -1, recorded_frame_poses_ = -1, recorded_smokes_ = -1, recorded_vectors_ = -1, recorded_words_ = -1,
-         recorded_looks_ = -1, recorded_postures_ = -1;  // their versions
+         recorded_looks_ = -1, recorded_postures_ = -1, recorded_points_version_ = -1;  // their versions
+    std::map<std::string, long> recorded_points_;  // the id of those of each cloud that were recorded last
 
     // The recording that is replayed instead of simulating (load_state_recording()). The main thread changes the pointer,
     // with physics_mutex_, which protects all of them.
@@ -504,7 +505,8 @@ public:
     std::atomic<double> replay_speed_{1};
     std::atomic<double> replay_timestep_{0};
     // The names that are of the recording: those of the program are ignored
-    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones, ghosts; };
+    std::map<std::string, int> replay_clouds_;  // the index of the points of each cloud of replay_smokes_
+    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones, ghosts, clouds; };
     ReplayNames replay_names_;
     std::mutex replay_names_mutex_;  // a leaf
 
@@ -2724,7 +2726,8 @@ public:
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _gui_effects(particles_.smokes()),
                                              _gui_effects(particles_.lasers()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
-                                             _gui_annotations(particles_.zones()), _gui_annotations(particles_.ghosts()), _is_recording(),
+                                             _gui_annotations(particles_.zones()), _gui_annotations(particles_.ghosts()),
+                                             _gui_annotations(particles_.clouds()), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
@@ -3647,7 +3650,7 @@ public:
         return trajectories;
     }
 
-    // The arrows, the texts, the zones or the ghosts
+    // The arrows, the texts, the zones, the ghosts or the point clouds
     template<typename T>
     static std::vector<MujocoGui::Effect> _gui_annotations(const std::map<std::string, T>& annotations)
     {
@@ -5973,11 +5976,50 @@ public:
         return result;
     }
 
+    static constexpr Eigen::Index MAX_CLOUD_POINTS = 1000000;
+
     static std::array<float, 4> _color(const Vector4d& rgba, const std::string& function_name)
     {
         if (!rgba.allFinite() || rgba.minCoeff() < 0 || rgba.maxCoeff() > 1)
             throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
         return {static_cast<float>(rgba(0)), static_cast<float>(rgba(1)), static_cast<float>(rgba(2)), static_cast<float>(rgba(3))};
+    }
+
+    // The points of a cloud, without those that are not finite
+    static PointDataPtr _points(const Eigen::Matrix3Xd& points, const Eigen::Matrix3Xd& colors, const std::string& function_name)
+    {
+        if (points.cols() > MAX_CLOUD_POINTS)
+            throw std::invalid_argument(function_name + ". There are too many points: at most " + std::to_string(MAX_CLOUD_POINTS)
+                                        + " are drawn.");
+        if (colors.cols() != 0 && colors.cols() != points.cols())
+            throw std::invalid_argument(function_name + ". There must be a color per point: there are "
+                                        + std::to_string(points.cols()) + " points and " + std::to_string(colors.cols())
+                                        + " colors.");
+        if (colors.cols() != 0 && (!colors.allFinite() || colors.minCoeff() < 0 || colors.maxCoeff() > 1))
+            throw std::invalid_argument(function_name + ". The colors must be between 0 and 1.");
+        auto data = std::make_shared<PointData>();
+        data->positions.reserve(static_cast<std::size_t>(points.size()));
+        data->colors.reserve(static_cast<std::size_t>(colors.size()));
+        for (Eigen::Index i = 0; i < points.cols(); i++)
+        {
+            const Eigen::Vector3f p = points.col(i).cast<float>();
+            if (!p.allFinite())
+                continue;
+            for (int k = 0; k < 3; k++)
+                data->positions.push_back(p(k));
+            for (int k = 0; k < 3 && colors.cols() != 0; k++)
+                data->colors.push_back(static_cast<std::uint8_t>(255*colors(k, i) + 0.5));
+        }
+        return data;
+    }
+
+    Particles::Cloud _cloud(const std::string& name, const std::string& function_name)
+    {
+        const auto clouds = particles_.clouds();
+        const auto it = clouds.find(name);
+        if (it == clouds.end())
+            throw std::runtime_error(function_name + ". The point cloud \"" + name + "\" does not exist.");
+        return it->second;
     }
 
     Particles::Ghost _ghost(const std::string& name, const std::string& function_name)
@@ -6322,7 +6364,9 @@ public:
 
         std::lock_guard<std::mutex> lock(physics_mutex_);
         auto recorder = std::make_shared<StateRecorder>(file, m_, std::move(model));
-        recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = recorded_vectors_ = recorded_words_ = recorded_looks_ = recorded_postures_ = -1;
+        recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = recorded_vectors_ = recorded_words_ = recorded_looks_ = recorded_postures_
+            = recorded_points_version_ = -1;
+        recorded_points_.clear();
         std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
         state_recorder_ = std::move(recorder);
         state_recording_error_.clear();
@@ -6460,10 +6504,21 @@ public:
     {
         const long smokes_version = particles_.version(), vectors_version = particles_.vectors_version(),
                    words_version = particles_.words_version(), looks_version = particles_.looks_version(),
-                   postures_version = particles_.postures_version();
+                   postures_version = particles_.postures_version(), points_version = particles_.points_version();
         // What changes at every step is recorded in the order of the names, those of smokes_version. If the program added or removed
         // something meanwhile, it is recorded at the next step, with the new names
         auto same_names = [&]() { return particles_.version() == smokes_version; };
+        // The points of the clouds that have other ones, also if they were added
+        if (recorded_smokes_ != smokes_version || recorded_points_version_ != points_version)
+        {
+            for (const auto& [name, cloud] : particles_.clouds())
+                if (const auto [it, is_new] = recorded_points_.try_emplace(name, 0); is_new || it->second != cloud.points->id)
+                {
+                    it->second = cloud.points->id;
+                    state_recorder_->add_points(name, cloud.points);
+                }
+            recorded_points_version_ = points_version;
+        }
         if (recorded_smokes_ != smokes_version)
         {
             const std::map<std::string, Particles::Smoke> smokes = particles_.smokes();
@@ -6472,8 +6527,9 @@ public:
             const std::map<std::string, Particles::Text> texts = particles_.texts();
             const std::map<std::string, Particles::Zone> zones = particles_.zones();
             const std::map<std::string, Particles::Ghost> ghosts = particles_.ghosts();
+            const std::map<std::string, Particles::Cloud> clouds = particles_.clouds();
             if (!smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || !zones.empty() || !ghosts.empty()
-                || recorded_smokes_ >= 0)
+                || !clouds.empty() || recorded_smokes_ >= 0)
             {
                 ByteWriter w;
                 w.value(static_cast<std::uint64_t>(smokes.size()));
@@ -6549,6 +6605,18 @@ public:
                         w.value(position);
                     }
                     w.value(static_cast<std::uint8_t>(ghost.enabled));
+                }
+                w.value(static_cast<std::uint64_t>(clouds.size()));
+                for (const auto& [name, cloud] : clouds)
+                {
+                    w.text(name);
+                    w.value(static_cast<std::int32_t>(cloud.source));
+                    w.text(cloud.source_name);
+                    w.value(cloud.position);
+                    w.value(cloud.rotation);
+                    w.value(cloud.size);
+                    w.value(cloud.rgba);
+                    w.value(static_cast<std::uint8_t>(cloud.enabled));
                 }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
@@ -6732,7 +6800,7 @@ public:
             // Of the whole recording: those of the program with the same names do not appear before their time
             for (int i = recording->smokes_index(recording->steps()); i >= 0; i--)
             {
-                const auto [smokes, lasers, arrows, texts, zones, ghosts] = _read_smokes(*recording, i);
+                const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds] = _read_smokes(*recording, i);
                 for (const auto& [name, smoke] : smokes)
                     replay_names_.smokes.insert(name);
                 for (const auto& [name, laser] : lasers)
@@ -6745,6 +6813,8 @@ public:
                     replay_names_.zones.insert(name);
                 for (const auto& [name, ghost] : ghosts)
                     replay_names_.ghosts.insert(name);
+                for (const auto& [name, cloud] : clouds)
+                    replay_names_.clouds.insert(name);
             }
         }
         replay_smokes_ = -2;  // none was applied yet
@@ -6854,6 +6924,7 @@ public:
         _apply_replay_words(replay_step_);
         _apply_replay_looks(replay_step_);
         _apply_replay_postures(replay_step_);
+        _apply_replay_points(replay_step_);
         _apply_replay_events(replay_step_, true, true);
     }
 
@@ -6874,7 +6945,7 @@ public:
             return;
         replay_smokes_ = index;
         replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;  // they have those of that moment
-        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names, ghost_names;
+        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names, ghost_names, cloud_names;
         {
             std::lock_guard<std::mutex> lock(replay_names_mutex_);
             smoke_names = replay_names_.smokes;
@@ -6883,8 +6954,9 @@ public:
             text_names = replay_names_.texts;
             zone_names = replay_names_.zones;
             ghost_names = replay_names_.ghosts;
+            cloud_names = replay_names_.clouds;
         }
-        const auto [smokes, lasers, arrows, texts, zones, ghosts] = _read_smokes(*replay_, index);
+        const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds] = _read_smokes(*replay_, index);
         particles_.replace_smokes(smoke_names, smokes);
         particles_.replace_lasers(laser_names, lasers);
         particles_.replace_arrows(arrow_names, arrows);
@@ -6903,6 +6975,10 @@ public:
         replay_ghosts_.clear();
         for (const auto& [name, ghost] : ghosts)
             replay_ghosts_.push_back(name);
+        particles_.replace_clouds(cloud_names, clouds);
+        replay_clouds_.clear();
+        for (const auto& [name, cloud] : clouds)
+            replay_clouds_[name] = -1;
     }
 
     /**
@@ -6994,10 +7070,24 @@ public:
             });
     }
 
-    // The smokes, the lasers, the arrows, the texts, the zones and the ghosts of a recording
+    /**
+     * @brief _apply_replay_points does the same with the points of the clouds.
+     */
+    void _apply_replay_points(const long& step)
+    {
+        for (auto& [name, shown] : replay_clouds_)
+            if (const int index = replay_->points_index(name, step); index >= 0 && index != shown)
+            {
+                shown = index;
+                particles_.set_cloud_points(name, replay_->points(name, index));
+            }
+    }
+
+    // The smokes, the lasers, the arrows, the texts, the zones, the ghosts and the point clouds of a recording
     static std::tuple<std::map<std::string, Particles::Smoke>, std::map<std::string, Particles::Laser>,
                       std::map<std::string, Particles::Arrow>, std::map<std::string, Particles::Text>,
-                      std::map<std::string, Particles::Zone>, std::map<std::string, Particles::Ghost>>
+                      std::map<std::string, Particles::Zone>, std::map<std::string, Particles::Ghost>,
+                      std::map<std::string, Particles::Cloud>>
     _read_smokes(const StateRecording& recording, const int& index)
     {
         std::map<std::string, Particles::Smoke> smokes;
@@ -7006,8 +7096,9 @@ public:
         std::map<std::string, Particles::Text> texts;
         std::map<std::string, Particles::Zone> zones;
         std::map<std::string, Particles::Ghost> ghosts;
+        std::map<std::string, Particles::Cloud> clouds;
         if (index < 0)
-            return {smokes, lasers, arrows, texts, zones, ghosts};
+            return {smokes, lasers, arrows, texts, zones, ghosts, clouds};
         const std::vector<char> bytes = recording.smokes(index);
         ByteReader r(bytes);
         for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -7077,7 +7168,19 @@ public:
             }
             ghost.enabled = r.value<std::uint8_t>() != 0;
         }
-        return {smokes, lasers, arrows, texts, zones, ghosts};
+        for (std::uint64_t n = r.at_end() ? 0 : r.value<std::uint64_t>(); n > 0; n--)
+        {
+            Particles::Cloud& cloud = clouds[r.text()];
+            cloud.points = std::make_shared<PointData>();  // see _apply_replay_points()
+            cloud.source = static_cast<TRAIL_SOURCE>(r.value<std::int32_t>());
+            cloud.source_name = r.text();
+            cloud.position = r.value<std::array<double, 3>>();
+            cloud.rotation = r.value<std::array<double, 4>>();
+            cloud.size = r.value<float>();
+            cloud.rgba = r.value<std::array<float, 4>>();
+            cloud.enabled = r.value<std::uint8_t>() != 0;
+        }
+        return {smokes, lasers, arrows, texts, zones, ghosts, clouds};
     }
 
     /**
@@ -7175,6 +7278,7 @@ public:
         now.texts = before.texts;
         now.zones = before.zones;
         now.ghosts = before.ghosts;
+        now.clouds = before.clouds;
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -7260,6 +7364,7 @@ public:
         _apply_replay_words(step);
         _apply_replay_looks(step);
         _apply_replay_postures(step);
+        _apply_replay_points(step);
         _apply_replay_row(d_, replay_->row(std::max(0L, step - 1)));
         messages_.set_simulation_time(d_->time);
         if (step > 0)
@@ -9640,6 +9745,59 @@ Simulator::CameraImage Simulator::get_camera_image(const std::string& cameraname
 }
 
 /**
+ * @brief Get the points that a depth camera sees: those of its latest image
+ * @param cameraname Name of a camera started with depth: start_camera(cameraname, rate_hz, true).
+ * @param stride Take a pixel of every stride rows and columns: with 4, there are 16 times fewer points.
+ * @return The points in the world, with the pose that the camera had in that image, and their colors. The sky and the horizon have
+ *         no points. It is empty until the first image.
+ *
+ * To draw them, see add_point_cloud(). They have no noise, unlike those of a real camera.
+ *
+ * @throws std::invalid_argument If the stride is not positive
+ * @throws std::runtime_error If the camera is not started, or was started without depth
+ */
+Simulator::PointCloud Simulator::get_camera_point_cloud(const std::string& cameraname, const int& stride) const
+{
+    _check_model();
+    const std::string function_name = error_msg_layout_ + "get_camera_point_cloud";
+    if (stride < 1)
+        throw std::invalid_argument(function_name + ". The stride must be positive.");
+    if (!impl_->cameras_)
+        throw std::runtime_error(function_name + ". The camera \"" + cameraname + "\" is not started (start_camera()).");
+    CameraRenderer::Lens lens;
+    const CameraImage image = impl_->cameras_->get_image(cameraname, &lens);
+    PointCloud cloud;
+    cloud.time = image.time;
+    if (image.count == 0)
+        return cloud;
+    if (image.depth.empty())
+        throw std::runtime_error(function_name + ". The camera \"" + cameraname + "\" was started without depth.");
+    const Vector3d position(lens.position.data()), right(lens.right.data()), up(lens.up.data()), forward(lens.forward.data());
+    const Eigen::Index most = static_cast<Eigen::Index>((image.width + stride - 1)/stride)*((image.height + stride - 1)/stride);
+    cloud.points.resize(3, most);
+    cloud.colors.resize(3, most);
+    Eigen::Index n = 0;
+    for (int row = stride/2; row < image.height; row += stride)
+        for (int col = stride/2; col < image.width; col += stride)
+        {
+            const int i = image.width*row + col;
+            const double distance = image.depth[i];
+            const double x = lens.left + (col + 0.5)/image.width*(lens.right_side - lens.left);
+            const double y = lens.top - (row + 0.5)/image.height*(lens.top - lens.bottom);
+            const double scale = lens.orthographic ? 1 : distance/lens.near_distance;
+            const Vector3d from_camera = distance*forward + scale*(x*right + y*up);
+            if (std::max(from_camera.head<2>().norm(), std::abs(from_camera.z())) > lens.horizon)
+                continue;  // the sky
+            cloud.points.col(n) = position + from_camera;
+            cloud.colors.col(n) = Vector3d(image.rgb[3*i], image.rgb[3*i + 1], image.rgb[3*i + 2])/255;
+            n++;
+        }
+    cloud.points.conservativeResize(3, n);
+    cloud.colors.conservativeResize(3, n);
+    return cloud;
+}
+
+/**
  * @brief Show or hide the floating window of a camera in the GUI, with its images or its depth
  * @param cameraname Name of a camera of the model (see get_camera_names()).
  * @param flag true to open the window, false to close it.
@@ -10927,7 +11085,136 @@ std::vector<std::string> Simulator::get_ghost_names() const
 }
 
 /**
- * @brief Choose whether the images of the cameras have the arrows, the texts, the zones and the ghosts (the default)
+ * @brief Add a point cloud, e.g., what a depth camera or a LIDAR sees, or the points of a map. Only drawn
+ * @param name Unique name of the point cloud.
+ * @param source_name Name of what the points move with: a body, a site or a reference frame. The body "world" does not move.
+ * @param source What the source is.
+ * @param points A point per column, in meters, in the frame of the points, which is the source (see pose). At most a million. Those
+ *        that are not finite are ignored, e.g., those that a sensor did not see. See set_point_cloud().
+ * @param point_size Side of each point, in meters. The points are squares that face the camera.
+ * @param rgba Color and opacity, between 0 and 1. The color is that of the points without their own one.
+ * @param pose Pose of the frame of the points in the frame of the source (a unit dual quaternion), e.g., that of a sensor.
+ *
+ * It is drawn in the window, in the images of the cameras (see set_annotations_in_cameras()) and in the recordings, but not in the
+ * depth. It is removed with its source, as the arrows.
+ *
+ * Example usage, with what a camera sees:
+ * @code
+ * sim.start_camera("head", 30, true);
+ * sim.set_annotations_in_cameras(false);  // the camera must not see the points
+ * sim.add_point_cloud("seen", "world", Simulator::TRAIL_SOURCE::BODY);
+ * while (...)
+ * {
+ *     const auto cloud = sim.get_camera_point_cloud("head", 4);
+ *     sim.set_point_cloud("seen", cloud.points, cloud.colors);
+ * }
+ * @endcode
+ *
+ * @throws std::invalid_argument if an argument is out of range, or the name is used.
+ * @throws std::runtime_error if the source does not exist.
+ */
+void Simulator::add_point_cloud(const std::string& name,
+                                const std::string& source_name,
+                                const TRAIL_SOURCE& source,
+                                const Eigen::Matrix3Xd& points,
+                                const double& point_size,
+                                const Vector4d& rgba,
+                                const DQ& pose)
+{
+    const std::string function_name = error_msg_layout_ + "add_point_cloud";
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    if (!(point_size > 0 && point_size <= 1))
+        throw std::invalid_argument(function_name + ". The size of the points must be greater than 0 and at most 1 m.");
+    if (!pose.q.allFinite() || !is_unit(pose))
+        throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion.");
+    Particles::Cloud cloud;
+    cloud.source_name = source_name;
+    cloud.source = source;
+    cloud.points = Impl::_points(points, {}, function_name);
+    cloud.size = static_cast<float>(point_size);
+    cloud.rgba = Impl::_color(rgba, function_name);
+    const DQ p = pose.translation(), r = pose.P();
+    cloud.position = {p.q(1), p.q(2), p.q(3)};
+    cloud.rotation = {r.q(0), r.q(1), r.q(2), r.q(3)};
+    impl_->_check_source(source_name, source, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::clouds, name))
+        return;
+    if (!impl_->particles_.add_cloud(name, cloud))
+        throw std::invalid_argument(function_name + ". The point cloud \"" + name + "\" already exists.");
+}
+
+/**
+ * @brief Set the points of a cloud, which replace the previous ones, also while the simulation runs
+ * @param name Name of the point cloud.
+ * @param points A point per column, in meters. Those that are not finite are ignored. Without points, nothing is drawn.
+ * @param colors Red, green and blue of each point, per column, between 0 and 1. Without colors, that of the cloud.
+ * @throws std::invalid_argument if there are more than a million points, there is not a color per point, or they are out of range.
+ * @throws std::runtime_error if the point cloud does not exist.
+ */
+void Simulator::set_point_cloud(const std::string& name, const Eigen::Matrix3Xd& points, const Eigen::Matrix3Xd& colors)
+{
+    const std::string function_name = error_msg_layout_ + "set_point_cloud";
+    const PointDataPtr data = Impl::_points(points, colors, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::clouds, name))
+        return;
+    if (!impl_->particles_.set_cloud_points(name, data))
+        throw std::runtime_error(function_name + ". The point cloud \"" + name + "\" does not exist.");
+}
+
+/**
+ * @brief Get the points of a cloud, without those that were ignored
+ * @return A point per column, in the frame of the points.
+ * @throws std::runtime_error if the point cloud does not exist.
+ */
+Eigen::Matrix3Xd Simulator::get_point_cloud(const std::string& name) const
+{
+    const PointDataPtr points = impl_->_cloud(name, error_msg_layout_ + "get_point_cloud").points;
+    return Eigen::Map<const Eigen::Matrix3Xf>(points->positions.data(), 3, static_cast<Eigen::Index>(points->size())).cast<double>();
+}
+
+/**
+ * @brief Show or hide a point cloud
+ * @throws std::runtime_error if the point cloud does not exist.
+ */
+void Simulator::set_point_cloud_visible(const std::string& name, const bool& flag)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::clouds, name))
+        return;
+    if (!impl_->particles_.set_cloud_visible(name, flag))
+        throw std::runtime_error(error_msg_layout_ + "set_point_cloud_visible. The point cloud \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the point cloud does not exist.
+ */
+bool Simulator::is_point_cloud_visible(const std::string& name) const
+{
+    return impl_->_cloud(name, error_msg_layout_ + "is_point_cloud_visible").enabled;
+}
+
+/**
+ * @throws std::runtime_error if the point cloud does not exist.
+ */
+void Simulator::remove_point_cloud(const std::string& name)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::clouds, name))
+        return;
+    if (!impl_->particles_.remove_cloud(name))
+        throw std::runtime_error(error_msg_layout_ + "remove_point_cloud. The point cloud \"" + name + "\" does not exist.");
+}
+
+std::vector<std::string> Simulator::get_point_cloud_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, cloud] : impl_->particles_.clouds())
+        names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief Choose whether the images of the cameras have the arrows, the texts, the zones, the ghosts and the point clouds (the
+ *        default)
  *
  * A real camera would not see them: turn them off if a program processes the images. The depth never has them, nor the images
  * rendered with Filament (set_image_renderer()).

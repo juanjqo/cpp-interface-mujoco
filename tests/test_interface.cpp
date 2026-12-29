@@ -7002,6 +7002,206 @@ static void ghosts()
     CHECK((other.get_ghost_names() == Names{"g"}));
 }
 
+static void point_clouds()
+{
+    using Names = std::vector<std::string>;
+    using Points = Eigen::Matrix3Xd;
+    const TestDirectory folder("mujoco_stage_test_point_clouds");
+    const std::string file = (folder.path / "a.mjrec").string();
+    const Points two = (Points(3, 2) << 1, 2, 3, 4, 5, 6).finished(), none(3, 0);
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.add_point_cloud("1", "a", TRAIL::BODY));  // no model
+    CHECK_THROWS(std::runtime_error, mi.get_camera_point_cloud("cam"));
+    SceneBuilder scene = smoking_scene();
+    scene.add_sphere("a", 1 + 0.5*E_*(1.0*i_ + 1.0*k_), 0.05, SceneBuilder::BODY::KINEMATIC);
+    scene.add_site("top", 1 + 0.5*E_*(0.45*k_));
+    mi.load_model(scene.build());
+    mi.add_reference_frame("x");
+    mi.add_point_cloud("1", "a", TRAIL::BODY);
+    mi.add_point_cloud("2", "top", TRAIL::SITE, two, 0.02, {0, 1, 0, 0.5}, 1 + 0.5*E_*i_);
+    mi.add_point_cloud("3", "x", TRAIL::REFERENCE_FRAME, two);
+    CHECK((mi.get_point_cloud_names() == Names{"1", "2", "3"}));
+    CHECK(mi.get_point_cloud("1").cols() == 0 && mi.get_point_cloud("2") == two);
+    Points some = Points::Ones(3, 4);
+    some(0, 1) = std::nan("");  // what a sensor did not see
+    some(2, 2) = std::numeric_limits<double>::infinity();
+    mi.set_point_cloud("1", some, Points::Zero(3, 4));
+    CHECK(mi.get_point_cloud("1") == Points::Ones(3, 2));
+    mi.set_point_cloud("1", none);
+    CHECK(mi.get_point_cloud("1").cols() == 0);
+    mi.set_point_cloud_visible("2", false);
+    CHECK(!mi.is_point_cloud_visible("2") && mi.is_point_cloud_visible("1"));
+
+    CHECK_THROWS(std::invalid_argument, mi.add_point_cloud("1", "a", TRAIL::BODY));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_point_cloud("", "a", TRAIL::BODY));
+    CHECK_THROWS(std::runtime_error, mi.add_point_cloud("5", "top", TRAIL::BODY));  // it is a site
+    CHECK_THROWS(std::invalid_argument, mi.add_point_cloud("5", "a", TRAIL::BODY, two, 0.01, {0, 0, 0, 1.1}));
+    CHECK_THROWS(std::invalid_argument, mi.add_point_cloud("5", "a", TRAIL::BODY, two, 0.01, {0, 0, 0, 1}, 2*i_));
+    for (const double& bad : {0.0, -1.0, 1.1, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, mi.add_point_cloud("5", "a", TRAIL::BODY, two, bad));
+    CHECK_THROWS(std::invalid_argument, mi.set_point_cloud("1", two, Points::Zero(3, 1)));
+    CHECK_THROWS(std::invalid_argument, mi.set_point_cloud("1", two, Points::Constant(3, 2, 1.1)));
+    CHECK_THROWS(std::invalid_argument, mi.set_point_cloud("1", two, Points::Constant(3, 2, std::nan(""))));
+    CHECK_THROWS(std::invalid_argument, mi.set_point_cloud("1", Points::Zero(3, 1000001)));
+    CHECK_THROWS(std::runtime_error, mi.set_point_cloud("5", two));
+    CHECK_THROWS(std::runtime_error, mi.get_point_cloud("5"));
+    CHECK_THROWS(std::runtime_error, mi.set_point_cloud_visible("5", true));
+    CHECK_THROWS(std::runtime_error, mi.is_point_cloud_visible("5"));
+    CHECK_THROWS(std::runtime_error, mi.remove_point_cloud("5"));
+
+    // They follow a source that is renamed, and are removed with it
+    mi.edit_scene([](SceneBuilder& s) { s.rename("a", "c"); });
+    CHECK((mi.get_point_cloud_names() == Names{"1", "2", "3"}));
+    mi.edit_scene([](SceneBuilder& s) { s.remove("c"); });
+    CHECK((mi.get_point_cloud_names() == Names{"2", "3"}));
+    mi.remove_reference_frame("x");
+    CHECK((mi.get_point_cloud_names() == Names{"2"}));
+    mi.remove_point_cloud("2");
+    CHECK(mi.get_point_cloud_names().empty());
+
+    // In the images: in the colors, not in the depth
+    CHECK_THROWS(std::runtime_error, mi.get_camera_point_cloud("cam"));  // not started
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto clean = image();
+    const Points above = 0.2*Points::Identity(3, 3).rightCols(1);  // of the site: above the box
+    const Vector4d green(0, 1, 0, 1);
+    mi.add_point_cloud("p", "top", TRAIL::SITE, above, 0.1, green);
+    const auto seen = image();
+    CHECK(!same_colors(seen, clean) && seen.depth == clean.depth);
+    int count = 0;
+    for (int i = 0; i < seen.width*seen.height; i++)
+        count += seen.rgb[3*i + 1] == 255 && seen.rgb[3*i] == 0;
+    CHECK(count > 25 && count < 70);  // a square of 0.1 m, at 1.5 m: about 48 pixels, with its border
+    mi.set_point_cloud("p", above, green.head<3>());  // its own color
+    CHECK(same_colors(image(), seen));
+    mi.set_point_cloud("p", above, Eigen::Vector3d(1, 0, 0));
+    CHECK(!same_colors(image(), seen));
+    // The same place in a frame that is moved and turned
+    const DQ quarter = std::cos(M_PI/4) + std::sin(M_PI/4)*i_;
+    mi.remove_point_cloud("p");
+    mi.add_reference_frame("f");
+    mi.set_reference_frame_pose("f", 1 + 0.5*E_*(0.65*k_ - 0.1*i_));
+    mi.add_point_cloud("p", "f", TRAIL::REFERENCE_FRAME, -0.3*Points::Identity(3, 2).rightCols(1), 0.1, green,
+                       quarter + 0.5*E_*(0.1*i_ + 0.3*k_)*quarter);
+    CHECK(same_colors(image(), seen));
+    mi.set_annotations_in_cameras(false);
+    CHECK(same_colors(image(), clean));
+    mi.set_annotations_in_cameras(true);
+    mi.set_point_cloud_visible("p", false);
+    CHECK(same_colors(image(), clean));
+    mi.remove_point_cloud("p");
+    mi.remove_reference_frame("f");
+
+    // What the camera sees: the floor and the box, and no points in the sky
+    CHECK_THROWS(std::invalid_argument, mi.get_camera_point_cloud("cam", 0));
+    auto on_surfaces = [](const Simulator::PointCloud& cloud) {
+        int near = 0;
+        for (Eigen::Index i = 0; i < cloud.points.cols(); i++)
+        {
+            const Eigen::Vector3d p = cloud.points.col(i);
+            const double to_box = (p - Eigen::Vector3d(0, 0, 0.2)).cwiseAbs().maxCoeff() - 0.2;
+            // Not more than about the size of a pixel there
+            CHECK(std::min(std::abs(p.z()), std::abs(to_box)) < 0.01*(p - Eigen::Vector3d(1.5, 0, 0.7)).norm());
+            near += p.norm() < 2;
+        }
+        return near;
+    };
+    const auto cloud = mi.get_camera_point_cloud("cam");
+    CHECK(cloud.points.cols() == cloud.colors.cols() && cloud.points.cols() < 160*120 && on_surfaces(cloud) > 1000);
+    CHECK(cloud.colors.minCoeff() >= 0 && cloud.colors.maxCoeff() <= 1 && cloud.time == mi.get_simulation_time());
+    const auto fewer = mi.get_camera_point_cloud("cam", 7);
+    CHECK(fewer.points.cols() > cloud.points.cols()/60 && fewer.points.cols() < cloud.points.cols()/40 && on_surfaces(fewer) > 20);
+    CHECK(mi.get_camera_point_cloud("cam", 1000).points.cols() <= 1);
+    mi.start_camera("cam", 200, false);
+    wait_for_image(mi, "cam", 1);
+    CHECK_THROWS(std::runtime_error, mi.get_camera_point_cloud("cam"));  // without depth
+    mi.stop_camera("cam");
+
+    // In a recording: the points of "b" change every 10 steps, and "a" is another cloud after it is removed
+    auto points = [](const int& k) { return Points(Points::Constant(3, 5, 0.01*(k/10)) + 0.1*Points::Identity(3, 5)); };
+    const Points far = 1000*Points::Identity(3, 3);
+    mi.add_point_cloud("b", "top", TRAIL::SITE);
+    mi.start_state_recording(file);
+    for (int k = 0; k < 500; k++)
+    {
+        if (k == 100)
+            mi.add_point_cloud("a", "world", TRAIL::BODY, two);
+        if (k == 200)
+            mi.remove_point_cloud("a");
+        if (k == 300)
+            mi.add_point_cloud("a", "top", TRAIL::SITE, far, 0.1);
+        if (k == 350)
+            mi.set_point_cloud_visible("b", false);
+        if (k == 400)
+            mi.set_point_cloud("a", above, green.head<3>());
+        if (k % 10 == 0)
+            mi.set_point_cloud("b", points(k));
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+    mi.add_point_cloud("mine", "top", TRAIL::SITE, two);
+    mi.load_state_recording(file);
+    auto check = [&](const int& k) {
+        const bool has_a = (k >= 100 && k < 200) || k >= 300;
+        CHECK((mi.get_point_cloud_names() == (has_a ? Names{"a", "b", "mine"} : Names{"b", "mine"})));
+        CHECK((mi.get_point_cloud("b") - points(k)).norm() < 1e-4 && mi.get_point_cloud("mine") == two);
+        CHECK(mi.is_point_cloud_visible("b") == (k < 350));
+        if (has_a)
+        {
+            const Points expected = k < 200 ? two : k < 400 ? far : above;
+            const Points a = mi.get_point_cloud("a");
+            CHECK(a.cols() == expected.cols() && (a - expected).norm() < 1e-3);
+        }
+    };
+    for (const int k : {450, 50, 200, 199, 100, 99, 300, 299, 350, 0, 400, 399, 150, 310})
+    {
+        mi.set_replay_time(k*0.002);
+        check(k);
+        mi.set_point_cloud("b", none);  // they do nothing
+        mi.set_point_cloud("a", none);
+        check(k);
+    }
+    mi.set_replay_time(0);
+    for (int k = 0; k < 499; k++)
+    {
+        mi.trigger_next_simulation_step();
+        check(k + 1);
+    }
+    // With their colors
+    mi.set_point_cloud_visible("mine", false);
+    mi.start_camera("cam", 200, true);
+    CHECK(is_green(pixel(image(), 48, 80)) && is_green(pixel(seen, 48, 80)) && !is_green(pixel(clean, 48, 80)));
+    mi.stop_camera("cam");
+}
+
+static void orthographic_camera_depth()
+{
+    Simulator mi(HEADLESS);
+    Model model;
+    model.name = "orthographic.xml";
+    model.xml = R"(<mujoco><worldbody>
+        <geom type="plane" size="0 0 1"/>
+        <geom type="box" size="0.2 0.2 0.2" pos="0 0 0.2"/>
+        <camera name="cam" pos="0 0 3" projection="orthographic" fovy="2" resolution="100 100"/>
+      </worldbody></mujoco>)";
+    mi.load_model(model);
+    mi.start_camera("cam", 200, true);
+    const auto image = wait_for_image(mi, "cam", 1);
+    CHECK(std::abs(image.depth.at(100*50 + 50) - 2.6) < 1e-3);  // the box
+    CHECK(std::abs(image.depth.at(100*5 + 5) - 3.0) < 1e-3);  // the floor
+    const auto cloud = mi.get_camera_point_cloud("cam", 10);
+    CHECK(cloud.points.cols() == 100);
+    for (Eigen::Index i = 0; i < cloud.points.cols(); i++)
+    {
+        const Eigen::Vector3d p = cloud.points.col(i);
+        const double side = p.head<2>().cwiseAbs().maxCoeff();
+        CHECK(side < 1 && std::abs(p.z() - (side < 0.2 ? 0.4 : 0)) < 1e-3);
+    }
+    CHECK(cloud.points.row(0).maxCoeff() > 0.9 && cloud.points.row(1).minCoeff() < -0.9);
+    mi.stop_camera("cam");
+}
+
 /*********************************************
  * PLOTS
  * *******************************************/
@@ -10725,6 +10925,8 @@ int main(int argc, char** argv)
         {"texts", texts},
         {"zones", zones},
         {"ghosts", ghosts},
+        {"point_clouds", point_clouds},
+        {"orthographic_camera_depth", orthographic_camera_depth},
         {"center_of_mass", center_of_mass},
         {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
         {"center_of_mass_in_window", center_of_mass_in_window},

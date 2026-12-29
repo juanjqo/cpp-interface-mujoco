@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "GLFW/glfw3.h"  // the OpenGL 1.1 functions
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 #ifndef GL_TEXTURE_CUBE_MAP  // of OpenGL 1.3: gl.h of Windows only has 1.1
 #define GL_TEXTURE_CUBE_MAP 0x8513
@@ -358,6 +359,57 @@ void draw_quads(const std::vector<Vertex>& vertices)
     glDrawArrays(GL_QUADS, 0, static_cast<GLsizei>(vertices.size()));
 }
 
+/**
+ * @brief draw_cloud draws each point as a square that faces the camera. A point on a surface, as those that a camera sees, would be cut by
+ *        it: it is drawn nearer to the camera, by its size, and smaller, so that it looks the same.
+ */
+void draw_cloud(const ParticleSnapshot::Cloud& cloud, const Vector& eye, const Vector& forward, const Vector& right, const Vector& up)
+{
+    struct CloudVertex
+    {
+        float position[3];
+        GLubyte rgba[4];
+    };
+    const std::vector<float>& positions = cloud.points->positions;
+    const std::vector<std::uint8_t>& colors = cloud.points->colors;
+    const std::unique_ptr<CloudVertex[]> vertices(new CloudVertex[4*cloud.points->size()]);  // without a value: they are many
+    CloudVertex* v = vertices.get();
+    GLubyte rgba[4];
+    for (int k = 0; k < 4; k++)
+        rgba[k] = byte(cloud.rgba[k]);
+    const auto& [x, y, z] = cloud.axes;
+    for (std::size_t i = 0; i < positions.size(); i += 3)
+    {
+        const float* p = &positions[i];
+        Vector center, to_eye;
+        for (int k = 0; k < 3; k++)
+        {
+            center[k] = cloud.position[k] + p[0]*x[k] + p[1]*y[k] + p[2]*z[k];
+            to_eye[k] = eye[k] - center[k];
+        }
+        if (dot(forward, to_eye) >= 0)
+            continue;  // behind the camera
+        const float distance = std::sqrt(dot(to_eye, to_eye));
+        const float half = std::max(0.5f*cloud.size, 0.0006f*distance);  // not smaller than about a pixel
+        const float moved = std::min(2*half, 0.5f*distance)/distance;
+        const float h = (1 - moved)*half;
+        if (!colors.empty())
+            std::copy_n(&colors[i], 3, rgba);
+        for (const auto& [a, b] : {std::pair(-h, -h), std::pair(h, -h), std::pair(h, h), std::pair(-h, h)})
+        {
+            for (int k = 0; k < 3; k++)
+                v->position[k] = center[k] + moved*to_eye[k] + a*right[k] + b*up[k];
+            std::copy_n(rgba, 4, v->rgba);
+            v++;
+        }
+    }
+    if (v == vertices.get())
+        return;
+    glVertexPointer(3, GL_FLOAT, sizeof(CloudVertex), vertices[0].position);
+    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(CloudVertex), vertices[0].rgba);
+    glDrawArrays(GL_QUADS, 0, static_cast<GLsizei>(v - vertices.get()));
+}
+
 constexpr int TEXTURE_SIZE = 128;
 
 /**
@@ -522,6 +574,7 @@ void Particles::update_sources(const std::function<bool(Source&)>& update)
     std::erase_if(texts_, [&update](auto& t) { return !update(t.second); });
     std::erase_if(zones_, [&update](auto& z) { return !update(z.second); });
     std::erase_if(ghosts_, [&update](auto& g) { return !update(g.second); });
+    std::erase_if(clouds_, [&update](auto& c) { return !update(c.second); });
 }
 
 bool Particles::add_laser(const std::string& name, const Laser& laser)
@@ -787,6 +840,59 @@ void Particles::replace_ghosts(const std::set<std::string>& removed, const std::
         ghosts_.erase(name);
     for (const auto& [name, ghost] : ghosts)
         ghosts_[name] = ghost;
+}
+
+bool Particles::add_cloud(const std::string& name, const Cloud& cloud)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return clouds_.try_emplace(name, cloud).second;
+}
+
+bool Particles::set_cloud_points(const std::string& name, const PointDataPtr& points)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = clouds_.find(name);
+    if (it == clouds_.end())
+        return false;
+    points_version_++;
+    it->second.points = points;
+    return true;
+}
+
+bool Particles::set_cloud_visible(const std::string& name, const bool& flag)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = clouds_.find(name);
+    if (it == clouds_.end())
+        return false;
+    if (it->second.enabled != flag)
+        version_++;
+    it->second.enabled = flag;
+    return true;
+}
+
+bool Particles::remove_cloud(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return clouds_.erase(name) > 0;
+}
+
+std::map<std::string, Particles::Cloud> Particles::clouds()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return clouds_;
+}
+
+void Particles::replace_clouds(const std::set<std::string>& removed, const std::map<std::string, Cloud>& clouds)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    for (const std::string& name : removed)
+        clouds_.erase(name);
+    for (const auto& [name, cloud] : clouds)
+        clouds_[name] = cloud;
 }
 
 std::vector<Particles::BodyPose> Particles::ghost_poses(const Ghost& ghost, const mjModel* m, const mjData* d, const int& root)
@@ -1083,6 +1189,22 @@ void Particles::_advance(Spark& s, const mjModel* m, const mjData* d, const Vect
         s.end = std::min(s.end, SPARK_STEP*static_cast<float>(s.path.size() - 1));
 }
 
+// The pose of a zone or a cloud in the world: that of its source and its own one
+template<typename Item, typename Drawn>
+static void pose_in_world(const Particles::Place& place, const Item& item, Drawn& drawn)
+{
+    mjtNum position[3], own[9], rotation[9];
+    mju_mulMatVec3(position, place.rotation.data(), item.position.data());
+    mju_quat2Mat(own, item.rotation.data());
+    mju_mulMatMat(rotation, place.rotation.data(), own, 3, 3, 3);
+    for (int k = 0; k < 3; k++)
+    {
+        drawn.position[k] = static_cast<float>(place.position[k] + position[k]);
+        for (int axis = 0; axis < 3; axis++)
+            drawn.axes[axis][k] = static_cast<float>(rotation[3*k + axis]);
+    }
+}
+
 ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bool& with_particles, const bool& with_annotations)
 {
     const double time = d->time;
@@ -1121,21 +1243,25 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
         Place place;
         if (!with_annotations || !zone.enabled || !place_of_(zone, d, place))
             continue;
-        mjtNum position[3], own[9], rotation[9];
-        mju_mulMatVec3(position, place.rotation.data(), zone.position.data());
-        mju_quat2Mat(own, zone.rotation.data());
-        mju_mulMatMat(rotation, place.rotation.data(), own, 3, 3, 3);
         ParticleSnapshot::Zone z;
         z.shape = zone.shape;
+        pose_in_world(place, zone, z);
         for (int k = 0; k < 3; k++)
-        {
-            z.position[k] = static_cast<float>(place.position[k] + position[k]);
-            for (int axis = 0; axis < 3; axis++)
-                z.axes[axis][k] = static_cast<float>(rotation[3*k + axis]);
             z.size[k] = static_cast<float>(zone.size[k]);
-        }
         z.rgba = zone.rgba;
         snapshot.zones.push_back(z);
+    }
+    for (const auto& [name, cloud] : clouds_)
+    {
+        Place place;
+        if (!with_annotations || !cloud.enabled || cloud.points->size() == 0 || !place_of_(cloud, d, place))
+            continue;
+        ParticleSnapshot::Cloud c;
+        c.points = cloud.points;
+        pose_in_world(place, cloud, c);
+        c.size = cloud.size;
+        c.rgba = cloud.rgba;
+        snapshot.clouds.push_back(c);
     }
     for (const auto& [name, ghost] : ghosts_)
     {
@@ -1224,10 +1350,10 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
 
 void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts] = snapshot;
+    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
     if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty() && zones.empty()
-         && ghosts.empty())
+         && ghosts.empty() && clouds.empty())
         || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
@@ -1290,6 +1416,22 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
         draw_quads(solid);
         glDepthMask(GL_FALSE);
         glDisable(GL_CULL_FACE);
+        glEnable(GL_TEXTURE_2D);
+    }
+
+    // The point clouds: solid too, unless they are transparent
+    if (!clouds.empty())
+    {
+        glDisable(GL_TEXTURE_2D);
+        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        for (const ParticleSnapshot::Cloud& cloud : clouds)
+        {
+            glDepthMask(cloud.rgba[3] >= 1 ? GL_TRUE : GL_FALSE);
+            draw_cloud(cloud, eye, forward, right, up);
+        }
+        glDepthMask(GL_FALSE);
+        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
         glEnable(GL_TEXTURE_2D);
     }
 

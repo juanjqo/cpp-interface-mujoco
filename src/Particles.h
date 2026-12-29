@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #pragma once
 #include "mujoco_stage/Simulator.h"
 #include "mujoco/mujoco.h"
+#include "PointData.h"
 #include <array>
 #include <atomic>
 #include <functional>
@@ -24,7 +25,8 @@ namespace mujoco_stage
 {
 
 /**
- * @brief ParticleSnapshot is what is seen of the smoke, of the sparks, of the lasers of the arrows, of the texts, of the zones and of the ghosts at an
+ * @brief ParticleSnapshot is what is seen of the smoke, of the sparks, of the lasers of the arrows, of the texts, of the zones, of the ghosts and of the
+ *        point clouds at an
  *        instant.
  */
 struct ParticleSnapshot
@@ -93,11 +95,20 @@ struct ParticleSnapshot
         std::array<float, 4> rgba;
     };
     std::vector<Ghost> ghosts;
+    struct Cloud
+    {
+        PointDataPtr points;
+        Vector position;
+        std::array<Vector, 3> axes;  // of the frame of the points
+        float size;                  // the side of each point
+        std::array<float, 4> rgba;   // the color is that of the points that do not have their own one
+    };
+    std::vector<Cloud> clouds;
 };
 
 /**
  * @brief ParticlePainter draws a snapshot on the scene that mjr_render() just drew, with OpenGL. The objects in front hide it.
- *        Only the arrows and the ghosts change the depth of the image. Each OpenGL context needs its own painter.
+ *        Only the arrows, the clouds and the ghosts change the depth of the image. Each OpenGL context needs its own painter.
  */
 class ParticlePainter
 {
@@ -111,7 +122,7 @@ private:
 };
 
 /**
- * @brief Particles has the smoke, the sparks, the lasers, the arrows, the texts, the zones and the ghosts. They are only drawn: they push nothing, and no sensor detects them.
+ * @brief Particles has the smoke, the sparks, the lasers, the arrows, the texts, the zones, the ghosts and the point clouds. They are only drawn: they push nothing, and no sensor detects them.
  *
  * They advance with each step of the simulation, and what is seen only depends on the time that is asked, not on when it is
  * drawn. So the window, the cameras and a replay that goes backwards show the same.
@@ -122,7 +133,7 @@ public:
     using Vector = ParticleSnapshot::Vector;
     static constexpr double SPARKS_LAST = 0.9;  // seconds, at most
 
-    // What the smoke, the lasers, the arrows, the texts, the zones and the ghosts come out of
+    // What the smoke, the lasers, the arrows, the texts, the zones, the ghosts and the point clouds come out of
     struct Source
     {
         std::string source_name;
@@ -203,6 +214,16 @@ public:
         bool enabled = true;                              // it is seen
     };
 
+    struct Cloud : Source
+    {
+        PointDataPtr points;  // never null
+        std::array<double, 3> position{};            // the pose of the frame of the points, in the frame of its source
+        std::array<double, 4> rotation{1, 0, 0, 0};  // a unit quaternion
+        float size = 0.01f;
+        std::array<float, 4> rgba{};
+        bool enabled = true;  // it is seen
+    };
+
     // The smokes: from any thread
     bool add_smoke(const std::string& name, const Smoke& smoke);  // false if the name is used
     bool set_smoke_intensity(const std::string& name, const float& intensity);  // false if it does not exist
@@ -257,6 +278,15 @@ public:
     std::map<std::string, Ghost> ghosts();
     void replace_ghosts(const std::set<std::string>& removed, const std::map<std::string, Ghost>& ghosts);
     long postures_version() const { return postures_version_; }  // it changes with their joints, their poses and their colors
+
+    // The point clouds: from any thread
+    bool add_cloud(const std::string& name, const Cloud& cloud);                // false if the name is used
+    bool set_cloud_points(const std::string& name, const PointDataPtr& points);  // false if it does not exist
+    bool set_cloud_visible(const std::string& name, const bool& flag);
+    bool remove_cloud(const std::string& name);
+    std::map<std::string, Cloud> clouds();
+    void replace_clouds(const std::set<std::string>& removed, const std::map<std::string, Cloud>& clouds);
+    long points_version() const { return points_version_; }  // it changes with the points
 
     struct BodyPose
     {
@@ -339,7 +369,8 @@ private:
     std::map<std::string, Text> texts_;
     std::map<std::string, Zone> zones_;
     std::map<std::string, Ghost> ghosts_;
-    std::atomic<long> version_{0}, vectors_version_{0}, words_version_{0}, looks_version_{0}, postures_version_{0};
+    std::map<std::string, Cloud> clouds_;
+    std::atomic<long> version_{0}, vectors_version_{0}, words_version_{0}, looks_version_{0}, postures_version_{0}, points_version_{0};
     std::vector<Puff> puffs_;
     std::vector<Spark> sparks_;
     std::vector<Flash> flashes_;

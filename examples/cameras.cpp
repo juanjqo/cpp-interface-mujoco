@@ -17,6 +17,8 @@ The cameras are rendered offscreen by a camera thread, also in HEADLESS mode (ru
 argument "headless"). Once per second, the latest image of each camera is written to <camera>.ppm
 (open it with any image viewer), and the number of images rendered so far is printed.
 
+What "head" sees is drawn in the window as a point cloud, with colors that show the distance.
+
 The images have the layout of a ROS sensor_msgs/Image ("rgb8", and "32FC1" for the depth): a ROS
 driver can publish them as they are, when their count changes, stamped with their simulation time.
 */
@@ -25,6 +27,7 @@ driver can publish them as they are, when their count changes, stamped with thei
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
 #include <marinholab/sas/core/sas_clock.hpp>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <csignal>
@@ -98,9 +101,14 @@ int main(int argc, char** argv)
     sim.start_camera("head", 30.0, true);
     sim.start_camera("overview", 10.0, false, Simulator::CAMERA_QUALITY::FAST);
 
+    // What "head" sees, as points in the world: from yellow (near) to cyan (3 m or more). The cameras must not see the points
+    sim.add_point_cloud("seen by head", "world", Simulator::TRAIL_SOURCE::BODY);
+    sim.set_annotations_in_cameras(false);
+
     Clock clock(0.002);  // control loop at 500 Hz
     clock.init();
     double next_save_time = 1.0;
+    double next_cloud_time = 0.0;
     while (!sim.should_close_window() && !kill_this_process && (!headless || sim.get_simulation_time() < 10.0))
     {
         const double t = sim.get_simulation_time();
@@ -111,6 +119,20 @@ int main(int argc, char** argv)
         VectorXd q(8);
         q << front, -2.0*front, front, -2.0*front, rear, -2.0*rear, rear, -2.0*rear;
         sim.set_joint_target_positions(dog.joint_names, q);
+
+        if (t >= next_cloud_time)
+        {
+            const Simulator::PointCloud cloud = sim.get_camera_point_cloud("head", 8);  // a pixel of every 8 rows and columns
+            const Eigen::Vector3d dog_position = sim.get_base_pose(dog.floating_base).translation().vec3();
+            Eigen::Matrix3Xd colors(3, cloud.points.cols());
+            for (int i = 0; i < colors.cols(); i++)
+            {
+                const double distance = std::min(1.0, (cloud.points.col(i) - dog_position).norm()/3.0);
+                colors.col(i) << 1.0 - distance, 1.0, distance;
+            }
+            sim.set_point_cloud("seen by head", cloud.points, colors);
+            next_cloud_time += 1.0/15;
+        }
 
         // The first images can take more than a second (e.g., with a slow driver): until then, they are empty
         if (t >= next_save_time && sim.get_camera_image("head").count > 0 && sim.get_camera_image("overview").count > 0)

@@ -339,6 +339,47 @@ sim.remove_ghost("desired");
 
 In the example [`joint_control`](examples.md), a ghost of the arm shows the reference of its joints.
 
+## Point clouds
+
+![A quadruped in front of a red box and a blue sphere. The points that its camera sees cover the floor and the front of the objects, from yellow, the nearest ones, to cyan](_static/point_cloud.jpg)
+
+A point cloud is a set of points that moves with a body, a site or a reference frame, e.g., what a depth camera sees, the measurements of
+a LIDAR, or a map. There is a point per column of a 3xN matrix.
+
+```cpp
+//                   name    source   what that is        points  size (m)
+sim.add_point_cloud("map",  "world", TRAIL_SOURCE::BODY, points, 0.02);  // in the world, which does not move
+sim.set_point_cloud("map", points);          // other points, of the color of the cloud
+sim.set_point_cloud("map", points, colors);  // or with a color each: red, green and blue, from 0 to 1
+sim.set_point_cloud_visible("map", false);
+sim.remove_point_cloud("map");
+```
+
+`get_camera_point_cloud()` gives the points that a [camera](sensors_and_cameras.md#cameras) sees, in the world, with their colors:
+
+```cpp
+sim.start_camera("head", 30.0, true);    // with depth
+sim.set_annotations_in_cameras(false);   // the camera must not see the points
+sim.add_point_cloud("seen", "world", TRAIL_SOURCE::BODY);
+
+// In the loop: a pixel of every 8 rows and 8 columns
+const auto cloud = sim.get_camera_point_cloud("head", 8);
+sim.set_point_cloud("seen", cloud.points, cloud.colors);
+```
+
+- The points are squares that face the camera, of 1 cm by default. The objects in front hide them.
+- For a sensor whose measurements are in its own frame, use that frame as the source, or the `pose` of `add_point_cloud()`.
+- The sky and the horizon have no points in `get_camera_point_cloud()`.
+- The points that are not finite (NaN) are ignored, so that the measurements of a sensor can be given as they are.
+- There can be a **million points** at most per cloud. On a GPU, some tens of thousands take almost no time.
+- It is drawn where the [arrows](#arrows), the [texts](#texts), the [zones](#zones) and the [ghosts](#ghosts) are: in the window, in the
+  images of the cameras (unless `set_annotations_in_cameras(false)`) and in the
+  [recordings](simulation.md#record-and-replay-a-simulation), but not in the depth nor in the images rendered with Filament.
+- In a recording, each point takes 6 bytes, or 9 with its color, every time that the points are set: 5000 points, 15 times per second,
+  are 27 to 41 MB per minute.
+
+In the example [`cameras`](examples.md), a point cloud shows what the camera of a quadruped sees.
+
 ## Center of mass
 
 ```cpp

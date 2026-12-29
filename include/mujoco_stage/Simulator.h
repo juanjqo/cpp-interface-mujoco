@@ -403,6 +403,16 @@ public:
     };
 
     /**
+     * @brief The points that a camera sees (see get_camera_point_cloud()).
+     */
+    struct PointCloud
+    {
+        Eigen::Matrix3Xd points;  ///< a point per column, in meters, in the world
+        Eigen::Matrix3Xd colors;  ///< red, green and blue of each point, from 0 to 1
+        double time = 0;          ///< simulation time of the image, in seconds
+    };
+
+    /**
      * @brief What export_state_recording() writes, by name. If all the lists are empty: all the joints, the sensors and the
      *        signals of plot().
      */
@@ -735,6 +745,8 @@ public:
                       const CAMERA_QUALITY& quality = CAMERA_QUALITY::FULL);
     void stop_camera(const std::string& cameraname);
     CameraImage get_camera_image(const std::string& cameraname) const;
+    // The points in the world that a camera started with depth sees, one of every stride rows and columns
+    PointCloud      get_camera_point_cloud(const std::string& cameraname, const int& stride = 1) const;
     // Shows the images of a camera in a floating window of the GUI (it does not need start_camera())
     void set_camera_window(const std::string& cameraname, const bool& flag, const bool& show_depth = false);
 
@@ -881,8 +893,24 @@ public:
     bool is_ghost_visible(const std::string& name) const;
     void remove_ghost(const std::string& name);
     std::vector<std::string> get_ghost_names() const;
-    // Whether the images of the cameras have the arrows, the texts, the zones and the ghosts (the default). The depth never
-    // does
+    // Point clouds, e.g., what a depth camera sees: get_camera_point_cloud(). Only drawn. The points (one per column) are in the frame
+    // of a body, a site or a reference frame, with a pose: in the world, that of the body "world". They have a color, or one each
+    void add_point_cloud(const std::string& name,
+                         const std::string& source_name,
+                         const TRAIL_SOURCE& source,
+                         const Eigen::Matrix3Xd& points = Eigen::Matrix3Xd(3, 0),
+                         const double& point_size = 0.01,
+                         const Eigen::Vector4d& rgba = Eigen::Vector4d(1.0, 0.8, 0.1, 1.0),
+                         const DQ_robotics::DQ& pose = DQ_robotics::DQ(1));
+    void set_point_cloud(const std::string& name, const Eigen::Matrix3Xd& points,
+                         const Eigen::Matrix3Xd& colors = Eigen::Matrix3Xd(3, 0));
+    Eigen::Matrix3Xd get_point_cloud(const std::string& name) const;
+    void set_point_cloud_visible(const std::string& name, const bool& flag);
+    bool is_point_cloud_visible(const std::string& name) const;
+    void remove_point_cloud(const std::string& name);
+    std::vector<std::string> get_point_cloud_names() const;
+    // Whether the images of the cameras have the arrows, the texts, the zones, the ghosts and the point clouds (the default). The
+    // depth never does
     void set_annotations_in_cameras(const bool& flag);
     bool are_annotations_in_cameras() const;
     // Whether the images of the cameras have the smoke, the sparks and the lasers (the default). The depth never does

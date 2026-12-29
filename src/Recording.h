@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #pragma once
 #include <mujoco_stage/Simulator.h>
 #include "mujoco/mujoco.h"
+#include "PointData.h"
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -225,6 +226,8 @@ public:
     void add_zones(std::vector<char> bytes);
     /// And with the joints, the poses and the colors of the ghosts
     void add_ghosts(std::vector<char> bytes);
+    /// And with the points of a cloud, which are written in the thread of the file
+    void add_points(const std::string& name, const PointDataPtr& points);
 
     long steps() const { return head_; }
     long lost_steps() const { return lost_; }
@@ -259,6 +262,8 @@ private:
     std::vector<RecordedEvent> events_;
     std::size_t events_size_ = 0;
     std::vector<Drawings> drawings_, smokes_, vectors_, texts_, zones_, ghosts_;
+    struct Points { long step; std::string name; PointDataPtr points; };
+    std::vector<Points> points_;
     bool has_smokes_ = false;  // something was added to smokes_
     std::map<std::string, int> plot_ids_;
     std::vector<std::string> new_plots_;
@@ -314,6 +319,9 @@ public:
     std::vector<char> zones(const int& index) const;
     /// And with the joints, the poses and the colors of the ghosts
     int ghosts_index(const long& step) const;
+    /// The points of a cloud at a step: the index, or -1, and the points
+    int points_index(const std::string& name, const long& step) const;
+    PointDataPtr points(const std::string& name, const int& index) const;
     std::vector<char> ghosts(const int& index) const;
     /// After how many steps they were recorded
     long smokes_step(const int& index) const { return smokes_[index].step; }
@@ -342,6 +350,7 @@ private:
     long steps_ = 0;
     std::vector<Block> blocks_;
     std::vector<DrawingsBlock> drawings_, smokes_, vectors_, texts_, zones_, ghosts_;
+    std::map<std::string, std::vector<DrawingsBlock>> points_;
     static int _index_of(const std::vector<DrawingsBlock>& blocks, const long& step);
     std::vector<std::string> plots_;
 

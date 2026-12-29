@@ -26,6 +26,76 @@ constexpr char MAGIC[8] = {'D', 'Q', 'M', 'J', 'R', 'E', 'C', '1'};
 constexpr std::size_t MAGIC_NAME = sizeof(MAGIC) - 1;  // the last character is the version of the format
 constexpr std::size_t BLOCK_HEADER = 4 + sizeof(std::uint64_t);  // the type and the size
 
+// The positions of the points take 16 bits per axis, of the box that has them, if the error is less than half a millimeter
+constexpr float MAX_POINT_STEP = 0.001f;
+
+static void write_points(ByteWriter& bytes, const PointData& points)
+{
+    std::array<float, 3> low{}, high{}, step{};
+    for (std::size_t i = 0; i < points.positions.size(); i++)
+    {
+        const float v = points.positions[i];
+        low[i % 3] = i < 3 ? v : std::min(low[i % 3], v);
+        high[i % 3] = i < 3 ? v : std::max(high[i % 3], v);
+    }
+    bool is_small = true;
+    for (int k = 0; k < 3; k++)
+    {
+        step[k] = (high[k] - low[k])/65535;
+        is_small = is_small && step[k] <= MAX_POINT_STEP;
+    }
+    bytes.value(static_cast<std::uint64_t>(points.size()));
+    bytes.value(static_cast<std::uint8_t>(is_small));
+    bytes.value(static_cast<std::uint8_t>(!points.colors.empty()));
+    if (is_small)
+    {
+        bytes.value(low);
+        bytes.value(step);
+        std::vector<std::uint16_t> values(points.positions.size());
+        for (std::size_t i = 0; i < values.size(); i++)
+            if (step[i % 3] > 0)
+                values[i] = static_cast<std::uint16_t>(std::clamp((points.positions[i] - low[i % 3])/step[i % 3] + 0.5f, 0.0f, 65535.0f));
+        bytes.raw(values.data(), sizeof(std::uint16_t)*values.size());
+    }
+    else
+        bytes.raw(points.positions.data(), sizeof(float)*points.positions.size());
+    bytes.raw(points.colors.data(), points.colors.size());
+}
+
+static PointDataPtr read_points(ByteReader& reader)
+{
+    auto points = std::make_shared<PointData>();
+    const std::uint64_t n = reader.value<std::uint64_t>();
+    const bool is_small = reader.value<std::uint8_t>() != 0, has_colors = reader.value<std::uint8_t>() != 0;
+    if (n > reader.left())  // before the multiplications
+        throw std::runtime_error("The recording is damaged.");
+    if (is_small)
+    {
+        const auto low = reader.value<std::array<float, 3>>(), step = reader.value<std::array<float, 3>>();
+        const char* bytes = reader.raw(3*n*sizeof(std::uint16_t));
+        points->positions.resize(3*n);
+        for (std::size_t i = 0; i < points->positions.size(); i++)
+        {
+            std::uint16_t value;
+            std::memcpy(&value, bytes + i*sizeof(value), sizeof(value));
+            points->positions[i] = low[i % 3] + value*step[i % 3];
+        }
+    }
+    else
+    {
+        const char* bytes = reader.raw(3*n*sizeof(float));
+        points->positions.resize(3*n);
+        if (n > 0)
+            std::memcpy(points->positions.data(), bytes, 3*n*sizeof(float));
+    }
+    if (has_colors)
+    {
+        const char* bytes = reader.raw(3*n);
+        points->colors.assign(bytes, bytes + 3*n);
+    }
+    return points;
+}
+
 /**
  * @brief for_each_array calls f(name, data, bytes) with the arrays of a model, except the large ones (the vertices of the
  *        meshes, the textures, ...), which come from its files.
@@ -320,6 +390,12 @@ void StateRecorder::add_ghosts(std::vector<char> bytes)
     ghosts_.push_back({head_, std::move(bytes)});
 }
 
+void StateRecorder::add_points(const std::string& name, const PointDataPtr& points)
+{
+    std::lock_guard<std::mutex> lock(events_mutex_);
+    points_.push_back({head_, name, points});
+}
+
 void StateRecorder::finish()
 {
     if (!finished_)
@@ -420,6 +496,7 @@ void StateRecorder::_write_steps(const bool& all)
     // First the steps and then the events: those of the steps read here are already in the list
     const long head = head_.load(std::memory_order_acquire);
     std::vector<Drawings> drawings, smokes, vectors, texts, zones, ghosts;
+    std::vector<Points> clouds;
     std::vector<std::string> plots;
     {
         std::lock_guard<std::mutex> lock(events_mutex_);
@@ -433,6 +510,7 @@ void StateRecorder::_write_steps(const bool& all)
         texts.swap(texts_);
         zones.swap(zones_);
         ghosts.swap(ghosts_);
+        clouds.swap(points_);
         plots.swap(new_plots_);
     }
     for (const Drawings& d : drawings)
@@ -455,6 +533,14 @@ void StateRecorder::_write_steps(const bool& all)
         }
         if (!list->empty())
             _write_block(type, bytes.bytes);
+    }
+    for (const Points& c : clouds)
+    {
+        ByteWriter bytes;
+        bytes.value(static_cast<std::int64_t>(c.step));
+        bytes.text(c.name);
+        write_points(bytes, *c.points);
+        _write_block("CLUD", bytes.bytes);
     }
     if (!plots.empty())
     {
@@ -583,6 +669,19 @@ StateRecording::StateRecording(const std::string& file) : file_(file)
             const std::vector<char> bytes = _read(offset, sizeof(std::int64_t));
             drawings_.push_back({offset + bytes.size(), size - bytes.size(),
                                  static_cast<long>(ByteReader(bytes).value<std::int64_t>())});
+        }
+        else if (type == "CLUD")
+        {
+            // Only the step and the name: the points can be many
+            const std::uint64_t first = sizeof(std::int64_t) + sizeof(std::uint64_t);
+            const std::vector<char> sizes = _read(offset, std::min(size, first));
+            ByteReader reader(sizes);
+            const long step = static_cast<long>(reader.value<std::int64_t>());
+            const std::uint64_t length = reader.value<std::uint64_t>();
+            if (length > size - first)
+                throw std::runtime_error("The recording is damaged.");
+            const std::vector<char> name = _read(offset + first, length);
+            points_[std::string(name.begin(), name.end())].push_back({offset + first + length, size - first - length, step});
         }
         else if (type == "SMOK" || type == "VECT" || type == "TEXT" || type == "ZONE" || type == "GHST")
         {
@@ -784,6 +883,20 @@ int StateRecording::vectors_index(const long& step) const { return _index_of(vec
 int StateRecording::texts_index(const long& step) const { return _index_of(texts_, step); }
 int StateRecording::zones_index(const long& step) const { return _index_of(zones_, step); }
 int StateRecording::ghosts_index(const long& step) const { return _index_of(ghosts_, step); }
+
+int StateRecording::points_index(const std::string& name, const long& step) const
+{
+    const auto it = points_.find(name);
+    return it == points_.end() ? -1 : _index_of(it->second, step);
+}
+
+PointDataPtr StateRecording::points(const std::string& name, const int& index) const
+{
+    const DrawingsBlock& block = points_.at(name).at(index);
+    const std::vector<char> bytes = _read(block.offset, block.size);
+    ByteReader reader(bytes);
+    return read_points(reader);
+}
 
 std::vector<char> StateRecording::drawings(const int& index) const
 {

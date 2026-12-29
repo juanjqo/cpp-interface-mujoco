@@ -81,12 +81,14 @@ program, and they are rendered only once.
 - **Quality:** `CAMERA_QUALITY::FULL` (default) renders as the viewer, with shadows, reflections and the skybox;
   `CAMERA_QUALITY::FAST` renders without them, about 2 times faster on a GPU and 3 times faster with software
   rendering.
+- **Point clouds:** `get_camera_point_cloud(name, stride)` gives the points in the world that a camera with depth sees, and their
+  colors. They can be [drawn](visualization.md#point-clouds).
 - **Realistic images:** `set_image_renderer(RENDERER::FILAMENT)` renders the colors with [Filament](gui.md#realistic-images),
   also in HEADLESS mode. The depth is the same.
 - **Smoke, sparks and lasers:** the colors have [them](visualization.md#smoke-and-sparks), but the depth does not.
   `set_particles_in_cameras(false)` removes them from the images. Filament does not render them.
-- **Arrows, texts, zones and ghosts:** the colors have the [arrows](visualization.md#arrows), the [texts](visualization.md#texts), the
-  [zones](visualization.md#zones) and the [ghosts](visualization.md#ghosts) of the program too,
+- **Arrows, texts, zones, ghosts and point clouds:** the colors have the [arrows](visualization.md#arrows), the [texts](visualization.md#texts), the
+  [zones](visualization.md#zones), the [ghosts](visualization.md#ghosts) and the [point clouds](visualization.md#point-clouds) of the program too,
   although a real camera would not see them.
   `set_annotations_in_cameras(false)` removes them from the images.
 - **Performance:** the camera thread holds the physics lock only to copy the state (a few microseconds), so cameras

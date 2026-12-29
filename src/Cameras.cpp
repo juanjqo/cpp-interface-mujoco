@@ -415,7 +415,7 @@ void CameraRenderer::show_in_windows(const std::map<std::string, bool>& windows,
         _update_camera(name);
 }
 
-CameraRenderer::CameraImage CameraRenderer::get_image(const std::string& name) const
+CameraRenderer::CameraImage CameraRenderer::get_image(const std::string& name, Lens* lens) const
 {
     std::lock_guard<std::mutex> lock(images_mutex_);
     const auto settings = program_cameras_.find(name);
@@ -425,6 +425,8 @@ CameraRenderer::CameraImage CameraRenderer::get_image(const std::string& name) c
     CameraImage image = it->second;
     if (!settings->second.with_depth)
         image.depth.clear();  // only read for a window
+    if (const auto l = lenses_.find(name); lens && l != lenses_.end())
+        *lens = l->second;
     return image;
 }
 
@@ -606,23 +608,46 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
         for (int row = 0; row < h; row++)
             std::memcpy(&image.rgb[3*w*row], &camera.rgb[3*w*(h - 1 - row)], 3*w);
     }
+    Lens lens;
     if (camera.settings.with_depth)
     {
+        // As mjr_render(): the average of both eyes
+        const mjvGLCamera& a = camera.scene.camera[0];
+        const mjvGLCamera& b = camera.scene.camera[1];
+        for (int k = 0; k < 3; k++)
+        {
+            lens.position[k] = 0.5*(a.pos[k] + b.pos[k]);
+            lens.forward[k] = a.forward[k];
+            lens.up[k] = a.up[k];
+        }
+        mju_cross(lens.right.data(), lens.forward.data(), lens.up.data());
+        lens.bottom = a.frustum_bottom;
+        lens.top = a.frustum_top;
+        const double center = 0.5*(a.frustum_center + b.frustum_center);
+        const double half_width = a.frustum_width ? a.frustum_width : 0.5*w/h*(lens.top - lens.bottom);
+        lens.left = center - half_width;
+        lens.right_side = center + half_width;
+        lens.orthographic = a.orthographic != 0;
         const double extent = m_->stat.extent;
-        const double znear = m_->vis.map.znear*extent;
+        const double znear = lens.near_distance = m_->vis.map.znear*extent;
         const double zfar = m_->vis.map.zfar*extent;
+        // mjr_render() draws the sky as a cylinder around the camera, whose radius is 0.7 times the farthest distance, and the haze
+        // from it to the floor. Both are in the depth
+        lens.horizon = 0.99*0.7*zfar*(1 - std::clamp(static_cast<double>(m_->vis.map.haze), 0.0, 0.7));
         image.depth.resize(w*h);
         for (int row = 0; row < h; row++)
             for (int col = 0; col < w; col++)
             {
                 const double z = camera.depth[w*(h - 1 - row) + col];
-                image.depth[w*row + col] = static_cast<float>(znear/(1.0 - z*(1.0 - znear/zfar)));
+                image.depth[w*row + col] = static_cast<float>(lens.orthographic ? znear + z*(zfar - znear)
+                                                                                : znear/(1.0 - z*(1.0 - znear/zfar)));
             }
     }
     std::lock_guard<std::mutex> lock(images_mutex_);
     CameraImage& latest = images_[name];
     image.count = latest.count + 1;
     latest = std::move(image);
+    lenses_[name] = lens;
 }
 
 }

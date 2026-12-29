@@ -41,6 +41,7 @@ The documentation of each class and method, with all its details, is at
 | `get_camera_names()` | Names of the cameras of the model |
 | `start_camera(name, rate, with_depth, quality)` / `stop_camera(name)` | Render a camera offscreen, at its rate (also in HEADLESS mode) / stop it |
 | `get_camera_image(name)` | The latest image: RGB (and depth), rows from top to bottom, with its simulation time and count |
+| `get_camera_point_cloud(name, stride)` | The points in the world that a camera with depth sees, and their colors, with a pixel of every `stride` rows and columns |
 | `set_camera_window(name, flag, show_depth)` | Show or hide a floating window of the GUI with the images of a camera (colors or depth) |
 | `get_wrench(site)` / `get_touch(site)` / `get_range(site)` | A force/torque sensor (`f + E_*tau`, in its frame), a touch sensor (N), a rangefinder (m, -1: nothing) |
 | `get_body_pose(name)` / `set_body_pose(name, x)` | Body pose as a unit dual quaternion / move a `KINEMATIC` body (a MuJoCo mocap body) |
@@ -85,7 +86,10 @@ The documentation of each class and method, with all its details, is at
 | `set_ghost_base_pose(name, pose)` / `get_ghost_body_pose(name, bodyname)` | Set where the base of a ghost is, e.g., of a humanoid / where one of its bodies is |
 | `set_ghost_color(name, rgba)` / `get_ghost_color(name)` | The color and the opacity of a ghost |
 | `set_ghost_visible(name, flag)` / `is_ghost_visible(name)` / `get_ghost_names()` | Show or hide a ghost / whether it is shown / the names of all |
-| `set_annotations_in_cameras(flag)` / `are_annotations_in_cameras()` | Whether the images of the cameras have the arrows, the texts, the zones and the ghosts (the default) |
+| `add_point_cloud(name, source_name, source, points, point_size, rgba, pose)` / `remove_point_cloud(name)` | A [point cloud](visualization.md#point-clouds) that moves with a `BODY`, a `SITE` or a `REFERENCE_FRAME`, only drawn / remove it |
+| `set_point_cloud(name, points, colors)` / `get_point_cloud(name)` / `get_point_cloud_names()` | Its points, and their colors if they have their own ones / the names of all |
+| `set_point_cloud_visible(name, flag)` / `is_point_cloud_visible(name)` | Show or hide a point cloud / whether it is shown |
+| `set_annotations_in_cameras(flag)` / `are_annotations_in_cameras()` | Whether the images of the cameras have the arrows, the texts, the zones, the ghosts and the point clouds (the default) |
 | `set_particles_in_cameras(flag)` / `are_particles_in_cameras()` | Whether the images of the cameras have the smoke, the sparks and the lasers (the default) |
 | `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
 | `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |

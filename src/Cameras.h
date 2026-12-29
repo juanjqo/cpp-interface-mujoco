@@ -13,6 +13,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "Filament.h"
 #include "mujoco/mujoco.h"
 #include <marinholab/sas/core/sas_thread_manager.hpp>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -77,7 +78,16 @@ public:
     static void resolution(const mjModel* m, const int& id, int& width, int& height);
 
     // Any thread
-    CameraImage get_image(const std::string& name) const;  // of a camera started by the program
+    // How the pixels of an image were projected
+    struct Lens
+    {
+        std::array<double, 3> position{}, right{}, up{}, forward{};  // of the camera in the world, when the image was taken
+        double left = 0, right_side = 0, bottom = 0, top = 0;        // of the image, at the distance near
+        double near_distance = 1;
+        double horizon = 1;  // the sky and the haze are farther than this, horizontally or vertically
+        bool orthographic = false;
+    };
+    CameraImage get_image(const std::string& name, Lens* lens = nullptr) const;  // of a camera started by the program
     // The latest image for a window, if its count is not the given one. False without a new image.
     bool get_window_image(const std::string& name, const std::uint64_t& count, CameraImage& image) const;
 
@@ -134,7 +144,8 @@ private:
     std::map<std::string, Settings> program_cameras_;  // start_camera()
     std::map<std::string, Settings> window_cameras_;   // show_in_windows()
     std::map<std::string, CameraImage> images_;
-    mutable std::mutex images_mutex_;  // of the three maps
+    std::map<std::string, Lens> lenses_;  // of the images
+    mutable std::mutex images_mutex_;     // of the four maps
 
     // Camera thread
     std::unique_ptr<marinholab::sas::core::ThreadManager> thread_;
