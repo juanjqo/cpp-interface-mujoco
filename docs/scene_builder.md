@@ -26,8 +26,8 @@ sim.reset_simulation("home");   // every robot at its home configuration, where 
 
 - **Robots** are added with a prefix (not empty) for all their names, so a robot can be added several times. `add_robot()`
   returns the description of the placed robot (prefixed names). Only the robot itself is added: the floor, lights and
-  sky of its model are not, nor its unused materials and textures, and the physics options are those of the scene.
-- **Robots from files:** `add_robot_from_file()` adds a robot from an MJCF file, e.g., of
+  sky of its model are not, nor its unused materials and textures, and the [physics options](https://mujoco.readthedocs.io/en/stable/XMLreference.html#option) are those of the scene.
+- **Robots from files:** `add_robot_from_file()` adds a robot from an [MJCF](https://mujoco.readthedocs.io/en/stable/XMLreference.html) file, e.g., of
   [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), with its meshes and textures:
   ```cpp
   auto left  = scene.add_robot_from_file("universal_robots_ur5e/ur5e.xml", "left_",  x_left);
@@ -35,7 +35,7 @@ sim.reset_simulation("home");   // every robot at its home configuration, where 
   // left.joint_names = {"left_shoulder_pan_joint", ...}, the joints with an actuator, in the order of the actuators
   ```
   - The description has what the file tells: the joints (those of a gripper among them), the floating base, and the "home"
-    keyframe, if the file has one. The kinematics for DQ Robotics is not in the file: create it as for any other robot.
+    [keyframe](https://mujoco.readthedocs.io/en/stable/overview.html#keyframe), if the file has one. The kinematics for DQ Robotics is not in the file: create it as for any other robot.
   - If more bodies are attached to the world of the file (e.g., an object, or another robot), choose the robot with the
     last argument: `scene.add_robot_from_file("aloha/aloha.xml", "left_", x, "", "left/base_link")`.
   - What is directly in the world of the file is not added, nor the sensors and the contact pairs that use it. Prefer the
@@ -51,7 +51,7 @@ sim.reset_simulation("home");   // every robot at its home configuration, where 
   auto dog = scene.add_robot(GenericQuadrupedRobot::description(), "dog_");
   auto arm = scene.add_robot(GenericManipulatorRobot::description(), "arm_", x_mount, dog.floating_base);
   ```
-  Only robots without a floating base can be mounted, since MuJoCo only allows free joints in bodies attached to
+  Only robots without a floating base can be mounted, since MuJoCo only allows [free joints](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-freejoint) in bodies attached to
   the world. The reference frame of the arm's kinematics moves with the body:
   `get_base_pose(dog.floating_base)*x_mount*kinematics.get_reference_frame()`. Removing the quadruped removes the
   arm with it.
@@ -65,7 +65,7 @@ sim.reset_simulation("home");   // every robot at its home configuration, where 
   | `KINEMATIC` | Your program, with `sim.set_body_pose(name, x)` (about 2 µs, also while running) | Moving obstacles, platforms, targets that collide |
   | `FREE` | The physics: it falls, collides and can be pushed | Objects to push, grasp or throw (floating bases: `get_base_pose`, `set_base_twist`, ...) |
 
-  Kinematic objects are MuJoCo mocap bodies: gravity and contacts do not move them, but they push `FREE` objects and
+  Kinematic objects are MuJoCo [mocap bodies](https://mujoco.readthedocs.io/en/stable/modeling.html#mocap-bodies): gravity and contacts do not move them, but they push `FREE` objects and
   robots. MuJoCo treats them as having zero velocity in the contacts, so an object resting on a moving kinematic
   platform slides instead of being carried by friction.
 - **Objects on other bodies:** pass a body of the scene as the parent, e.g., a tool on the last link of an arm, or the
@@ -78,24 +78,24 @@ sim.reset_simulation("home");   // every robot at its home configuration, where 
   scene.add_box("bin_left",  x_left,  {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
   scene.add_box("bin_right", x_right, {0.1, 0.005, 0.05}, BODY::FIXED, gray, 0.1, "bin");
   ```
-  Objects on the same body do not collide with each other. Removing the body removes them.
+  Objects on the same body [do not collide](https://mujoco.readthedocs.io/en/stable/computation/index.html#selection) with each other. Removing the body removes them.
 - **Meshes:** `add_mesh()` adds an object from an STL (binary), OBJ or MSH file. The scale turns the units of the file into
   meters:
   ```cpp
   scene.add_mesh("mug", x_mug, "mug.stl", BODY::FREE, {0.9, 0.9, 0.9, 1}, 0.3, 0.001);  // mass (kg), scale (from mm)
   ```
   The file is read at that moment and stored in the scene. Its colors and textures are not used, but
-  `set_texture()` can put an image on it, with the texture coordinates of the OBJ if it has them. MuJoCo uses the convex
-  hull of the mesh in the contacts, so a mug collides as if it were full. For a hollow object, disable the collisions of
+  `set_texture()` can put an image on it, with the texture coordinates of the OBJ if it has them. MuJoCo uses the [convex
+  hull](https://mujoco.readthedocs.io/en/stable/computation/index.html#collision-detection) of the mesh in the contacts, so a mug collides as if it were full. For a hollow object, disable the collisions of
   the mesh and put simple objects on it:
   ```cpp
   scene.set_collisions("mug", false);
   scene.add_box("mug_bottom", x_bottom, {0.03, 0.03, 0.002}, BODY::FIXED, {1, 1, 1, 0}, 0.0, "mug");  // invisible; the same for its walls
   ```
 - **Planes:** `add_plane()` adds, e.g., a wall or a slope, `FIXED` or `KINEMATIC`. Its normal is the z axis of its pose,
-  and it is solid behind. In MuJoCo the contacts of a plane are always infinite: its half sizes only change how it is
+  and it is solid behind. In MuJoCo the contacts of a [plane](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-geom-type) are always infinite: its half sizes only change how it is
   drawn. For a surface that ends, e.g., a ramp, use a thin box.
-- **Terrains:** `add_terrain()` adds an uneven terrain from a matrix with its heights, in meters, on a grid centered at its
+- **Terrains:** `add_terrain()` adds an uneven terrain (a [height field](https://mujoco.readthedocs.io/en/stable/overview.html#height-field) of MuJoCo) from a matrix with its heights, in meters, on a grid centered at its
   pose. `heights(i, j)` is that of the point `i` along x and `j` along y:
   ```cpp
   MatrixXd heights(81, 81);                      // 4x4 m, with a point every 5 cm
@@ -106,7 +106,7 @@ sim.reset_simulation("home");   // every robot at its home configuration, where 
   ```
   It is `FIXED`, and its surface is made of triangles between the points. Use it instead of the floor, or place it above.
   For ramps and stairs, boxes are simpler and faster. `get_distance()` does not support terrains.
-- **Welds:** `add_weld()` adds a weld between two bodies, or between a body and the `"world"`, which the program turns on
+- **Welds:** `add_weld()` adds a [weld](https://mujoco.readthedocs.io/en/stable/XMLreference.html#equality-weld) between two bodies, or between a body and the `"world"`, which the program turns on
   and off, e.g., to grasp an object without depending on the friction:
   ```cpp
   scene.add_weld("grasp", "arm_link6", "crate");  // disabled at first, and after a reset
@@ -114,11 +114,11 @@ sim.reset_simulation("home");   // every robot at its home configuration, where 
   sim.set_weld_enabled("grasp", true);             // the arm holds the crate as it is now, also at a distance
   sim.set_weld_enabled("grasp", false);            // and releases it
   ```
-  It is a bit soft, as all the constraints of MuJoCo: an object can move about 1 mm when the arm accelerates. The object
+  It is a bit soft, as [all the constraints of MuJoCo](https://mujoco.readthedocs.io/en/stable/overview.html#softness-and-slip): an object can move about 1 mm when the arm accelerates. The object
   does not become part of the robot: `get_center_of_mass()` and `get_joint_gravity_forces()` do not include it.
 - **Friction:** `scene.set_friction("crate", 0.05)` sets the sliding friction of the contacts of an object, a body of a
-  robot or the floor (default: 1). It is used whatever the friction of the other body: by default MuJoCo uses the greatest
-  of both, so a slippery object would not slide on a normal floor. If both were set with it, the greatest is used.
+  robot or the floor (default: 1). It is used whatever the friction of the other body: by default MuJoCo uses [the greatest
+  of both](https://mujoco.readthedocs.io/en/stable/XMLreference.html#option-fricmix), so a slippery object would not slide on a normal floor. If both were set with it, the greatest is used.
 - **Materials:** `scene.set_material("crate", metallic, roughness)` sets what an object, a body of a robot, a site or the floor
   looks made of, in the [realistic images](gui.md#realistic-images) and in the view mode `REALISTIC`. There is also a list of them, e.g.,
   `scene.set_material("crate", SceneBuilder::MATERIAL::BRUSHED_METAL)`. `CRYSTAL` is for glass or clear acrylic: it also
@@ -152,7 +152,7 @@ sim.reset_simulation("home");   // every robot at its home configuration, where 
   scene.set_sky(images);
   ```
 
-  They are seen as in their files (MuJoCo draws those of a `skybox` texture as in a mirror). It is only the background, in all the
+  They are seen as in their files (MuJoCo draws those of a [`skybox` texture](https://mujoco.readthedocs.io/en/stable/XMLreference.html#asset-texture) as in a mirror). It is only the background, in all the
   views: it does not light the objects.
 - **Kinematics** of a placed robot: move its reference frame to where it was placed,
   `kinematics.set_reference_frame(x_arm*kinematics.get_reference_frame())`.
@@ -164,7 +164,7 @@ sim.reset_simulation("home");   // every robot at its home configuration, where 
 
 ## Assets
 
-The library has objects ready to use, so no files are needed. Their materials are made for the
+The library has objects ready to use, so no files are needed (for more objects and robots, see [More models](#more-models)). Their materials are made for the
 [realistic images](gui.md#realistic-images), and their contacts use simple shapes, which are fast:
 
 ![A table, a workbench, a chair, a stool, a shelf and a pedestal on a floor of concrete, with monkeys of several materials, a beaker and a flask](images/assets.jpg)
@@ -216,11 +216,34 @@ sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);  // see is_renderer_availabl
   duct and the lamps do not.
 - It is a body, so `remove("laboratory")` removes everything, also its lights.
 - It can be moved, but not turned: part of its light is an image of what is around, which does not turn with it.
-- An asset whose name starts with `environment_` is an environment. Those with an image light (`<light type="image">`) let the editor
+- An asset whose name starts with `environment_` is an environment. Those with an image light ([`<light type="image">`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-light-type)) let the editor
   place the other objects inside them.
 - Your own can be in a file named `environment_*.xml`, with its floor and its lights in the body `object`, as those of the folder `assets`.
   The [Library panel](gui.md#your-folders) adds it in place of the floor and the lights of the scene. `add_model_from_file()` adds it too,
   but it replaces nothing.
+
+### More models
+
+These two repositories are optional. Clone the ones that you want:
+
+| Repository | What it has |
+|---|---|
+| [mujoco_menagerie](https://github.com/google-deepmind/mujoco_menagerie), of Google DeepMind | Models of real robots: arms, hands, quadrupeds, humanoids, drones... Each one has its own license |
+| [mujoco_stage_assets](https://github.com/juanjqo/mujoco_stage_assets) | More objects for this library (containers, furniture, valves, a kitchen, a task for robots...), and more [environments](#environments): an industrial plant, a kitchen and a studio |
+
+![The editor, with a yellow quadruped with an arm next to the red wheel of a valve, in an industrial plant with white tanks](images/editor.jpg)
+
+In the picture, two robots of mujoco_menagerie are in the industrial plant of mujoco_stage_assets. In the code:
+
+```cpp
+SceneBuilder scene;  // the plant has its floor and its lights
+scene.add_model_from_file("/home/user/mujoco_stage_assets/environments/plant/environment_plant.xml", "plant_");
+scene.add_robot_from_file("/home/user/mujoco_menagerie/boston_dynamics_spot/spot_arm.xml", "spot_");
+sim.load_model(scene.build());
+sim.reset_simulation("home");
+```
+
+In the editor, **Add folder...** adds the models of a repository to the [Library panel](gui.md#your-folders).
 
 ## Changing objects
 

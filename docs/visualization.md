@@ -16,7 +16,7 @@ sim.set_view_mode(VIEW_MODE::COLLISION);
 | `WIREFRAME` | The edges of the geometries |
 | `NORMAL` | The scene, as the model defines it (default) |
 | `DYNAMIC` | Each body with the color of how it moves: by the physics (green), by the program (`KINEMATIC`, purple) or not at all (gray and translucent; the ground, darker) |
-| `COLLISION` | Only the geometries that can collide (in CoppeliaSim, the respondable shapes), also if the model hides them in a group or makes them transparent. The meshes are drawn as MuJoCo uses them: their convex hulls |
+| `COLLISION` | Only the geometries that can collide (in CoppeliaSim, the respondable shapes), also if the model hides them in a group or makes them transparent. The meshes are drawn as MuJoCo uses them: their [convex hulls](https://mujoco.readthedocs.io/en/stable/computation/index.html#collision-detection) |
 | `REALISTIC` | As `NORMAL`, but with [Filament](gui.md#realistic-images), a physically based renderer. It needs Linux with Vulkan, or macOS (Apple silicon), and a library [built with Filament](installation.md#realistic-images-filament) (the default) |
 
 `DYNAMIC` also shows the [centers of mass](#center-of-mass) of the robots, and the [support polygons](#support-polygon) of
@@ -60,7 +60,7 @@ model is loaded. The others start again with each model.
 
 ### Lights
 
-A light is a spotlight, or directional (as the sun). A model also has a headlight, which moves with the camera and gives no
+A [light](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-light) is a spotlight, or directional (as the sun). A model also has a [headlight](https://mujoco.readthedocs.io/en/stable/XMLreference.html#visual-headlight), which moves with the camera and gives no
 shadows. The brightness of all of them is that of their colors, and they add up: with many, the white parts look burnt.
 
 ```cpp
@@ -97,7 +97,7 @@ writes or in the images of the cameras of the model, and nothing collides with t
 add a real one with `add_floor()` (see [Scene builder](scene_builder.md)).
 
 They have the mean size of the links of the robots, as the joints, the centers of mass and the contacts that are drawn, also in
-a large room. `<statistic meansize="0.05"/>` in the model sets another size, in meters.
+a large room. [`<statistic meansize="0.05"/>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#statistic-meansize) in the model sets another size, in meters.
 
 ## Reference frames
 
@@ -172,7 +172,7 @@ for (const Simulator::Contact& c : sim.get_contacts("arm_link6"))
     std::cout << c.body << " touches " << c.other_body << " at " << c.point << " with " << c.force << std::endl;
 ```
 
-They are the contact points of a body and everything attached below it: the last link of an arm gives those of its hand,
+They are the [contact points](https://mujoco.readthedocs.io/en/stable/computation/index.html#contact) that MuJoCo computes for a body and everything attached below it: the last link of an arm gives those of its hand,
 and the base, those of the whole robot. Each one has:
 
 | | |
@@ -210,7 +210,7 @@ ones. If a body is attached below the other, the upper one counts alone, e.g., t
 `"world"`, which is the floor.
 
 The distance is negative if one is inside the other: it is the depth, and moving the first one by `other_point - point`
-separates them. Only the geometries that can collide count, and a mesh is its convex hull. Height fields and SDFs are
+separates them. Only the geometries that can collide count, and a mesh is its convex hull (see [how MuJoCo computes it](https://mujoco.readthedocs.io/en/stable/computation/index.html#geom-distance)). Height fields and SDFs are
 not supported.
 
 ## Support polygon

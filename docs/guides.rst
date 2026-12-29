@@ -1,0 +1,62 @@
+======
+Guides
+======
+
+.. grid:: 1 2 2 2
+   :gutter: 3
+
+   .. grid-item-card:: Simulation and robot state
+      :link: simulation
+      :link-type: doc
+
+      Real time and stepped simulation, headless mode, joint commands and dynamics, sites, floating bases.
+
+   .. grid-item-card:: Sensors and cameras
+      :link: sensors_and_cameras
+      :link-type: doc
+
+      Reading sensors and images, and adding them to a scene.
+
+   .. grid-item-card:: Scene builder
+      :link: scene_builder
+      :link-type: doc
+
+      Building a scene in code, and editing it while it runs.
+
+   .. grid-item-card:: Robots library
+      :link: robots
+      :link-type: doc
+
+      The generic robots, their kinematics, and embedding your own models.
+
+   .. grid-item-card:: GUI and editor
+      :link: gui
+      :link-type: doc
+
+      The panels, moving and adding objects, plots, screenshots and videos.
+
+   .. grid-item-card:: Frames, trajectories and measurements
+      :link: visualization
+      :link-type: doc
+
+      Reference frames, trails, center of mass, contacts, distances, support polygon.
+
+.. toctree::
+   :hidden:
+   :caption: Guides
+
+   simulation
+   sensors_and_cameras
+   scene_builder
+   robots
+   gui
+   visualization
+
+.. toctree::
+   :hidden:
+   :caption: Reference
+
+   api
+   migration
+   development
+   third_party

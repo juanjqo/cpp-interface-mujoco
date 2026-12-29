@@ -67,7 +67,7 @@ arm on it and moves both with a single controller.
 
 The models live in [`robots/models`](../robots/models). At build time, `mujoco_stage_embed_model()`
 ([`cmake/MujocoStageEmbedModel.cmake`](../cmake/MujocoStageEmbedModel.cmake)) turns each model directory (the XML and its
-meshes, textures and `<include>` files) into a C++ function that returns a `Model`. Steps to add a robot are
+meshes, textures and [`<include>`](https://mujoco.readthedocs.io/en/stable/modeling.html#including-files) files) into a C++ function that returns a `Model`. Steps to add a robot are
 in [`robots/CMakeLists.txt`](../robots/CMakeLists.txt). Configure with `-DMUJOCO_STAGE_BUILD_ROBOTS=OFF` to skip the library.
 
 **Models of real robots** (e.g., the Unitree B1 and Z1, with their meshes) are in

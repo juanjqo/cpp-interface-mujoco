@@ -41,6 +41,10 @@ sim.set_integrator(SceneBuilder::INTEGRATOR::RK4);
 - **`EULER`**: the default of MuJoCo, so that of the files that do not have one.
 - **`IMPLICIT`**: as `IMPLICITFAST`, with more terms in its derivatives. It is slower.
 
+These integrators are part of MuJoCo: this library only selects one of them. Its documentation has
+[their equations](https://mujoco.readthedocs.io/en/stable/computation/index.html#integrators) and
+[how to choose the integrator and the timestep](https://mujoco.readthedocs.io/en/stable/computation/index.html#gechoosingtimestepintegrator).
+
 ## Timestep
 
 It is the simulated time of each step, 0.002 s by default. `set_timestep()` changes that of the loaded model, also while the simulation
@@ -51,7 +55,8 @@ sim.set_timestep(0.001);
 ```
 
 With a smaller one, the simulation is more accurate and more stable, e.g., with stiff contacts, but it needs more steps for the same
-time. If the computer cannot keep up with real time, `get_real_time_factor()` is below 1.
+time. If the computer cannot keep up with real time, `get_real_time_factor()` is below 1. See
+[how to choose the timestep and the integrator](https://mujoco.readthedocs.io/en/stable/computation/index.html#gechoosingtimestepintegrator) in the documentation of MuJoCo.
 
 In stepped mode, each `trigger_next_simulation_step()` advances the new timestep: change also the period of your loop, if it has one.
 
@@ -71,8 +76,8 @@ run(controller_b);
 
 - **What it has:** the time, the joints, the floating bases, the kinematic bodies, the sites, the commands of the actuators, the
   welds, the external wrenches and the harnesses. The properties of the scene (masses, colors, lights, ...) are not part of it.
-- **Exact repetitions:** in stepped mode, the same commands from the same state give exactly the same motion. In real time, the
-  commands arrive at slightly different steps each time, so the motions are similar but not equal.
+- **Exact repetitions:** in stepped mode, the same commands from the same state give exactly the same motion, since MuJoCo is
+  [deterministic](https://mujoco.readthedocs.io/en/stable/computation/index.html#reproducibility). In real time, the commands arrive at slightly different steps each time, so the motions are similar but not equal.
 - **After `edit_scene()`:** the state is restored by the names of the elements, and the new ones stay as they are.
 - **In another object:** a second `Simulator` with the same scene can start from the state, e.g., a headless one to
   predict the motion.
@@ -162,14 +167,14 @@ works in both modes. Real-time and stepped simulation work in both.
 
 ## Joint commands and actuators
 
-The `set_joint_target_*` methods write to the MuJoCo actuator (`d->ctrl`) attached to each joint, so their meaning
+The `set_joint_target_*` methods write to the MuJoCo [actuator](https://mujoco.readthedocs.io/en/stable/modeling.html#actuators) (`d->ctrl`) attached to each joint, so their meaning
 depends on the actuator defined in the XML:
 
 | Method | Expected actuator |
 |---|---|
-| `set_joint_target_positions` | `<position>` (as in the example manipulator), or `<general>` with an affine bias |
-| `set_joint_target_velocities` | `<velocity>` |
-| `set_joint_target_forces` | `<motor>` |
+| `set_joint_target_positions` | [`<position>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#actuator-position) (as in the example manipulator), or [`<general>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#actuator-general) with an affine bias |
+| `set_joint_target_velocities` | [`<velocity>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#actuator-velocity) |
+| `set_joint_target_forces` | [`<motor>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#actuator-motor) |
 
 `set_joint_positions` is different: it teleports the joints by writing `qpos` directly, bypassing the dynamics. Use it
 for initialization and resets, not for control.
@@ -182,11 +187,12 @@ const VectorXd h = sim.get_joint_bias_forces(joints);     // C(q, q_dot)*q_dot +
 const VectorXd g = sim.get_joint_gravity_forces(joints);  // g(q)
 ```
 
-They are the terms of `M(q)*q_dot_dot + h(q, q_dot) = tau`, computed by MuJoCo for the current state: use them to compare
+They are the terms of `M(q)*q_dot_dot + h(q, q_dot) = tau`, computed by MuJoCo for the current state (see its
+[general framework](https://mujoco.readthedocs.io/en/stable/computation/index.html#general-framework)): use them to compare
 with your own dynamic model, or in a controller. For example, with `<motor>` actuators, `tau = M*u + h` gives the joints the
 accelerations `u`.
 
-- `M` includes the `armature` of the joints in the XML model (the inertia of the rotors), which adds to its diagonal.
+- `M` includes the [`armature`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-joint-armature) of the joints in the XML model (the inertia of the rotors), which adds to its diagonal.
 - `h` does not include the damping, the friction and the springs of the joints, nor the contacts: they are part of `tau`.
 - The rows and columns are those of the given joints, in the same order. For a floating base, those of the base are not
   included.
@@ -264,7 +270,7 @@ const DQ w_body_measured = xi_body.P();
 const DQ p_dot_body_measured = xi_body.D();
 ```
 
-MuJoCo stores the velocity of a free joint (`qvel`) in a third, mixed form: the linear velocity of the body origin in
+MuJoCo stores the velocity of a free joint (`qvel`) in a third, [mixed form](https://mujoco.readthedocs.io/en/stable/overview.html#floating-objects): the linear velocity of the body origin in
 the world frame, followed by the angular velocity in the body frame. The simulator converts it, so you never need to
 handle `qvel` directly.
 
@@ -298,7 +304,7 @@ DQ w_ground = sim.get_contact_wrench("left_foot");    // what touches the body d
 ## Models in memory
 
 `load_model` also accepts a `Model`: the XML text plus the files it refers to, keyed by their path relative
-to the XML as MuJoCo resolves it (including `<compiler meshdir>`). Nothing is read from disk, so models can also be
+to the XML as MuJoCo resolves it (including [`<compiler meshdir>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#compiler-meshdir)). Nothing is read from disk, so models can also be
 generated or modified at runtime:
 
 ```cpp

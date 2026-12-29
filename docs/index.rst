@@ -1,0 +1,81 @@
+:html_theme.sidebar_secondary.remove:
+
+============
+mujoco_stage
+============
+
+A C++ toolkit for `MuJoCo <https://mujoco.org>`_ to build scenes, simulate and control robots in real time, and
+visualize, record and replay simulations. Poses are unit dual quaternions, with
+`DQ Robotics <https://dqrobotics.github.io>`_.
+
+.. raw:: html
+
+   <video class="cover" autoplay muted loop playsinline poster="_static/demo.jpg"
+          aria-label="The demo example: a humanoid, two manipulators, two quadrupeds and a mobile manipulator in a warehouse">
+     <source src="_static/demo.mp4" type="video/mp4">
+   </video>
+
+.. button-ref:: get_started
+   :ref-type: doc
+   :color: primary
+   :shadow:
+   :align: center
+
+   Get started
+
+.. grid:: 1 2 3 3
+   :gutter: 3
+   :margin: 4 4 0 0
+
+   .. grid-item-card:: Simulate
+      :link: simulation
+      :link-type: doc
+
+      In real time, in its own thread, or step by step, with a window or without it.
+
+   .. grid-item-card:: Build scenes
+      :link: scene_builder
+      :link-type: doc
+
+      Floors, terrains, objects, meshes and robots placed in code, also while the simulation runs.
+
+   .. grid-item-card:: Use robots
+      :link: robots
+      :link-type: doc
+
+      Generic arms, quadrupeds, humanoids and mobile bases, with their DQ Robotics kinematics.
+
+   .. grid-item-card:: Read sensors and cameras
+      :link: sensors_and_cameras
+      :link-type: doc
+
+      IMUs, force/torque and touch sensors, rangefinders, and images with depth.
+
+   .. grid-item-card:: Work in the GUI
+      :link: gui
+      :link-type: doc
+
+      Move the robots, plot signals, record videos, and edit models with ``mujoco_stage_editor``.
+
+   .. grid-item-card:: Draw and measure
+      :link: visualization
+      :link-type: doc
+
+      Frames, trajectories, centers of mass, contacts, distances and support polygons.
+
+.. figure:: images/editor.jpg
+   :alt: The editor, with a yellow quadruped with an arm next to the red wheel of a valve, in an industrial plant
+   :target: gui.html#editor
+
+   The editor, with two robots of `mujoco_menagerie <https://github.com/google-deepmind/mujoco_menagerie>`_ in the
+   industrial plant of `mujoco_stage_assets <https://github.com/juanjqo/mujoco_stage_assets>`_.
+
+.. warning::
+   This project is experimental and under active development. Do not use it for production or important demos.
+
+.. toctree::
+   :hidden:
+
+   get_started
+   guides
+   gallery

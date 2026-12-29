@@ -1,0 +1,5 @@
+sphinx==9.1.1
+pydata-sphinx-theme==0.26.0
+myst-parser==5.2.1
+sphinx-design==0.8.0
+sphinx-copybutton==0.5.2

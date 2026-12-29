@@ -19,10 +19,10 @@ double d  = sim.get_range("height");                           // distance along
 
 | Sensor | Measures | Conventions |
 |---|---|---|
-| IMU | orientation, angular velocity, linear acceleration | The acceleration includes gravity, as a real accelerometer: at rest it is 9.81 m/s² upwards, in free fall zero. On a `FIXED` or `KINEMATIC` body it measures only gravity |
-| Force/torque | the wrench that the parent body exerts on the body of the site | In the frame of the site, about its origin: a sensor at a wrist measures the weight of what hangs from it, upwards |
-| Touch | the normal force of the contacts inside the volume of the site | Only the contacts of the geometries of the body of the site |
-| Rangefinder | the distance to the first geometry along the z axis of the site | -1 if there is none. It does not see the geometries of its own body |
+| IMU | orientation ([`framequat`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#sensor-framequat)), angular velocity ([`gyro`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#sensor-gyro)), linear acceleration ([`accelerometer`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#sensor-accelerometer)) | The acceleration includes gravity, as a real accelerometer: at rest it is 9.81 m/s² upwards, in free fall zero. On a `FIXED` or `KINEMATIC` body it measures only gravity |
+| Force/torque ([`force`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#sensor-force), [`torque`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#sensor-torque)) | the wrench that the parent body exerts on the body of the site | In the frame of the site, about its origin: a sensor at a wrist measures the weight of what hangs from it, upwards |
+| Touch ([`touch`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#sensor-touch)) | the normal force of the contacts inside the volume of the site | Only the contacts of the geometries of the body of the site |
+| Rangefinder ([`rangefinder`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#sensor-rangefinder)) | the distance to the first geometry along the z axis of the site | -1 if there is none. It does not see the geometries of its own body |
 
 The scene builder adds them, on any body of the scene (e.g., of a robot, with its prefixed name) or in the world,
 also while the simulation runs (`edit_scene()`). Each one is a site, named as the sensor, with its MuJoCo sensors
@@ -74,9 +74,9 @@ program, and they are rendered only once.
 
 - **Layout:** the images have the layout of a ROS `sensor_msgs/Image` (encoding `rgb8`, and `32FC1` for the depth), so
   a ROS driver can publish them as they are, stamped with their simulation time, when their count changes.
-- **Frame:** a camera looks along the -z axis of its pose, with x to the right of the image and y up (MuJoCo's
-  convention). `SceneBuilder::look_at(position, target, up)` gives such a pose. The ROS optical frame
-  (z forward, x right, y down) is `pose*i_`. The resolution is that of the camera (`add_camera()`, or the `resolution`
+- **Frame:** a camera looks along the -z axis of its pose, with x to the right of the image and y up ([MuJoCo's
+  convention](https://mujoco.readthedocs.io/en/stable/modeling.html#cameras)). `SceneBuilder::look_at(position, target, up)` gives such a pose. The ROS optical frame
+  (z forward, x right, y down) is `pose*i_`. The resolution is that of the camera (`add_camera()`, or the [`resolution`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-camera-resolution)
   attribute of a `<camera>`), or 640x480 if it has none.
 - **Quality:** `CAMERA_QUALITY::FULL` (default) renders as the viewer, with shadows, reflections and the skybox;
   `CAMERA_QUALITY::FAST` renders without them, about 2 times faster on a GPU and 3 times faster with software

@@ -1,0 +1,11 @@
+/** \mainpage API reference
+
+All the classes and methods of mujoco_stage. To learn how to use them, see the
+<a href="../index.html">main page</a> and its <a href="../guides.html">guides</a>.
+
+- mujoco_stage::Simulator: loads a model, runs the simulation, and reads and commands the robots
+- mujoco_stage::SceneBuilder: builds a scene in code
+- mujoco_stage::robots: the generic robots, and their kinematics
+
+The <a href="../api.html">API summary</a> has all the methods in a table.
+*/

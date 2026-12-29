@@ -20,7 +20,7 @@ within their limits, and velocities), **Sensors**, and **Visualization** (shadow
 contact forces, frames, labels, groups, ...). The **Profiler** shows what takes the time of a simulation step
 (collisions, constraints, solver and the rest), the average, the standard deviation and the slowest step of the last 10 s
 (the average is also a line in the chart), and the number of contacts,
-constraints and solver iterations. It measures the physics, not the program. **Plots** draws joints, sensors and signals
+constraints and iterations of the [solver](https://mujoco.readthedocs.io/en/stable/computation/index.html#constraint-solver). It measures the physics, not the program. **Plots** draws joints, sensors and signals
 of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). **Library** has
 the objects that can be added, with their images (see [Library](#library)). An editor also has **Physics**, with the integrator and the
 timestep of the model (see [Editor](#editor)). The panels can be moved, docked elsewhere
@@ -41,13 +41,13 @@ plane. The wheel, or a drag with the middle button, zooms.
 from it (e.g., the base of a robot is the whole robot). If nothing is selected, it is the whole scene, without its floor. The
 direction of the camera does not change, and it stays inside the walls of an environment if there is room. It is also in the Camera menu, and `sim.fit_view("name")` in the code.
 
-What is very near the camera is not drawn. In MuJoCo that distance depends only on the size of the scene (`<map znear>`), and
+What is very near the camera is not drawn. In MuJoCo that distance depends only on the size of the scene ([`<map znear>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#visual-map-znear)), and
 small objects would be cut in a large room. Here it is also at most 2 % of the distance to the point that the camera
 looks at, down to 1 cm. The cameras of the model keep the distance of MuJoCo.
 
 ## Moving bodies with the mouse
 
-**Ctrl + drag** in the 3D view interacts with the selected body, as in MuJoCo's simulate (MuJoCo's perturbation):
+**Ctrl + drag** in the 3D view interacts with the selected body, as in MuJoCo's simulate (MuJoCo's [perturbation](https://mujoco.readthedocs.io/en/stable/programming/visualization.html#perturbations)):
 left drag rotates it, right drag moves it (with Shift: in the horizontal plane). While the simulation steps, a spring
 force pulls the body towards the mouse, so the robot and its controller respond (e.g., push a quadruped to test its
 balance, or lift an object into a gripper); while it does not run, free and kinematic bodies are moved to the mouse at
@@ -106,7 +106,7 @@ All of them are also in the [Library](#library) panel, with their images.
 
 The floor is in the Scene panel, under `world`: click it to select it, and press **Del** to delete it.
 
-**Add > Robot or model** adds to the scene all the bodies of a MuJoCo file (MJCF, `.xml`), e.g., a robot of
+**Add > Robot or model** adds to the scene all the bodies of a MuJoCo file ([MJCF](https://mujoco.readthedocs.io/en/stable/XMLreference.html), `.xml`), e.g., a robot of
 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), with its joints, actuators, sensors, meshes and textures, at
 its "home" keyframe if it has one. In the [editor](#editor), you can also drop the file on the window. It asks for a name, with which
 the names of its joints, bodies, etc. start (`ur5e_elbow_joint`), so the same robot can be added several times. The model is placed on
@@ -276,7 +276,7 @@ The **Messages** panel, below the 3D view, lists what the status bar shows only 
 the terminal:
 
 - the results of the actions of the window, e.g., why a model was not opened;
-- the warnings of MuJoCo, e.g., that the simulation is unstable (MuJoCo still writes them in the terminal and in
+- the warnings of MuJoCo, e.g., that the simulation is [unstable](https://mujoco.readthedocs.io/en/stable/overview.html#divergence) (MuJoCo still writes them in the terminal and in
   `MUJOCO_LOG.TXT`), except that its classic renderer skips the `.ktx` textures, if Filament can use them;
 - the messages of your program:
 
@@ -430,12 +430,12 @@ In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulka
 - **Transparent materials** (`MATERIAL::CRYSTAL`) reflect the light, but what is behind them is seen without distortion.
 - **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot, a site or the floor. The
   [generic robots](robots.md) have theirs: glossy white covers and metallic joints. An XML file can also have the attributes
-  `metallic` and `roughness` in its `<material>`, normal maps (of the OpenGL kind), and lights with `intensity`.
+  `metallic` and `roughness` in its [`<material>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#asset-material), normal maps (of the OpenGL kind), and lights with [`intensity`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-light-intensity).
 - **Relief and roughness maps:** `set_normal_map()` and `set_roughness_map()` give the detail of bricks, wood or fabric (see
   [Scene builder](scene_builder.md)). A box or a plane with relief is not a mirror.
 - **Lights:** those without `intensity` get one, and the headlight is dimmed so that they cast shadows. The light around the
   scene is that of a photo studio, with some soft boxes that the materials reflect (they are not in the background). The elements
-  `filament.*` of the `<custom>` of a model replace those values (see MuJoCo's documentation).
+  `filament.*` of the `<custom>` of a model replace those values (see [MuJoCo's documentation](https://mujoco.readthedocs.io/en/stable/programming/rendering.html#rendering-options)).
 - **What they show:** only the 3D view, without the GUI (to record the GUI too, use the view mode `REALISTIC` and the classic
   images), with the reference frames, trajectories and harnesses, but without the
   labels, the centers of mass, the support polygons and the [preview light and floor](visualization.md#models-without-a-light-or-a-floor).

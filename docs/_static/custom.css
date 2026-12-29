@@ -1,0 +1,16 @@
+html[data-theme="light"] {
+  --pst-color-primary: #0b6e99;
+  --pst-color-link: #0b6e99;
+}
+
+.cover {
+  width: 100%;
+  border-radius: 0.5rem;
+  margin: 1rem 0;
+}
+
+/* The images of the cards have the same height */
+.sd-card-img-top {
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
