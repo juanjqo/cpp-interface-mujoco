@@ -8383,7 +8383,7 @@ void MujocoGui::_update_assistant(const Frame& frame)
  */
 void MujocoGui::_assistant(const Frame&, const float view_rect[4])
 {
-    constexpr int IMAGE_WIDTH = 120, IMAGE_HEIGHT = 200, POSES = 5;  // of mujoco_stage_assistant
+    constexpr int IMAGE_WIDTH = 120, IMAGE_HEIGHT = 200, POSES = 5;  // of mujoco_stage_assistant, and then the closed eyes
     const float margin = 12 * content_scale_;
     const ImVec2 size = ImVec2(60, 100) * content_scale_;
     const ImVec2 view(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
@@ -8413,15 +8413,23 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
             assistant_.click();
         if (ImGui::IsItemHovered() && (tip.text.empty() || shrunk))
             ImGui::SetTooltip("%s", shrunk ? cloud_tooltip : "Cappy: click for a tip");
-        // It breathes, and jumps when it begins to speak
+        // It breathes, blinks (sometimes twice), and jumps when it begins to speak
         const float breath = 0.012f * static_cast<float>(std::sin(time * 1.8));
         const double spoken = tip.text.empty() ? 1 : time - assistant_.tip_time();
         const float jump = spoken < 0.45 ? 0.9f * room * static_cast<float>(std::sin(IM_PI * spoken / 0.45)) : 0.0f;
         const float drawn[2] = {size.x, size.y * (0.985f + breath)};
         const float place[2] = {corner.x, corner.y + size.y - drawn[1] - jump};
         const int pose = std::min(static_cast<int>(tip.text.empty() ? Assistant::POSE::CALM : tip.pose), POSES - 1);
-        const float part[4] = {pose * IMAGE_WIDTH + 0.5f, 0, (pose + 1) * IMAGE_WIDTH - 0.5f, IMAGE_HEIGHT};
-        _draw_embedded(assistant_image_, mujoco_stage_assistant, POSES * IMAGE_WIDTH, IMAGE_HEIGHT, part, place, drawn);
+        auto draw = [&](const int& column) {
+            const float part[4] = {column * IMAGE_WIDTH + 0.5f, 0, (column + 1) * IMAGE_WIDTH - 0.5f, IMAGE_HEIGHT};
+            _draw_embedded(assistant_image_, mujoco_stage_assistant, (POSES + 1) * IMAGE_WIDTH, IMAGE_HEIGHT, part, place, drawn);
+        };
+        draw(pose);
+        constexpr double BLINK_PERIOD = 4.3, BLINK = 0.15;  // seconds
+        const double blink = std::fmod(time, BLINK_PERIOD);
+        const bool twice = std::fmod(time, 3 * BLINK_PERIOD) < BLINK_PERIOD;
+        if (blink < BLINK || (twice && blink > 2 * BLINK && blink < 3 * BLINK))
+            draw(POSES);
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
