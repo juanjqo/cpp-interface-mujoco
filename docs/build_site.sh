@@ -14,7 +14,7 @@ VENV=build/docs-venv
 
 # The pages with a simulation that runs in the browser
 mkdir -p build/site/live
-cp docs/live/*.{html,css,js,xml,txt} build/site/live
+cp docs/live/*.{html,css,js,xml,bin,txt} build/site/live
 docs/live/get_packages.sh build/site/live/vendor
 
 PROJECT_VERSION="$(sed -nE 's/^ *VERSION ([0-9.]+)$/\1/p' CMakeLists.txt)"

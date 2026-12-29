@@ -25,6 +25,10 @@ They are built with the library, in ``build/examples``. These are some of them: 
 
       A humanoid driven by torques bends backwards to dodge tennis balls.
 
+      .. raw:: html
+
+         <a class="live" href="live/dodge_ball.html">See it live in your browser</a>
+
    .. grid-item-card:: laboratory
       :img-top: images/laboratory.jpg
       :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/laboratory.cpp

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dodge ball, live - mujoco_stage</title>
+<meta name="description" content="A humanoid driven by torques dodges tennis balls: see the simulation in slow motion, from any side, in your browser.">
+<link rel="icon" href="../_static/logo_small.png">
+<link rel="stylesheet" href="live.css">
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/three.module.js",
+  "three/addons/": "./vendor/three/addons/",
+  "mujoco": "./vendor/mujoco/mujoco.js"
+} }
+</script>
+<script type="module" src="dodge_ball.js"></script>
+</head>
+<body>
+<header>
+  <a href="../index.html">mujoco_stage</a>
+  <a href="https://github.com/juanjqo/mujoco_stage/blob/main/examples/dodge_ball.cpp">The C++ example</a>
+</header>
+<main>
+  <section class="stage">
+    <canvas id="view" aria-label="A humanoid that bends backwards while tennis balls pass over it. Drag to look from another side"></canvas>
+    <div class="intro">
+      <h1>Dodging tennis balls</h1>
+      <p>A recorded simulation of a humanoid: its joints are driven by torques, and nothing holds it. Drag to look from any side.</p>
+    </div>
+    <p id="state" role="status">Loading MuJoCo...</p>
+    <figure class="cappy">
+      <p id="speech"></p>
+      <img src="../_static/capybaras/notes.webp" alt="A capybara that takes notes">
+    </figure>
+  </section>
+  <section class="timeline">
+    <div class="track">
+      <input id="time" type="range" min="0" step="0.001" value="0" aria-label="Time" disabled>
+      <div id="marks" aria-hidden="true"></div>
+    </div>
+    <output id="clock"></output>
+  </section>
+  <section class="controls">
+    <button id="play" class="main" disabled>Pause</button>
+    <span class="pair">
+      <button id="back" aria-label="Back 4 ms" title="Back 4 ms (left arrow)" disabled>&#8722;</button>
+      <button id="forward" aria-label="Forward 4 ms" title="Forward 4 ms (right arrow)" disabled>+</button>
+    </span>
+    <label>Speed
+      <select id="speed" disabled>
+        <option value="auto">Automatic</option>
+        <option value="2">2x</option>
+        <option value="1">1x, real time</option>
+        <option value="0.5">1/2x</option>
+        <option value="0.2">1/5x</option>
+        <option value="0.05">1/20x</option>
+        <option value="0.01">1/100x</option>
+      </select>
+    </label>
+    <label><input id="director" type="checkbox" checked disabled> The camera moves on its own</label>
+    <p id="now"></p>
+  </section>
+</main>
+<footer>
+  <a href="licenses.txt">Made with MuJoCo and three.js</a>. Capybara by Camila Andrea Quiroz Omana,
+  <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>
+</footer>
+</body>
+</html>

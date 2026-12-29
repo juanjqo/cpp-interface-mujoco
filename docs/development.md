@@ -27,10 +27,20 @@ parts:
   pages that are only in the web page, such as the main one and the gallery of examples, are the `.rst` files.
 - **The API reference**, made with [Doxygen](https://www.doxygen.nl) from the comments in the code.
 
-- **The live examples**, in `docs/live`: pages that simulate a scene in the browser, with the
+- **The live examples**, in `docs/live`: pages that simulate or replay a scene in the browser, with the
   [official package of MuJoCo](https://www.npmjs.com/package/@mujoco/mujoco) for it, and draw it with [three.js](https://threejs.org).
   The scene is the file that **File > Save** writes. `docs/live/get_packages.sh` downloads both packages, with fixed versions. The
-  version of MuJoCo should be that of the library.
+  version of MuJoCo should be that of the library. The view does not load meshes nor textures from files yet.
+
+  `tennis_racket` is simulated in the browser. `dodge_ball` is a recording, because its controller is in C++. If you change that
+  example, run it and convert its recording again, with the library installed. The distances of the balls, which the program prints,
+  are in `dodge_ball.js`:
+
+  ```shell
+  cmake -S tools/web_replay -B build/web_replay
+  cmake --build build/web_replay
+  build/web_replay/web_replay dodge_ball.mjrec docs/live
+  ```
 
 To build it locally (it does not need CMake or the dependencies of the library):
 
