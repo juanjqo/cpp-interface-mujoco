@@ -95,7 +95,7 @@ jobs:
           test -f "${{ runner.temp }}/install/lib/libmujoco_stage_umirobot.so"
           test -f "${{ runner.temp }}/install/share/mujoco_stage/models/umirobot/LICENSE"
           test -f "${{ runner.temp }}/install/share/mujoco_stage/models/umirobot/scene.xml"
-          test -f "${{ runner.temp }}/install/share/icons/hicolor/scalable/apps/mujoco_stage.svg"
+          test -f "${{ runner.temp }}/install/share/icons/hicolor/512x512/apps/mujoco_stage.png"
           # Filament and its shaders, if it was built with them
           FILAMENT="${{ runner.temp }}/install/lib/mujoco_stage"
           if ${{ matrix.filament }}; then

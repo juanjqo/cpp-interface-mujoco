@@ -20,6 +20,8 @@ files are installed in `share/mujoco_stage/models/umirobot`, with the license.
 The [assets](scene_builder.md#assets), and the laboratory, the Christmas scene, the solar system and the cup of coffee of the examples, were made for this
 project, with the scripts of `tools/laboratory`, `tools/christmas`, `tools/solar_system` and `tools/coffee_cup`, and have its license. Suzanne is the monkey of [Blender](https://www.blender.org).
 
+The capybaras of the logo and of the web page were designed by Camila Andrea Quiroz Omana.
+
 The GUI is made with [Dear ImGui](https://github.com/ocornut/imgui), [ImPlot](https://github.com/epezent/implot),
 [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) and [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) (all
 MIT), which are downloaded at build time and built into the library. Its font is

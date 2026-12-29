@@ -14,3 +14,27 @@ html[data-theme="light"] {
   aspect-ratio: 16 / 9;
   object-fit: cover;
 }
+
+/* The capybaras: at the right of an introduction, and of the notices */
+img.capybara {
+  float: right;
+  height: 11rem;
+  margin: -3.5rem 0 1rem 1.5rem;
+}
+
+.bd-article .admonition.warning:not(:has(img)),
+.bd-article .admonition.tip,
+.bd-article .admonition.note,
+.bd-article .admonition.newton {
+  min-height: 10.5rem;
+  padding-right: 7.5rem;
+  background: no-repeat right 1rem bottom 0.6rem / auto 7rem;
+}
+
+.bd-article .admonition.warning:not(:has(img)) { background-image: url("capybaras/warning.webp"); }
+.bd-article .admonition.tip { background-image: url("capybaras/tip.webp"); }
+.bd-article .admonition.note { background-image: url("capybaras/notes.webp"); }
+.bd-article .admonition.newton { background-image: url("capybaras/newton.webp"); }
+
+.bd-article .admonition > .admonition-title { margin-right: -7.5rem; }
+.bd-article .admonition.warning:has(img) > .admonition-title { margin-right: -0.6rem; }

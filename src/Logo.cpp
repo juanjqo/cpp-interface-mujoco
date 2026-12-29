@@ -57,12 +57,12 @@ void set_window_class_hints(const char* window_class)
 void set_window_icon(GLFWwindow* window)
 {
     std::array<std::vector<unsigned char>, 5> pixels = {
-        reduce(mujoco_stage_logo_small, LOGO_SMALL_SIZE, 2),  // 16
-        reduce(mujoco_stage_logo_small, LOGO_SMALL_SIZE, 1),  // 32
-        reduce(mujoco_stage_logo, LOGO_SIZE, 4),              // 48
+        reduce(mujoco_stage_logo_small, LOGO_SMALL_SIZE, 6),  // 16
+        reduce(mujoco_stage_logo_small, LOGO_SMALL_SIZE, 3),  // 32
+        reduce(mujoco_stage_logo_small, LOGO_SMALL_SIZE, 2),  // 48
         reduce(mujoco_stage_logo, LOGO_SIZE, 2),              // 96
         reduce(mujoco_stage_logo, LOGO_SIZE, 1)};             // 192
-    const std::array<int, 5> sizes = {LOGO_SMALL_SIZE / 2, LOGO_SMALL_SIZE, LOGO_SIZE / 4, LOGO_SIZE / 2, LOGO_SIZE};
+    const std::array<int, 5> sizes = {LOGO_SMALL_SIZE / 6, LOGO_SMALL_SIZE / 3, LOGO_SMALL_SIZE / 2, LOGO_SIZE / 2, LOGO_SIZE};
     std::array<GLFWimage, 5> images;
     for (std::size_t i = 0; i < images.size(); i++)
         images[i] = {sizes[i], sizes[i], pixels[i].data()};

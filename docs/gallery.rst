@@ -61,6 +61,12 @@ They are built with the library, in ``build/examples``. These are some of them: 
 
       A humanoid rides a sled around a Christmas tree, while it snows.
 
+.. admonition:: Was Newton right?
+   :class: newton
+
+   The planets of ``solar_system`` and ``sun_earth_moon`` are moved only by his law of universal gravitation, with their real
+   masses. The programs measure how long a year is, and compare it with the real one.
+
 .. toctree::
    :hidden:
 

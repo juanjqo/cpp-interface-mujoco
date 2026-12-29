@@ -2,6 +2,12 @@
 Guides
 ======
 
+.. image:: _static/capybaras/notes.webp
+   :alt: A capybara with a pencil and a notebook
+   :class: capybara dark-light
+
+How to do each thing, with the code. The :doc:`API summary <api>` has all the methods in a table.
+
 .. grid:: 1 2 2 2
    :gutter: 3
 

@@ -2,6 +2,10 @@
 Get started
 ===========
 
+.. image:: _static/capybaras/coffee.webp
+   :alt: A capybara with glasses, and a cup of coffee on its head
+   :class: capybara dark-light
+
 Two steps, on Ubuntu, macOS or Windows:
 
 .. grid:: 1 2 2 2

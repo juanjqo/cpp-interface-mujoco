@@ -1,0 +1,5 @@
+/* The size of the logo, whose image is larger for the screens with more pixels */
+#projectlogo img {
+    height: 56px;
+    width: 56px;
+}

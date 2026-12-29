@@ -25,9 +25,10 @@ language = "en"
 
 html_theme = "pydata_sphinx_theme"
 html_title = "mujoco_stage"
-html_logo = "images/logo.svg"
-html_favicon = "images/logo.svg"
+html_logo = "images/logo_small.png"
+html_favicon = "images/logo_small.png"
 html_static_path = ["_static"]
+templates_path = ["_templates"]
 html_extra_path = ["extra"]  # copied to the root of the site: 404.html
 html_css_files = ["custom.css"]
 html_show_sourcelink = False
@@ -38,6 +39,7 @@ html_theme_options = {
     "external_links": [{"name": "API reference", "url": "api/index.html"}],
     "icon_links": [{"name": "GitHub", "url": GITHUB, "icon": "fa-brands fa-github"}],
     "navbar_align": "left",
+    "footer_center": ["capybaras"],
     "show_toc_level": 2,
 }
 

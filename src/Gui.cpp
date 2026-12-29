@@ -8305,7 +8305,8 @@ void MujocoGui::_about_window()
         link("https://github.com/juanjqo/mujoco_stage");
         ImGui::Spacing();
         ImGui::TextUnformatted("Copyright (C) 2025-2026 Juan Jose Quiroz Omana\n"
-                               "License: LGPL-3.0-or-later. It comes with ABSOLUTELY NO WARRANTY.");
+                               "License: LGPL-3.0-or-later. It comes with ABSOLUTELY NO WARRANTY.\n"
+                               "The capybara of the logo was designed by Camila Andrea Quiroz Omana.");
         ImGui::EndGroup();
 
         ImGui::SeparatorText("Libraries");

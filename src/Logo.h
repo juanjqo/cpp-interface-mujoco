@@ -9,8 +9,8 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 struct GLFWwindow;
 
-// The logo of the library, embedded by CMakeLists.txt (see tools/embed-logo.sh): RGBA pixels, in rows
-// from top to bottom. The small one has less detail.
+// The logo of the library, embedded by CMakeLists.txt (see tools/logo/logo.py): RGBA pixels, in rows
+// from top to bottom. The small one is closer to the face, for small sizes.
 extern const unsigned char mujoco_stage_logo[];
 extern const unsigned char mujoco_stage_logo_small[];
 
@@ -18,7 +18,7 @@ namespace mujoco_stage
 {
 
 constexpr int LOGO_SIZE = 192;
-constexpr int LOGO_SMALL_SIZE = 32;
+constexpr int LOGO_SMALL_SIZE = 96;
 
 /// The class of the windows: the desktop finds their icon with the .desktop file of this name
 constexpr const char* WINDOW_CLASS = "mujoco_stage";

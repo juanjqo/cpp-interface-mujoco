@@ -4,21 +4,19 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 
 Makes the paper cup of the example free_flying_robot with NumPy and Pillow: its three meshes (the cup, its sleeve of cardboard
-and its lid) and the images of the sleeve, which says mujoco_stage, and of the lid, which has the logo (drawn with Inkscape).
+and its lid) and the images of the sleeve, which says mujoco_stage, and of the lid, which has the logo.
 The letters are Roboto, the font of the GUI, from the sources of Dear ImGui that CMake downloads.
 
     python3 coffee_cup.py ../../examples/models/coffee_cup ../../build/_deps/imgui-src/misc/fonts/Roboto-Medium.ttf
 """
 import os
-import subprocess
 import sys
-import tempfile
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 OUT, FONT = sys.argv[1], sys.argv[2]
-LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../docs/images/logo.svg')
+LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../docs/images/logo.png')
 TEXT = 'mujoco_stage'
 SIDES = 96
 os.makedirs(OUT, exist_ok=True)
@@ -110,10 +108,7 @@ sleeve.quantize(64).save(os.path.join(OUT, 'sleeve.png'), optimize=True)
 # The image of the lid: the logo, and the name under it. Read from -x, so its top is towards x
 S = 1024
 image = Image.new('RGB', (S, S), (238, 238, 236))
-with tempfile.TemporaryDirectory() as folder:
-    png = os.path.join(folder, 'logo.png')
-    subprocess.run(['inkscape', LOGO, '-w', str(S//2), '-h', str(S//2), '-o', png], check=True, capture_output=True)
-    logo = Image.open(png).convert('RGBA')
-    image.paste(logo, (S//4, int(0.16*S)), logo)
+logo = Image.open(LOGO).convert('RGBA').resize((S//2, S//2), Image.LANCZOS)
+image.paste(logo, (S//4, int(0.16*S)), logo)
 centered(ImageDraw.Draw(image), (S/2, 0.74*S), TEXT, ImageFont.truetype(FONT, 78), (32, 24, 20))
-image.rotate(-90).quantize(64).save(os.path.join(OUT, 'lid.png'), optimize=True)
+image.rotate(-90).quantize(128).save(os.path.join(OUT, 'lid.png'), optimize=True)

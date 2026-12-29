@@ -19,10 +19,11 @@ PROJECT_NAME           = "mujoco_stage"
 PROJECT_BRIEF          = "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
 # docs/build_site.sh sets it to the version in CMakeLists.txt
 PROJECT_NUMBER         = $(PROJECT_VERSION)
-PROJECT_LOGO           = docs/images/logo_small.svg
-PROJECT_ICON           = docs/images/logo.png
+PROJECT_LOGO           = docs/images/logo_small.png
+PROJECT_ICON           = docs/images/logo_small.png
 OUTPUT_DIRECTORY       = build
 HTML_OUTPUT            = site/api
+HTML_EXTRA_STYLESHEET  = docs/doxygen/logo.css
 
 #---------------------------------------------------------------------------
 # Input

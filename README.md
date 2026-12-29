@@ -173,6 +173,10 @@ They are also in the [web page](https://juanjqo.github.io/mujoco_stage/), with t
 >
 > This project is experimental and under active development. Do not use it for production or important demos.
 
+## Credits
+
+The capybaras of the logo, of this page and of the web page were designed by Camila Andrea Quiroz Omana.
+
 ## License
 
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana. Licensed under the [LGPL-3.0-or-later](LICENSE), which supplements

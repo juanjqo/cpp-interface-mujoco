@@ -192,7 +192,8 @@ do not look for them in `$HOME/opt`, nor in the build folder. To see the icon th
 
 ```shell
 install -Dm644 resources/mujoco_stage.desktop -t ~/.local/share/applications
-install -Dm644 docs/images/logo.svg ~/.local/share/icons/hicolor/scalable/apps/mujoco_stage.svg
+install -Dm644 docs/images/logo.png ~/.local/share/icons/hicolor/512x512/apps/mujoco_stage.png
+rm -f ~/.local/share/icons/hicolor/scalable/apps/mujoco_stage.svg   # the old logo, if you copied it
 touch ~/.local/share/icons/hicolor   # so that the desktop looks for new icons: without it, it shows a gear
 ```
 

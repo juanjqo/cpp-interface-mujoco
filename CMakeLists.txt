@@ -159,9 +159,9 @@ function(embed_as_array file name description)
          @ONLY)
 endfunction()
 
-# The logo: the icon of the window, and in the About window of the GUI (see tools/embed-logo.sh)
+# The logo: the icon of the window, and in the About window of the GUI (see tools/logo/logo.py)
 embed_as_array(${CMAKE_CURRENT_SOURCE_DIR}/resources/logo_192.rgba mujoco_stage_logo "resources/logo_192.rgba")
-embed_as_array(${CMAKE_CURRENT_SOURCE_DIR}/resources/logo_32.rgba mujoco_stage_logo_small "resources/logo_32.rgba")
+embed_as_array(${CMAKE_CURRENT_SOURCE_DIR}/resources/logo_96.rgba mujoco_stage_logo_small "resources/logo_96.rgba")
 set(LOGO_SOURCES
     src/Logo.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/generated/mujoco_stage_logo.cpp
@@ -311,8 +311,8 @@ endif()
 # The icon of the windows in the docks of Linux desktops
 if(UNIX AND NOT APPLE)
     install(FILES resources/mujoco_stage.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-    install(FILES docs/images/logo.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
-            RENAME mujoco_stage.svg)
+    install(FILES docs/images/logo.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps
+            RENAME mujoco_stage.png)
 endif()
 
 # Generic robots library: mujoco_stage::generic_robots (same export set)
