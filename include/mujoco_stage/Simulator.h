@@ -788,7 +788,7 @@ public:
     void set_trail_length(const std::string& name, const int& max_points, const double& min_distance = 0.002);
     void clear_trails();
 
-    // Smoke and sparks: only drawn, in the viewer and in the images of the cameras. They push nothing, and no
+    // Smoke, flames and sparks: only drawn, in the viewer and in the images of the cameras. They push nothing, and no
     // sensor detects them. They move with the time of the simulation.
     // The intensity goes from 0 (nothing) to 1 (the most).
     // Smoke comes out of a body, a site or a reference frame until it is disabled. The size (up to 1 m) is that of
@@ -806,6 +806,20 @@ public:
     bool is_smoke_enabled(const std::string& name) const;
     void remove_smoke(const std::string& name);
     std::vector<std::string> get_smoke_names() const;
+    // A flame rises from a body, a site or a reference frame until it is disabled. The size (up to 1 m) is its width, and
+    // the intensity, how high it is: up to four times as much
+    void add_flame(const std::string& name,
+                   const std::string& source_name,
+                   const TRAIL_SOURCE& source,
+                   const double& intensity = 0.6,
+                   const double& size = 0.1,
+                   const Eigen::Vector3d& rgb = Eigen::Vector3d(1.0, 0.45, 0.1));
+    void set_flame_intensity(const std::string& name, const double& intensity);
+    double get_flame_intensity(const std::string& name) const;
+    void set_flame_enabled(const std::string& name, const bool& flag);
+    bool is_flame_enabled(const std::string& name) const;
+    void remove_flame(const std::string& name);
+    std::vector<std::string> get_flame_names() const;
     // Sparks that jump from a point around a direction (pure quaternions, in the world), up to a speed
     // (at most 20 m/s).
     // They fall, bounce on the objects and go out in less than a second
@@ -913,7 +927,7 @@ public:
     // depth never does
     void set_annotations_in_cameras(const bool& flag);
     bool are_annotations_in_cameras() const;
-    // Whether the images of the cameras have the smoke, the sparks and the lasers (the default). The depth never does
+    // Whether the images of the cameras have the smoke, the flames, the sparks and the lasers (the default). The depth never does
     void set_particles_in_cameras(const bool& flag);
     bool are_particles_in_cameras() const;
 

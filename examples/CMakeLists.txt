@@ -35,6 +35,7 @@ set(ROBOT_EXAMPLES
     stress_demo
     christmas
     welding
+    candles
     laser_cutting
     realistic_images
 )

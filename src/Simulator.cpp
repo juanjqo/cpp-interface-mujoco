@@ -506,7 +506,7 @@ public:
     std::atomic<double> replay_timestep_{0};
     // The names that are of the recording: those of the program are ignored
     std::map<std::string, int> replay_clouds_;  // the index of the points of each cloud of replay_smokes_
-    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones, ghosts, clouds; };
+    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones, ghosts, clouds, flames; };
     ReplayNames replay_names_;
     std::mutex replay_names_mutex_;  // a leaf
 
@@ -2724,7 +2724,7 @@ public:
                                              center_of_mass_projection_, support_polygon_view_, statistics,
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
-                                             _gui_trajectories(), _gui_effects(particles_.smokes()),
+                                             _gui_trajectories(), _gui_effects(particles_.smokes()), _gui_effects(particles_.flames()),
                                              _gui_effects(particles_.lasers()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
                                              _gui_annotations(particles_.zones()), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _is_recording(),
@@ -2779,6 +2779,10 @@ public:
                 _trajectory_input(gui->trajectory_input());
                 if (gui->smoke_input().changed && !_is_replayed(&ReplayNames::smokes, gui->smoke_input().name))
                     particles_.set_smoke_intensity(gui->smoke_input().name, gui->smoke_input().intensity);
+                if (gui->flame_input().changed && !_is_replayed(&ReplayNames::flames, gui->flame_input().name))
+                    particles_.change_flame(gui->flame_input().name, [&](Particles::Flame& flame) {
+                        flame.intensity = gui->flame_input().intensity;
+                    });
                 if (gui->laser_input().changed && !_is_replayed(&ReplayNames::lasers, gui->laser_input().name))
                     particles_.change_laser(gui->laser_input().name, [&](Particles::Laser& laser) {
                         laser.intensity = gui->laser_input().intensity;
@@ -6013,6 +6017,15 @@ public:
         return data;
     }
 
+    Particles::Flame _flame(const std::string& name, const std::string& function_name)
+    {
+        const auto flames = particles_.flames();
+        const auto it = flames.find(name);
+        if (it == flames.end())
+            throw std::runtime_error(function_name + ". The flame \"" + name + "\" does not exist.");
+        return it->second;
+    }
+
     Particles::Cloud _cloud(const std::string& name, const std::string& function_name)
     {
         const auto clouds = particles_.clouds();
@@ -6528,8 +6541,9 @@ public:
             const std::map<std::string, Particles::Zone> zones = particles_.zones();
             const std::map<std::string, Particles::Ghost> ghosts = particles_.ghosts();
             const std::map<std::string, Particles::Cloud> clouds = particles_.clouds();
+            const std::map<std::string, Particles::Flame> flames = particles_.flames();
             if (!smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || !zones.empty() || !ghosts.empty()
-                || !clouds.empty() || recorded_smokes_ >= 0)
+                || !clouds.empty() || !flames.empty() || recorded_smokes_ >= 0)
             {
                 ByteWriter w;
                 w.value(static_cast<std::uint64_t>(smokes.size()));
@@ -6617,6 +6631,17 @@ public:
                     w.value(cloud.size);
                     w.value(cloud.rgba);
                     w.value(static_cast<std::uint8_t>(cloud.enabled));
+                }
+                w.value(static_cast<std::uint64_t>(flames.size()));
+                for (const auto& [name, flame] : flames)
+                {
+                    w.text(name);
+                    w.value(static_cast<std::int32_t>(flame.source));
+                    w.text(flame.source_name);
+                    w.value(flame.size);
+                    w.value(flame.intensity);
+                    w.value(flame.rgb);
+                    w.value(static_cast<std::uint8_t>(flame.enabled));
                 }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
@@ -6800,7 +6825,7 @@ public:
             // Of the whole recording: those of the program with the same names do not appear before their time
             for (int i = recording->smokes_index(recording->steps()); i >= 0; i--)
             {
-                const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds] = _read_smokes(*recording, i);
+                const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames] = _read_smokes(*recording, i);
                 for (const auto& [name, smoke] : smokes)
                     replay_names_.smokes.insert(name);
                 for (const auto& [name, laser] : lasers)
@@ -6815,6 +6840,8 @@ public:
                     replay_names_.ghosts.insert(name);
                 for (const auto& [name, cloud] : clouds)
                     replay_names_.clouds.insert(name);
+                for (const auto& [name, flame] : flames)
+                    replay_names_.flames.insert(name);
             }
         }
         replay_smokes_ = -2;  // none was applied yet
@@ -6945,7 +6972,7 @@ public:
             return;
         replay_smokes_ = index;
         replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;  // they have those of that moment
-        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names, ghost_names, cloud_names;
+        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names, ghost_names, cloud_names, flame_names;
         {
             std::lock_guard<std::mutex> lock(replay_names_mutex_);
             smoke_names = replay_names_.smokes;
@@ -6955,8 +6982,9 @@ public:
             zone_names = replay_names_.zones;
             ghost_names = replay_names_.ghosts;
             cloud_names = replay_names_.clouds;
+            flame_names = replay_names_.flames;
         }
-        const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds] = _read_smokes(*replay_, index);
+        const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames] = _read_smokes(*replay_, index);
         particles_.replace_smokes(smoke_names, smokes);
         particles_.replace_lasers(laser_names, lasers);
         particles_.replace_arrows(arrow_names, arrows);
@@ -6979,6 +7007,7 @@ public:
         replay_clouds_.clear();
         for (const auto& [name, cloud] : clouds)
             replay_clouds_[name] = -1;
+        particles_.replace_flames(flame_names, flames);
     }
 
     /**
@@ -7083,11 +7112,11 @@ public:
             }
     }
 
-    // The smokes, the lasers, the arrows, the texts, the zones, the ghosts and the point clouds of a recording
+    // The smokes, the lasers, the arrows, the texts, the zones, the ghosts, the point clouds and the flames of a recording
     static std::tuple<std::map<std::string, Particles::Smoke>, std::map<std::string, Particles::Laser>,
                       std::map<std::string, Particles::Arrow>, std::map<std::string, Particles::Text>,
                       std::map<std::string, Particles::Zone>, std::map<std::string, Particles::Ghost>,
-                      std::map<std::string, Particles::Cloud>>
+                      std::map<std::string, Particles::Cloud>, std::map<std::string, Particles::Flame>>
     _read_smokes(const StateRecording& recording, const int& index)
     {
         std::map<std::string, Particles::Smoke> smokes;
@@ -7097,8 +7126,9 @@ public:
         std::map<std::string, Particles::Zone> zones;
         std::map<std::string, Particles::Ghost> ghosts;
         std::map<std::string, Particles::Cloud> clouds;
+        std::map<std::string, Particles::Flame> flames;
         if (index < 0)
-            return {smokes, lasers, arrows, texts, zones, ghosts, clouds};
+            return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames};
         const std::vector<char> bytes = recording.smokes(index);
         ByteReader r(bytes);
         for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -7180,7 +7210,17 @@ public:
             cloud.rgba = r.value<std::array<float, 4>>();
             cloud.enabled = r.value<std::uint8_t>() != 0;
         }
-        return {smokes, lasers, arrows, texts, zones, ghosts, clouds};
+        for (std::uint64_t n = r.at_end() ? 0 : r.value<std::uint64_t>(); n > 0; n--)
+        {
+            Particles::Flame& flame = flames[r.text()];
+            flame.source = static_cast<TRAIL_SOURCE>(r.value<std::int32_t>());
+            flame.source_name = r.text();
+            flame.size = r.value<float>();
+            flame.intensity = r.value<float>();
+            flame.rgb = r.value<std::array<float, 3>>();
+            flame.enabled = r.value<std::uint8_t>() != 0;
+        }
+        return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames};
     }
 
     /**
@@ -7279,6 +7319,7 @@ public:
         now.zones = before.zones;
         now.ghosts = before.ghosts;
         now.clouds = before.clouds;
+        now.flames = before.flames;
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -10341,6 +10382,120 @@ std::vector<std::string> Simulator::get_smoke_names() const
 }
 
 /**
+ * @brief Add a flame that rises from a body, a site or a reference frame, only drawn in the viewer
+ * @param name Unique name of the flame.
+ * @param source_name Name of the body, the site or the reference frame.
+ * @param source What source_name is: TRAIL_SOURCE::BODY, SITE or REFERENCE_FRAME.
+ * @param intensity How high it is and how much it shines, from 0 (nothing) to 1. set_flame_intensity() changes it.
+ * @param size Its width, up to 1 m. It is up to four times as high, depending on the intensity.
+ * @param rgb Its color. It is lighter below and darker above: with {0.1, 0.4, 1}, it is that of a gas burner.
+ *
+ * It always rises along z, from the origin of its source, and leans back when a body or a site is moved by the physics. It burns nothing, gives no
+ * heat, and does not light the objects. For its smoke, see add_smoke(). The images of the cameras also have it, unless
+ * set_particles_in_cameras() removes it. It is removed with its source, as the smoke.
+ *
+ * Example usage:
+ * @code
+ * sim.add_flame("fire", "candle_top", Simulator::TRAIL_SOURCE::SITE, 0.6, 0.03);
+ * @endcode
+ *
+ * @throws std::invalid_argument if the name is empty or already used, or the intensity, the size or the color is out of range.
+ * @throws std::runtime_error if the source does not exist.
+ */
+void Simulator::add_flame(const std::string& name,
+                          const std::string& source_name,
+                          const TRAIL_SOURCE& source,
+                          const double& intensity,
+                          const double& size,
+                          const Vector3d& rgb)
+{
+    const std::string function_name = error_msg_layout_ + "add_flame";
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    _check_intensity(intensity, function_name);
+    if (!(size > 0 && size <= 1))
+        throw std::invalid_argument(function_name + ". The size must be positive and up to 1 m.");
+    if (!rgb.allFinite() || rgb.minCoeff() < 0 || rgb.maxCoeff() > 1)
+        throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+    impl_->_check_source(source_name, source, function_name);
+    Particles::Flame flame;
+    flame.source_name = source_name;
+    flame.source = source;
+    flame.intensity = static_cast<float>(intensity);
+    flame.size = static_cast<float>(size);
+    for (int k = 0; k < 3; k++)
+        flame.rgb[k] = static_cast<float>(rgb(k));
+    if (impl_->_is_replayed(&Impl::ReplayNames::flames, name))
+        return;
+    if (!impl_->particles_.add_flame(name, flame))
+        throw std::invalid_argument(function_name + ". The flame \"" + name + "\" already exists.");
+}
+
+/**
+ * @brief Change how high a flame is, also while the simulation runs
+ * @param name Name of the flame.
+ * @param intensity From 0 (nothing) to 1.
+ * @throws std::invalid_argument if the intensity is out of range.
+ * @throws std::runtime_error if the flame does not exist.
+ */
+void Simulator::set_flame_intensity(const std::string& name, const double& intensity)
+{
+    const std::string function_name = error_msg_layout_ + "set_flame_intensity";
+    _check_intensity(intensity, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::flames, name))
+        return;
+    if (!impl_->particles_.change_flame(name, [&](Particles::Flame& flame) { flame.intensity = static_cast<float>(intensity); }))
+        throw std::runtime_error(function_name + ". The flame \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the flame does not exist.
+ */
+double Simulator::get_flame_intensity(const std::string& name) const
+{
+    return impl_->_flame(name, error_msg_layout_ + "get_flame_intensity").intensity;
+}
+
+/**
+ * @brief Light a flame or put it out
+ * @throws std::runtime_error if the flame does not exist.
+ */
+void Simulator::set_flame_enabled(const std::string& name, const bool& flag)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::flames, name))
+        return;
+    if (!impl_->particles_.change_flame(name, [&](Particles::Flame& flame) { flame.enabled = flag; }))
+        throw std::runtime_error(error_msg_layout_ + "set_flame_enabled. The flame \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the flame does not exist.
+ */
+bool Simulator::is_flame_enabled(const std::string& name) const
+{
+    return impl_->_flame(name, error_msg_layout_ + "is_flame_enabled").enabled;
+}
+
+/**
+ * @throws std::runtime_error if the flame does not exist.
+ */
+void Simulator::remove_flame(const std::string& name)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::flames, name))
+        return;
+    if (!impl_->particles_.remove_flame(name))
+        throw std::runtime_error(error_msg_layout_ + "remove_flame. The flame \"" + name + "\" does not exist.");
+}
+
+std::vector<std::string> Simulator::get_flame_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, flame] : impl_->particles_.flames())
+        names.push_back(name);
+    return names;
+}
+
+/**
  * @brief Add a laser: a ray of light along the z axis of a body, a site or a reference frame, up to the first object, only drawn
  * @param name Unique name of the laser.
  * @param source_name Name of the body, site or reference frame.
@@ -11230,7 +11385,7 @@ bool Simulator::are_annotations_in_cameras() const
 }
 
 /**
- * @brief Choose whether the images of the cameras have the smoke, the sparks and the lasers (the default), as those of a real camera
+ * @brief Choose whether the images of the cameras have the smoke, the flames, the sparks and the lasers (the default), as those of a real camera
  *
  * The depth never has them, nor the images rendered with Filament (set_image_renderer()).
  */

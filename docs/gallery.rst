@@ -41,6 +41,12 @@ They are built with the library, in ``build/examples``. These are some of them: 
 
       An arm welds two plates, with sparks and smoke that are only drawn.
 
+   .. grid-item-card:: candles
+      :img-top: _static/candles.jpg
+      :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/candles.cpp
+
+      An arm with a torch lights candles, whose flames are only drawn.
+
    .. grid-item-card:: laser_cutting
       :img-top: _static/laser_cutting.jpg
       :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/laser_cutting.cpp

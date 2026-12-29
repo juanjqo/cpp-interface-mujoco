@@ -85,7 +85,7 @@ program, and they are rendered only once.
   colors. They can be [drawn](visualization.md#point-clouds).
 - **Realistic images:** `set_image_renderer(RENDERER::FILAMENT)` renders the colors with [Filament](gui.md#realistic-images),
   also in HEADLESS mode. The depth is the same.
-- **Smoke, sparks and lasers:** the colors have [them](visualization.md#smoke-and-sparks), but the depth does not.
+- **Smoke, flames, sparks and lasers:** the colors have [them](visualization.md#smoke-and-sparks), but the depth does not.
   `set_particles_in_cameras(false)` removes them from the images. Filament does not render them.
 - **Arrows, texts, zones, ghosts and point clouds:** the colors have the [arrows](visualization.md#arrows), the [texts](visualization.md#texts), the
   [zones](visualization.md#zones), the [ghosts](visualization.md#ghosts) and the [point clouds](visualization.md#point-clouds) of the program too,

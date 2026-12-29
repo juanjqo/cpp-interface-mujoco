@@ -180,6 +180,34 @@ call `emit_sparks()` many times per second with a low intensity, e.g., 0.08 each
 - The [recordings](simulation.md#record-and-replay-a-simulation) have them: when each smoke starts, changes and stops, and each
   call to `emit_sparks()`. A replay makes them again, so they look the same, but each particle can follow another path.
 
+## Flames
+
+![An arm with a torch lights the last of five candles: each one has a small flame](_static/candles.jpg)
+
+A flame rises from a body, a site or a reference frame. As the smoke, it is only drawn: it burns nothing, gives no heat and does not
+light the objects around it.
+
+```cpp
+//            name    source        what that is        intensity  width (m)  color
+sim.add_flame("fire", "torch_tip", TRAIL_SOURCE::SITE, 0.6,       0.1,       {1.0, 0.45, 0.1});  // the defaults
+sim.add_flame("gas",  "burner",    TRAIL_SOURCE::SITE, 0.8,       0.035,     {0.1, 0.4, 1.0});   // blue, as that of a gas burner
+sim.set_flame_intensity("fire", 0.3);   // lower, also while the simulation runs
+sim.set_flame_enabled("fire", false);   // put it out
+sim.remove_flame("fire");
+```
+
+- The **intensity** goes from 0 (nothing) to 1, and is how high it is, up to four times its width, and how much it shines.
+- The width is up to 1 m. A small flame is a drop, as that of a candle, and a large one has several thin tongues, as a fire.
+- The color is that of its middle: it is lighter below and darker above.
+- It always rises along z, and leans back when the physics moves its body or its site. The time of the simulation moves it, so
+  it is still while the simulation is paused.
+- For its smoke, add [smoke](#smoke-and-sparks) to the same source.
+- It is removed with its body, site or reference frame.
+- It is seen where the [smoke](#smoke-and-sparks) is: in the window, in the images of the cameras (unless
+  `set_particles_in_cameras(false)`) and in the recordings, but not in the images rendered with Filament.
+
+The example [`candles`](examples.md) lights a candle when the tip of the torch reaches its wick.
+
 ## Lasers
 
 ![An arm cuts a plate with a red laser: sparks fall below the plate, and a black line shows the cut](_static/laser_cutting.jpg)

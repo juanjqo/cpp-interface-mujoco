@@ -211,7 +211,7 @@ names `gui:body:NAME` and `gui:site:NAME`, and they are removed with their body.
 [trajectories](visualization.md#trajectories) of the program, to hide them or to start the trails again.
 
 If the program adds [smoke](visualization.md#smoke-and-sparks), **Visualization > Smoke** turns it on and off, and changes its intensity.
-**Visualization > Lasers** does the same with its [lasers](visualization.md#lasers), and **Arrows**, **Texts**, **Zones**, **Ghosts** and **Point clouds**, in the same panel, show and hide its [arrows](visualization.md#arrows), its [texts](visualization.md#texts), its [zones](visualization.md#zones), its [ghosts](visualization.md#ghosts) and its [point clouds](visualization.md#point-clouds).
+**Visualization > Flames** and **Lasers** do the same with its [flames](visualization.md#flames) and its [lasers](visualization.md#lasers), and **Arrows**, **Texts**, **Zones**, **Ghosts** and **Point clouds**, in the same panel, show and hide its [arrows](visualization.md#arrows), its [texts](visualization.md#texts), its [zones](visualization.md#zones), its [ghosts](visualization.md#ghosts) and its [point clouds](visualization.md#point-clouds).
 
 ## Exact poses and joint positions
 
@@ -260,7 +260,7 @@ window does the same as the function in each frame.
 | Physics panel, only in an editor | `set_integrator()`, `set_timestep()` |
 | Harness | `set_harness()` |
 | Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
-| Smoke, lasers | `set_smoke_enabled()`, `set_smoke_intensity()`, `set_laser_enabled()`, `set_laser_intensity()` |
+| Smoke, flames, lasers | `set_smoke_enabled()`, `set_smoke_intensity()`, `set_flame_enabled()`, `set_flame_intensity()`, `set_laser_enabled()`, `set_laser_intensity()` |
 | Arrows | `set_arrow_visible()` |
 | Texts | `set_text_visible()` |
 | Zones | `set_zone_visible()` |

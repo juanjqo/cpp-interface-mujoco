@@ -147,7 +147,7 @@ public:
     };
 
     /**
-     * @brief A smoke, a laser, an arrow, a text, a zone, a ghost or a point cloud of the program (Simulator::add_smoke(), add_laser()...).
+     * @brief A smoke, a flame, a laser, an arrow, a text, a zone, a ghost or a point cloud of the program (Simulator::add_smoke(), add_laser()...).
      */
     struct Effect
     {
@@ -192,6 +192,7 @@ public:
         const CameraRenderer* cameras;  // the images of the camera windows (nullptr: no camera was started)
         const std::vector<Trajectory>& trajectories;
         const std::vector<Effect>& smokes;
+        const std::vector<Effect>& flames;
         const std::vector<Effect>& lasers;
         const std::vector<Effect>& arrows;  // without intensity
         const std::vector<Effect>& texts;   // the same
@@ -411,7 +412,7 @@ public:
     };
 
     /**
-     * @brief The intensity of the smoke or of the laser whose slider is dragged, as set_smoke_intensity() and
+     * @brief The intensity of the smoke, the flame or the laser whose slider is dragged, as set_smoke_intensity(), set_flame_intensity() and
      *        set_laser_intensity().
      */
     struct EffectInput
@@ -559,6 +560,7 @@ public:
     const HarnessInput& harness_input() const { return harness_; }
     const TrajectoryInput& trajectory_input() const { return trajectory_; }
     const EffectInput& smoke_input() const { return smoke_; }
+    const EffectInput& flame_input() const { return flame_; }
     const EffectInput& laser_input() const { return laser_; }
     const CameraInput& camera_input() const { return camera_; }
     // Makes the geoms of the selected body and of its children glow, in the selection color (amber) (call it
@@ -737,7 +739,7 @@ private:
     CameraInput camera_;
     // The trail changed in the Properties panel
     TrajectoryInput trajectory_;
-    EffectInput smoke_, laser_;
+    EffectInput smoke_, flame_, laser_;
     int trails_added_ = 0;  // each new trail has the next color
     bool show_scene_ = true;
     bool show_properties_ = true;

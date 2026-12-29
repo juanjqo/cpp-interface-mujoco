@@ -575,6 +575,7 @@ void Particles::update_sources(const std::function<bool(Source&)>& update)
     std::erase_if(zones_, [&update](auto& z) { return !update(z.second); });
     std::erase_if(ghosts_, [&update](auto& g) { return !update(g.second); });
     std::erase_if(clouds_, [&update](auto& c) { return !update(c.second); });
+    std::erase_if(flames_, [&update](auto& f) { return !update(f.second); });
 }
 
 bool Particles::add_laser(const std::string& name, const Laser& laser)
@@ -893,6 +894,125 @@ void Particles::replace_clouds(const std::set<std::string>& removed, const std::
         clouds_.erase(name);
     for (const auto& [name, cloud] : clouds)
         clouds_[name] = cloud;
+}
+
+bool Particles::add_flame(const std::string& name, const Flame& flame)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return flames_.try_emplace(name, flame).second;
+}
+
+bool Particles::change_flame(const std::string& name, const std::function<void(Flame&)>& change)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = flames_.find(name);
+    if (it == flames_.end())
+        return false;
+    const float intensity = it->second.intensity;
+    const bool enabled = it->second.enabled;
+    change(it->second);
+    if (it->second.intensity != intensity || it->second.enabled != enabled)
+        version_++;
+    return true;
+}
+
+bool Particles::remove_flame(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return flames_.erase(name) > 0;
+}
+
+std::map<std::string, Particles::Flame> Particles::flames()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return flames_;
+}
+
+void Particles::replace_flames(const std::set<std::string>& removed, const std::map<std::string, Flame>& flames)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    for (const std::string& name : removed)
+        flames_.erase(name);
+    for (const auto& [name, flame] : flames)
+        flames_[name] = flame;
+}
+
+/**
+ * @brief add_tongues makes the tongues of a flame at a time. They come out one after another, always the same ones, rise and vanish.
+ * @param velocity That of its source: the flame is left behind.
+ */
+static void add_tongues(std::vector<ParticleSnapshot::Tongue>& tongues, const std::string& name, const Particles::Flame& flame,
+                        const Vector& base, const Vector& velocity, const double& time)
+{
+    constexpr int ALIVE = 70;  // at once
+    std::uint64_t seed = 1469598103934665603ULL;
+    for (const char c : name)
+        seed = (seed ^ static_cast<unsigned char>(c))*1099511628211ULL;
+    const float size = flame.size, intensity = flame.intensity;
+    // It does not depend on the intensity, so that the tongues are the same ones when it changes
+    const double lasts = std::clamp(0.6*std::sqrt(size/0.1), 0.25, 1.4);
+    const float height = size*(0.8f + 3.2f*intensity), width = size*(0.35f + 0.65f*std::sqrt(intensity));
+    const double phase = static_cast<double>(seed % 1000) + time/lasts;
+    // How far the top is left behind, at most: farther, its tongues would be apart
+    const float behind = 0.7f*static_cast<float>(lasts)*norm(velocity);
+    const float lean = behind > 0 ? 0.7f*static_cast<float>(lasts)*std::min(1.0f, 1.2f*height/behind) : 0;
+
+    // The flame of a candle is a drop, and a fire has several thin tongues
+    const float fire = std::clamp(0.5f*std::log2(size/0.04f), 0.0f, 1.0f);
+    const float thin = 1 - 0.45f*fire, apart = 0.32f + 0.2f*fire, waves = 0.22f + 0.12f*fire;
+
+    // The young ones have more light, and the old ones, less: a flame is yellow, orange and red, or cyan and blue
+    std::array<float, 3> young, old;
+    for (int k = 0; k < 3; k++)
+    {
+        young[k] = std::min(1.0f, 1.45f*flame.rgb[k] + 0.06f);
+        old[k] = std::pow(flame.rgb[k], 1.8f);
+    }
+
+    const long last = static_cast<long>(std::floor(time*ALIVE/lasts));
+    for (long n = last - ALIVE + 1; n <= last; n++)
+    {
+        std::minstd_rand generator(static_cast<std::minstd_rand::result_type>(seed ^ (seed >> 32)) + 7919u*static_cast<std::uint32_t>(n));
+        generator.discard(3);
+        auto random = [&generator](const float& from, const float& to) {
+            return from + (to - from)*static_cast<float>(generator() % 10000)/10000;
+        };
+        const float a = static_cast<float>((time*ALIVE/lasts - n)/ALIVE)/random(0.55f, 1.0f);  // its age, from 0 to 1
+        if (a < 0 || a >= 1)
+            continue;
+        const float angle = random(0, 2*PI), radius = apart*width*std::sqrt(random(0, 1))*(1 - 0.75f*a);
+        const float own = fire*random(-1.0f, 1.0f);
+        const float sway = waves*width*a*static_cast<float>(std::sin(5.1*phase - 3*a + own) + 0.6*std::sin(8.3*phase + 1 - 4*a));
+        const float sway_y = waves*width*a*static_cast<float>(std::sin(4.3*phase + 2 - 3*a + own) + 0.6*std::sin(7.9*phase - 4*a));
+        ParticleSnapshot::Tongue t;
+        t.position = {base[0] + radius*std::cos(angle) + sway - a*lean*velocity[0],
+                      base[1] + radius*std::sin(angle) + sway_y - a*lean*velocity[1],
+                      base[2] + 0.3f*width + (height - 0.3f*width)*a*(0.55f + 0.45f*a)*random(0.8f, 1.1f) - a*lean*velocity[2]};
+        t.size = thin*width*random(0.45f, 0.6f)*(0.8f + 0.5f*std::sin(PI*std::min(1.0f, 1.5f*a)))*std::pow(1 - a, 0.6f);
+        t.angle = random(-0.5f, 0.5f);
+        const float fade = std::min(1.0f, 9*a)*std::pow(1 - a, 0.8f)*(0.4f + 0.6f*intensity);
+        const float u = std::min(1.0f, 1.25f*a);
+        for (int k = 0; k < 3; k++)
+        {
+            t.rgba[k] = young[k] + u*(flame.rgb[k] - young[k]);
+            t.glow[k] = young[k] + u*(old[k] - young[k]);
+        }
+        t.rgba[3] = (0.4f + 0.15f*fire)*fade;
+        t.glow[3] = (0.22f + 0.1f*fire)*fade;
+        tongues.push_back(t);
+    }
+    // The light around it
+    ParticleSnapshot::Tongue halo;
+    halo.position = {base[0], base[1], base[2] + 0.45f*height};
+    halo.size = 0.9f*height + width;
+    halo.angle = 0;
+    halo.rgba = {0, 0, 0, 0};
+    halo.glow = {flame.rgb[0], flame.rgb[1], flame.rgb[2],
+                 (0.15f + 0.03f*static_cast<float>(std::sin(11*phase) + std::sin(17.3*phase)))*std::sqrt(intensity)};
+    tongues.push_back(halo);
 }
 
 std::vector<Particles::BodyPose> Particles::ghost_poses(const Ghost& ghost, const mjModel* m, const mjData* d, const int& root)
@@ -1306,6 +1426,25 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
         if (laser.enabled && laser.intensity > 0 && beam(laser, m, d, b))
             snapshot.beams.push_back(b);
     }
+    for (const auto& [name, flame] : flames_)
+    {
+        Place place;
+        if (!flame.enabled || flame.intensity <= 0 || !place_of_(flame, d, place))
+            continue;
+        Vector base, velocity{};
+        std::copy(place.position.begin(), place.position.end(), base.begin());
+        if (flame.source != Simulator::TRAIL_SOURCE::REFERENCE_FRAME)
+        {
+            const bool is_body = flame.source == Simulator::TRAIL_SOURCE::BODY;
+            const int id = mj_name2id(m, is_body ? mjOBJ_BODY : mjOBJ_SITE, flame.source_name.c_str());
+            mjtNum v[6];  // angular and linear
+            mj_objectVelocity(m, d, is_body ? mjOBJ_XBODY : mjOBJ_SITE, id, v, 0);
+            const mjtNum speed = mju_norm3(v + 3);
+            for (int k = 0; k < 3 && std::isfinite(speed); k++)
+                velocity[k] = static_cast<float>(v[3 + k]);
+        }
+        add_tongues(snapshot.tongues, name, flame, base, velocity, time);
+    }
     snapshot.puffs.reserve(puffs_.size());
     for (const Puff& p : puffs_)
     {
@@ -1350,10 +1489,10 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
 
 void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds] = snapshot;
+    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds, tongues] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
     if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty() && zones.empty()
-         && ghosts.empty() && clouds.empty())
+         && ghosts.empty() && clouds.empty() && tongues.empty())
         || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
@@ -1492,6 +1631,30 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
     use_half(vertices, 0, false);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     draw_quads(vertices);
+
+    // The flames: their color covers what is behind, so that they are also seen in front of something white, and then their glow
+    // adds light
+    if (!tongues.empty())
+    {
+        vertices.clear();
+        std::vector<Vertex> light_around;
+        for (const ParticleSnapshot::Tongue& t : tongues)
+        {
+            float scale;
+            const Vector center = towards_eye(t.position, 2*t.size, scale);
+            const float c = scale*t.size*std::cos(t.angle), s = scale*t.size*std::sin(t.angle);
+            const float longer = t.rgba[3] > 0 ? 2.0f : 1.0f;  // they are longer than wide
+            if (t.rgba[3] > 0)
+                add_quad(vertices, center, c*right + s*up, longer*(c*up - s*right), t.rgba);
+            add_quad(light_around, center, c*right + s*up, longer*(c*up - s*right), t.glow);
+        }
+        use_half(vertices, 0, true);
+        use_half(light_around, 0, true);
+        draw_quads(vertices);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        draw_quads(light_around);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
 
     // The sparks: a line along what each one moves in a moment. They cover what is behind, so that they are also seen in front
     // of something white, and then their glow adds light

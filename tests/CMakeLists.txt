@@ -69,6 +69,8 @@ set(TESTS
     smoke_and_sparks_in_window
     smoke_and_sparks_in_cameras
     smoke_and_sparks_in_recordings
+    flames
+    flames_in_window
     lasers
     arrows
     texts
@@ -249,6 +251,7 @@ if(NOT MUJOCO_STAGE_HAS_EGL)
     list(REMOVE_ITEM TESTS
         smoke_and_sparks_in_cameras
         smoke_and_sparks_in_recordings
+        flames
         lasers
         arrows
         texts
@@ -278,6 +281,7 @@ set_tests_properties(
     reference_frames_more_than_scene_capacity
     trajectories_in_window
     smoke_and_sparks_in_window
+    flames_in_window
     center_of_mass_in_window
     support_polygon_in_window
     camera_tracking

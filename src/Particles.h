@@ -104,6 +104,13 @@ struct ParticleSnapshot
         std::array<float, 4> rgba;   // the color is that of the points that do not have their own one
     };
     std::vector<Cloud> clouds;
+    struct Tongue  // a piece of a flame
+    {
+        Vector position;
+        float size, angle;  // half of its width
+        std::array<float, 4> rgba, glow;
+    };
+    std::vector<Tongue> tongues;
 };
 
 /**
@@ -224,6 +231,15 @@ public:
         bool enabled = true;  // it is seen
     };
 
+    // It only depends on the time and on its source, so a recording does not need anything else
+    struct Flame : Source
+    {
+        float size = 0.1f;       // its width
+        float intensity = 0.6f;  // from 0 to 1
+        std::array<float, 3> rgb{};
+        bool enabled = true;
+    };
+
     // The smokes: from any thread
     bool add_smoke(const std::string& name, const Smoke& smoke);  // false if the name is used
     bool set_smoke_intensity(const std::string& name, const float& intensity);  // false if it does not exist
@@ -288,6 +304,13 @@ public:
     void replace_clouds(const std::set<std::string>& removed, const std::map<std::string, Cloud>& clouds);
     long points_version() const { return points_version_; }  // it changes with the points
 
+    // The flames: from any thread
+    bool add_flame(const std::string& name, const Flame& flame);                              // false if the name is used
+    bool change_flame(const std::string& name, const std::function<void(Flame&)>& change);  // false if it does not exist
+    bool remove_flame(const std::string& name);
+    std::map<std::string, Flame> flames();
+    void replace_flames(const std::set<std::string>& removed, const std::map<std::string, Flame>& flames);
+
     struct BodyPose
     {
         std::array<mjtNum, 3> position;
@@ -318,13 +341,13 @@ public:
 
     /**
      * @brief snapshot gives what is seen with that data. The caller must hold the physics lock.
-     * @param with_particles The smoke, the sparks and the lasers.
+     * @param with_particles The smoke, the flames, the sparks and the lasers.
      * @param with_annotations The arrows, the texts, the zones and the ghosts.
      */
     ParticleSnapshot snapshot(const mjModel* m, const mjData* d, const bool& with_particles = true,
                               const bool& with_annotations = true);
 
-    std::atomic<bool> in_cameras{true};              // the images of the cameras have the smoke, the sparks and the lasers
+    std::atomic<bool> in_cameras{true};              // the images of the cameras have the smoke, the flames, the sparks and the lasers
     std::atomic<bool> annotations_in_cameras{true};  // and the arrows, the texts, the zones and the ghosts
 
 private:
@@ -370,6 +393,7 @@ private:
     std::map<std::string, Zone> zones_;
     std::map<std::string, Ghost> ghosts_;
     std::map<std::string, Cloud> clouds_;
+    std::map<std::string, Flame> flames_;
     std::atomic<long> version_{0}, vectors_version_{0}, words_version_{0}, looks_version_{0}, postures_version_{0}, points_version_{0};
     std::vector<Puff> puffs_;
     std::vector<Spark> sparks_;

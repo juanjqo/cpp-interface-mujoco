@@ -1465,7 +1465,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     site_ = ElementValues();
     harness_ = HarnessInput();
     trajectory_ = TrajectoryInput();
-    smoke_ = laser_ = EffectInput();
+    smoke_ = flame_ = laser_ = EffectInput();
     camera_ = CameraInput();
     _scene_panel(frame);
     _properties_panel(frame);
@@ -6362,7 +6362,7 @@ void MujocoGui::_trajectories_section(const Frame& frame)
 }
 
 /**
- * @brief _effects_section has a checkbox for each smoke, laser, arrow, text, zone, ghost or point cloud of the program, and its intensity if there is an input for it.
+ * @brief _effects_section has a checkbox for each smoke, flame, laser, arrow, text, zone, ghost or point cloud of the program, and its intensity if there is an input for it.
  *        Nothing if there are none.
  */
 void MujocoGui::_effects_section(const char* title, const std::vector<Effect>& effects, const char* tooltip,
@@ -6806,6 +6806,7 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         _trajectories_section(frame);
 
         _effects_section("Smoke", frame.smokes, "Whether the smoke comes out", &Simulator::set_smoke_enabled, &smoke_);
+        _effects_section("Flames", frame.flames, "Light the flame or put it out", &Simulator::set_flame_enabled, &flame_);
         _effects_section("Lasers", frame.lasers, "Turn the laser on or off", &Simulator::set_laser_enabled, &laser_);
         _effects_section("Arrows", frame.arrows, "Show or hide the arrow", &Simulator::set_arrow_visible, nullptr);
         _effects_section("Texts", frame.texts, "Show or hide the text", &Simulator::set_text_visible, nullptr);

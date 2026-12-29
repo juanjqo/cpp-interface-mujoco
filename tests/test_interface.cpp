@@ -15,7 +15,7 @@ or a single one (this is how CTest calls them) with
 
 The tests must run from the directory that contains the test models (CTest does this).
 Most tests run in HEADLESS mode. The ones that check the window (load_model_twice,
-two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window, smoke_and_sparks_in_window,
+two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window, smoke_and_sparks_in_window, flames_in_window,
 center_of_mass_in_window, support_polygon_in_window, camera_tracking,
 viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode, shadows_and_reflections_in_window_mode,
 window_screenshots, window_recording, size_of_the_frames_in_window, plots_in_window, replay_in_window) need a display; on a headless machine, use xvfb-run. window_recording needs
@@ -6304,6 +6304,150 @@ static void smoke_and_sparks_in_recordings()
     CHECK(!same_colors(image(), before));
 }
 
+static void flames()
+{
+    using Names = std::vector<std::string>;
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.add_flame("flame", "a", TRAIL::BODY));  // no model
+    SceneBuilder scene("flames");
+    scene.add_floor("floor");
+    scene.add_box("a", 1 + 0.5*E_*(0.2*k_), {0.2, 0.2, 0.2});
+    scene.add_site("s", 1 + 0.5*E_*(0.4*k_));
+    scene.add_camera("cam", SceneBuilder::look_at(1.5*i_ + 0.7*k_, 0.5*k_), "", 60, 160, 120);
+    mi.load_model(scene.build());
+    mi.add_reference_frame("x");
+    mi.add_flame("1", "a", TRAIL::BODY);
+    mi.add_flame("2", "s", TRAIL::SITE, 1, 1, {0, 0.5, 1});  // the limits
+    mi.add_flame("3", "x", TRAIL::REFERENCE_FRAME, 0);
+    CHECK((mi.get_flame_names() == Names{"1", "2", "3"}));
+    CHECK_NEAR(mi.get_flame_intensity("1"), 0.6);
+    mi.set_flame_intensity("2", 0.25);
+    CHECK_NEAR(mi.get_flame_intensity("2"), 0.25);
+    mi.set_flame_enabled("2", false);
+    CHECK(!mi.is_flame_enabled("2") && mi.is_flame_enabled("1"));
+
+    CHECK_THROWS(std::invalid_argument, mi.add_flame("1", "s", TRAIL::SITE));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_flame("", "s", TRAIL::SITE));
+    for (const double& intensity : {-0.1, 1.1, std::nan("")})
+    {
+        CHECK_THROWS(std::invalid_argument, mi.add_flame("4", "s", TRAIL::SITE, intensity));
+        CHECK_THROWS(std::invalid_argument, mi.set_flame_intensity("1", intensity));
+    }
+    for (const double& size : {0.0, 1.1, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, mi.add_flame("4", "s", TRAIL::SITE, 0.5, size));
+    CHECK_THROWS(std::invalid_argument, mi.add_flame("4", "s", TRAIL::SITE, 0.5, 0.1, {1.1, 0, 0}));
+    CHECK_THROWS(std::runtime_error, mi.add_flame("4", "s", TRAIL::BODY));  // it is a site
+    CHECK_THROWS(std::runtime_error, mi.set_flame_intensity("4", 0.5));
+    CHECK_THROWS(std::runtime_error, mi.get_flame_intensity("4"));
+    CHECK_THROWS(std::runtime_error, mi.set_flame_enabled("4", true));
+    CHECK_THROWS(std::runtime_error, mi.is_flame_enabled("4"));
+    CHECK_THROWS(std::runtime_error, mi.remove_flame("4"));
+
+    // It follows a body that is renamed, and is removed with its source
+    mi.edit_scene([](SceneBuilder& s) { s.rename("a", "b"); });
+    CHECK((mi.get_flame_names() == Names{"1", "2", "3"}));
+    mi.edit_scene([](SceneBuilder& s) { s.remove("b"); });
+    CHECK((mi.get_flame_names() == Names{"2", "3"}));
+    mi.remove_reference_frame("x");
+    mi.remove_flame("2");
+    CHECK(mi.get_flame_names().empty());
+
+    // The colors of the cameras have them, and the depth does not
+    mi.load_model(scene.build());
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    auto step = [&](const int& steps) {
+        for (int k = 0; k < steps; k++)
+            mi.trigger_next_simulation_step();
+    };
+    const auto clean = image();
+    mi.add_flame("flame", "s", TRAIL::SITE, 0.7, 0.15);
+    const auto fire = image();
+    CHECK(!same_colors(fire, clean) && fire.depth == clean.depth);
+    const auto before = pixel(clean, 55, 80), after = pixel(fire, 55, 80);  // above the box
+    CHECK(after[0] > before[0] + 60 && after[0] > after[2] + 60);
+    CHECK(same_colors(image(), fire));  // paused
+    step(50);
+    CHECK(!same_colors(image(), fire));  // it moves with the time of the simulation
+    mi.set_particles_in_cameras(false);
+    CHECK(same_colors(image(), clean));
+    mi.set_particles_in_cameras(true);
+    mi.set_flame_enabled("flame", false);
+    CHECK(same_colors(image(), clean));
+    mi.set_flame_enabled("flame", true);
+    mi.set_flame_intensity("flame", 0);
+    CHECK(same_colors(image(), clean));
+    mi.remove_flame("flame");
+
+    // And the recordings: from 0.2 s to 0.6 s, lower from 0.4 s
+    const TestDirectory folder("mujoco_stage_test_flames");
+    const std::string file = (folder.path / "a.mjrec").string();
+    mi.reset_simulation();
+    mi.start_state_recording(file);
+    step(100);
+    mi.add_flame("flame", "s", TRAIL::SITE, 1, 0.2, {0.1, 0.4, 1});
+    step(50);
+    const auto recorded = image();
+    const double time = mi.get_simulation_time();
+    step(50);
+    mi.set_flame_intensity("flame", 0.5);
+    step(100);
+    mi.remove_flame("flame");
+    step(50);
+    mi.stop_state_recording();
+    mi.add_flame("mine", "s", TRAIL::SITE, 0);
+    mi.load_state_recording(file);
+    mi.start_camera("cam", 200, true);
+    for (const double t : {0.65, 0.5, 0.1, 0.3})
+    {
+        mi.set_replay_time(t);
+        const bool exists = t > 0.2 && t < 0.6;
+        CHECK((mi.get_flame_names() == (exists ? Names{"flame", "mine"} : Names{"mine"})));
+        if (exists)
+            CHECK_NEAR(mi.get_flame_intensity("flame"), t < 0.4 ? 1.0 : 0.5);
+        CHECK(same_colors(image(), clean) != exists);
+    }
+    mi.set_replay_time(time);
+    CHECK(same_colors(image(), recorded));  // the same flame
+    mi.set_flame_intensity("flame", 0.1);  // the recording decides
+    CHECK_NEAR(mi.get_flame_intensity("flame"), 1.0);
+    mi.end_replay();
+}
+
+static void flames_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    const std::filesystem::path folder = empty_folder("flames_in_window");
+    SceneBuilder scene("flames");  // nothing moves, so only the flames change the image
+    scene.add_floor("floor");
+    scene.add_box("box", 1 + 0.5*E_*(0.2*k_), {0.2, 0.2, 0.2});
+    scene.add_site("top", 1 + 0.5*E_*(0.4*k_));
+    Simulator mi;
+    mi.set_gui_enabled(false);
+    mi.load_model(scene.build());
+    mi.set_site_frame_view(false);
+    auto image = [&]() {
+        const std::string file = (folder / "image.png").string();
+        mi.save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+        return read_binary(file);
+    };
+    image();  // some colors of the first image of a window can differ by 1/255
+    const std::string clean = image();
+    mi.add_flame("flame", "top", TRAIL::SITE, 1, 0.2);
+    const std::string fire = image();
+    CHECK(fire != clean);
+    CHECK(image() == fire);
+    for (int k = 0; k < 50; k++)
+        mi.trigger_next_simulation_step();
+    CHECK(image() != fire);
+    mi.reset_simulation();
+    CHECK(image() == fire);  // it only depends on the time
+    mi.set_flame_enabled("flame", false);
+    CHECK(image() == clean);
+    CHECK(glfw_errors == 0);
+    std::filesystem::remove_all(folder);
+}
+
 static void lasers()
 {
     using Names = std::vector<std::string>;
@@ -10920,6 +11064,8 @@ int main(int argc, char** argv)
         {"smoke_and_sparks_in_window", smoke_and_sparks_in_window},
         {"smoke_and_sparks_in_cameras", smoke_and_sparks_in_cameras},
         {"smoke_and_sparks_in_recordings", smoke_and_sparks_in_recordings},
+        {"flames", flames},
+        {"flames_in_window", flames_in_window},
         {"lasers", lasers},
         {"arrows", arrows},
         {"texts", texts},
