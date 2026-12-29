@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_ext"))
-from repository_links import GITHUB, ROOT, adapt_links
+from repository_links import GITHUB, ROOT, adapt_links, make_tabs
 
 project = "mujoco_stage"
 author = "Juan Jose Quiroz Omana"
@@ -20,7 +20,7 @@ myst_enable_extensions = ["alert", "colon_fence"]
 # The links to the headings, such as gui.md#editor, work as on GitHub
 myst_heading_anchors = 4
 
-exclude_patterns = ["_ext", "doxygen", "requirements.txt"]
+exclude_patterns = ["_ext", "doxygen", "extra", "requirements.txt"]
 language = "en"
 
 html_theme = "pydata_sphinx_theme"
@@ -28,6 +28,7 @@ html_title = "mujoco_stage"
 html_logo = "images/logo.svg"
 html_favicon = "images/logo.svg"
 html_static_path = ["_static"]
+html_extra_path = ["extra"]  # copied to the root of the site: 404.html
 html_css_files = ["custom.css"]
 html_show_sourcelink = False
 html_context = {"default_mode": "auto"}  # light or dark, as in the system
@@ -43,7 +44,7 @@ html_theme_options = {
 
 def _source_read(app, docname, source):
     if Path(app.env.doc2path(docname)).suffix == ".md":
-        source[0] = adapt_links(source[0], ROOT / "docs")
+        source[0] = make_tabs(adapt_links(source[0], ROOT / "docs"))
 
 
 def setup(app):

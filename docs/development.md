@@ -18,24 +18,24 @@ since a virtual machine may not keep real time: run all the tests on a real Mac 
 HEADLESS mode only run with EGL, so not on macOS nor Windows. On Windows, `ctest` also needs `-C Release`, and the CI workflow
 leaves out the tests that open a window: they have not been run there yet.
 
-## Building the documentation
+## Building the web page
 
-The documentation of all the classes and methods is at
-[juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/). It is generated with
-[Doxygen](https://www.doxygen.nl) from the comments in the code, and updated on every push to `main`.
+The web page, [juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/), is updated on every push to `main`. It has two
+parts:
+
+- **The guides**, made with [Sphinx](https://www.sphinx-doc.org) from the Markdown files of `docs`, which are also read on GitHub. The
+  pages that are only in the web page, such as the main one and the gallery of examples, are the `.rst` files.
+- **The API reference**, made with [Doxygen](https://www.doxygen.nl) from the comments in the code.
 
 To build it locally (it does not need CMake or the dependencies of the library):
 
 ```shell
-sudo apt install doxygen
+sudo apt install doxygen python3-venv
 cd ~/git/mujoco_stage
-doxygen
-xdg-open build/docs/index.html
+docs/build_site.sh
+xdg-open build/site/index.html
 ```
 
-Pull requests fail if Doxygen reports any warning. To run the same check (if its result is different, use the version of
-Doxygen in [`doxygen-pages.yml`](../.github/workflows/doxygen-pages.yml)):
-
-```shell
-( cat Doxyfile; echo "WARN_AS_ERROR = FAIL_ON_WARNINGS" ) | doxygen -
-```
+The script installs Sphinx in `build/docs-venv`, not in the system. It fails if Sphinx or Doxygen report any warning, and so do the pull
+requests. If your Doxygen gives other warnings, use the version in
+[`doxygen-pages.yml`](../.github/workflows/doxygen-pages.yml): `DOXYGEN=<path of doxygen> docs/build_site.sh`.

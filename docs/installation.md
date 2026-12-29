@@ -1,24 +1,13 @@
 # Installation
 
-> [!NOTE]
-> Non-sudo privileges? Create a custom prefix folder (e.g. `~/opt`) to hold `lib/` and `include/` without needing root.
-> See [this guide](https://ros2-tutorial.readthedocs.io/en/latest/cmake/cmake_packages_without_sudo.html) for
-> background.
+Three steps: install the dependencies, build the library, and run an example. To try it without installing anything else, see
+[Docker](#docker).
 
-## Prerequisites
+## Install the dependencies
 
-| Dependency | How it is obtained |
-|---|---|
-| [MuJoCo](https://github.com/google-deepmind/mujoco) 4.2.0 | Downloaded and built automatically by CMake (`FetchContent`), and installed together with this library |
-| [sas_cpp](https://github.com/MarinhoLab/sas_cpp) (`marinholab_sas_core`) | Its `ThreadManager` runs the physics, viewer and camera threads. The installed package is used if found (`libmarinholab-sas-core` from the SmartArmStack apt repository); otherwise it is downloaded and built automatically, and installed together with this library |
-| [DQ Robotics C++](https://github.com/dqrobotics/cpp) | Install manually (see below) |
-| Eigen3, GLFW, OpenGL | System packages |
-| EGL (optional, Linux) | System package. It renders the cameras in HEADLESS mode (no display needed); without it, cameras need WINDOW mode |
-| [ffmpeg](https://ffmpeg.org) (optional) | System package (`sudo apt install ffmpeg` or `brew install ffmpeg`). It is only needed to [record videos](gui.md#screenshots-and-videos), not to build the library |
-| [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) and [ImPlot](https://github.com/epezent/implot) 1.1 | For the GUI (`MUJOCO_STAGE_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
-| [Filament](https://github.com/google/filament) (optional, Linux and macOS) | For the [realistic images](gui.md#realistic-images) (`MUJOCO_STAGE_BUILD_FILAMENT`, ON by default on Linux and on macOS with Apple silicon). CMake downloads the library of the official release of MuJoCo (30 MB), which is installed with this one. See [Realistic images (Filament)](#realistic-images-filament) |
+<!-- tabs -->
 
-Ubuntu:
+### Ubuntu
 
 ```shell
 sudo apt install build-essential cmake git libeigen3-dev libglfw3-dev libgl1-mesa-dev libegl-dev
@@ -26,89 +15,167 @@ sudo add-apt-repository ppa:dqrobotics-dev/development
 sudo apt update && sudo apt install libdqrobotics
 ```
 
-macOS:
+### macOS
+
+With [Homebrew](https://brew.sh):
 
 ```shell
 brew install cmake eigen glfw
 ```
 
-Then build and install [DQ Robotics C++](https://github.com/dqrobotics/cpp) from source.
+Then build and install [DQ Robotics](https://github.com/dqrobotics/cpp) from source:
 
-Windows: see [Windows](#windows).
+```shell
+git clone https://github.com/dqrobotics/cpp.git dqrobotics && cd dqrobotics
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+sudo cmake --install build
+```
 
-If you're installing any of the above without sudo, install them to the same custom prefix `~/opt`, and see the
-non-sudo instructions below.
+### Windows
 
-## Clone the repository
+> [!WARNING]
+> The support of Windows is experimental: it builds, but the window has not been tested yet. To use the library on Windows
+> today, see also [Docker](#docker).
+
+It needs Windows 10, version 1803, or newer, and these programs:
+
+- Visual Studio, with "Desktop development with C++", and CMake
+- [Git for Windows](https://gitforwindows.org), whose Git Bash runs the commands of this page
+- [vcpkg](https://github.com/microsoft/vcpkg) in `C:/vcpkg`, with Eigen: `C:/vcpkg/vcpkg install eigen3:x64-windows`
+
+Then build and install [DQ Robotics](https://github.com/dqrobotics/cpp) from source, in a Git Bash opened as administrator:
+
+```shell
+git clone https://github.com/dqrobotics/cpp.git dqrobotics && cd dqrobotics
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+cmake --build build --config Release --parallel
+cmake --install build --config Release
+```
+
+If you install it in another folder, give it to `build.sh`, in the next step, with `-DCMAKE_PREFIX_PATH=<folder>`.
+
+<!-- /tabs -->
+
+CMake downloads the others: see [what each dependency is for](#what-each-dependency-is-for).
+
+## Build and install the library
+
+The first time takes a few minutes, since it downloads and compiles MuJoCo. After updating the library (e.g., `git pull`), build and
+install it again.
+
+<!-- tabs -->
+
+### Ubuntu
 
 ```shell
 mkdir -p ~/git && cd ~/git
 git clone https://github.com/juanjqo/mujoco_stage.git
-cd ~/git/mujoco_stage
+cd mujoco_stage
+./build.sh
+sudo cmake --install build && sudo ldconfig
 ```
 
-## Build script
-
-`build.sh` configures and builds everything in the folder `build`, on Linux and macOS, and on Windows in Git Bash. Its other options are
-those of CMake, below, which are kept for the next time:
+### macOS
 
 ```shell
-./build.sh           # the library, the editor, the examples and the tests
-./build.sh --test    # and run the tests
-./build.sh -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=$HOME/opt
-```
-
-It does the steps 1 and 2 of the next sections (and 3, with `--test`). Then install it, as in the step 4.
-
-## Sudo users
-
-```shell
-# 1. Configure: choose Release, and (optionally) where to install it.
-#    Omit -DCMAKE_INSTALL_PREFIX to use the system default (/usr/local on Linux).
-#    To build only the library, add -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DMUJOCO_STAGE_BUILD_TESTS=OFF
-#    To skip the robots library (embedded robot models), add -DMUJOCO_STAGE_BUILD_ROBOTS=OFF
-#    To skip only the UMIRobot, whose model is under the GPL, add -DMUJOCO_STAGE_BUILD_UMIROBOT=OFF
-#    To build without the GUI of the viewer (Dear ImGui), add -DMUJOCO_STAGE_BUILD_GUI=OFF
-#    To skip the editor (mujoco_stage_editor), add -DMUJOCO_STAGE_BUILD_EDITOR=OFF
-#    To build without the realistic images (Filament), add -DMUJOCO_STAGE_BUILD_FILAMENT=OFF (see below)
-cmake -S . -B build \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_INSTALL_PREFIX=/usr/local
-
-# 2. Build the library, examples and tests.
-cmake --build build -j$(nproc)
-
-# 3. (Optional) Run the tests.
-ctest --test-dir build --output-on-failure
-
-# 4. Install the headers, the library, MuJoCo, and the exported CMake package, then refresh the linker cache.
+mkdir -p ~/git && cd ~/git
+git clone https://github.com/juanjqo/mujoco_stage.git
+cd mujoco_stage
+./build.sh
 sudo cmake --install build
-sudo ldconfig
 ```
 
-## Non-sudo users
+### Windows
 
 ```shell
-# 1. Configure: choose Release, and install to your own prefix instead of a system path.
-#    To build only the library, add -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DMUJOCO_STAGE_BUILD_TESTS=OFF
-#    To skip the robots library (embedded robot models), add -DMUJOCO_STAGE_BUILD_ROBOTS=OFF
-#    To skip only the UMIRobot, whose model is under the GPL, add -DMUJOCO_STAGE_BUILD_UMIROBOT=OFF
-#    To build without the GUI of the viewer (Dear ImGui), add -DMUJOCO_STAGE_BUILD_GUI=OFF
-#    To skip the editor (mujoco_stage_editor), add -DMUJOCO_STAGE_BUILD_EDITOR=OFF
-#    To build without the realistic images (Filament), add -DMUJOCO_STAGE_BUILD_FILAMENT=OFF (see below)
-cmake -S . -B build \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_INSTALL_PREFIX=$HOME/opt
+mkdir -p ~/git && cd ~/git
+git clone https://github.com/juanjqo/mujoco_stage.git
+cd mujoco_stage
+./build.sh
+cmake --install build --config Release --prefix <folder>
+```
 
-# 2. Build the library, examples and tests.
+The programs that use the library need the DLL files of `<folder>/bin` and `dqrobotics.dll` next to them, or their folders in the
+`PATH`.
+
+<!-- /tabs -->
+
+You do not have `sudo`? See [Installation without sudo](#installation-without-sudo).
+
+## Run an example
+
+<!-- tabs -->
+
+### Ubuntu
+
+```shell
+cd ~/git/mujoco_stage/build/examples && ./demo
+```
+
+### macOS
+
+```shell
+cd ~/git/mujoco_stage/build/examples && ./demo
+```
+
+### Windows
+
+```shell
+cd ~/git/mujoco_stage/build/bin/Release && ./demo
+```
+
+If Smart App Control is on, Windows can block the programs that you build, since they are not signed. These are not available on
+Windows yet:
+
+- the [realistic images](gui.md#realistic-images) (Filament)
+- the [videos](gui.md#screenshots-and-videos)
+- the [cameras](sensors_and_cameras.md) in HEADLESS mode
+
+<!-- /tabs -->
+
+There are [more examples](examples.md). The rest of this page is optional.
+
+## Options of the build
+
+`build.sh` configures and builds everything in the folder `build`: the library, the editor, the examples and the tests. Its other
+options are those of CMake, which are kept for the next time:
+
+```shell
+./build.sh --test    # also run the tests
+./build.sh -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DMUJOCO_STAGE_BUILD_TESTS=OFF   # without the examples and the tests
+```
+
+| Option | What it leaves out |
+|---|---|
+| `-DMUJOCO_STAGE_BUILD_EXAMPLES=OFF` | The examples |
+| `-DMUJOCO_STAGE_BUILD_TESTS=OFF` | The tests |
+| `-DMUJOCO_STAGE_BUILD_ROBOTS=OFF` | The [robots library](robots.md) (embedded robot models) |
+| `-DMUJOCO_STAGE_BUILD_UMIROBOT=OFF` | Only the [UMIRobot](robots.md#umirobot), whose model is under the GPL |
+| `-DMUJOCO_STAGE_BUILD_GUI=OFF` | The [GUI](gui.md) of the viewer (Dear ImGui) |
+| `-DMUJOCO_STAGE_BUILD_EDITOR=OFF` | The [editor](gui.md#editor) (`mujoco_stage_editor`) |
+| `-DMUJOCO_STAGE_BUILD_FILAMENT=OFF` | The [realistic images](#realistic-images-filament) (Filament) |
+| `-DCMAKE_INSTALL_PREFIX=<folder>` | Nothing: it is where to install the library. The default is that of the system (`/usr/local` on Linux) |
+
+`build.sh` runs these commands, which can also be used without it:
+
+```shell
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
+ctest --test-dir build --output-on-failure   # with --test
+```
 
-# 3. (Optional) Run the tests.
-ctest --test-dir build --output-on-failure
+## Installation without sudo
 
-# 4. Install the headers, the library, MuJoCo, and the exported CMake package. No sudo needed.
+Install the library in a folder of your own, e.g., `~/opt`, instead of a folder of the system:
+
+```shell
+./build.sh -DCMAKE_INSTALL_PREFIX=$HOME/opt
 cmake --install build
 ```
+
+If you cannot install the dependencies either, install them in the same folder. See
+[this guide](https://ros2-tutorial.readthedocs.io/en/latest/cmake/cmake_packages_without_sudo.html) for background.
 
 > [!TIP]
 > If you skipped exporting `CMAKE_PREFIX_PATH` (along with `LD_LIBRARY_PATH`, `LIBRARY_PATH`, and `CPATH`) in
@@ -129,49 +196,18 @@ install -Dm644 docs/images/logo.svg ~/.local/share/icons/hicolor/scalable/apps/m
 touch ~/.local/share/icons/hicolor   # so that the desktop looks for new icons: without it, it shows a gear
 ```
 
-The first configure downloads and compiles MuJoCo, so it takes a few minutes. After updating the library (e.g.,
-`git pull`), build and install it again.
+## What each dependency is for
 
-## Windows
-
-> [!WARNING]
-> The support of Windows is experimental: it builds, but the window has not been tested yet. To use the library on Windows
-> today, see also [Docker](#docker).
-
-It needs Windows 10, version 1803, or newer, and these programs:
-
-- Visual Studio, with "Desktop development with C++", and CMake
-- [Git for Windows](https://gitforwindows.org), whose Git Bash runs the commands below
-- [vcpkg](https://github.com/microsoft/vcpkg) in `C:/vcpkg`, with Eigen: `C:/vcpkg/vcpkg install eigen3:x64-windows`
-
-CMake downloads GLFW if it is not installed. Build and install DQ Robotics from source, in a Git Bash opened as administrator:
-
-```shell
-git clone https://github.com/dqrobotics/cpp.git dqrobotics && cd dqrobotics
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
-cmake --build build --config Release --parallel
-cmake --install build --config Release
-```
-
-If you install it in another folder, give it to `build.sh` with `-DCMAKE_PREFIX_PATH=<folder>`. Then, in the folder of
-mujoco_stage:
-
-```shell
-./build.sh
-cd build/bin/Release && ./demo
-```
-
-The programs and the DLL files are in `build/bin/Release`, not in `build/examples`. To install the library, use
-`cmake --install build --config Release --prefix <folder>`. The programs that use it need the DLL files of `<folder>/bin` and
-`dqrobotics.dll` next to them, or their folders in the `PATH`.
-
-These are not available on Windows yet:
-
-- the [realistic images](gui.md#realistic-images) (Filament)
-- the [videos](gui.md#screenshots-and-videos)
-- the [cameras](sensors_and_cameras.md) in HEADLESS mode
-
-If Smart App Control is on, Windows can block the programs that you build, since they are not signed.
+| Dependency | How it is obtained |
+|---|---|
+| [MuJoCo](https://github.com/google-deepmind/mujoco) 4.2.0 | Downloaded and built automatically by CMake (`FetchContent`), and installed together with this library |
+| [sas_cpp](https://github.com/MarinhoLab/sas_cpp) (`marinholab_sas_core`) | Its `ThreadManager` runs the physics, viewer and camera threads. The installed package is used if found (`libmarinholab-sas-core` from the SmartArmStack apt repository); otherwise it is downloaded and built automatically, and installed together with this library |
+| [DQ Robotics C++](https://github.com/dqrobotics/cpp) | Installed in the [first step](#install-the-dependencies) |
+| Eigen3, GLFW, OpenGL | System packages |
+| EGL (optional, Linux) | System package. It renders the cameras in HEADLESS mode (no display needed); without it, cameras need WINDOW mode |
+| [ffmpeg](https://ffmpeg.org) (optional) | System package (`sudo apt install ffmpeg` or `brew install ffmpeg`). It is only needed to [record videos](gui.md#screenshots-and-videos), not to build the library |
+| [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) and [ImPlot](https://github.com/epezent/implot) 1.1 | For the GUI (`MUJOCO_STAGE_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
+| [Filament](https://github.com/google/filament) (optional, Linux and macOS) | For the [realistic images](gui.md#realistic-images) (`MUJOCO_STAGE_BUILD_FILAMENT`, ON by default on Linux and on macOS with Apple silicon). CMake downloads the library of the official release of MuJoCo (30 MB), which is installed with this one. See [Realistic images (Filament)](#realistic-images-filament) |
 
 ## Realistic images (Filament)
 
@@ -192,7 +228,7 @@ cd build/examples && ./realistic_images
 If it says that Filament is not available, or the last button in the top-right corner of the 3D view is disabled, the library
 was built without them, or there is no Vulkan. `vulkaninfo --summary` (of the package `vulkan-tools`) lists its devices.
 
-To use it in other projects, install the library again (step 4 above). They need no option: `find_package()` is the same, and
+To use it in other projects, install the library again. They need no option: `find_package()` is the same, and
 `Simulator::is_renderer_available()` tells them whether Filament can be used.
 
 To install the library without Filament, e.g., to avoid its download (30 MB), configure with the option OFF:
@@ -276,7 +312,7 @@ The screenshots and videos taken from the GUI are saved in `docker/captures` of 
 
 `debian/` builds the library as the Debian package `libmujoco-stage` (the library, its headers, the CMake
 package and MuJoCo's `libmujoco.so`), the way the [SmartArmStack](https://github.com/SmartArmStack/smart_arm_stack_ROS2)
-apt repository builds its C++ libraries. With the prerequisites above, `libmarinholab-sas-core` and `devscripts`
+apt repository builds its C++ libraries. With the dependencies above, `libmarinholab-sas-core` and `devscripts`
 installed:
 
 ```shell

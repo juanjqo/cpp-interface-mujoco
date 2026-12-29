@@ -162,13 +162,14 @@ pacing the loop works too.)
 | [Frames, trajectories and measurements](docs/visualization.md) | Reference frames, trails, center of mass, contacts, distances, support polygon |
 | [API summary](docs/api.md) | All the methods in a table |
 | [Updating to version 2.0](docs/migration.md) | The previous names of the code, and the new ones |
-| [Development](docs/development.md) | Running the tests, and building the documentation |
+| [Development](docs/development.md) | Running the tests, and building the web page |
 
-The documentation of all the classes and methods is at
-[juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/).
+They are also in the [web page](https://juanjqo.github.io/mujoco_stage/), with the
+[documentation of all the classes and methods](https://juanjqo.github.io/mujoco_stage/api/).
 
 > [!WARNING]
-> <img src="https://github.com/juanjqo/capybara_toolkit/assets/23158313/2e0dbd2d-9b12-4930-9ffe-511d8270de03" alt="A capybara" width="250">
+> <img src="https://github.com/juanjqo/capybara_toolkit/assets/23158313/2e0dbd2d-9b12-4930-9ffe-511d8270de03" alt="A capybara" width="250"><br>
+> <sub>Capybara designed by Camila Andrea Quiroz Omana</sub>
 >
 > This project is experimental and under active development. Do not use it for production or important demos.
 

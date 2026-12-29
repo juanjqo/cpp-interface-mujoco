@@ -2,12 +2,24 @@
 Get started
 ===========
 
-.. include:: ../README.md
-   :parser: repository_links
-   :start-after: ## Quick start
-   :end-before: ### Windows
+Two steps, on Ubuntu, macOS or Windows:
 
-Next, write your :doc:`first program <first_program>`.
+.. grid:: 1 2 2 2
+   :gutter: 3
+
+   .. grid-item-card:: 1. Installation
+      :link: installation
+      :link-type: doc
+
+      Install the dependencies, build the library, and run the first example.
+
+   .. grid-item-card:: 2. First program
+      :link: first_program
+      :link-type: doc
+
+      Move a robot arm in real time, with a few lines of code.
+
+Then see the :doc:`guides <guides>` and the :doc:`examples <gallery>`.
 
 .. toctree::
    :hidden:

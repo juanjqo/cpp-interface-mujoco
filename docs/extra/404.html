@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found - mujoco_stage</title>
+<script>
+// Until version 2.4.0 the whole site was made with Doxygen, in the root: the old links go to the new pages.
+// GitHub Pages shows this file for any address that does not exist
+(function () {
+    var match = location.pathname.match(/^(.*\/)([^\/]+\.html)$/);
+    if (!match || /\/api\/$/.test(match[1]))
+        return;
+    var guide = match[2].match(/^md_docs_2(.+)$/);  // md_docs_2scene__builder.html was scene_builder.md
+    var page = guide ? guide[1].replace(/__/g, "_") : "api/" + match[2];
+    location.replace(match[1] + page + location.hash);
+})();
+</script>
+<style>body { font-family: sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; }</style>
+</head>
+<body>
+<h1>Page not found</h1>
+<p>See the <a href="https://juanjqo.github.io/mujoco_stage/">main page</a> of mujoco_stage, or its
+<a href="https://juanjqo.github.io/mujoco_stage/api/">API reference</a>.</p>
+</body>
+</html>

@@ -1,7 +1,7 @@
 # API summary
 
 The documentation of each class and method, with all its details, is at
-[juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/).
+[juanjqo.github.io/mujoco_stage/api](https://juanjqo.github.io/mujoco_stage/api/).
 
 | Method | Description |
 |---|---|

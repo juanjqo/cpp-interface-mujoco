@@ -1,13 +1,13 @@
-# Builds the Doxygen documentation and publishes it to GitHub Pages.
+# Builds the web page (the guides with Sphinx, and the API reference with Doxygen) and publishes it to GitHub Pages.
 #
-# - Pull requests: build only (Doxygen warnings fail the job), nothing is deployed.
+# - Pull requests: build only (the warnings of Sphinx and Doxygen fail the job), nothing is deployed.
 # - Pushes to main / manual runs: build and deploy to GitHub Pages.
 #
 # One-time repository setup: Settings -> Pages -> Build and deployment ->
 # Source: "GitHub Actions".
 #
-# The site's content is configured in the Doxyfile at the repository root.
-name: Doxygen GitHub Pages
+# The site is configured in docs/conf.py, and the API reference in the Doxyfile at the repository root.
+name: Web page
 
 on:
   push:
@@ -41,20 +41,15 @@ jobs:
           rm doxygen.tar.gz
           echo "$PWD/doxygen-${DOXYGEN_VERSION}/bin" >> "$GITHUB_PATH"
 
-      - name: Build documentation
-        # Same Doxyfile as local builds, but warnings are treated as errors, and the site shows
-        # the version of the project() of CMakeLists.txt.
-        run: |
-          PROJECT_VERSION="$(sed -nE 's/^ *VERSION ([0-9.]+)$/\1/p' CMakeLists.txt)"
-          test -n "$PROJECT_VERSION"
-          export PROJECT_VERSION
-          ( cat Doxyfile; echo "WARN_AS_ERROR = FAIL_ON_WARNINGS" ) | doxygen -
+      - name: Build the web page
+        # The same script as in local builds. It installs Sphinx, with the versions of docs/requirements.txt
+        run: docs/build_site.sh
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
         with:
-          path: build/docs
+          path: build/site
 
   deploy:
     if: github.event_name != 'pull_request'

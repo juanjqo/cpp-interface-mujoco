@@ -71,6 +71,13 @@ visualize, record and replay simulations. Poses are unit dual quaternions, with
    industrial plant of `mujoco_stage_assets <https://github.com/juanjqo/mujoco_stage_assets>`_.
 
 .. warning::
+   .. figure:: https://github.com/juanjqo/capybara_toolkit/assets/23158313/2e0dbd2d-9b12-4930-9ffe-511d8270de03
+      :alt: A capybara
+      :width: 250px
+      :align: left
+
+      Capybara designed by Camila Andrea Quiroz Omana
+
    This project is experimental and under active development. Do not use it for production or important demos.
 
 .. toctree::

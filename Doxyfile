@@ -1,14 +1,14 @@
-# Doxygen configuration for the project documentation website.
+# Doxygen configuration for the API reference of the web page. The guides are made with Sphinx: see docs/conf.py
 #
 # Only the settings that differ from Doxygen's defaults are listed here; any
 # tag not set falls back to its default. Run `doxygen -x Doxyfile` to see the
 # full effective configuration.
 #
-# Build locally with:   doxygen
-# Output:               build/docs/index.html
+# Build the whole site locally with:   docs/build_site.sh
+# Output:                              build/site/index.html, with this reference in build/site/api
 #
 # The GitHub Actions workflow in .github/workflows/doxygen-pages.yml runs the
-# same command and publishes build/docs to GitHub Pages.
+# same script and publishes build/site to GitHub Pages.
 #
 # It follows https://github.com/Adorno-Lab/development-guidelines/tree/main/5-documentation
 
@@ -17,41 +17,33 @@
 #---------------------------------------------------------------------------
 PROJECT_NAME           = "mujoco_stage"
 PROJECT_BRIEF          = "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
-# The workflow sets it to the version in CMakeLists.txt (empty in local builds)
+# docs/build_site.sh sets it to the version in CMakeLists.txt
 PROJECT_NUMBER         = $(PROJECT_VERSION)
 PROJECT_LOGO           = docs/images/logo_small.svg
 PROJECT_ICON           = docs/images/logo.png
 OUTPUT_DIRECTORY       = build
-HTML_OUTPUT            = docs
+HTML_OUTPUT            = site/api
 
 #---------------------------------------------------------------------------
 # Input
 #---------------------------------------------------------------------------
 # The public headers, and the sources with the comments of their methods. The
 # other files in src are implementation details.
-INPUT                  = README.md \
-                         docs \
+INPUT                  = docs/doxygen/mainpage.dox \
                          include \
                          src/Simulator.cpp \
                          src/SceneBuilder.cpp \
                          robots/include \
                          robots/src
 RECURSIVE              = YES
-FILE_PATTERNS          = *.h *.hpp *.cpp *.md
-USE_MDFILE_AS_MAINPAGE = README.md
-# The links to the sections of the guides work as in GitHub
-MARKDOWN_ID_STYLE      = GITHUB
-IMAGE_PATH             = docs/images
+FILE_PATTERNS          = *.h *.hpp *.cpp
 STRIP_FROM_PATH        = .
 STRIP_FROM_INC_PATH    = include robots/include
 # The rest of the implementation details is between @cond and @endcond in the sources
 EXCLUDE_SYMBOLS        = *::embedded_models
 
-# *.md:      the links of README.md and the guides (docs/) to files of the repository go to GitHub, since
-#            those files are not part of the site. The images are fitted to the page.
-# *.h, *.cpp: the license at the top of each file is not documentation.
-FILTER_PATTERNS        = "*.md=sed -E 's,\]\((\.\./)?(docker|examples|robots/|cmake|\.github|LICENSE|COPYING),](https://github.com/juanjqo/mujoco_stage/blob/main/\2,g; s,\]\(docs/images/[^)]+\),&{width=100%},g'" \
-                         "*.h=sed '1s,^/\*\*,/*,'" \
+# The license at the top of each file is not documentation
+FILTER_PATTERNS        = "*.h=sed '1s,^/\*\*,/*,'" \
                          "*.cpp=sed '1s,^/\*\*,/*,'"
 
 #---------------------------------------------------------------------------
