@@ -359,6 +359,22 @@ public:
     };
 
     /**
+     * @brief The shape of a zone (see add_zone()), and what its size is, in meters:
+     *
+     * - SPHERE: the radius.
+     * - BOX: half of its size along x, y and z.
+     * - CYLINDER: the radius, and half of its length, along z.
+     * - PLANE: a rectangle, with its normal along z: half of its size along x and y.
+     */
+    enum class ZONE
+    {
+        SPHERE,
+        BOX,
+        CYLINDER,
+        PLANE
+    };
+
+    /**
      * @brief What a trail follows (see add_trail_trajectory()): the origin of a body, a site, or a reference
      *        frame (see add_reference_frame()).
      */
@@ -833,7 +849,24 @@ public:
     bool is_text_visible(const std::string& name) const;
     void remove_text(const std::string& name);
     std::vector<std::string> get_text_names() const;
-    // Whether the images of the cameras have the arrows and the texts (the default). The depth never does
+    // Zones: transparent shapes that move and turn with a body, a site or a reference frame, e.g., a workspace or a safe
+    // distance. Only drawn. The size depends on the shape (see ZONE), and the pose is in the frame of the source
+    void add_zone(const std::string& name,
+                  const std::string& source_name,
+                  const TRAIL_SOURCE& source,
+                  const ZONE& shape,
+                  const Eigen::Vector3d& size,
+                  const Eigen::Vector4d& rgba = Eigen::Vector4d(1.0, 0.25, 0.15, 0.2),
+                  const DQ_robotics::DQ& pose = DQ_robotics::DQ(1));
+    void set_zone_size(const std::string& name, const Eigen::Vector3d& size);
+    Eigen::Vector3d get_zone_size(const std::string& name) const;
+    void set_zone_color(const std::string& name, const Eigen::Vector4d& rgba);
+    Eigen::Vector4d get_zone_color(const std::string& name) const;
+    void set_zone_visible(const std::string& name, const bool& flag);
+    bool is_zone_visible(const std::string& name) const;
+    void remove_zone(const std::string& name);
+    std::vector<std::string> get_zone_names() const;
+    // Whether the images of the cameras have the arrows, the texts and the zones (the default). The depth never does
     void set_annotations_in_cameras(const bool& flag);
     bool are_annotations_in_cameras() const;
     // Whether the images of the cameras have the smoke, the sparks and the lasers (the default). The depth never does

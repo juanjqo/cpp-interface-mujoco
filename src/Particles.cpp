@@ -153,6 +153,95 @@ void add_arrow(std::vector<Vertex>& vertices, const ParticleSnapshot::Arrow& arr
     }
 }
 
+/**
+ * @brief add_zone makes the faces of a zone, and its edges, which are lines that face the camera. The curved faces are more opaque
+ *        where they are seen from the side, so that their shape is understood.
+ */
+void add_zone(std::vector<Vertex>& faces, std::vector<Vertex>& edges, const ParticleSnapshot::Zone& zone, const Vector& eye)
+{
+    using ZONE = Simulator::ZONE;
+    constexpr int SIDES = 64, RINGS = 32;
+    const Vector &x = zone.axes[0], &y = zone.axes[1], &z = zone.axes[2];
+    const std::array<float, 4>& c = zone.rgba;
+    const float a = zone.size[0], b = zone.size[1], h = zone.size[2];
+    const std::array<GLubyte, 3> color = {byte(c[0]), byte(c[1]), byte(c[2])};
+    auto at = [&](const float& u, const float& v, const float& w) { return zone.position + u*x + v*y + w*z; };
+    auto face = [&](const std::array<Vector, 4>& corners, const std::array<Vector, 4>* normals = nullptr) {
+        for (int i = 0; i < 4; i++)
+        {
+            const Vector& p = corners[i];
+            float alpha = c[3];
+            if (normals)
+            {
+                const Vector to_eye = eye - p;
+                const float side = 1 - std::abs(dot((*normals)[i], to_eye))/std::max(norm(to_eye), 1e-6f);
+                alpha *= 0.6f + 1.6f*side*side*side;
+            }
+            faces.push_back({{p[0], p[1], p[2]}, {0, 0}, {color[0], color[1], color[2], byte(std::min(alpha, std::max(c[3], 0.9f)))}});
+        }
+    };
+    auto edge = [&](const Vector& from, const Vector& to) {
+        Vector side = cross(to - from, eye - 0.5f*(from + to));
+        if (norm(side) < 1e-9f)
+            return;
+        side = (1/norm(side))*side;
+        const float w_from = 0.0011f*norm(eye - from), w_to = 0.0011f*norm(eye - to);  // about two pixels
+        const GLubyte alpha = byte(std::min(1.0f, 3*c[3]));
+        for (const Vector& p : {from - w_from*side, from + w_from*side, to + w_to*side, to - w_to*side})
+            edges.push_back({{p[0], p[1], p[2]}, {0, 0}, {color[0], color[1], color[2], alpha}});
+    };
+    auto angle = [](const int& i) { return 2*PI*i/SIDES; };
+
+    if (zone.shape == ZONE::SPHERE)
+    {
+        auto direction = [&](const int& ring, const int& side) {
+            const float polar = PI*ring/RINGS;
+            return std::sin(polar)*std::cos(angle(side))*x + std::sin(polar)*std::sin(angle(side))*y + std::cos(polar)*z;
+        };
+        for (int ring = 0; ring < RINGS; ring++)
+            for (int i = 0; i < SIDES; i++)
+            {
+                const std::array<Vector, 4> n = {direction(ring, i), direction(ring + 1, i), direction(ring + 1, i + 1),
+                                                 direction(ring, i + 1)};
+                face({zone.position + a*n[0], zone.position + a*n[1], zone.position + a*n[2], zone.position + a*n[3]}, &n);
+            }
+    }
+    else if (zone.shape == ZONE::BOX)
+    {
+        const float sizes[3] = {a, b, h};
+        for (int k = 0; k < 3; k++)
+        {
+            const Vector n = sizes[k]*zone.axes[k], u = sizes[(k + 1) % 3]*zone.axes[(k + 1) % 3],
+                         v = sizes[(k + 2) % 3]*zone.axes[(k + 2) % 3], &p = zone.position;
+            face({p + n - u - v, p + n + u - v, p + n + u + v, p + n - u + v});
+            face({p - n - u - v, p - n - u + v, p - n + u + v, p - n + u - v});
+            for (const Vector& corner : {p + u + v, p + u - v, p - u + v, p - u - v})
+                edge(corner - n, corner + n);
+        }
+    }
+    else if (zone.shape == ZONE::CYLINDER)
+    {
+        for (int i = 0; i < SIDES; i++)
+        {
+            const float c0 = std::cos(angle(i)), s0 = std::sin(angle(i)), c1 = std::cos(angle(i + 1)), s1 = std::sin(angle(i + 1));
+            const Vector n0 = c0*x + s0*y, n1 = c1*x + s1*y;
+            const std::array<Vector, 4> normals = {n0, n1, n1, n0};
+            face({at(a*c0, a*s0, -b), at(a*c1, a*s1, -b), at(a*c1, a*s1, b), at(a*c0, a*s0, b)}, &normals);
+            face({at(0, 0, b), at(0, 0, b), at(a*c0, a*s0, b), at(a*c1, a*s1, b)});
+            face({at(0, 0, -b), at(0, 0, -b), at(a*c1, a*s1, -b), at(a*c0, a*s0, -b)});
+            edge(at(a*c0, a*s0, b), at(a*c1, a*s1, b));
+            edge(at(a*c0, a*s0, -b), at(a*c1, a*s1, -b));
+        }
+    }
+    else
+    {
+        const std::array<Vector, 4> p = {at(-a, -b, 0), at(a, -b, 0), at(a, b, 0), at(-a, b, 0)};
+        face(p);
+        for (int i = 0; i < 4; i++)
+            edge(p[i], p[(i + 1) % 4]);
+    }
+}
+
 void draw_quads(const std::vector<Vertex>& vertices)
 {
     if (vertices.empty())
@@ -325,6 +414,7 @@ void Particles::update_sources(const std::function<bool(Source&)>& update)
     std::erase_if(lasers_, [&update](auto& l) { return !update(l.second); });
     std::erase_if(arrows_, [&update](auto& a) { return !update(a.second); });
     std::erase_if(texts_, [&update](auto& t) { return !update(t.second); });
+    std::erase_if(zones_, [&update](auto& z) { return !update(z.second); });
 }
 
 bool Particles::add_laser(const std::string& name, const Laser& laser)
@@ -476,6 +566,72 @@ void Particles::replace_texts(const std::set<std::string>& removed, const std::m
         texts_.erase(name);
     for (const auto& [name, text] : texts)
         texts_[name] = text;
+}
+
+bool Particles::add_zone(const std::string& name, const Zone& zone)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return zones_.try_emplace(name, zone).second;
+}
+
+bool Particles::set_zone_size(const std::string& name, const std::array<double, 3>& size)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = zones_.find(name);
+    if (it == zones_.end())
+        return false;
+    if (it->second.size != size)
+        looks_version_++;
+    it->second.size = size;
+    return true;
+}
+
+bool Particles::set_zone_color(const std::string& name, const std::array<float, 4>& rgba)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = zones_.find(name);
+    if (it == zones_.end())
+        return false;
+    if (it->second.rgba != rgba)
+        looks_version_++;
+    it->second.rgba = rgba;
+    return true;
+}
+
+bool Particles::set_zone_visible(const std::string& name, const bool& flag)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = zones_.find(name);
+    if (it == zones_.end())
+        return false;
+    if (it->second.enabled != flag)
+        version_++;
+    it->second.enabled = flag;
+    return true;
+}
+
+bool Particles::remove_zone(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return zones_.erase(name) > 0;
+}
+
+std::map<std::string, Particles::Zone> Particles::zones()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return zones_;
+}
+
+void Particles::replace_zones(const std::set<std::string>& removed, const std::map<std::string, Zone>& zones)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    for (const std::string& name : removed)
+        zones_.erase(name);
+    for (const auto& [name, zone] : zones)
+        zones_[name] = zone;
 }
 
 bool Particles::beam(const Laser& laser, const mjModel* m, const mjData* d, ParticleSnapshot::Beam& beam) const
@@ -724,6 +880,27 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
         t.rgba = text.rgba;
         snapshot.texts.push_back(std::move(t));
     }
+    for (const auto& [name, zone] : zones_)
+    {
+        Place place;
+        if (!with_annotations || !zone.enabled || !place_of_(zone, d, place))
+            continue;
+        mjtNum position[3], own[9], rotation[9];
+        mju_mulMatVec3(position, place.rotation.data(), zone.position.data());
+        mju_quat2Mat(own, zone.rotation.data());
+        mju_mulMatMat(rotation, place.rotation.data(), own, 3, 3, 3);
+        ParticleSnapshot::Zone z;
+        z.shape = zone.shape;
+        for (int k = 0; k < 3; k++)
+        {
+            z.position[k] = static_cast<float>(place.position[k] + position[k]);
+            for (int axis = 0; axis < 3; axis++)
+                z.axes[axis][k] = static_cast<float>(rotation[3*k + axis]);
+            z.size[k] = static_cast<float>(zone.size[k]);
+        }
+        z.rgba = zone.rgba;
+        snapshot.zones.push_back(z);
+    }
     if (!with_particles)
         return snapshot;
     for (const auto& [name, laser] : lasers_)
@@ -776,9 +953,9 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
 
 void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes, beams, arrows, texts] = snapshot;
+    auto& [puffs, sparks, flashes, beams, arrows, texts, zones] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
-    if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty())
+    if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty() && zones.empty())
         || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
@@ -840,6 +1017,36 @@ void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
         draw_quads(solid);
         glDepthMask(GL_FALSE);
         glDisable(GL_CULL_FACE);
+        glEnable(GL_TEXTURE_2D);
+    }
+
+    // The zones, from the farthest one: first the faces of its other side, and then those that face the camera
+    if (!zones.empty())
+    {
+        std::sort(zones.begin(), zones.end(), [&forward](const ParticleSnapshot::Zone& a, const ParticleSnapshot::Zone& b) {
+            return dot(forward, a.position) > dot(forward, b.position);
+        });
+        glDisable(GL_TEXTURE_2D);
+        glFrontFace(GL_CCW);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(1, 1);  // nearer to the camera, for a zone on the floor
+        std::vector<Vertex> faces, edges;
+        for (const ParticleSnapshot::Zone& zone : zones)
+        {
+            faces.clear();
+            edges.clear();
+            add_zone(faces, edges, zone, eye);
+            glEnable(GL_CULL_FACE);
+            for (const GLenum hidden : {GL_FRONT, GL_BACK})
+            {
+                glCullFace(hidden);
+                draw_quads(faces);
+            }
+            glDisable(GL_CULL_FACE);
+            draw_quads(edges);
+        }
+        glDisable(GL_POLYGON_OFFSET_FILL);
         glEnable(GL_TEXTURE_2D);
     }
 

@@ -479,7 +479,8 @@ public:
     // What the program draws (the reference frames, the trajectories and the harnesses) changed, or only the poses of
     // the frames. And the last versions in the recording, protected by physics_mutex_.
     std::atomic<long> drawings_version_{0}, frame_poses_version_{0};
-    long recorded_drawings_ = -1, recorded_frame_poses_ = -1, recorded_smokes_ = -1, recorded_vectors_ = -1, recorded_words_ = -1;  // their versions
+    long recorded_drawings_ = -1, recorded_frame_poses_ = -1, recorded_smokes_ = -1, recorded_vectors_ = -1, recorded_words_ = -1,
+         recorded_looks_ = -1;  // their versions
 
     // The recording that is replayed instead of simulating (load_state_recording()). The main thread changes the pointer,
     // with physics_mutex_, which protects all of them.
@@ -488,10 +489,11 @@ public:
     mjData* replay_data_ = nullptr;     // where the plots and the trails of the last seconds are computed
     double anchor_replay_step_ = 0;     // as anchor_simulation_time_
     int replay_drawings_ = -1;          // the ones shown
-    int replay_smokes_ = -1;           // the same with the smokes, the lasers, the arrows and the texts
+    int replay_smokes_ = -1;           // the same with the smokes, the lasers, the arrows, the texts and the zones
     int replay_vectors_ = -1;          // and with the vectors of the arrows
     int replay_words_ = -1;            // and with what the texts say
-    std::vector<std::string> replay_arrows_, replay_texts_;  // those of replay_smokes_, in the order of the vectors and of the words
+    int replay_looks_ = -1;            // and with the sizes and the colors of the zones
+    std::vector<std::string> replay_arrows_, replay_texts_, replay_zones_;  // those of replay_smokes_, in the order of what changes
     std::atomic<bool> replay_has_particles_{false};
     steady_clock::time_point last_replay_history_;
     steady_clock::duration replay_history_time_{};  // how long it took
@@ -501,7 +503,7 @@ public:
     std::atomic<double> replay_speed_{1};
     std::atomic<double> replay_timestep_{0};
     // The names that are of the recording: those of the program are ignored
-    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts; };
+    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones; };
     ReplayNames replay_names_;
     std::mutex replay_names_mutex_;  // a leaf
 
@@ -2720,7 +2722,8 @@ public:
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _gui_effects(particles_.smokes()),
-                                             _gui_effects(particles_.lasers()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()), _is_recording(),
+                                             _gui_effects(particles_.lasers()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
+                                             _gui_annotations(particles_.zones()), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
@@ -3643,7 +3646,7 @@ public:
         return trajectories;
     }
 
-    // The arrows or the texts
+    // The arrows, the texts or the zones
     template<typename T>
     static std::vector<MujocoGui::Effect> _gui_annotations(const std::map<std::string, T>& annotations)
     {
@@ -5933,6 +5936,7 @@ public:
             place.position[k] = p[k];
             place.z[k] = R[3 * k + 2];
         }
+        std::copy_n(R, 9, place.rotation.begin());
         return true;
     }
 
@@ -5951,6 +5955,36 @@ public:
         const auto it = arrows.find(name);
         if (it == arrows.end())
             throw std::runtime_error(function_name + ". The arrow \"" + name + "\" does not exist.");
+        return it->second;
+    }
+
+    // The size of a zone, without the numbers that its shape does not use
+    static std::array<double, 3> _zone_size(const ZONE& shape, const Vector3d& size, const std::string& function_name)
+    {
+        const int used = shape == ZONE::SPHERE ? 1 : shape == ZONE::BOX ? 3 : 2;
+        std::array<double, 3> result{};
+        for (int k = 0; k < used; k++)
+        {
+            if (!(size(k) > 0 && size(k) <= 1000))
+                throw std::invalid_argument(function_name + ". The size must be positive, up to 1000 m.");
+            result[k] = size(k);
+        }
+        return result;
+    }
+
+    static std::array<float, 4> _color(const Vector4d& rgba, const std::string& function_name)
+    {
+        if (!rgba.allFinite() || rgba.minCoeff() < 0 || rgba.maxCoeff() > 1)
+            throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+        return {static_cast<float>(rgba(0)), static_cast<float>(rgba(1)), static_cast<float>(rgba(2)), static_cast<float>(rgba(3))};
+    }
+
+    Particles::Zone _zone(const std::string& name, const std::string& function_name)
+    {
+        const auto zones = particles_.zones();
+        const auto it = zones.find(name);
+        if (it == zones.end())
+            throw std::runtime_error(function_name + ". The zone \"" + name + "\" does not exist.");
         return it->second;
     }
 
@@ -6247,7 +6281,7 @@ public:
 
         std::lock_guard<std::mutex> lock(physics_mutex_);
         auto recorder = std::make_shared<StateRecorder>(file, m_, std::move(model));
-        recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = recorded_vectors_ = recorded_words_ = -1;
+        recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = recorded_vectors_ = recorded_words_ = recorded_looks_ = -1;
         std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
         state_recorder_ = std::move(recorder);
         state_recording_error_.clear();
@@ -6384,14 +6418,15 @@ public:
     void _record_drawings()
     {
         const long smokes_version = particles_.version(), vectors_version = particles_.vectors_version(),
-                   words_version = particles_.words_version();
+                   words_version = particles_.words_version(), looks_version = particles_.looks_version();
         if (recorded_smokes_ != smokes_version)
         {
             const std::map<std::string, Particles::Smoke> smokes = particles_.smokes();
             const std::map<std::string, Particles::Laser> lasers = particles_.lasers();
             const std::map<std::string, Particles::Arrow> arrows = particles_.arrows();
             const std::map<std::string, Particles::Text> texts = particles_.texts();
-            if (!smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || recorded_smokes_ >= 0)
+            const std::map<std::string, Particles::Zone> zones = particles_.zones();
+            if (!smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || !zones.empty() || recorded_smokes_ >= 0)
             {
                 ByteWriter w;
                 w.value(static_cast<std::uint64_t>(smokes.size()));
@@ -6438,11 +6473,37 @@ public:
                     w.value(text.rgba);
                     w.value(static_cast<std::uint8_t>(text.enabled));
                 }
+                w.value(static_cast<std::uint64_t>(zones.size()));
+                for (const auto& [name, zone] : zones)
+                {
+                    w.text(name);
+                    w.value(static_cast<std::int32_t>(zone.source));
+                    w.text(zone.source_name);
+                    w.value(static_cast<std::int32_t>(zone.shape));
+                    w.value(zone.position);
+                    w.value(zone.rotation);
+                    w.value(zone.size);
+                    w.value(zone.rgba);
+                    w.value(static_cast<std::uint8_t>(zone.enabled));
+                }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
                 recorded_vectors_ = vectors_version;
                 recorded_words_ = words_version;
+                recorded_looks_ = looks_version;
             }
+        }
+        if (recorded_smokes_ >= 0 && recorded_looks_ != looks_version)
+        {
+            // Of all the zones, in the order of their names
+            ByteWriter w;
+            for (const auto& [name, zone] : particles_.zones())
+            {
+                w.value(zone.size);
+                w.value(zone.rgba);
+            }
+            state_recorder_->add_zones(std::move(w.bytes));
+            recorded_looks_ = looks_version;
         }
         if (recorded_smokes_ >= 0 && recorded_words_ != words_version)
         {
@@ -6578,7 +6639,7 @@ public:
             // Of the whole recording: those of the program with the same names do not appear before their time
             for (int i = recording->smokes_index(recording->steps()); i >= 0; i--)
             {
-                const auto [smokes, lasers, arrows, texts] = _read_smokes(*recording, i);
+                const auto [smokes, lasers, arrows, texts, zones] = _read_smokes(*recording, i);
                 for (const auto& [name, smoke] : smokes)
                     replay_names_.smokes.insert(name);
                 for (const auto& [name, laser] : lasers)
@@ -6587,10 +6648,12 @@ public:
                     replay_names_.arrows.insert(name);
                 for (const auto& [name, text] : texts)
                     replay_names_.texts.insert(name);
+                for (const auto& [name, zone] : zones)
+                    replay_names_.zones.insert(name);
             }
         }
         replay_smokes_ = -2;  // none was applied yet
-        replay_vectors_ = replay_words_ = -1;
+        replay_vectors_ = replay_words_ = replay_looks_ = -1;
         replay_ = std::move(recording);
         replay_layout_ = std::make_unique<RowLayout>(m_);
         replay_steps_ = replay_->steps();
@@ -6615,7 +6678,7 @@ public:
             mj_deleteData(replay_data_);
         replay_data_ = nullptr;
         replay_step_ = replay_steps_ = 0;
-        replay_drawings_ = replay_smokes_ = replay_vectors_ = replay_words_ = -1;
+        replay_drawings_ = replay_smokes_ = replay_vectors_ = replay_words_ = replay_looks_ = -1;
         replay_has_particles_ = false;
         std::lock_guard<std::mutex> lock(replay_names_mutex_);
         replay_names_ = ReplayNames();
@@ -6694,6 +6757,7 @@ public:
         _apply_replay_smokes(replay_step_);
         _apply_replay_vectors(replay_step_);
         _apply_replay_words(replay_step_);
+        _apply_replay_looks(replay_step_);
         _apply_replay_events(replay_step_, true, true);
     }
 
@@ -6713,16 +6777,17 @@ public:
         if (index == replay_smokes_)
             return;
         replay_smokes_ = index;
-        replay_vectors_ = replay_words_ = -1;  // the arrows and the texts have those of that moment
-        std::set<std::string> smoke_names, laser_names, arrow_names, text_names;
+        replay_vectors_ = replay_words_ = replay_looks_ = -1;  // they have those of that moment
+        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names;
         {
             std::lock_guard<std::mutex> lock(replay_names_mutex_);
             smoke_names = replay_names_.smokes;
             laser_names = replay_names_.lasers;
             arrow_names = replay_names_.arrows;
             text_names = replay_names_.texts;
+            zone_names = replay_names_.zones;
         }
-        const auto [smokes, lasers, arrows, texts] = _read_smokes(*replay_, index);
+        const auto [smokes, lasers, arrows, texts, zones] = _read_smokes(*replay_, index);
         particles_.replace_smokes(smoke_names, smokes);
         particles_.replace_lasers(laser_names, lasers);
         particles_.replace_arrows(arrow_names, arrows);
@@ -6733,6 +6798,10 @@ public:
         replay_texts_.clear();
         for (const auto& [name, text] : texts)
             replay_texts_.push_back(name);
+        particles_.replace_zones(zone_names, zones);
+        replay_zones_.clear();
+        for (const auto& [name, zone] : zones)
+            replay_zones_.push_back(name);
     }
 
     /**
@@ -6777,17 +6846,40 @@ public:
         }
     }
 
-    // The smokes, the lasers, the arrows and the texts of a recording
+    /**
+     * @brief _apply_replay_looks does the same with the sizes and the colors of the zones.
+     */
+    void _apply_replay_looks(const long& step)
+    {
+        const int index = replay_->zones_index(step);
+        if (index < 0 || index == replay_looks_ || replay_smokes_ < 0
+            || replay_->zones_step(index) < replay_->smokes_step(replay_smokes_))
+            return;
+        replay_looks_ = index;
+        const std::vector<char> bytes = replay_->zones(index);
+        ByteReader r(bytes);
+        for (const std::string& name : replay_zones_)
+        {
+            if (r.at_end())
+                break;
+            particles_.set_zone_size(name, r.value<std::array<double, 3>>());
+            particles_.set_zone_color(name, r.value<std::array<float, 4>>());
+        }
+    }
+
+    // The smokes, the lasers, the arrows, the texts and the zones of a recording
     static std::tuple<std::map<std::string, Particles::Smoke>, std::map<std::string, Particles::Laser>,
-                      std::map<std::string, Particles::Arrow>, std::map<std::string, Particles::Text>>
+                      std::map<std::string, Particles::Arrow>, std::map<std::string, Particles::Text>,
+                      std::map<std::string, Particles::Zone>>
     _read_smokes(const StateRecording& recording, const int& index)
     {
         std::map<std::string, Particles::Smoke> smokes;
         std::map<std::string, Particles::Laser> lasers;
         std::map<std::string, Particles::Arrow> arrows;
         std::map<std::string, Particles::Text> texts;
+        std::map<std::string, Particles::Zone> zones;
         if (index < 0)
-            return {smokes, lasers, arrows, texts};
+            return {smokes, lasers, arrows, texts, zones};
         const std::vector<char> bytes = recording.smokes(index);
         ByteReader r(bytes);
         for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -6830,7 +6922,19 @@ public:
             text.rgba = r.value<std::array<float, 4>>();
             text.enabled = r.value<std::uint8_t>() != 0;
         }
-        return {smokes, lasers, arrows, texts};
+        for (std::uint64_t n = r.at_end() ? 0 : r.value<std::uint64_t>(); n > 0; n--)
+        {
+            Particles::Zone& zone = zones[r.text()];
+            zone.source = static_cast<TRAIL_SOURCE>(r.value<std::int32_t>());
+            zone.source_name = r.text();
+            zone.shape = static_cast<ZONE>(r.value<std::int32_t>());
+            zone.position = r.value<std::array<double, 3>>();
+            zone.rotation = r.value<std::array<double, 4>>();
+            zone.size = r.value<std::array<double, 3>>();
+            zone.rgba = r.value<std::array<float, 4>>();
+            zone.enabled = r.value<std::uint8_t>() != 0;
+        }
+        return {smokes, lasers, arrows, texts, zones};
     }
 
     /**
@@ -6926,6 +7030,7 @@ public:
         now.lasers = before.lasers;
         now.arrows = before.arrows;
         now.texts = before.texts;
+        now.zones = before.zones;
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -7009,6 +7114,7 @@ public:
         _apply_replay_smokes(step);
         _apply_replay_vectors(step);
         _apply_replay_words(step);
+        _apply_replay_looks(step);
         _apply_replay_row(d_, replay_->row(std::max(0L, step - 1)));
         messages_.set_simulation_time(d_->time);
         if (step > 0)
@@ -10315,7 +10421,155 @@ std::vector<std::string> Simulator::get_text_names() const
 }
 
 /**
- * @brief Choose whether the images of the cameras have the arrows and the texts (the default)
+ * @brief Add a zone: a transparent shape, e.g., a workspace, a forbidden region or a safe distance, only drawn
+ * @param name Unique name of the zone.
+ * @param source_name Name of the body, site or reference frame that it moves and turns with. The body "world" does not move.
+ * @param source What source_name is.
+ * @param shape Its shape.
+ * @param size In meters, up to 1000, as in SceneBuilder: the radius of a SPHERE, the three half sizes of a BOX, the radius and half
+ *        of the length of a CYLINDER, and the two half sizes of a PLANE. The other numbers are ignored. See set_zone_size().
+ * @param rgba Color and opacity, between 0 and 1. See set_zone_color().
+ * @param pose Of the zone, in the frame of its source (a unit dual quaternion). A CYLINDER is along its z axis, which is the normal
+ *        of a PLANE.
+ *
+ * Nothing collides with a zone, and the simulator does not check what is inside: the program can do it, and change its color. The
+ * objects in front hide it. It is removed with its source, as the arrows.
+ *
+ * Example usage:
+ * @code
+ * using ZONE = Simulator::ZONE;
+ * sim.add_zone("safe_distance", "obstacle", Simulator::TRAIL_SOURCE::BODY, ZONE::SPHERE, {0.25, 0, 0});
+ * sim.add_zone("workspace", "world", Simulator::TRAIL_SOURCE::BODY, ZONE::BOX, {0.5, 0.4, 0.3}, {0.2, 0.8, 0.3, 0.15},
+ *              1 + 0.5*E_*(0.6*i_ + 0.3*k_));
+ * @endcode
+ *
+ * @throws std::invalid_argument if an argument is out of range, or the name is used.
+ * @throws std::runtime_error if the source does not exist.
+ */
+void Simulator::add_zone(const std::string& name,
+                         const std::string& source_name,
+                         const TRAIL_SOURCE& source,
+                         const ZONE& shape,
+                         const Vector3d& size,
+                         const Vector4d& rgba,
+                         const DQ& pose)
+{
+    const std::string function_name = error_msg_layout_ + "add_zone";
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    Particles::Zone zone;
+    zone.source_name = source_name;
+    zone.source = source;
+    zone.shape = shape;
+    zone.size = Impl::_zone_size(shape, size, function_name);
+    zone.rgba = Impl::_color(rgba, function_name);
+    if (!pose.q.allFinite() || !is_unit(pose))
+        throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion.");
+    const DQ p = pose.translation(), r = pose.P();
+    zone.position = {p.q(1), p.q(2), p.q(3)};
+    zone.rotation = {r.q(0), r.q(1), r.q(2), r.q(3)};
+    impl_->_check_source(source_name, source, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::zones, name))
+        return;
+    if (!impl_->particles_.add_zone(name, zone))
+        throw std::invalid_argument(function_name + ". The zone \"" + name + "\" already exists.");
+}
+
+/**
+ * @brief Change the size of a zone, also while the simulation runs
+ * @param name Name of the zone.
+ * @param size In meters. See add_zone().
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the zone does not exist.
+ */
+void Simulator::set_zone_size(const std::string& name, const Vector3d& size)
+{
+    const std::string function_name = error_msg_layout_ + "set_zone_size";
+    if (impl_->_is_replayed(&Impl::ReplayNames::zones, name))
+        return;
+    const std::array<double, 3> checked = Impl::_zone_size(impl_->_zone(name, function_name).shape, size, function_name);
+    if (!impl_->particles_.set_zone_size(name, checked))
+        throw std::runtime_error(function_name + ". The zone \"" + name + "\" does not exist.");
+}
+
+/**
+ * @brief Get the size of a zone, in meters. The numbers that its shape does not use are 0
+ * @throws std::runtime_error if the zone does not exist.
+ */
+Vector3d Simulator::get_zone_size(const std::string& name) const
+{
+    const std::array<double, 3> size = impl_->_zone(name, error_msg_layout_ + "get_zone_size").size;
+    return {size[0], size[1], size[2]};
+}
+
+/**
+ * @brief Change the color of a zone, also while the simulation runs, e.g., when something enters it
+ * @param name Name of the zone.
+ * @param rgba Color and opacity, between 0 and 1.
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the zone does not exist.
+ */
+void Simulator::set_zone_color(const std::string& name, const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "set_zone_color";
+    const std::array<float, 4> color = Impl::_color(rgba, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::zones, name))
+        return;
+    if (!impl_->particles_.set_zone_color(name, color))
+        throw std::runtime_error(function_name + ". The zone \"" + name + "\" does not exist.");
+}
+
+/**
+ * @brief Get the color and the opacity of a zone
+ * @throws std::runtime_error if the zone does not exist.
+ */
+Vector4d Simulator::get_zone_color(const std::string& name) const
+{
+    const std::array<float, 4> rgba = impl_->_zone(name, error_msg_layout_ + "get_zone_color").rgba;
+    return {rgba[0], rgba[1], rgba[2], rgba[3]};
+}
+
+/**
+ * @brief Show or hide a zone
+ * @throws std::runtime_error if the zone does not exist.
+ */
+void Simulator::set_zone_visible(const std::string& name, const bool& flag)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::zones, name))
+        return;
+    if (!impl_->particles_.set_zone_visible(name, flag))
+        throw std::runtime_error(error_msg_layout_ + "set_zone_visible. The zone \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the zone does not exist.
+ */
+bool Simulator::is_zone_visible(const std::string& name) const
+{
+    return impl_->_zone(name, error_msg_layout_ + "is_zone_visible").enabled;
+}
+
+/**
+ * @throws std::runtime_error if the zone does not exist.
+ */
+void Simulator::remove_zone(const std::string& name)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::zones, name))
+        return;
+    if (!impl_->particles_.remove_zone(name))
+        throw std::runtime_error(error_msg_layout_ + "remove_zone. The zone \"" + name + "\" does not exist.");
+}
+
+std::vector<std::string> Simulator::get_zone_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, zone] : impl_->particles_.zones())
+        names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief Choose whether the images of the cameras have the arrows, the texts and the zones (the default)
  *
  * A real camera would not see them: turn them off if a program processes the images. The depth never has them, nor the images
  * rendered with Filament (set_image_renderer()).

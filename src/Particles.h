@@ -24,7 +24,7 @@ namespace mujoco_stage
 {
 
 /**
- * @brief ParticleSnapshot is what is seen of the smoke, of the sparks, of the lasers of the arrows and of the texts at an instant.
+ * @brief ParticleSnapshot is what is seen of the smoke, of the sparks, of the lasers of the arrows, of the texts and of the zones at an instant.
  */
 struct ParticleSnapshot
 {
@@ -71,6 +71,15 @@ struct ParticleSnapshot
         std::array<float, 4> rgba;
     };
     std::vector<Text> texts;
+    struct Zone
+    {
+        Simulator::ZONE shape;
+        Vector position;
+        std::array<Vector, 3> axes;
+        Vector size;
+        std::array<float, 4> rgba;
+    };
+    std::vector<Zone> zones;
 };
 
 /**
@@ -89,7 +98,7 @@ private:
 };
 
 /**
- * @brief Particles has the smoke, the sparks, the lasers, the arrows and the texts. They are only drawn: they push nothing, and no sensor detects them.
+ * @brief Particles has the smoke, the sparks, the lasers, the arrows, the texts and the zones. They are only drawn: they push nothing, and no sensor detects them.
  *
  * They advance with each step of the simulation, and what is seen only depends on the time that is asked, not on when it is
  * drawn. So the window, the cameras and a replay that goes backwards show the same.
@@ -100,16 +109,17 @@ public:
     using Vector = ParticleSnapshot::Vector;
     static constexpr double SPARKS_LAST = 0.9;  // seconds, at most
 
-    // What the smoke, the lasers, the arrows and the texts come out of
+    // What the smoke, the lasers, the arrows, the texts and the zones come out of
     struct Source
     {
         std::string source_name;
         Simulator::TRAIL_SOURCE source = Simulator::TRAIL_SOURCE::BODY;
     };
-    // Where it is: its position, its z axis and its body (-1: none). False if it does not exist
+    // Where it is: its position, its rotation matrix (by rows), its z axis and its body (-1: none). False if it does not exist
     struct Place
     {
         std::array<mjtNum, 3> position, z;
+        std::array<mjtNum, 9> rotation;
         int body;
     };
     using PlaceOf = std::function<bool(const Source&, const mjData*, Place&)>;
@@ -158,17 +168,28 @@ public:
         bool enabled = true;  // it is seen
     };
 
+    // A transparent shape that moves and turns with its source. It has no state either
+    struct Zone : Source
+    {
+        Simulator::ZONE shape = Simulator::ZONE::SPHERE;
+        std::array<double, 3> position{};            // its pose, in the frame of its source
+        std::array<double, 4> rotation{1, 0, 0, 0};  // a unit quaternion
+        std::array<double, 3> size{};                // see Simulator::ZONE
+        std::array<float, 4> rgba{};
+        bool enabled = true;  // it is seen
+    };
+
     // The smokes: from any thread
     bool add_smoke(const std::string& name, const Smoke& smoke);  // false if the name is used
     bool set_smoke_intensity(const std::string& name, const float& intensity);  // false if it does not exist
     bool set_smoke_enabled(const std::string& name, const bool& flag);
     bool remove_smoke(const std::string& name);
     std::map<std::string, Smoke> smokes();
-    /// Removes the smokes, the lasers, the arrows and the texts for which it returns false
+    /// Removes the smokes, the lasers, the arrows, the texts and the zones for which it returns false
     void update_sources(const std::function<bool(Source&)>& update);
     /// Removes some smokes and puts others, which go on if they were there
     void replace_smokes(const std::set<std::string>& removed, const std::map<std::string, Smoke>& smokes);
-    long version() const { return version_; }  // it changes with all of them, but not with the vectors nor with what the texts say
+    long version() const { return version_; }  // it changes with all of them, but not with what has its own version
 
     // The lasers: from any thread
     bool add_laser(const std::string& name, const Laser& laser);            // false if the name is used
@@ -194,6 +215,16 @@ public:
     void replace_texts(const std::set<std::string>& removed, const std::map<std::string, Text>& texts);
     long words_version() const { return words_version_; }  // it changes with what the texts say
 
+    // The zones: from any thread
+    bool add_zone(const std::string& name, const Zone& zone);                      // false if the name is used
+    bool set_zone_size(const std::string& name, const std::array<double, 3>& size);  // false if it does not exist
+    bool set_zone_color(const std::string& name, const std::array<float, 4>& rgba);
+    bool set_zone_visible(const std::string& name, const bool& flag);
+    bool remove_zone(const std::string& name);
+    std::map<std::string, Zone> zones();
+    void replace_zones(const std::set<std::string>& removed, const std::map<std::string, Zone>& zones);
+    long looks_version() const { return looks_version_; }  // it changes with the sizes and the colors of the zones
+
     /// Where a laser goes, although it is disabled. False if its source does not exist. The caller must hold the physics lock
     bool beam(const Laser& laser, const mjModel* m, const mjData* d, ParticleSnapshot::Beam& beam) const;
 
@@ -216,13 +247,13 @@ public:
     /**
      * @brief snapshot gives what is seen with that data. The caller must hold the physics lock.
      * @param with_particles The smoke, the sparks and the lasers.
-     * @param with_annotations The arrows and the texts.
+     * @param with_annotations The arrows, the texts and the zones.
      */
     ParticleSnapshot snapshot(const mjModel* m, const mjData* d, const bool& with_particles = true,
                               const bool& with_annotations = true);
 
     std::atomic<bool> in_cameras{true};              // the images of the cameras have the smoke, the sparks and the lasers
-    std::atomic<bool> annotations_in_cameras{true};  // and the arrows and the texts
+    std::atomic<bool> annotations_in_cameras{true};  // and the arrows, the texts and the zones
 
 private:
     struct Puff
@@ -264,7 +295,8 @@ private:
     std::map<std::string, Laser> lasers_;
     std::map<std::string, Arrow> arrows_;
     std::map<std::string, Text> texts_;
-    std::atomic<long> version_{0}, vectors_version_{0}, words_version_{0};
+    std::map<std::string, Zone> zones_;
+    std::atomic<long> version_{0}, vectors_version_{0}, words_version_{0}, looks_version_{0};
     std::vector<Puff> puffs_;
     std::vector<Spark> sparks_;
     std::vector<Flash> flashes_;

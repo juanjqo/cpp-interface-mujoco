@@ -221,6 +221,8 @@ public:
     void add_vectors(std::vector<char> bytes);
     /// The same with what the texts say
     void add_texts(std::vector<char> bytes);
+    /// And with the sizes and the colors of the zones
+    void add_zones(std::vector<char> bytes);
 
     long steps() const { return head_; }
     long lost_steps() const { return lost_; }
@@ -254,7 +256,7 @@ private:
     std::condition_variable wake_up_;
     std::vector<RecordedEvent> events_;
     std::size_t events_size_ = 0;
-    std::vector<Drawings> drawings_, smokes_, vectors_, texts_;
+    std::vector<Drawings> drawings_, smokes_, vectors_, texts_, zones_;
     bool has_smokes_ = false;  // something was added to smokes_
     std::map<std::string, int> plot_ids_;
     std::vector<std::string> new_plots_;
@@ -305,10 +307,14 @@ public:
     /// And with what the texts say
     int texts_index(const long& step) const;
     std::vector<char> texts(const int& index) const;
+    /// And with the sizes and the colors of the zones
+    int zones_index(const long& step) const;
+    std::vector<char> zones(const int& index) const;
     /// After how many steps they were recorded
     long smokes_step(const int& index) const { return smokes_[index].step; }
     long vectors_step(const int& index) const { return vectors_[index].step; }
     long texts_step(const int& index) const { return texts_[index].step; }
+    long zones_step(const int& index) const { return zones_[index].step; }
     bool has_particles() const { return !smokes_.empty(); }  // smoke or sparks
 
 private:
@@ -329,7 +335,7 @@ private:
     int row_size_ = 0;
     long steps_ = 0;
     std::vector<Block> blocks_;
-    std::vector<DrawingsBlock> drawings_, smokes_, vectors_, texts_;
+    std::vector<DrawingsBlock> drawings_, smokes_, vectors_, texts_, zones_;
     static int _index_of(const std::vector<DrawingsBlock>& blocks, const long& step);
     std::vector<std::string> plots_;
 

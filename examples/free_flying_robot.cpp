@@ -21,6 +21,9 @@ The twist has limits too, which are in the same inequalities.
 
 It is solved with qpOASES, through marinholab::solvers::qpoases (https://github.com/MarinhoLab/solver-qpoases).
 
+A transparent sphere shows the safe distance of each obstacle: the center of the cup cannot be inside. It turns red while its
+inequality is active, that is, while it changes the way of the cup.
+
 The motion is kinematic: the program moves the cup with set_body_pose(). The poses of the spheres and of the target are read in
 each step, so they can be moved in the window (select one, and press W), and the cup reacts. The constraints take the spheres as
 still: one that is moved fast can get closer than the safe distance.
@@ -86,7 +89,9 @@ static void sig_int_handler(int)
 constexpr double T = 0.01;  // sampling time, in seconds
 constexpr double OBSTACLE_RADIUS = 0.15;
 constexpr double MAX_TWIST = 5;  // of each coefficient, in rad/s or m/s
+constexpr double SAFE_DISTANCE = 0.25;  // from the center of the cup to that of each sphere
 constexpr double SAFE_HEIGHT = 0.08;  // of the center of the cup
+static const Vector4d FREE(0.4, 0.8, 1.0, 0.10), ACTIVE(1.0, 0.15, 0.1, 0.22);  // the colors of the zones
 
 struct Obstacle
 {
@@ -226,7 +231,13 @@ int main()
         std::vector<std::string> obstacle_names;
         for (const Obstacle& obstacle : OBSTACLES)
             obstacle_names.push_back(obstacle.name);
-        const std::vector<double> safe_distances(obstacle_names.size(), 0.25);
+        const std::vector<double> safe_distances(obstacle_names.size(), SAFE_DISTANCE);
+
+        // The zones where the center of the cup cannot be: they are only drawn, and move with the spheres
+        using TRAIL_SOURCE = Simulator::TRAIL_SOURCE;
+        using ZONE = Simulator::ZONE;
+        for (const std::string& obstacle : obstacle_names)
+            sim.add_zone(obstacle, obstacle, TRAIL_SOURCE::BODY, ZONE::SPHERE, {SAFE_DISTANCE, 0, 0}, FREE);
 
         const MatrixXd Aeq;
         const VectorXd beq;
@@ -262,6 +273,10 @@ int main()
                 sim.show_assistant_message("The cup has no way to keep its distance from the spheres, so it waits. Move one away",
                                            Simulator::MESSAGE::WARNING);  // in each step, but Cappy says it once
             }
+
+            const VectorXd margin = b - A*uvec;  // 0 if the inequality is active
+            for (std::size_t i = 0; i < obstacle_names.size(); i++)
+                sim.set_zone_color(obstacle_names[i], margin(i) < 1e-6 ? ACTIVE : FREE);
 
             x = exp(T/2*DQ(uvec))*x;
             sim.set_body_pose("coffee_drone", x);

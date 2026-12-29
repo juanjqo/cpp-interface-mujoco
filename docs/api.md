@@ -76,7 +76,11 @@ The documentation of each class and method, with all its details, is at
 | `add_text(name, source_name, source, text, offset, size, rgba)` / `remove_text(name)` | A [text](visualization.md#texts) next to a `BODY`, a `SITE` or a `REFERENCE_FRAME`, that faces the camera, only drawn / remove it |
 | `set_text(name, text)` / `get_text(name)` / `get_text_names()` | What a text says / the names of all |
 | `set_text_visible(name, flag)` / `is_text_visible(name)` | Show or hide a text / whether it is shown |
-| `set_annotations_in_cameras(flag)` / `are_annotations_in_cameras()` | Whether the images of the cameras have the arrows and the texts (the default) |
+| `add_zone(name, source_name, source, shape, size, rgba, pose)` / `remove_zone(name)` | A [zone](visualization.md#zones): a transparent `SPHERE`, `BOX`, `CYLINDER` or `PLANE` that moves with a `BODY`, a `SITE` or a `REFERENCE_FRAME`, only drawn / remove it |
+| `set_zone_size(name, size)` / `get_zone_size(name)` / `get_zone_names()` | The size of a zone, which depends on its shape / the names of all |
+| `set_zone_color(name, rgba)` / `get_zone_color(name)` | The color and the opacity of a zone |
+| `set_zone_visible(name, flag)` / `is_zone_visible(name)` | Show or hide a zone / whether it is shown |
+| `set_annotations_in_cameras(flag)` / `are_annotations_in_cameras()` | Whether the images of the cameras have the arrows, the texts and the zones (the default) |
 | `set_particles_in_cameras(flag)` / `are_particles_in_cameras()` | Whether the images of the cameras have the smoke, the sparks and the lasers (the default) |
 | `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
 | `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |

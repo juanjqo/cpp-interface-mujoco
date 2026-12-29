@@ -231,7 +231,7 @@ sim.remove_arrow("push");
   smaller, and it is not seen with `DQ(0)`.
 - It is removed with its body, site or reference frame.
 - It is drawn in the window and in the images of the [cameras](sensors_and_cameras.md#cameras), but not in their depth. A real camera
-  would not see it: `set_annotations_in_cameras(false)` leaves the images without arrows nor [texts](#texts), e.g., for a program that processes them.
+  would not see it: `set_annotations_in_cameras(false)` leaves the images without arrows, [texts](#texts) nor [zones](#zones), e.g., for a program that processes them.
 - The [recordings](simulation.md#record-and-replay-a-simulation) have the arrows, with their vectors at each step. They are not in
   the images rendered with Filament.
 
@@ -263,6 +263,46 @@ sim.remove_text("state");
   each step, but not in the depth nor in the images rendered with Filament.
 
 The example [`force_sensor`](examples.md) writes the values of the forces next to their arrows.
+
+## Zones
+
+![A cup of coffee flies between spheres of colors. A larger transparent sphere around each one shows its safe distance: three of them are red, and the others, blue](_static/zones.jpg)
+
+A zone is a transparent shape that moves and turns with a body, a site or a reference frame, e.g., a workspace, a forbidden region or
+a safe distance.
+
+```cpp
+using ZONE = Simulator::ZONE;
+//           name    source      what that is        shape         size (m)    color
+sim.add_zone("safe", "obstacle", TRAIL_SOURCE::BODY, ZONE::SPHERE, {0.25, 0, 0}, {1, 0.25, 0.15, 0.2});  // the default color
+sim.set_zone_color("safe", {1, 0, 0, 0.4});  // e.g., when something enters it
+sim.set_zone_size("safe", {0.3, 0, 0});
+sim.set_zone_visible("safe", false);
+sim.remove_zone("safe");
+
+// In the world, with its pose
+sim.add_zone("workspace", "world", TRAIL_SOURCE::BODY, ZONE::BOX, {0.5, 0.4, 0.3}, {0.2, 0.8, 0.3, 0.15},
+             1 + 0.5*E_*(0.6*i_ + 0.3*k_));
+```
+
+| Shape | Size |
+|---|---|
+| `SPHERE` | The radius |
+| `BOX` | Half of its size along x, y and z |
+| `CYLINDER` | The radius, and half of its length, along z |
+| `PLANE` | A rectangle, with its normal along z: half of its size along x and y |
+
+- The numbers that a shape does not use are ignored.
+- The **pose** is in the frame of the source. The body `world` does not move.
+- It is **only drawn**: nothing collides with it, and the simulator does not check what is inside. The program does, e.g., with
+  the position of a body or with [`get_distance()`](#distances), and changes the color.
+- The objects in front hide it, and what is inside is seen through it. It is removed with its body, site or reference frame.
+- It is drawn where the [arrows](#arrows) and the [texts](#texts) are: in the window, in the images of the cameras (unless
+  `set_annotations_in_cameras(false)`) and in the [recordings](simulation.md#record-and-replay-a-simulation), with its size and its
+  color at each step, but not in the depth nor in the images rendered with Filament.
+
+In the example [`free_flying_robot`](examples.md), a zone shows the safe distance of each sphere, and turns red while its constraint is
+active.
 
 ## Center of mass
 

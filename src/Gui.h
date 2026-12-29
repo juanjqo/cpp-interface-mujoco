@@ -147,7 +147,7 @@ public:
     };
 
     /**
-     * @brief A smoke, a laser, an arrow or a text of the program (Simulator::add_smoke(), add_laser(), add_arrow() and add_text()).
+     * @brief A smoke, a laser, an arrow, a text or a zone of the program (Simulator::add_smoke(), add_laser()...).
      */
     struct Effect
     {
@@ -195,6 +195,7 @@ public:
         const std::vector<Effect>& lasers;
         const std::vector<Effect>& arrows;  // without intensity
         const std::vector<Effect>& texts;   // the same
+        const std::vector<Effect>& zones;
         bool recording;      // the window is being recorded
         bool capture_busy;   // a screenshot or a video is being started or written
         bool screenshot;     // this frame is a screenshot

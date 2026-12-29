@@ -6641,6 +6641,158 @@ static void texts()
     }
 }
 
+static void zones()
+{
+    using Names = std::vector<std::string>;
+    using Eigen::Vector3d;
+    using ZONE = Simulator::ZONE;
+    const TestDirectory folder("mujoco_stage_test_zones");
+    const std::string file = (folder.path / "a.mjrec").string();
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.add_zone("1", "a", TRAIL::BODY, ZONE::SPHERE, {1, 0, 0}));  // no model
+    SceneBuilder scene = smoking_scene();
+    scene.add_sphere("a", 1 + 0.5*E_*(1.0*i_ + 1.0*k_), 0.05, SceneBuilder::BODY::KINEMATIC);
+    scene.add_site("top", 1 + 0.5*E_*(0.45*k_));
+    mi.load_model(scene.build());
+    mi.add_reference_frame("x");
+    mi.add_zone("1", "a", TRAIL::BODY, ZONE::SPHERE, {0.2, -1, std::nan("")});  // only the radius is used
+    mi.add_zone("2", "top", TRAIL::SITE, ZONE::BOX, {0.1, 0.2, 0.3}, {0, 1, 0, 0.5}, 1 + 0.5*E_*i_);
+    mi.add_zone("3", "x", TRAIL::REFERENCE_FRAME, ZONE::CYLINDER, {0.1, 0.2, 7});
+    mi.add_zone("4", "world", TRAIL::BODY, ZONE::PLANE, {1, 1000, 0});
+    CHECK((mi.get_zone_names() == Names{"1", "2", "3", "4"}));
+    CHECK(mi.get_zone_size("1") == Vector3d(0.2, 0, 0) && mi.get_zone_size("2") == Vector3d(0.1, 0.2, 0.3));
+    CHECK(mi.get_zone_size("3") == Vector3d(0.1, 0.2, 0) && mi.get_zone_size("4") == Vector3d(1, 1000, 0));
+    mi.set_zone_size("1", {0.3, 0, 0});
+    CHECK(mi.get_zone_size("1") == Vector3d(0.3, 0, 0));
+    CHECK(mi.get_zone_color("2") == Vector4d(0, 1, 0, 0.5));
+    mi.set_zone_color("2", {1, 0, 0, 0.25});
+    CHECK(mi.get_zone_color("2") == Vector4d(1, 0, 0, 0.25));
+    mi.set_zone_visible("2", false);
+    CHECK(!mi.is_zone_visible("2") && mi.is_zone_visible("1"));
+
+    CHECK_THROWS(std::invalid_argument, mi.add_zone("1", "a", TRAIL::BODY, ZONE::SPHERE, {1, 0, 0}));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_zone("", "a", TRAIL::BODY, ZONE::SPHERE, {1, 0, 0}));
+    CHECK_THROWS(std::runtime_error, mi.add_zone("5", "top", TRAIL::BODY, ZONE::SPHERE, {1, 0, 0}));  // it is a site
+    CHECK_THROWS(std::runtime_error, mi.add_zone("5", "unknown", TRAIL::REFERENCE_FRAME, ZONE::SPHERE, {1, 0, 0}));
+    CHECK_THROWS(std::invalid_argument, mi.add_zone("5", "a", TRAIL::BODY, ZONE::SPHERE, {1, 0, 0}, {0, 0, 0, 1.1}));
+    CHECK_THROWS(std::invalid_argument, mi.add_zone("5", "a", TRAIL::BODY, ZONE::SPHERE, {1, 0, 0}, {0, 0, 0, 1}, 2*i_));
+    for (const double& bad : {0.0, -1.0, 1001.0, std::nan("")})
+    {
+        CHECK_THROWS(std::invalid_argument, mi.add_zone("5", "a", TRAIL::BODY, ZONE::SPHERE, {bad, 1, 1}));
+        CHECK_THROWS(std::invalid_argument, mi.add_zone("5", "a", TRAIL::BODY, ZONE::BOX, {1, 1, bad}));
+        CHECK_THROWS(std::invalid_argument, mi.add_zone("5", "a", TRAIL::BODY, ZONE::CYLINDER, {1, bad, 1}));
+        CHECK_THROWS(std::invalid_argument, mi.add_zone("5", "a", TRAIL::BODY, ZONE::PLANE, {1, bad, 1}));
+        CHECK_THROWS(std::invalid_argument, mi.set_zone_size("2", {1, bad, 1}));
+    }
+    CHECK_THROWS(std::invalid_argument, mi.set_zone_color("1", {0, 0, -0.1, 1}));
+    CHECK_THROWS(std::runtime_error, mi.set_zone_size("5", {1, 1, 1}));
+    CHECK_THROWS(std::runtime_error, mi.get_zone_size("5"));
+    CHECK_THROWS(std::runtime_error, mi.set_zone_color("5", {0, 0, 0, 1}));
+    CHECK_THROWS(std::runtime_error, mi.get_zone_color("5"));
+    CHECK_THROWS(std::runtime_error, mi.set_zone_visible("5", true));
+    CHECK_THROWS(std::runtime_error, mi.is_zone_visible("5"));
+    CHECK_THROWS(std::runtime_error, mi.remove_zone("5"));
+
+    // They follow a source that is renamed, and are removed with it
+    mi.edit_scene([](SceneBuilder& s) { s.rename("a", "c"); });
+    CHECK((mi.get_zone_names() == Names{"1", "2", "3", "4"}));
+    mi.edit_scene([](SceneBuilder& s) { s.remove("c"); });
+    CHECK((mi.get_zone_names() == Names{"2", "3", "4"}));
+    mi.remove_reference_frame("x");
+    CHECK((mi.get_zone_names() == Names{"2", "4"}));
+    mi.remove_zone("2");
+    mi.remove_zone("4");
+    CHECK(mi.get_zone_names().empty());
+
+    // In the images: in the colors, not in the depth
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto clean = image();
+    // How many pixels are greener than without the zone
+    auto greener = [&](const auto& a) {
+        int count = 0;
+        for (int i = 0; i < a.width*a.height; i++)
+            count += a.rgb[3*i + 1] > clean.rgb[3*i + 1] + 3;
+        return count;
+    };
+    const Vector4d green(0, 1, 0, 0.5);
+    const DQ quarter = std::cos(M_PI/4) + std::sin(M_PI/4)*i_;
+    for (const ZONE& shape : {ZONE::SPHERE, ZONE::BOX, ZONE::CYLINDER, ZONE::PLANE})
+    {
+        mi.add_zone("z", "top", TRAIL::SITE, shape, {0.1, 0.1, 0.1}, green);
+        const auto small = image();
+        CHECK(greener(small) > 20 && small.depth == clean.depth);
+        mi.set_zone_size("z", {0.2, 0.2, 0.2});
+        CHECK(greener(image()) > 2*greener(small));
+        mi.remove_zone("z");
+    }
+    CHECK(same_colors(image(), clean));
+    // It moves and turns with its source, and has its own pose: a sheet that is seen from its side, and from its front
+    mi.add_reference_frame("f");
+    mi.set_reference_frame_pose("f", 1 + 0.5*E_*(0.5*k_));
+    mi.add_zone("z", "f", TRAIL::REFERENCE_FRAME, ZONE::BOX, {0.2, 0.2, 0.001}, green);
+    const int flat = greener(image());
+    mi.set_reference_frame_pose("f", quarter + 0.5*E_*(0.5*k_)*quarter);
+    const auto turned = image();
+    CHECK(greener(turned) != flat);
+    mi.set_reference_frame_pose("f", DQ(1));
+    mi.remove_zone("z");
+    mi.add_zone("z", "f", TRAIL::REFERENCE_FRAME, ZONE::BOX, {0.2, 0.2, 0.001}, green, quarter + 0.5*E_*(0.5*k_)*quarter);
+    CHECK(same_colors(image(), turned));
+
+    mi.set_annotations_in_cameras(false);
+    CHECK(same_colors(image(), clean));
+    mi.set_annotations_in_cameras(true);
+    mi.set_zone_visible("z", false);
+    CHECK(same_colors(image(), clean));
+    mi.remove_zone("z");
+    mi.stop_camera("cam");
+
+    // In a recording
+    auto size = [](const int& k) { return Vector3d(0.1 + 0.001*k, 0, 0); };
+    auto color = [](const int& k) { return k/50 % 2 ? Vector4d(1, 0, 0, 0.5) : Vector4d(0, 1, 0, 0.25); };
+    mi.add_zone("b", "top", TRAIL::SITE, ZONE::SPHERE, {1, 0, 0});
+    mi.start_state_recording(file);
+    for (int k = 0; k < 500; k++)
+    {
+        if (k == 100)
+            mi.add_zone("a", "world", TRAIL::BODY, ZONE::BOX, {1, 2, 3});
+        if (k == 300)
+            mi.remove_zone("a");
+        if (k == 350)
+            mi.set_zone_visible("b", false);
+        mi.set_zone_size("b", size(k));
+        mi.set_zone_color("b", color(k));
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+    mi.add_zone("mine", "top", TRAIL::SITE, ZONE::SPHERE, {5, 0, 0});
+    mi.add_zone("a", "top", TRAIL::SITE, ZONE::SPHERE, {5, 0, 0});  // with the name of one of the recording
+    mi.load_state_recording(file);
+    auto check = [&](const int& k) {
+        CHECK((mi.get_zone_names() == (k >= 100 && k < 300 ? Names{"a", "b", "mine"} : Names{"b", "mine"})));
+        CHECK((mi.get_zone_size("b") - size(k)).norm() < 1e-9 && mi.get_zone_color("b") == color(k));
+        CHECK(mi.get_zone_size("mine") == Vector3d(5, 0, 0));
+        CHECK(mi.is_zone_visible("b") == (k < 350));
+        if (k >= 100 && k < 300)
+            CHECK(mi.get_zone_size("a") == Vector3d(1, 2, 3));
+    };
+    for (const int k : {450, 50, 200, 100, 99, 300, 299, 350, 0, 399})
+    {
+        mi.set_replay_time(k*0.002);
+        check(k);
+        mi.set_zone_size("a", {9, 9, 9});  // they do nothing, also when the recording does not have it yet
+        mi.set_zone_color("b", {1, 1, 1, 1});
+        check(k);
+    }
+    mi.set_replay_time(0);
+    for (int k = 0; k < 499; k++)
+    {
+        mi.trigger_next_simulation_step();
+        check(k + 1);
+    }
+}
+
 /*********************************************
  * PLOTS
  * *******************************************/
@@ -10362,6 +10514,7 @@ int main(int argc, char** argv)
         {"lasers", lasers},
         {"arrows", arrows},
         {"texts", texts},
+        {"zones", zones},
         {"center_of_mass", center_of_mass},
         {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
         {"center_of_mass_in_window", center_of_mass_in_window},

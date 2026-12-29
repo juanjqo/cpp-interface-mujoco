@@ -45,7 +45,7 @@ How to do each thing, with the code. The :doc:`API summary <api>` has all the me
       :link: visualization
       :link-type: doc
 
-      Reference frames, trails, smoke, lasers, arrows, texts, center of mass, contacts, distances, support polygon.
+      Reference frames, trails, smoke, lasers, arrows, texts, zones, center of mass, contacts, distances, support polygon.
 
 .. toctree::
    :hidden:
