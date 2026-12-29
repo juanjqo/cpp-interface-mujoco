@@ -19,7 +19,8 @@ close to the body, and slower when it opens them, as a skater.
      a few centimeters change where the kick sends them. It chooses the fastest one that goes to the middle of the wall.
   2. record(): simulates that one from the beginning, and records it in flying_kick.mjrec. The joints are driven by torques. Only
      the jump is not made by the legs: a push gives the humanoid its velocity. From then on it is a free body. Another push throws
-     the ball, and the boxes only move because of what hits them.
+     the ball, and the boxes only move because of what hits them. When the ball reaches the wall, there is confetti, which is
+     only drawn (emit_confetti()).
   3. show(): replays the file. In the air, time almost stops, and the camera goes around the humanoid.
 
 Then the replay is paused. Play shows it again, and the bar below the 3D view goes to any instant.
@@ -78,7 +79,7 @@ constexpr double CROUCH_TIME = 0.5;   // when the humanoid bends its knees
 constexpr double JUMP_TIME = 1.0;
 constexpr double OPEN_TIME = 1.18;    // when it opens its arms, and raises the leg with the knee bent
 constexpr double SNAP_TIME = 1.42;    // when it stretches the knee
-constexpr double DURATION = 4.5;
+constexpr double DURATION = 5.5;
 constexpr double HEADING = 1.9;       // where it looks at first, from the boxes, in rad
 constexpr double JUMP_FORWARD = 1.6;  // the velocity of the jump, in m/s
 constexpr double JUMP_UP = 4.2;
@@ -399,6 +400,7 @@ static double record(const std::string& file)
     sim.add_trail_trajectory("trail of the ball", "ball", Simulator::TRAIL_SOURCE::BODY, 1000, 0.03, {1.0, 0.6, 0.2, 0.7}, 4);
 
     double kick_time = 0;
+    bool celebrated = false;
     sim.start_state_recording(file);
     while (sim.get_simulation_time() < DURATION && !kill_this_process)
     {
@@ -407,6 +409,15 @@ static double record(const std::string& file)
             for (const Simulator::Contact& contact : sim.get_contacts("ball"))
                 if (contact.other_body.rfind("humanoid_", 0) == 0)
                     kick_time = sim.get_simulation_time();
+        if (kick_time > 0 && !celebrated)
+            for (const Simulator::Contact& contact : sim.get_contacts("ball"))
+                if (!celebrated && contact.other_body.rfind("box_", 0) == 0)
+                {
+                    // From both sides of the wall, towards its middle
+                    for (const int side : {-1, 1})
+                        sim.emit_confetti((WALL_DISTANCE - 0.6)*i_ + 1.5*side*j_ + 0.1*k_, 2.2*k_ - 1.0*side*j_ - 0.3*i_, 1, 9, 0.06);
+                    celebrated = true;
+                }
     }
     sim.stop_state_recording();
     if (kick_time == 0 && !kill_this_process)

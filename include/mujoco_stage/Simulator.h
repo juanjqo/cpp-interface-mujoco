@@ -788,7 +788,7 @@ public:
     void set_trail_length(const std::string& name, const int& max_points, const double& min_distance = 0.002);
     void clear_trails();
 
-    // Smoke, flames and sparks: only drawn, in the viewer and in the images of the cameras. They push nothing, and no
+    // Smoke, flames, sparks and confetti: only drawn, in the viewer and in the images of the cameras. They push nothing, and no
     // sensor detects them. They move with the time of the simulation.
     // The intensity goes from 0 (nothing) to 1 (the most).
     // Smoke comes out of a body, a site or a reference frame until it is disabled. The size (up to 1 m) is that of
@@ -827,6 +827,12 @@ public:
                      const DQ_robotics::DQ& direction,
                      const double& intensity = 0.4,
                      const double& speed = 2.5);
+    // Confetti, thrown from a point as the sparks. Its pieces fall slowly, lie on what they find, and vanish after some seconds
+    void emit_confetti(const DQ_robotics::DQ& position,
+                       const DQ_robotics::DQ& direction,
+                       const double& intensity = 0.5,
+                       const double& speed = 5,
+                       const double& size = 0.02);
     // Lasers: a ray along the z axis of a body, a site or a reference frame, up to the first object. Only drawn, as the
     // smoke, which shines where they cross it
     void add_laser(const std::string& name,
@@ -927,7 +933,7 @@ public:
     // depth never does
     void set_annotations_in_cameras(const bool& flag);
     bool are_annotations_in_cameras() const;
-    // Whether the images of the cameras have the smoke, the flames, the sparks and the lasers (the default). The depth never does
+    // Whether the images of the cameras have the smoke, the flames, the sparks, the confetti and the lasers (the default). The depth never does
     void set_particles_in_cameras(const bool& flag);
     bool are_particles_in_cameras() const;
 

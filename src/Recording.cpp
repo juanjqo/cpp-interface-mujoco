@@ -323,9 +323,9 @@ void StateRecorder::add_event(const RecordedEvent::Type& type, const void* data,
     std::lock_guard<std::mutex> lock(events_mutex_);
     if (events_size_ + size > MAX_SIZE || failed_)
         return;
-    if (type == RecordedEvent::Type::SPARKS && !has_smokes_)
+    if ((type == RecordedEvent::Type::SPARKS || type == RecordedEvent::Type::CONFETTI) && !has_smokes_)
     {
-        // No smokes: it says that the recording has sparks (see StateRecording::has_particles())
+        // No smokes: it says that the recording has sparks or confetti (see StateRecording::has_particles())
         ByteWriter none;
         none.value(std::uint64_t{0});
         smokes_.push_back({head_, std::move(none.bytes)});

@@ -69,6 +69,8 @@ set(TESTS
     smoke_and_sparks_in_window
     smoke_and_sparks_in_cameras
     smoke_and_sparks_in_recordings
+    confetti
+    confetti_in_recordings
     flames
     flames_in_window
     lasers
@@ -251,6 +253,8 @@ if(NOT MUJOCO_STAGE_HAS_EGL)
     list(REMOVE_ITEM TESTS
         smoke_and_sparks_in_cameras
         smoke_and_sparks_in_recordings
+        confetti
+        confetti_in_recordings
         flames
         lasers
         arrows

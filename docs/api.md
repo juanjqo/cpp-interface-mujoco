@@ -68,6 +68,7 @@ The documentation of each class and method, with all its details, is at
 | `add_smoke(name, source_name, source, intensity, size, duration, rgb)` / `remove_smoke(name)` | [Smoke](visualization.md#smoke-and-sparks) that comes out of a `BODY`, a `SITE` or a `REFERENCE_FRAME`, only drawn / remove it |
 | `get_/set_smoke_intensity(name)` / `set_smoke_enabled(name, flag)` / `is_smoke_enabled(name)` / `get_smoke_names()` | How dense the smoke is, from 0 to 1 / whether it comes out / the names of all |
 | `emit_sparks(position, direction, intensity, speed)` | Make sparks jump from a point, only drawn |
+| `emit_confetti(position, direction, intensity, speed, size)` | Throw [confetti](visualization.md#confetti) from a point, only drawn |
 | `add_flame(name, source_name, source, intensity, size, rgb)` / `remove_flame(name)` | A [flame](visualization.md#flames) that rises from a `BODY`, a `SITE` or a `REFERENCE_FRAME`, only drawn / remove it |
 | `get_/set_flame_intensity(name)` / `set_flame_enabled(name, flag)` / `is_flame_enabled(name)` / `get_flame_names()` | How high a flame is, from 0 to 1 / light it or put it out / whether it is lit / the names of all |
 | `add_laser(name, source_name, source, intensity, rgb, width, range)` / `remove_laser(name)` | A [laser](visualization.md#lasers) along the z axis of a `BODY`, a `SITE` or a `REFERENCE_FRAME`, only drawn / remove it |
@@ -92,7 +93,7 @@ The documentation of each class and method, with all its details, is at
 | `set_point_cloud(name, points, colors)` / `get_point_cloud(name)` / `get_point_cloud_names()` | Its points, and their colors if they have their own ones / the names of all |
 | `set_point_cloud_visible(name, flag)` / `is_point_cloud_visible(name)` | Show or hide a point cloud / whether it is shown |
 | `set_annotations_in_cameras(flag)` / `are_annotations_in_cameras()` | Whether the images of the cameras have the arrows, the texts, the zones, the ghosts and the point clouds (the default) |
-| `set_particles_in_cameras(flag)` / `are_particles_in_cameras()` | Whether the images of the cameras have the smoke, the flames, the sparks and the lasers (the default) |
+| `set_particles_in_cameras(flag)` / `are_particles_in_cameras()` | Whether the images of the cameras have the smoke, the flames, the sparks, the confetti and the lasers (the default) |
 | `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
 | `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |
 | `get_contacts(body)` | Contact points of a body and everything attached below it: the other body, the point, the normal, the force and the distance |

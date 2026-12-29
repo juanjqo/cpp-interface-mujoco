@@ -1889,6 +1889,7 @@ public:
                 source.source_name = new_name_of(of_body ? scene.renamed_bodies_ : scene.renamed_sites_, source.source_name);
                 return mj_name2id(m_, type, source.source_name.c_str()) >= 0 && !scene.was_removed(type, source.source_name);
             });
+            particles_.release_confetti();
             // Those of the GUI are edited with their body: they are removed with it
             std::erase_if(trajectories_, [](const auto& t) { return !t.second.has_source && is_gui_trail(t.first); });
         }
@@ -6113,7 +6114,7 @@ public:
     }
 
     /**
-     * @brief _step_particles advances the smoke and the sparks to the time of the data. The caller must hold physics_mutex_.
+     * @brief _step_particles advances the smoke, the sparks and the confetti to the time of the data. The caller must hold physics_mutex_.
      */
     void _step_particles(const mjData* d, const double& max_elapsed = 0.5)
     {
@@ -6952,7 +6953,7 @@ public:
         _apply_replay_looks(replay_step_);
         _apply_replay_postures(replay_step_);
         _apply_replay_points(replay_step_);
-        _apply_replay_events(replay_step_, true, true);
+        _apply_replay_events(replay_step_, true);
     }
 
     // The time of the simulation after some steps of the recording: the state starts with it
@@ -7224,11 +7225,29 @@ public:
     }
 
     /**
+     * @brief _record_burst adds some sparks or some confetti to the recording, if there is one.
+     * @param values The numbers of the call, in order.
+     */
+    void _record_burst(const RecordedEvent::Type& type, const Particles::Vector& position, const Particles::Vector& direction,
+                       const std::vector<double>& values)
+    {
+        const auto recorder = _state_recorder();
+        if (!recorder)
+            return;
+        ByteWriter w;
+        w.value(position);
+        w.value(direction);
+        for (const double& value : values)
+            w.value(static_cast<float>(value));
+        recorder->add_event(type, w.bytes.data(), w.bytes.size());
+    }
+
+    /**
      * @brief _apply_replay_events does what the program did after some steps. The caller must hold physics_mutex_.
      * @param with_messages False to go through the past again
-     * @param with_sparks False if they went out before what will be shown
+     * @param age How many seconds before what will be shown: what vanished since then is not made
      */
-    void _apply_replay_events(const long& step, const bool& with_messages, const bool& with_sparks)
+    void _apply_replay_events(const long& step, const bool& with_messages, const double& age = 0)
     {
         for (const RecordedEvent* e : replay_->events(step))
         {
@@ -7241,13 +7260,20 @@ public:
                 particles_.clear(_replay_time(step));
                 break;
             case RecordedEvent::Type::SPARKS:
-                if (with_sparks)
+            case RecordedEvent::Type::CONFETTI:
+            {
+                const bool sparks = e->type == RecordedEvent::Type::SPARKS;
+                if (age < (sparks ? Particles::SPARKS_LAST : Particles::CONFETTI_LASTS))
                 {
                     const auto position = reader.value<Particles::Vector>(), direction = reader.value<Particles::Vector>();
                     const float intensity = reader.value<float>(), speed = reader.value<float>();
-                    particles_.emit_sparks(position, direction, intensity, speed, _replay_time(step));
+                    if (sparks)
+                        particles_.emit_sparks(position, direction, intensity, speed, _replay_time(step));
+                    else
+                        particles_.emit_confetti(position, direction, intensity, speed, reader.value<float>(), _replay_time(step));
                 }
                 break;
+            }
             case RecordedEvent::Type::FRAMES:
                 _set_replay_frames(e->bytes, true);
                 break;
@@ -7468,7 +7494,7 @@ public:
         for (long k = first; k <= step; k++)
         {
             _apply_replay_smokes(k);
-            _apply_replay_events(k, false, static_cast<double>(step - k) * replay_->timestep() < Particles::SPARKS_LAST);
+            _apply_replay_events(k, false, static_cast<double>(step - k) * replay_->timestep());
             if (!sampled || k == step || (step - k) % (k >= recent ? recent_stride : stride) != 0)
                 continue;
             _apply_replay_row(replay_data_, replay_->row(k));
@@ -11385,7 +11411,8 @@ bool Simulator::are_annotations_in_cameras() const
 }
 
 /**
- * @brief Choose whether the images of the cameras have the smoke, the flames, the sparks and the lasers (the default), as those of a real camera
+ * @brief Choose whether the images of the cameras have the smoke, the flames, the sparks, the confetti and the lasers (the default), as
+ *        those of a real camera
  *
  * The depth never has them, nor the images rendered with Filament (set_image_renderer()).
  */
@@ -11397,6 +11424,27 @@ void Simulator::set_particles_in_cameras(const bool& flag)
 bool Simulator::are_particles_in_cameras() const
 {
     return impl_->particles_.in_cameras;
+}
+
+/**
+ * @brief check_burst checks the arguments of emit_sparks() and emit_confetti()
+ * @return The position, and the unit direction.
+ */
+static std::pair<Particles::Vector, Particles::Vector> check_burst(const DQ& position, const DQ& direction, const double& intensity,
+                                                                   const double& speed, const std::string& function_name)
+{
+    if (!is_pure_quaternion(position) || !is_pure_quaternion(direction) || !position.q.allFinite() || !direction.q.allFinite())
+        throw std::invalid_argument(function_name + ". The position and the direction must be pure quaternions.");
+    const VectorXd p = position.vec3(), v = direction.vec3();
+    if (v.norm() < DQ_threshold)
+        throw std::invalid_argument(function_name + ". The direction cannot be zero.");
+    _check_intensity(intensity, function_name);
+    if (!(speed > 0 && speed <= 20))
+        throw std::invalid_argument(function_name + ". The speed must be positive, up to 20 m/s.");
+    auto to_float = [](const VectorXd& a) {
+        return Particles::Vector{static_cast<float>(a(0)), static_cast<float>(a(1)), static_cast<float>(a(2))};
+    };
+    return {to_float(p), to_float(v.normalized())};
 }
 
 /**
@@ -11418,31 +11466,42 @@ bool Simulator::are_particles_in_cameras() const
  */
 void Simulator::emit_sparks(const DQ& position, const DQ& direction, const double& intensity, const double& speed)
 {
-    const std::string function_name = error_msg_layout_ + "emit_sparks";
-    if (!is_pure_quaternion(position) || !is_pure_quaternion(direction) || !position.q.allFinite() || !direction.q.allFinite())
-        throw std::invalid_argument(function_name + ". The position and the direction must be pure quaternions.");
-    const VectorXd p = position.vec3(), v = direction.vec3();
-    if (v.norm() < DQ_threshold)
-        throw std::invalid_argument(function_name + ". The direction cannot be zero.");
-    _check_intensity(intensity, function_name);
-    if (!(speed > 0 && speed <= 20))
-        throw std::invalid_argument(function_name + ". The speed must be positive, up to 20 m/s.");
-    auto to_float = [](const VectorXd& a) {
-        return Particles::Vector{static_cast<float>(a(0)), static_cast<float>(a(1)), static_cast<float>(a(2))};
-    };
+    const auto burst = check_burst(position, direction, intensity, speed, error_msg_layout_ + "emit_sparks");
     if (impl_->replay_has_particles_)  // the recording has its sparks
         return;
-    const Particles::Vector point = to_float(p), towards = to_float(v.normalized());
+    const auto& [point, towards] = burst;
     impl_->particles_.emit_sparks(point, towards, static_cast<float>(intensity), static_cast<float>(speed));
-    if (const auto recorder = impl_->_state_recorder())
-    {
-        ByteWriter w;
-        w.value(point);
-        w.value(towards);
-        w.value(static_cast<float>(intensity));
-        w.value(static_cast<float>(speed));
-        recorder->add_event(RecordedEvent::Type::SPARKS, w.bytes.data(), w.bytes.size());
-    }
+    impl_->_record_burst(RecordedEvent::Type::SPARKS, point, towards, {intensity, speed});
+}
+
+/**
+ * @brief Throw confetti from a point, e.g., when a robot does its task. Only drawn
+ * @param position Where it starts, in the world (a pure quaternion).
+ * @param direction Where it goes, more or less (a pure quaternion, of any length).
+ * @param intensity How many pieces, from 0 (nothing) to 1 (300).
+ * @param speed That of the fastest ones, up to 20 m/s. The air stops them soon: with 5 m/s, they go up about 1.5 m.
+ * @param size Length of the pieces, up to 0.2 m. To see them from far away, larger ones are better.
+ *
+ * The pieces of paper tumble, fall slowly, and lie on the objects that they find, also if those move. They push nothing, and
+ * vanish after 5 to 8 seconds.
+ *
+ * Example usage:
+ * @code
+ * sim.emit_confetti(sim.get_body_pose("box").translation(), k_, 0.5);
+ * @endcode
+ *
+ * @throws std::invalid_argument if an argument is out of range.
+ */
+void Simulator::emit_confetti(const DQ& position, const DQ& direction, const double& intensity, const double& speed, const double& size)
+{
+    const auto burst = check_burst(position, direction, intensity, speed, error_msg_layout_ + "emit_confetti");
+    if (!(size > 0 && size <= 0.2))
+        throw std::invalid_argument(error_msg_layout_ + "emit_confetti. The size must be positive, up to 0.2 m.");
+    if (impl_->replay_has_particles_)  // the recording has its confetti
+        return;
+    const auto& [point, towards] = burst;
+    impl_->particles_.emit_confetti(point, towards, static_cast<float>(intensity), static_cast<float>(speed), static_cast<float>(size));
+    impl_->_record_burst(RecordedEvent::Type::CONFETTI, point, towards, {intensity, speed, size});
 }
 
 /**

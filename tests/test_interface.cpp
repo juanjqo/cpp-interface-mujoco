@@ -6304,6 +6304,130 @@ static void smoke_and_sparks_in_recordings()
     CHECK(!same_colors(image(), before));
 }
 
+static void confetti()
+{
+    Simulator mi(HEADLESS);
+    SceneBuilder scene("confetti");
+    scene.add_floor("floor");
+    scene.add_box("box", 1 + 0.5*E_*(0.2*k_), {0.3, 0.3, 0.2}, SceneBuilder::BODY::KINEMATIC);
+    scene.add_camera("cam", SceneBuilder::look_at(1.5*i_ + 0.9*k_, 0.5*k_), "", 60, 160, 120);
+    mi.load_model(scene.build());
+    mi.emit_confetti(k_, k_);
+    mi.emit_confetti(k_, i_ + 2*k_, 1, 20);  // the limits
+    CHECK_THROWS(std::invalid_argument, mi.emit_confetti(k_, DQ(0)));
+    CHECK_THROWS(std::invalid_argument, mi.emit_confetti(1 + E_*k_, k_));  // a pose
+    for (const double& size : {0.0, 0.21, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, mi.emit_confetti(k_, k_, 0.5, 5, size));
+    for (const double& intensity : {-0.1, 1.1, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, mi.emit_confetti(k_, k_, intensity));
+    for (const double& speed : {0.0, 20.1, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, mi.emit_confetti(k_, k_, 0.5, speed));
+    mi.reset_simulation();
+
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    auto step = [&](const double& seconds) {
+        const double end = mi.get_simulation_time() + seconds;
+        while (mi.get_simulation_time() < end)
+            mi.trigger_next_simulation_step();
+    };
+    // How many pixels have the color of a piece, in some rows
+    auto pieces = [](const auto& now, const auto& before, const int& first, const int& last) {
+        int count = 0;
+        for (int row = first; row < last; row++)
+            for (int col = 0; col < 160; col++)
+                count += pixel(now, row, col) != pixel(before, row, col);
+        return count;
+    };
+    const auto clean = image();
+    mi.emit_confetti(0.5*k_, k_, 0);
+    CHECK(same_colors(image(), clean));
+    mi.emit_confetti(0.5*k_, k_, 1, 2);
+    step(0.3);
+    const auto flying = image();
+    CHECK(pieces(flying, clean, 0, 120) > 100 && flying.depth == clean.depth);
+    CHECK(same_colors(image(), flying));  // paused
+    mi.set_particles_in_cameras(false);
+    CHECK(same_colors(image(), clean));
+    mi.set_particles_in_cameras(true);
+
+    // They fall, and lie still
+    step(3.5);
+    const auto lying = image();
+    CHECK(pieces(lying, clean, 0, 120) > 50);
+    CHECK(pieces(lying, clean, 0, 40) == 0);
+    step(0.2);
+    CHECK(same_colors(image(), lying));
+    // They move with what is below them
+    mi.set_body_pose("box", 1 + 0.5*E_*(-0.6*j_ + 0.2*k_));
+    step(0.05);
+    CHECK(!same_colors(image(), lying));
+    mi.set_body_pose("box", 1 + 0.5*E_*(0.2*k_));
+    step(0.05);
+    CHECK(same_colors(image(), lying));
+    // Without it, they fall again
+    mi.edit_scene([](SceneBuilder& s) { s.remove("box"); });
+    step(0.05);
+    const auto falling = image();
+    step(0.1);
+    CHECK(!same_colors(image(), falling));
+    // And vanish
+    step(5);
+    const auto empty = image();
+    step(1);
+    CHECK(same_colors(image(), empty));
+
+    // Without gravity they do not lie on anything
+    scene.set_gravity(DQ(0));
+    mi.load_model(scene.build());
+    mi.emit_confetti(0.5*k_, k_, 1, 5);
+    mi.emit_confetti(0.5*k_, -1*k_, 1, 5);
+    step(2);
+}
+
+static void confetti_in_recordings()
+{
+    const TestDirectory folder("mujoco_stage_test_confetti");
+    const std::string file = (folder.path / "a.mjrec").string();
+    Simulator mi(HEADLESS);
+    mi.load_model(smoking_scene().build());
+    mi.start_state_recording(file);
+    for (int k = 0; k < 6000; k++)  // 12 s
+    {
+        if (k == 500)
+            mi.emit_confetti(0.5*k_, k_, 1, 2);
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+    mi.load_state_recording(file);
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    mi.set_replay_time(0.5);
+    const auto clean = image();
+    for (const double t : {1.2, 0.9, 5.0, 9.5, 2.0, 0.3, 11.0, 1.1})
+    {
+        mi.set_replay_time(t);
+        CHECK(same_colors(image(), clean) != (t > 1 && t < 8));
+    }
+    // The program makes the call again: it does nothing
+    mi.set_replay_time(0.5);
+    mi.emit_confetti(0.5*k_, k_, 1, 2);
+    mi.trigger_next_simulation_step();
+    CHECK(same_colors(image(), clean));
+    // Backwards, from when they lie to before they were thrown
+    mi.set_replay_time(2.5);
+    mi.set_replay_speed(-4);
+    mi.start_simulation();
+    CHECK(soon([&]() { return mi.get_replay_time() < 1.6; }));
+    mi.stop_simulation();
+    CHECK(mi.get_replay_time() < 1.02 || !same_colors(image(), clean));
+    mi.start_simulation();
+    CHECK(soon([&]() { return mi.get_replay_time() < 0.9; }));
+    mi.stop_simulation();
+    CHECK(same_colors(image(), clean));
+    mi.end_replay();
+}
+
 static void flames()
 {
     using Names = std::vector<std::string>;
@@ -11064,6 +11188,8 @@ int main(int argc, char** argv)
         {"smoke_and_sparks_in_window", smoke_and_sparks_in_window},
         {"smoke_and_sparks_in_cameras", smoke_and_sparks_in_cameras},
         {"smoke_and_sparks_in_recordings", smoke_and_sparks_in_recordings},
+        {"confetti", confetti},
+        {"confetti_in_recordings", confetti_in_recordings},
         {"flames", flames},
         {"flames_in_window", flames_in_window},
         {"lasers", lasers},

@@ -208,6 +208,27 @@ sim.remove_flame("fire");
 
 The example [`candles`](examples.md) lights a candle when the tip of the torch reaches its wick.
 
+## Confetti
+
+![Confetti of many colors flies over a wall of cardboard boxes that falls apart, after the ball that a humanoid kicked hit it](_static/confetti.jpg)
+
+To celebrate that a robot does its task. As the sparks, it is thrown from a point, and is only drawn:
+
+```cpp
+//                point     direction  intensity  speed of the fastest pieces (m/s)  length of the pieces (m)
+sim.emit_confetti(p,        k_,        0.5,       5,                                 0.02);  // the defaults
+```
+
+- The intensity goes from 0 (nothing) to 1, which throws 300 pieces, and the speed is up to 20 m/s. The air stops them soon: with
+  5 m/s, they go up about 1.5 m.
+- The pieces are up to 0.2 m long. For a scene that is seen from far away, larger ones are better: `flying_kick` has them of 0.06 m.
+- They fall slowly while they tumble, and lie on what they find, also if it moves: on a robot, they go with it. They push nothing.
+- They vanish after 5 to 8 seconds, and `reset_simulation()` removes them.
+- They are seen where the [smoke](#smoke-and-sparks) is: in the window, in the images of the cameras (unless
+  `set_particles_in_cameras(false)`) and in the recordings, but not in the images rendered with Filament.
+
+The example [`flying_kick`](examples.md) throws it when the ball reaches the wall.
+
 ## Lasers
 
 ![An arm cuts a plate with a red laser: sparks fall below the plate, and a black line shows the cut](_static/laser_cutting.jpg)

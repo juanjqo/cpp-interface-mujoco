@@ -5,7 +5,7 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 */
 
-// Internal header (not installed): the smoke and the sparks of the viewer and the cameras (add_smoke() and emit_sparks()).
+// Internal header (not installed): the smoke and the sparks of the viewer and the cameras (add_smoke(), emit_sparks(), ...).
 
 #pragma once
 #include "mujoco_stage/Simulator.h"
@@ -111,6 +111,13 @@ struct ParticleSnapshot
         std::array<float, 4> rgba, glow;
     };
     std::vector<Tongue> tongues;
+    struct Paper  // a piece of confetti
+    {
+        Vector position;
+        Vector x, y;  // from its center to its sides
+        std::array<float, 3> rgb;
+    };
+    std::vector<Paper> papers;
 };
 
 /**
@@ -138,7 +145,8 @@ class Particles
 {
 public:
     using Vector = ParticleSnapshot::Vector;
-    static constexpr double SPARKS_LAST = 0.9;  // seconds, at most
+    static constexpr double SPARKS_LAST = 0.9;    // seconds, at most
+    static constexpr double CONFETTI_LASTS = 8;
 
     // What the smoke, the lasers, the arrows, the texts, the zones, the ghosts and the point clouds come out of
     struct Source
@@ -329,6 +337,12 @@ public:
     void emit_sparks(const Vector& position, const Vector& direction, const float& intensity, const float& speed);
     void emit_sparks(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
                      const double& time);
+    /// The same, with pieces of paper
+    void emit_confetti(const Vector& position, const Vector& direction, const float& intensity, const float& speed, const float& size);
+    void emit_confetti(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
+                       const float& size, const double& time);
+    /// The bodies changed: the pieces of paper that were on them fall again
+    void release_confetti();
 
     /**
      * @brief step advances to the time of the data. The caller must hold the physics lock: the sparks bounce on the geometries of
@@ -336,12 +350,12 @@ public:
      * @param max_elapsed If the time advanced more than this, it is a jump, and everything starts again.
      */
     void step(const mjModel* m, const mjData* d, const double& max_elapsed = 0.5);
-    /// Removes the smoke and the sparks in the air: the time jumped
+    /// Removes the smoke, the sparks and the confetti: the time jumped
     void clear(const double& time);
 
     /**
      * @brief snapshot gives what is seen with that data. The caller must hold the physics lock.
-     * @param with_particles The smoke, the flames, the sparks and the lasers.
+     * @param with_particles The smoke, the flames, the sparks, the confetti and the lasers.
      * @param with_annotations The arrows, the texts, the zones and the ghosts.
      */
     ParticleSnapshot snapshot(const mjModel* m, const mjData* d, const bool& with_particles = true,
@@ -373,6 +387,21 @@ private:
         Vector position;
         float size;
     };
+    struct Paper
+    {
+        double birth, start;  // it can fall again after its birth
+        float duration;
+        Vector velocity;           // at the end of its path
+        std::vector<Vector> path;  // its position every PAPER_STEP seconds since its start
+        std::array<float, 3> rgb;
+        Vector axis;               // it tumbles about it
+        float phase, spin, turn;   // of the tumbling, and how fast its axis turns about the vertical
+        float size;                // its length
+        float drag, ahead;         // ahead: seconds of its path that are known before, so that they are not all advanced at once
+        int body = -1;             // on which it lies since the end of its path, with its place there
+        Vector place{}, normal{};
+        Vector position{};  // in the world, when it lies on a body
+    };
 
     float _random(const float& from, const float& to)
     {
@@ -383,6 +412,10 @@ private:
                       const double& time);
     void _emit_smoke(Smoke& smoke, const bool& exists, const Vector& position, const double& time);
     void _advance(Spark& spark, const mjModel* m, const mjData* d, const Vector& gravity);
+    void _emit_confetti(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
+                        const float& size, const double& time);
+    void _advance(Paper& paper, const mjModel* m, const mjData* d, const Vector& gravity);
+    static void _fall_again(Paper& paper, const Vector& position, const double& time);
 
     const PlaceOf place_of_;
     std::mutex mutex_;  // of everything
@@ -398,6 +431,7 @@ private:
     std::vector<Puff> puffs_;
     std::vector<Spark> sparks_;
     std::vector<Flash> flashes_;
+    std::vector<Paper> papers_;
     std::mt19937 generator_{1};
     double time_ = 0;
 };

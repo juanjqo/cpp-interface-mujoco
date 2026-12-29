@@ -32,6 +32,12 @@ constexpr float MAX_OPACITY = 0.65f;          // of a puff
 constexpr float MAX_SPARKS_PER_BURST = 100;
 constexpr float SPARK_STEP = 0.01f;           // seconds between the points of the path of a spark
 constexpr int MAX_BOUNCES = 4;
+constexpr std::size_t MAX_PAPERS = 3000;
+constexpr float MAX_PAPERS_PER_BURST = 300;
+constexpr float PAPER_STEP = 0.03f;           // seconds between the points of the path of a piece of confetti
+constexpr float PAPER_WIDTH = 0.65f;          // for each meter of length
+constexpr float MIN_FLATNESS = 0.5f;          // cosine of the slope from which it slips
+constexpr float PAPER_HEIGHT = 0.1f;          // over what it lies on, for each meter of length
 constexpr double KEPT = 0.5;                  // seconds that what vanished is kept, for a replay that goes backwards
 constexpr float FLASH_DURATION = 0.04f;
 constexpr float PI = 3.14159265f;
@@ -46,6 +52,37 @@ float norm(const Vector& a) { return std::sqrt(dot(a, a)); }
 Vector cross(const Vector& a, const Vector& b)
 {
     return {a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]};
+}
+
+// Any unit vector that is perpendicular to a unit vector
+Vector perpendicular(const Vector& z)
+{
+    const Vector x = cross(z, std::abs(z[2]) < 0.9f ? Vector{0, 0, 1} : Vector{1, 0, 0});
+    return (1/norm(x))*x;
+}
+
+// A vector in the world, from the frame with that rotation, and the other way
+Vector to_world(const mjtNum* R, const Vector& v)
+{
+    Vector result;
+    for (int k = 0; k < 3; k++)
+        result[k] = static_cast<float>(R[3*k]*v[0] + R[3*k + 1]*v[1] + R[3*k + 2]*v[2]);
+    return result;
+}
+Vector to_body(const mjtNum* R, const Vector& v)
+{
+    Vector result;
+    for (int k = 0; k < 3; k++)
+        result[k] = static_cast<float>(R[k]*v[0] + R[3 + k]*v[1] + R[6 + k]*v[2]);
+    return result;
+}
+// A point of a body, in the world
+Vector at_body(const mjData* d, const int& body, const Vector& point)
+{
+    Vector result = to_world(d->xmat + 9*body, point);
+    for (int k = 0; k < 3; k++)
+        result[k] += static_cast<float>(d->xpos[3*body + k]);
+    return result;
 }
 
 // A corner of an image that faces the camera, as OpenGL reads it
@@ -1168,10 +1205,7 @@ void Particles::_emit_sparks(const Vector& position, const Vector& direction, co
     if (intensity <= 0)
         return;
     const Vector z = (1/norm(direction))*direction;
-    // Any two directions that are perpendicular to it
-    Vector x = cross(z, std::abs(z[2]) < 0.9f ? Vector{0, 0, 1} : Vector{1, 0, 0});
-    x = (1/norm(x))*x;
-    const Vector y = cross(z, x);
+    const Vector x = perpendicular(z), y = cross(z, x);
     const int count = std::max(1, static_cast<int>(std::lround(MAX_SPARKS_PER_BURST*intensity)));
     for (int i = 0; i < count && sparks_.size() < MAX_SPARKS; i++)
     {
@@ -1202,6 +1236,7 @@ void Particles::_clear(const double& time)
     puffs_.clear();
     sparks_.clear();
     flashes_.clear();
+    papers_.clear();
     for (auto& [name, smoke] : smokes_)
         smoke.placed = false;
 }
@@ -1210,7 +1245,7 @@ void Particles::step(const mjModel* m, const mjData* d, const double& max_elapse
 {
     std::lock_guard<std::mutex> lock(mutex_);
     const double time = d->time;
-    if (smokes_.empty() && puffs_.empty() && sparks_.empty() && flashes_.empty())
+    if (smokes_.empty() && puffs_.empty() && sparks_.empty() && flashes_.empty() && papers_.empty())
     {
         time_ = time;
         return;
@@ -1222,6 +1257,7 @@ void Particles::step(const mjModel* m, const mjData* d, const double& max_elapse
         std::erase_if(puffs_, [&time](const Puff& p) { return p.birth > time; });
         std::erase_if(sparks_, [&time](const Spark& s) { return s.birth > time; });
         std::erase_if(flashes_, [&time](const Flash& f) { return f.birth > time; });
+        std::erase_if(papers_, [&time](const Paper& p) { return p.birth > time; });
         time_ = time;
     }
 
@@ -1240,10 +1276,25 @@ void Particles::step(const mjModel* m, const mjData* d, const double& max_elapse
     for (Spark& s : sparks_)
         while (SPARK_STEP*(s.path.size() - 1) < time - s.birth && SPARK_STEP*(s.path.size() - 1) < s.end)
             _advance(s, m, d, gravity);
+    const Vector down = norm(gravity) > 0 ? (1/norm(gravity))*gravity : Vector{0, 0, 0};
+    for (Paper& p : papers_)
+    {
+        auto end = [&p]() { return p.start + PAPER_STEP*static_cast<double>(p.path.size() - 1); };
+        while (p.body < 0 && end() < time + PAPER_STEP + p.ahead)
+            _advance(p, m, d, gravity);
+        if (p.body < 0 || end() > time)
+            continue;
+        // It slips if what it lies on turned
+        const mjtNum* R = d->xmat + 9*p.body;
+        p.position = at_body(d, p.body, p.place);
+        if (dot(to_world(R, p.normal), down) > -MIN_FLATNESS)
+            _fall_again(p, p.position + 0.01f*to_world(R, p.normal), time);
+    }
 
     std::erase_if(puffs_, [&time](const Puff& p) { return time - p.birth > p.duration + KEPT; });
     std::erase_if(sparks_, [&time](const Spark& s) { return time - s.birth > s.end + KEPT; });
     std::erase_if(flashes_, [&time](const Flash& f) { return time - f.birth > FLASH_DURATION + KEPT; });
+    std::erase_if(papers_, [&time](const Paper& p) { return time - p.birth > p.duration + KEPT; });
 }
 
 void Particles::_emit_smoke(Smoke& smoke, const bool& exists, const Vector& position, const double& time)
@@ -1307,6 +1358,102 @@ void Particles::_advance(Spark& s, const mjModel* m, const mjData* d, const Vect
     s.velocity = _random(0.4f, 0.8f)*s.velocity;
     if (++s.bounces > MAX_BOUNCES)
         s.end = std::min(s.end, SPARK_STEP*static_cast<float>(s.path.size() - 1));
+}
+
+void Particles::emit_confetti(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
+                              const float& size)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    _emit_confetti(position, direction, intensity, speed, size, time_);
+}
+
+void Particles::emit_confetti(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
+                              const float& size, const double& time)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    _emit_confetti(position, direction, intensity, speed, size, time);
+}
+
+void Particles::_emit_confetti(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
+                               const float& size, const double& time)
+{
+    static constexpr std::array<std::array<float, 3>, 7> COLORS = {{{0.95f, 0.18f, 0.22f}, {1.0f, 0.80f, 0.10f},
+        {0.15f, 0.75f, 0.35f}, {0.15f, 0.50f, 0.98f}, {0.95f, 0.30f, 0.70f}, {1.0f, 0.50f, 0.10f}, {0.20f, 0.82f, 0.88f}}};
+    if (intensity <= 0)
+        return;
+    const Vector z = (1/norm(direction))*direction;
+    const Vector x = perpendicular(z), y = cross(z, x);
+    const int count = std::max(1, static_cast<int>(std::lround(MAX_PAPERS_PER_BURST*intensity)));
+    for (int i = 0; i < count && papers_.size() < MAX_PAPERS; i++)
+    {
+        const float angle = _random(0, 2*PI), tilt = 0.55f*std::sqrt(_random(0, 1));
+        Paper p;
+        p.birth = p.start = time;
+        p.duration = _random(0.6f, 1.0f)*static_cast<float>(CONFETTI_LASTS);
+        p.velocity = speed*_random(0.3f, 1.0f)*(std::cos(tilt)*z + std::sin(tilt)*(std::cos(angle)*x + std::sin(angle)*y));
+        p.path.push_back(position);
+        p.size = size;
+        p.rgb = COLORS[static_cast<std::size_t>(generator_() % COLORS.size())];
+        const float around = _random(0, 2*PI), height = _random(-0.4f, 0.4f), across = std::sqrt(1 - height*height);
+        p.axis = {across*std::cos(around), across*std::sin(around), height};
+        p.phase = _random(0, 2*PI);
+        p.spin = _random(6, 15)*(_random(0, 1) < 0.5f ? -1.0f : 1.0f);
+        p.turn = _random(-2, 2);
+        p.drag = _random(1.8f, 2.8f);
+        p.ahead = _random(0, PAPER_STEP);
+        papers_.push_back(std::move(p));
+    }
+}
+
+void Particles::release_confetti()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (Paper& p : papers_)
+        if (p.body >= 0)
+            _fall_again(p, p.position, time_);
+}
+
+void Particles::_fall_again(Paper& p, const Vector& position, const double& time)
+{
+    p.body = -1;
+    p.start = time;
+    p.velocity = {0, 0, 0};
+    p.path = {position};
+}
+
+void Particles::_advance(Paper& p, const mjModel* m, const mjData* d, const Vector& gravity)
+{
+    // The air stops a paper much more than a spark, holds most of its weight, and sways it while it falls
+    const Vector from = p.path.back();
+    p.velocity = p.velocity + PAPER_STEP*(0.2f*gravity - p.drag*p.velocity);
+    const float t = PAPER_STEP*static_cast<float>(p.path.size());
+    const float sway = 0.45f*std::min(1.0f, norm(p.velocity));
+    const Vector step = PAPER_STEP*(p.velocity + Vector{sway*std::cos(0.45f*p.spin*t + p.phase), sway*std::sin(0.4f*p.spin*t + 2*p.phase), 0});
+    const mjtNum start[3] = {from[0], from[1], from[2]};
+    const mjtNum way[3] = {step[0], step[1], step[2]};
+    mjtNum normal[3] = {0, 0, 0};
+    int geom = -1;
+    const mjtNum distance = norm(step) > 1e-6f ? mj_ray(m, d, start, way, nullptr, 1, -1, &geom, normal) : -1;
+    const Vector n = {static_cast<float>(normal[0]), static_cast<float>(normal[1]), static_cast<float>(normal[2])};
+    if (distance < 0 || distance > 1 || geom < 0 || dot(n, step) >= 0)
+    {
+        p.path.push_back(from + step);
+        return;
+    }
+    p.position = from + static_cast<float>(distance)*step + PAPER_HEIGHT*p.size*n;
+    p.path.push_back(p.position);
+    if (dot(n, gravity) >= -MIN_FLATNESS*norm(gravity) || norm(gravity) <= 0)  // a wall, or a ceiling
+    {
+        p.velocity = p.velocity - 1.1f*dot(p.velocity, n)*n;
+        return;
+    }
+    // It lies there, also if it moves
+    p.body = m->geom_bodyid[geom];
+    const mjtNum* R = d->xmat + 9*p.body;
+    const mjtNum* o = d->xpos + 3*p.body;
+    const Vector origin = {static_cast<float>(o[0]), static_cast<float>(o[1]), static_cast<float>(o[2])};
+    p.place = to_body(R, p.position - origin);
+    p.normal = to_body(R, n);
 }
 
 // The pose of a zone or a cloud in the world: that of its source and its own one
@@ -1480,6 +1627,44 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
         if (age >= 0 && age < FLASH_DURATION)
             snapshot.flashes.push_back({f.position, f.size, age/FLASH_DURATION});
     }
+    snapshot.papers.reserve(papers_.size());
+    for (const Paper& p : papers_)
+    {
+        const float age = static_cast<float>(time - p.birth);
+        if (age < 0 || age >= p.duration)
+            continue;
+        const float scale = std::min(1.0f, 2*(p.duration - age));  // it vanishes at the end
+        const float t = std::max(0.0f, static_cast<float>(time - p.start));
+        ParticleSnapshot::Paper paper;
+        paper.rgb = p.rgb;
+        Vector x, y;
+        if (p.body >= 0 && t >= PAPER_STEP*static_cast<float>(p.path.size() - 1))
+        {
+            paper.position = at_body(d, p.body, p.place);
+            // Almost flat, with any direction
+            const Vector n = p.normal + 0.1f*p.axis;
+            const Vector normal = to_world(d->xmat + 9*p.body, (1/norm(n))*n);
+            const Vector a = perpendicular(normal), b = cross(normal, a);
+            x = std::cos(p.phase)*a + std::sin(p.phase)*b;
+            y = cross(normal, x);
+        }
+        else
+        {
+            // A smooth curve through the points of its path
+            const std::size_t last = p.path.size() - 1;
+            const std::size_t i = std::min(static_cast<std::size_t>(t/PAPER_STEP), last);
+            const Vector &a = p.path[i > 0 ? i - 1 : 0], &b = p.path[i], &c = p.path[std::min(i + 1, last)], &e = p.path[std::min(i + 2, last)];
+            const float u = std::min(1.0f, t/PAPER_STEP - static_cast<float>(i));
+            paper.position = b + 0.5f*u*((c - a) + u*((2.0f*a - 5.0f*b) + (4.0f*c - e) + u*(3.0f*(b - c) + (e - a))));
+            const float turned = p.turn*age, angle = p.phase + p.spin*age;
+            x = {std::cos(turned)*p.axis[0] - std::sin(turned)*p.axis[1], std::sin(turned)*p.axis[0] + std::cos(turned)*p.axis[1], p.axis[2]};
+            const Vector v = perpendicular(x);
+            y = std::cos(angle)*v + std::sin(angle)*cross(x, v);
+        }
+        paper.x = 0.5f*scale*p.size*x;
+        paper.y = 0.5f*scale*p.size*PAPER_WIDTH*y;
+        snapshot.papers.push_back(paper);
+    }
     return snapshot;
 }
 
@@ -1489,10 +1674,10 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
 
 void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds, tongues] = snapshot;
+    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds, tongues, papers] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
     if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty() && zones.empty()
-         && ghosts.empty() && clouds.empty() && tongues.empty())
+         && ghosts.empty() && clouds.empty() && tongues.empty() && papers.empty())
         || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
@@ -1571,6 +1756,33 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
         }
         glDepthMask(GL_FALSE);
         glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        glEnable(GL_TEXTURE_2D);
+    }
+
+    // The confetti: solid, and both sides are seen
+    if (!papers.empty())
+    {
+        std::vector<Vertex> solid;
+        solid.reserve(4*papers.size());
+        for (const ParticleSnapshot::Paper& p : papers)
+        {
+            const Vector normal = cross(p.x, p.y);
+            const float area = norm(normal);
+            if (area <= 0)
+                continue;
+            const float facing = std::abs(dot(normal, light))/area;
+            const float shade = 0.5f + 0.5f*facing, shine = 0.35f*std::pow(facing, 20.0f);
+            const float scale = std::max(1.0f, 0.0019f*norm(eye - p.position)/norm(p.x));  // far away, not smaller than some pixels
+            add_quad(solid, p.position, scale*p.x, scale*p.y,
+                     {shade*p.rgb[0] + shine, shade*p.rgb[1] + shine, shade*p.rgb[2] + shine, 1});
+        }
+        glDisable(GL_TEXTURE_2D);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(1, 1);  // nearer to the camera than what it lies on
+        draw_quads(solid);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glDepthMask(GL_FALSE);
         glEnable(GL_TEXTURE_2D);
     }
 

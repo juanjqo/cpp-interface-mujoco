@@ -173,6 +173,7 @@ struct RecordedEvent
         PLOT,     // a value of plot(): the id of its name, the time and the values
         MESSAGE,  // of log_message()
         SPARKS,   // of emit_sparks(): the position, the direction, the intensity and the speed
+        CONFETTI,  // the same, of emit_confetti(), and the size
     };
     Type type = Type::CLEAR;
     long step = 0;  // the steps recorded before it
@@ -329,7 +330,7 @@ public:
     long texts_step(const int& index) const { return texts_[index].step; }
     long zones_step(const int& index) const { return zones_[index].step; }
     long ghosts_step(const int& index) const { return ghosts_[index].step; }
-    bool has_particles() const { return !smokes_.empty(); }  // smoke or sparks
+    bool has_particles() const { return !smokes_.empty(); }  // smoke, sparks or confetti
 
 private:
     struct Block
