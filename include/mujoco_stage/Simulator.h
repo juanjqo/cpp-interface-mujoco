@@ -760,8 +760,8 @@ public:
     void set_trail_length(const std::string& name, const int& max_points, const double& min_distance = 0.002);
     void clear_trails();
 
-    // Smoke and sparks: only drawn in the viewer. They push nothing, and neither the sensors nor the cameras
-    // see them. They move with the time of the simulation.
+    // Smoke and sparks: only drawn, in the viewer and in the images of the cameras. They push nothing, and no
+    // sensor detects them. They move with the time of the simulation.
     // The intensity goes from 0 (nothing) to 1 (the most).
     // Smoke comes out of a body, a site or a reference frame until it is disabled. The size (up to 1 m) is that of
     // the smoke where it comes out, and the duration (up to 10 s), how long it takes to vanish
@@ -785,6 +785,9 @@ public:
                      const DQ_robotics::DQ& direction,
                      const double& intensity = 0.4,
                      const double& speed = 2.5);
+    // Whether the images of the cameras have them (the default). The depth never does
+    void set_particles_in_cameras(const bool& flag);
+    bool are_particles_in_cameras() const;
 
     // Center of mass of a body and everything attached below it (e.g., the floating base: the whole
     // robot), in the world (a pure quaternion), also while the simulation runs

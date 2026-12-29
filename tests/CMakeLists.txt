@@ -67,6 +67,8 @@ set(TESTS
     trajectories_in_window
     smoke_and_sparks
     smoke_and_sparks_in_window
+    smoke_and_sparks_in_cameras
+    smoke_and_sparks_in_recordings
     center_of_mass
     center_of_mass_after_edits_and_loads
     center_of_mass_in_window
@@ -238,6 +240,8 @@ endif()
 if(NOT MUJOCO_STAGE_HAS_EGL)
     # Cameras in HEADLESS mode need EGL, which macOS does not have
     list(REMOVE_ITEM TESTS
+        smoke_and_sparks_in_cameras
+        smoke_and_sparks_in_recordings
         cameras_headless
         cameras_while_running
         cameras_after_replacing_assets

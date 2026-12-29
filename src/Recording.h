@@ -171,6 +171,7 @@ struct RecordedEvent
         FRAMES,   // the poses of all the reference frames
         PLOT,     // a value of plot(): the id of its name, the time and the values
         MESSAGE,  // of log_message()
+        SPARKS,   // of emit_sparks(): the position, the direction, the intensity and the speed
     };
     Type type = Type::CLEAR;
     long step = 0;  // the steps recorded before it
@@ -214,6 +215,8 @@ public:
     void add_plot(const std::string& name, const double& time, const double* values, const std::size_t& n);
     /// What the program draws, all together: it is given again when something changes, except the poses of the frames
     void add_drawings(std::vector<char> bytes);
+    /// The smokes of the program, all together, when something of them changes
+    void add_smokes(std::vector<char> bytes);
 
     long steps() const { return head_; }
     long lost_steps() const { return lost_; }
@@ -247,7 +250,8 @@ private:
     std::condition_variable wake_up_;
     std::vector<RecordedEvent> events_;
     std::size_t events_size_ = 0;
-    std::vector<Drawings> drawings_;
+    std::vector<Drawings> drawings_, smokes_;
+    bool has_smokes_ = false;  // something was added to smokes_
     std::map<std::string, int> plot_ids_;
     std::vector<std::string> new_plots_;
 
@@ -288,6 +292,10 @@ public:
     /// Which drawings there are after `step` steps (-1: none), and their bytes
     int drawings_index(const long& step) const;
     std::vector<char> drawings(const int& index) const;
+    /// The same with the smokes
+    int smokes_index(const long& step) const;
+    std::vector<char> smokes(const int& index) const;
+    bool has_particles() const { return !smokes_.empty(); }  // smoke or sparks
 
 private:
     struct Block
@@ -307,7 +315,7 @@ private:
     int row_size_ = 0;
     long steps_ = 0;
     std::vector<Block> blocks_;
-    std::vector<DrawingsBlock> drawings_;
+    std::vector<DrawingsBlock> drawings_, smokes_;
     std::vector<std::string> plots_;
 
     // The last blocks used

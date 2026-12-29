@@ -5,16 +5,18 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 */
 
-// Internal header (not installed): the smoke and the sparks of the viewer (add_smoke() and emit_sparks()).
+// Internal header (not installed): the smoke and the sparks of the viewer and the cameras (add_smoke() and emit_sparks()).
 
 #pragma once
 #include "mujoco_stage/Simulator.h"
 #include "mujoco/mujoco.h"
 #include <array>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -22,15 +24,58 @@ namespace mujoco_stage
 {
 
 /**
- * @brief Particles moves and draws the smoke and the sparks. They are only drawn: they push nothing, and no sensor sees them.
+ * @brief ParticleSnapshot is what is seen of the smoke and of the sparks at an instant.
+ */
+struct ParticleSnapshot
+{
+    using Vector = std::array<float, 3>;
+    struct Puff
+    {
+        Vector position;
+        float size, angle;
+        std::array<float, 4> rgba;
+    };
+    struct Spark
+    {
+        Vector position, velocity;
+        float age, width;  // the age goes from 0 to 1
+    };
+    struct Flash
+    {
+        Vector position;
+        float size, age;
+    };
+    std::vector<Puff> puffs;
+    std::vector<Spark> sparks;
+    std::vector<Flash> flashes;
+};
+
+/**
+ * @brief ParticlePainter draws a snapshot on the scene that mjr_render() just drew, with OpenGL. The objects in front hide the
+ *        particles, which do not change the depth of the image. Each OpenGL context needs its own painter.
+ */
+class ParticlePainter
+{
+public:
+    void draw(const mjvScene& scn, ParticleSnapshot& snapshot);  // it sorts the puffs
+    void free_texture();                      // the context must be current
+    void forget_texture() { texture_ = 0; }  // the context was lost, with its textures
+
+private:
+    unsigned int texture_ = 0;
+};
+
+/**
+ * @brief Particles has the smoke and the sparks. They are only drawn: they push nothing, and no sensor detects them.
  *
- * They move with the time of the simulation, so they stop when it is paused. If the time jumps (e.g., a reset), they start again.
- * The program can call the functions of the first group from any thread, and the viewer thread calls the others.
+ * They advance with each step of the simulation, and what is seen only depends on the time that is asked, not on when it is
+ * drawn. So the window, the cameras and a replay that goes backwards show the same.
  */
 class Particles
 {
 public:
-    using Vector = std::array<float, 3>;
+    using Vector = ParticleSnapshot::Vector;
+    static constexpr double SPARKS_LAST = 0.9;  // seconds, at most
 
     // Where smoke comes out
     struct Smoke
@@ -42,81 +87,87 @@ public:
         float intensity = 0.4f;  // from 0 to 1
         std::array<float, 3> rgb{};
         bool enabled = true;
-        // Of the viewer thread
+        // Where it was in the last step
         bool placed = false;
-        Vector position{};  // of the source in the last frame
-        float pending = 0;  // fraction of the next puff
+        Vector position{};
+        double pending = 0;  // fraction of the next puff
     };
 
+    // The smokes: from any thread
     bool add_smoke(const std::string& name, const Smoke& smoke);  // false if the name is used
     bool set_smoke_intensity(const std::string& name, const float& intensity);  // false if it does not exist
-    bool set_smoke_enabled(const std::string& name, const bool& flag);  // false if it does not exist
+    bool set_smoke_enabled(const std::string& name, const bool& flag);
     bool remove_smoke(const std::string& name);
     std::map<std::string, Smoke> smokes();
     void update_sources(const std::function<bool(Smoke&)>& update);  // removes the smoke for which it returns false
+    /// Removes some smokes and puts others, which go on if they were there
+    void replace_smokes(const std::set<std::string>& removed, const std::map<std::string, Smoke>& smokes);
+    long version() const { return version_; }  // it changes with the smokes
+
+    /**
+     * @brief emit_sparks makes sparks jump now, or at a given time. From any thread.
+     */
     void emit_sparks(const Vector& position, const Vector& direction, const float& intensity, const float& speed);
+    void emit_sparks(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
+                     const double& time);
 
+    // Where the source of a smoke is. False if it does not exist
+    using PositionOf = std::function<bool(const Smoke&, Vector&)>;
     /**
-     * @brief update moves the particles to the time of the data. The caller must hold the physics lock: the sparks bounce on the
-     *        geometries of the model.
-     * @param position_of returns where the source of a smoke is, or nullptr if it does not exist.
+     * @brief step advances to the time of the data. The caller must hold the physics lock: the sparks bounce on the geometries of
+     *        the model.
+     * @param max_elapsed If the time advanced more than this, it is a jump, and everything starts again.
      */
-    void update(const mjModel* m, const mjData* d, const std::function<const mjtNum*(const Smoke&)>& position_of);
+    void step(const mjModel* m, const mjData* d, const PositionOf& position_of, const double& max_elapsed = 0.5);
+    /// Removes the smoke and the sparks in the air: the time jumped
+    void clear(const double& time);
 
-    /**
-     * @brief draw draws the particles on the scene that mjr_render() just drew, with OpenGL. The objects in front hide them.
-     */
-    void draw(const mjvScene& scn);
+    ParticleSnapshot snapshot(const double& time);
 
-    /**
-     * @brief free_textures frees the texture of the smoke. The OpenGL context must be current.
-     */
-    void free_textures();
+    std::atomic<bool> in_cameras{true};  // the images of the cameras have them
 
 private:
     struct Puff
     {
-        Vector position, velocity;
+        double birth;
+        Vector position, velocity;  // at its birth
         std::array<float, 4> rgba;
-        float size, age, duration, angle, spin, phase;
+        float size, duration, angle, spin, phase;
     };
     struct Spark
     {
-        Vector position, velocity;
-        float age, duration, width;
+        double birth;
+        float duration, end;  // it can end before its duration, when it does not bounce any more
+        float width;
         int bounces;
+        Vector velocity;           // at the end of its path
+        std::vector<Vector> path;  // its position every SPARK_STEP seconds since its birth
     };
     struct Flash
     {
+        double birth;
         Vector position;
-        float size, age;
-    };
-    struct Burst
-    {
-        Vector position, direction;
-        float intensity, speed;
+        float size;
     };
 
     float _random(const float& from, const float& to)
     {
         return std::uniform_real_distribution<float>(from, to)(generator_);
     }
-    void _emit(const Burst& burst);
-    void _emit_smoke(Smoke& smoke, const mjtNum* position, const float& dt);
-    void _move_smoke(const float& dt);
-    void _move_sparks(const mjModel* m, const mjData* d, const float& dt);
+    void _clear(const double& time);
+    void _emit_sparks(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
+                      const double& time);
+    void _emit_smoke(Smoke& smoke, const bool& exists, const Vector& position, const double& time);
+    void _advance(Spark& spark, const mjModel* m, const mjData* d, const Vector& gravity);
 
-    std::mutex mutex_;  // of smokes_ and bursts_
+    std::mutex mutex_;  // of everything
     std::map<std::string, Smoke> smokes_;
-    std::vector<Burst> bursts_;  // those of the program since the last frame
-
-    // Of the viewer thread
+    std::atomic<long> version_{0};
     std::vector<Puff> puffs_;
     std::vector<Spark> sparks_;
     std::vector<Flash> flashes_;
     std::mt19937 generator_{1};
     double time_ = 0;
-    unsigned int texture_ = 0;
 };
 
 }  // namespace mujoco_stage

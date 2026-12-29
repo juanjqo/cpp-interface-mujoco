@@ -83,6 +83,8 @@ program, and they are rendered only once.
   rendering.
 - **Realistic images:** `set_image_renderer(RENDERER::FILAMENT)` renders the colors with [Filament](gui.md#realistic-images),
   also in HEADLESS mode. The depth is the same.
+- **Smoke and sparks:** the colors have [them](visualization.md#smoke-and-sparks), but the depth does not.
+  `set_particles_in_cameras(false)` removes them from the images. Filament does not render them.
 - **Performance:** the camera thread holds the physics lock only to copy the state (a few microseconds), so cameras
   do not delay the simulation. On a GPU an image takes about 1 ms (640x480, with depth), almost whatever its
   resolution; with software rendering, tens of milliseconds. If an image is not ready in time, it is skipped (the

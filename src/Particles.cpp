@@ -16,17 +16,17 @@ namespace mujoco_stage
 namespace
 {
 
-using Vector = Particles::Vector;
+using Vector = ParticleSnapshot::Vector;
 
-constexpr std::size_t MAX_PUFFS = 3000;
-constexpr std::size_t MAX_SPARKS = 3000;
-constexpr std::size_t MAX_BURSTS = 1000;      // that wait for a frame, e.g., while the window is not drawn
+constexpr std::size_t MAX_PUFFS = 4000;
+constexpr std::size_t MAX_SPARKS = 5000;
 constexpr float MIN_PUFFS_PER_SECOND = 15;    // faint smoke has fewer puffs, but not so few that they are seen one by one
 constexpr float MAX_PUFFS_PER_SECOND = 55;
 constexpr float MAX_OPACITY = 0.65f;          // of a puff
 constexpr float MAX_SPARKS_PER_BURST = 100;
-constexpr double MAX_TIME_PER_FRAME = 0.5;    // more than this is a jump, e.g., in a recording
-constexpr float MAX_STEP = 0.02f;
+constexpr float SPARK_STEP = 0.01f;           // seconds between the points of the path of a spark
+constexpr int MAX_BOUNCES = 4;
+constexpr double KEPT = 0.5;                  // seconds that what vanished is kept, for a replay that goes backwards
 constexpr float FLASH_DURATION = 0.04f;
 constexpr float PI = 3.14159265f;
 
@@ -144,12 +144,13 @@ std::array<float, 3> spark_color(const float& age)
 }  // namespace
 
 //--------------------------------------------------------------------------------------------------
-// Called by the program
+// Particles
 //--------------------------------------------------------------------------------------------------
 
 bool Particles::add_smoke(const std::string& name, const Smoke& smoke)
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
     return smokes_.try_emplace(name, smoke).second;
 }
 
@@ -159,6 +160,8 @@ bool Particles::set_smoke_intensity(const std::string& name, const float& intens
     const auto it = smokes_.find(name);
     if (it == smokes_.end())
         return false;
+    if (it->second.intensity != intensity)
+        version_++;
     it->second.intensity = intensity;
     return true;
 }
@@ -169,6 +172,8 @@ bool Particles::set_smoke_enabled(const std::string& name, const bool& flag)
     const auto it = smokes_.find(name);
     if (it == smokes_.end())
         return false;
+    if (it->second.enabled != flag)
+        version_++;
     it->second.enabled = flag;
     return true;
 }
@@ -176,6 +181,7 @@ bool Particles::set_smoke_enabled(const std::string& name, const bool& flag)
 bool Particles::remove_smoke(const std::string& name)
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
     return smokes_.erase(name) > 0;
 }
 
@@ -188,161 +194,240 @@ std::map<std::string, Particles::Smoke> Particles::smokes()
 void Particles::update_sources(const std::function<bool(Smoke&)>& update)
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
     std::erase_if(smokes_, [&update](auto& s) { return !update(s.second); });
+}
+
+void Particles::replace_smokes(const std::set<std::string>& removed, const std::map<std::string, Smoke>& smokes)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    for (const std::string& name : removed)
+        if (!smokes.count(name))
+            smokes_.erase(name);
+    for (const auto& [name, smoke] : smokes)
+    {
+        Smoke& s = smokes_[name];
+        const Smoke before = s;
+        s = smoke;
+        if (before.source == s.source && before.source_name == s.source_name)
+        {
+            s.placed = before.placed;
+            s.position = before.position;
+            s.pending = before.pending;
+        }
+    }
 }
 
 void Particles::emit_sparks(const Vector& position, const Vector& direction, const float& intensity, const float& speed)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (intensity > 0 && bursts_.size() < MAX_BURSTS)
-        bursts_.push_back({position, (1/norm(direction))*direction, intensity, speed});
+    _emit_sparks(position, direction, intensity, speed, time_);
 }
 
-//--------------------------------------------------------------------------------------------------
-// Viewer thread
-//--------------------------------------------------------------------------------------------------
-
-void Particles::update(const mjModel* m, const mjData* d, const std::function<const mjtNum*(const Smoke&)>& position_of)
+void Particles::emit_sparks(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
+                            const double& time)
 {
-    const double elapsed = d->time - time_;
-    time_ = d->time;
     std::lock_guard<std::mutex> lock(mutex_);
-    if (elapsed < 0 || elapsed > MAX_TIME_PER_FRAME)
-    {
-        puffs_.clear();
-        sparks_.clear();
-        flashes_.clear();
-        for (auto& [name, smoke] : smokes_)
-            smoke.placed = false;
-    }
-    else if (elapsed > 0)
-    {
-        for (auto& [name, smoke] : smokes_)
-            _emit_smoke(smoke, position_of(smoke), static_cast<float>(elapsed));
-        const int steps = static_cast<int>(std::ceil(elapsed/MAX_STEP));
-        const float dt = static_cast<float>(elapsed/steps);
-        for (int i = 0; i < steps; i++)
-        {
-            _move_smoke(dt);
-            _move_sparks(m, d, dt);
-        }
-    }
-    for (const Burst& burst : bursts_)
-        _emit(burst);
-    bursts_.clear();
+    _emit_sparks(position, direction, intensity, speed, time);
 }
 
-void Particles::_emit(const Burst& burst)
+void Particles::_emit_sparks(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
+                             const double& time)
 {
-    // Any two directions that are perpendicular to that of the sparks
-    const Vector& z = burst.direction;
+    if (intensity <= 0)
+        return;
+    const Vector z = (1/norm(direction))*direction;
+    // Any two directions that are perpendicular to it
     Vector x = cross(z, std::abs(z[2]) < 0.9f ? Vector{0, 0, 1} : Vector{1, 0, 0});
     x = (1/norm(x))*x;
     const Vector y = cross(z, x);
-    const int count = std::max(1, static_cast<int>(std::lround(MAX_SPARKS_PER_BURST*burst.intensity)));
+    const int count = std::max(1, static_cast<int>(std::lround(MAX_SPARKS_PER_BURST*intensity)));
     for (int i = 0; i < count && sparks_.size() < MAX_SPARKS; i++)
     {
         const float angle = _random(0, 2*PI), tilt = 1.1f*std::sqrt(_random(0, 1));
-        const Vector direction = std::cos(tilt)*z + std::sin(tilt)*(std::cos(angle)*x + std::sin(angle)*y);
-        const float speed = burst.speed*_random(0.3f, 1.0f);
-        sparks_.push_back({burst.position, speed*direction, 0, _random(0.25f, 0.9f), 0.8f + 0.7f*burst.intensity, 0});
+        const Vector d = std::cos(tilt)*z + std::sin(tilt)*(std::cos(angle)*x + std::sin(angle)*y);
+        Spark spark;
+        spark.birth = time;
+        spark.duration = spark.end = _random(0.25f, static_cast<float>(SPARKS_LAST));
+        spark.width = 0.8f + 0.7f*intensity;
+        spark.bounces = 0;
+        spark.velocity = speed*_random(0.3f, 1.0f)*d;
+        spark.path.push_back(position);
+        sparks_.push_back(std::move(spark));
     }
-    flashes_.push_back({burst.position, (0.035f + 0.06f*burst.intensity)*std::sqrt(burst.speed)*_random(0.7f, 1.3f), 0});
+    if (flashes_.size() < MAX_SPARKS)
+        flashes_.push_back({time, position, (0.035f + 0.06f*intensity)*std::sqrt(speed)*_random(0.7f, 1.3f)});
 }
 
-void Particles::_emit_smoke(Smoke& smoke, const mjtNum* position, const float& dt)
+void Particles::clear(const double& time)
 {
-    if (!position)  // the source was removed
-    {
+    std::lock_guard<std::mutex> lock(mutex_);
+    _clear(time);
+}
+
+void Particles::_clear(const double& time)
+{
+    time_ = time;
+    puffs_.clear();
+    sparks_.clear();
+    flashes_.clear();
+    for (auto& [name, smoke] : smokes_)
         smoke.placed = false;
+}
+
+void Particles::step(const mjModel* m, const mjData* d, const PositionOf& position_of, const double& max_elapsed)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const double time = d->time;
+    if (smokes_.empty() && puffs_.empty() && sparks_.empty() && flashes_.empty())
+    {
+        time_ = time;
         return;
     }
-    const Vector now = {static_cast<float>(position[0]), static_cast<float>(position[1]), static_cast<float>(position[2])};
-    const Vector before = smoke.placed ? smoke.position : now;
-    smoke.position = now;
-    smoke.placed = true;
-    if (!smoke.enabled || smoke.intensity <= 0)
+    if (std::abs(time - time_) > max_elapsed)
+        _clear(time);
+    if (time < time_)  // a replay went backwards: what was not born yet
+    {
+        std::erase_if(puffs_, [&time](const Puff& p) { return p.birth > time; });
+        std::erase_if(sparks_, [&time](const Spark& s) { return s.birth > time; });
+        std::erase_if(flashes_, [&time](const Flash& f) { return f.birth > time; });
+        time_ = time;
+    }
+
+    for (auto& [name, smoke] : smokes_)
+    {
+        Vector position{};
+        const bool exists = position_of(smoke, position);
+        _emit_smoke(smoke, exists, position, time);
+    }
+    time_ = time;
+
+    const Vector gravity = {static_cast<float>(m->opt.gravity[0]), static_cast<float>(m->opt.gravity[1]),
+                            static_cast<float>(m->opt.gravity[2])};
+    for (Spark& s : sparks_)
+        while (SPARK_STEP*(s.path.size() - 1) < time - s.birth && SPARK_STEP*(s.path.size() - 1) < s.end)
+            _advance(s, m, d, gravity);
+
+    std::erase_if(puffs_, [&time](const Puff& p) { return time - p.birth > p.duration + KEPT; });
+    std::erase_if(sparks_, [&time](const Spark& s) { return time - s.birth > s.end + KEPT; });
+    std::erase_if(flashes_, [&time](const Flash& f) { return time - f.birth > FLASH_DURATION + KEPT; });
+}
+
+void Particles::_emit_smoke(Smoke& smoke, const bool& exists, const Vector& position, const double& time)
+{
+    const Vector before = smoke.placed ? smoke.position : position;
+    smoke.position = position;
+    smoke.placed = exists;
+    if (!exists || !smoke.enabled || smoke.intensity <= 0)
     {
         smoke.pending = 0;
         return;
     }
-    smoke.pending += (MIN_PUFFS_PER_SECOND + smoke.intensity*(MAX_PUFFS_PER_SECOND - MIN_PUFFS_PER_SECOND))*dt;
-    for (; smoke.pending >= 1; smoke.pending -= 1)
+    const double elapsed = time - time_;
+    const double added = (MIN_PUFFS_PER_SECOND + smoke.intensity*(MAX_PUFFS_PER_SECOND - MIN_PUFFS_PER_SECOND))*elapsed;
+    const double first = 1 - smoke.pending;  // what is missing for the next one
+    smoke.pending += added;
+    for (int i = 0; smoke.pending >= 1; i++, smoke.pending -= 1)
     {
         if (puffs_.size() >= MAX_PUFFS)
             continue;
+        const double when = std::clamp((first + i)/added, 0.0, 1.0);  // from the last step to this one
         Puff puff;
-        puff.position = before + _random(0, 1)*(now - before);  // along what the source moved in this frame
+        puff.birth = time_ + when*elapsed;
+        puff.position = before + static_cast<float>(when)*(position - before);
         puff.velocity = {_random(-0.03f, 0.03f), _random(-0.03f, 0.03f), _random(0.2f, 0.35f)};
         const float shade = _random(0.85f, 1.1f);
         for (int k = 0; k < 3; k++)
             puff.rgba[k] = shade*smoke.rgb[k];
         puff.rgba[3] = MAX_OPACITY*smoke.intensity;
         puff.size = smoke.size*_random(0.8f, 1.2f);
-        puff.age = 0;
         puff.duration = smoke.duration*_random(0.7f, 1.3f);
         puff.angle = _random(0, 2*PI);
         puff.spin = _random(-0.6f, 0.6f);
-        puff.phase = _random(0, 0.6f);
+        // The waves of the air depend on the place and on the time, so the puffs that come out together move together
+        puff.phase = static_cast<float>(std::fmod(5*puff.position[2] + 1.3*puff.birth, 2*static_cast<double>(PI)))
+                     + _random(0, 0.6f);
         puffs_.push_back(puff);
     }
 }
 
-void Particles::_move_smoke(const float& dt)
+void Particles::_advance(Spark& s, const mjModel* m, const mjData* d, const Vector& gravity)
 {
-    const float time = static_cast<float>(std::fmod(time_, 1000.0));
-    for (Puff& p : puffs_)
+    const Vector from = s.path.back();
+    s.velocity = s.velocity + SPARK_STEP*gravity;
+    s.velocity = (1 - 0.8f*SPARK_STEP)*s.velocity;  // the air
+    const Vector step = SPARK_STEP*s.velocity;
+    // It bounces on what it finds in its way, as it is now
+    const mjtNum start[3] = {from[0], from[1], from[2]};
+    const mjtNum way[3] = {step[0], step[1], step[2]};
+    mjtNum normal[3] = {0, 0, 0};
+    const mjtNum distance = norm(step) > 1e-6f ? mj_ray(m, d, start, way, nullptr, 1, -1, nullptr, normal) : -1;
+    const Vector n = {static_cast<float>(normal[0]), static_cast<float>(normal[1]), static_cast<float>(normal[2])};
+    // A spark that starts inside an object (e.g., the tool that makes it) leaves it
+    if (distance < 0 || distance > 1 || dot(n, step) >= 0)
     {
-        // The hot air rises, and waves that depend on the place and on the time bend it more and more
-        const float turbulence = 0.35f*std::min(1.0f, p.age);
-        const Vector air = {turbulence*std::sin(5*p.position[2] + 1.3f*time + p.phase),
-                            turbulence*std::sin(4*p.position[2] + 1.7f*time + 2 + p.phase),
-                            0.3f};
-        p.velocity = p.velocity + std::min(1.0f, 1.5f*dt)*(air - p.velocity);
-        p.position = p.position + dt*p.velocity;
-        p.angle += dt*p.spin;
-        p.age += dt;
+        s.path.push_back(from + step);
+        return;
     }
-    std::erase_if(puffs_, [](const Puff& p) { return p.age >= p.duration; });
+    s.path.push_back(from + static_cast<float>(distance)*step + 0.001f*n);
+    s.velocity = s.velocity - (1 + _random(0.2f, 0.5f))*dot(s.velocity, n)*n;
+    s.velocity = _random(0.4f, 0.8f)*s.velocity;
+    if (++s.bounces > MAX_BOUNCES)
+        s.end = std::min(s.end, SPARK_STEP*static_cast<float>(s.path.size() - 1));
 }
 
-void Particles::_move_sparks(const mjModel* m, const mjData* d, const float& dt)
+ParticleSnapshot Particles::snapshot(const double& time)
 {
-    const Vector gravity = {static_cast<float>(m->opt.gravity[0]), static_cast<float>(m->opt.gravity[1]),
-                            static_cast<float>(m->opt.gravity[2])};
-    for (Spark& s : sparks_)
+    ParticleSnapshot snapshot;
+    std::lock_guard<std::mutex> lock(mutex_);
+    snapshot.puffs.reserve(puffs_.size());
+    for (const Puff& p : puffs_)
     {
-        s.age += dt;
-        s.velocity = s.velocity + dt*gravity;
-        s.velocity = (1 - std::min(1.0f, 0.8f*dt))*s.velocity;  // the air
-        const Vector step = dt*s.velocity;
-        // It bounces on what it finds in its way, as it is now
-        const mjtNum from[3] = {s.position[0], s.position[1], s.position[2]};
-        const mjtNum way[3] = {step[0], step[1], step[2]};
-        mjtNum normal[3] = {0, 0, 0};
-        const mjtNum distance = norm(step) > 1e-6f ? mj_ray(m, d, from, way, nullptr, 1, -1, nullptr, normal) : -1;
-        Vector n = {static_cast<float>(normal[0]), static_cast<float>(normal[1]), static_cast<float>(normal[2])};
-        // A spark that starts inside an object (e.g., the tool that makes it) leaves it
-        if (distance < 0 || distance > 1 || dot(n, step) >= 0)
-        {
-            s.position = s.position + step;
+        const float age = static_cast<float>(time - p.birth);
+        if (age < 0 || age >= p.duration)
             continue;
-        }
-        s.position = s.position + static_cast<float>(distance)*step + 0.001f*n;
-        s.velocity = s.velocity - (1 + _random(0.2f, 0.5f))*dot(s.velocity, n)*n;
-        s.velocity = _random(0.4f, 0.8f)*s.velocity;
-        s.bounces++;
+        // The air slows it down, the heat raises it, and the waves of the air bend it more and more
+        const float slowed = (1 - std::exp(-1.5f*age))/1.5f;
+        const float waves = 0.12f*age*age/(age*age + 0.8f);
+        const Vector position = {p.position[0] + slowed*p.velocity[0] + waves*(std::cos(p.phase) - std::cos(p.phase + 2.8f*age)),
+                                 p.position[1] + slowed*p.velocity[1]
+                                     + waves*(std::cos(p.phase + 2) - std::cos(p.phase + 2 + 2.9f*age)),
+                                 p.position[2] + 0.3f*age + slowed*(p.velocity[2] - 0.3f)};
+        const float t = age/p.duration;
+        std::array<float, 4> rgba = p.rgba;
+        rgba[3] *= std::min(1.0f, 12*t)*std::pow(1 - t, 1.5f);
+        snapshot.puffs.push_back({position, p.size*(1 + 6*std::sqrt(t)*t + 2*t), p.angle + age*p.spin, rgba});
     }
-    std::erase_if(sparks_, [](const Spark& s) { return s.age >= s.duration || s.bounces > 4; });
-    for (Flash& f : flashes_)
-        f.age += dt;
-    std::erase_if(flashes_, [](const Flash& f) { return f.age >= FLASH_DURATION; });
+    snapshot.sparks.reserve(sparks_.size());
+    for (const Spark& s : sparks_)
+    {
+        const float age = static_cast<float>(time - s.birth);
+        if (age < 0 || age >= s.end)
+            continue;
+        const std::size_t i = std::min(static_cast<std::size_t>(age/SPARK_STEP), s.path.size() - 1);
+        const float rest = age - SPARK_STEP*static_cast<float>(i);
+        const Vector velocity = i + 1 < s.path.size() ? (1/SPARK_STEP)*(s.path[i + 1] - s.path[i]) : s.velocity;
+        snapshot.sparks.push_back({s.path[i] + rest*velocity, velocity, age/s.duration, s.width});
+    }
+    for (const Flash& f : flashes_)
+    {
+        const float age = static_cast<float>(time - f.birth);
+        if (age >= 0 && age < FLASH_DURATION)
+            snapshot.flashes.push_back({f.position, f.size, age/FLASH_DURATION});
+    }
+    return snapshot;
 }
 
-void Particles::draw(const mjvScene& scn)
+//--------------------------------------------------------------------------------------------------
+// ParticlePainter
+//--------------------------------------------------------------------------------------------------
+
+void ParticlePainter::draw(const mjvScene& scn, ParticleSnapshot& snapshot)
 {
+    auto& [puffs, sparks, flashes] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
-    if ((puffs_.empty() && sparks_.empty() && flashes_.empty()) || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
+    if ((puffs.empty() && sparks.empty() && flashes.empty()) || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
     Vector eye, forward, up;
@@ -394,21 +479,18 @@ void Particles::draw(const mjvScene& scn)
     };
 
     // The smoke, from the farthest puff to the nearest one
-    std::sort(puffs_.begin(), puffs_.end(), [&forward](const Puff& a, const Puff& b) {
+    using Puff = ParticleSnapshot::Puff;
+    std::sort(puffs.begin(), puffs.end(), [&forward](const Puff& a, const Puff& b) {
         return dot(forward, a.position) > dot(forward, b.position);
     });
     std::vector<Vertex> vertices;
-    vertices.reserve(4*(puffs_.size() + 2*sparks_.size() + 2*flashes_.size()));
-    for (const Puff& p : puffs_)
+    vertices.reserve(4*std::max(puffs.size(), sparks.size()));
+    for (const Puff& p : puffs)
     {
-        const float t = p.age/p.duration;
-        const float size = p.size*(1 + 6*std::sqrt(t)*t + 2*t);
-        std::array<float, 4> rgba = p.rgba;
-        rgba[3] *= std::min(1.0f, 12*t)*std::pow(1 - t, 1.5f);
         float scale;
-        const Vector center = towards_eye(p.position, size, scale);
-        const float c = scale*size*std::cos(p.angle), s = scale*size*std::sin(p.angle);
-        add_quad(vertices, center, c*right + s*up, c*up - s*right, rgba);
+        const Vector center = towards_eye(p.position, p.size, scale);
+        const float c = scale*p.size*std::cos(p.angle), s = scale*p.size*std::sin(p.angle);
+        add_quad(vertices, center, c*right + s*up, c*up - s*right, p.rgba);
     }
     use_half(vertices, 0, false);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -418,10 +500,10 @@ void Particles::draw(const mjvScene& scn)
     // of something white, and then their glow adds light
     vertices.clear();
     std::vector<Vertex> glow;
-    glow.reserve(4*(sparks_.size() + flashes_.size()));
-    for (const Spark& spark : sparks_)
+    glow.reserve(4*(sparks.size() + 2*flashes.size()));
+    for (const ParticleSnapshot::Spark& spark : sparks)
     {
-        const float t = spark.age/spark.duration;
+        const float t = spark.age;
         const std::array<float, 3> color = spark_color(t);
         const float alpha = std::min(1.0f, 3*(1 - t));
         const Vector to_eye = eye - spark.position;
@@ -438,9 +520,9 @@ void Particles::draw(const mjvScene& scn)
         add_quad(vertices, center, along + (width/norm(along))*along, side, {color[0], color[1], color[2], alpha});
         add_quad(glow, spark.position, 5*width*right, 5*width*up, {color[0], 0.6f*color[1], 0.4f*color[2], 0.35f*alpha});
     }
-    for (const Flash& f : flashes_)
+    for (const ParticleSnapshot::Flash& f : flashes)
     {
-        const float alpha = 1 - f.age/FLASH_DURATION;
+        const float alpha = 1 - f.age;
         float scale;
         const Vector center = towards_eye(f.position, 4*f.size, scale);
         add_quad(glow, center, 2.2f*scale*f.size*right, 2.2f*scale*f.size*up, {0.45f, 0.65f, 1.0f, 0.45f*alpha});
@@ -458,7 +540,7 @@ void Particles::draw(const mjvScene& scn)
     glPopAttrib();
 }
 
-void Particles::free_textures()
+void ParticlePainter::free_texture()
 {
     if (texture_)
         glDeleteTextures(1, &texture_);

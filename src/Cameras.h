@@ -9,6 +9,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 #pragma once
 #include <mujoco_stage/Simulator.h>
+#include "Particles.h"
 #include "Filament.h"
 #include "mujoco/mujoco.h"
 #include <marinholab/sas/core/sas_thread_manager.hpp>
@@ -53,8 +54,10 @@ public:
      * @param m, d The model and data of the simulator, which can replace them while the cameras are paused. Both
      *        pointers must outlive the renderer.
      * @param physics_mutex The lock of d (and of the mutable parts of m).
+     * @param particles The smoke and the sparks, that the images have (but not those of Filament).
      */
-    CameraRenderer(const bool& window_mode, mjModel* const& m, mjData* const& d, std::mutex& physics_mutex);
+    CameraRenderer(const bool& window_mode, mjModel* const& m, mjData* const& d, std::mutex& physics_mutex,
+                   Particles& particles);
     ~CameraRenderer();  // main thread
     CameraRenderer(const CameraRenderer&) = delete;
     CameraRenderer& operator=(const CameraRenderer&) = delete;
@@ -111,6 +114,8 @@ private:
     mjModel* const& m_;
     mjData* const& d_;  // the data are not const: mjv_updateScene() takes it so
     std::mutex& physics_mutex_;
+    Particles& particles_;
+    ParticlePainter particle_painter_;
     FilamentRenderer* filament_ = nullptr;  // changed only while the thread is stopped
     mjvOption option_;  // what the cameras show: the visual geometries, no sites, frames or labels
 

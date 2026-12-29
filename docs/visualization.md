@@ -173,9 +173,12 @@ call `emit_sparks()` many times per second with a low intensity, e.g., 0.08 each
 - They move with the time of the simulation: they stop when it is paused, and `reset_simulation()` removes them. The sparks fall
   with the gravity of the model and bounce on its geometries. The smoke always rises along z, and goes through the objects.
 - The smoke is removed with its body, site or reference frame.
-- They are drawn in the window, in all the view modes, and in its screenshots and videos. They are **not** in the images of the
-  cameras, in those that are [rendered with Filament](gui.md#realistic-images), nor in the
-  [recordings of the state](simulation.md#record-and-replay-a-simulation).
+- They are drawn in the window, in all the view modes, in its screenshots and videos, and in the images of the
+  [cameras](sensors_and_cameras.md#cameras), but not in their depth. `set_particles_in_cameras(false)` leaves the images of the
+  cameras without them.
+- They are **not** in the images that are [rendered with Filament](gui.md#realistic-images).
+- The [recordings](simulation.md#record-and-replay-a-simulation) have them: when each smoke starts, changes and stops, and each
+  call to `emit_sparks()`. A replay makes them again, so they look the same, but each particle can follow another path.
 
 ## Center of mass
 

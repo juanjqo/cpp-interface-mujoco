@@ -6149,6 +6149,161 @@ static void smoke_and_sparks_in_window()
     std::filesystem::remove_all(folder);
 }
 
+// Whether two images have the same colors: the driver of the GPU can change some by 1/255 after the first images
+static bool same_colors(const Simulator::CameraImage& a, const Simulator::CameraImage& b)
+{
+    return std::equal(a.rgb.begin(), a.rgb.end(), b.rgb.begin(), b.rgb.end(),
+                      [](const int& x, const int& y) { return std::abs(x - y) <= 1; });
+}
+
+// A box that smokes, and a camera that sees it. Nothing moves, so only the smoke and the sparks change the image
+static SceneBuilder smoking_scene()
+{
+    SceneBuilder scene("smoking");
+    scene.add_floor("floor");
+    scene.add_box("box", 1 + 0.5*E_*(0.2*k_), {0.2, 0.2, 0.2});
+    scene.add_camera("cam", SceneBuilder::look_at(1.5*i_ + 0.7*k_, 0.5*k_), "", 60, 160, 120);
+    return scene;
+}
+
+static void smoke_and_sparks_in_cameras()
+{
+    Simulator mi(HEADLESS);
+    mi.load_model(smoking_scene().build());
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    auto step = [&](const double& seconds) {
+        const double end = mi.get_simulation_time() + seconds;
+        while (mi.get_simulation_time() < end)
+            mi.trigger_next_simulation_step();
+    };
+    const auto clean = image();
+    CHECK(mi.are_particles_in_cameras());
+
+    // In the colors, not in the depth
+    mi.add_smoke("smoke", "box", TRAIL::BODY, 1, 0.2, 2.5, {1, 0, 0});
+    step(0.6);
+    const auto smoke = image();
+    CHECK(!same_colors(smoke, clean) && smoke.depth == clean.depth);
+    const auto before = pixel(clean, 45, 80), after = pixel(smoke, 45, 80);  // above the box
+    CHECK(after[0] - after[2] > before[0] - before[2] + 20);
+    CHECK(same_colors(image(), smoke));  // paused
+
+    // Clean images for who needs them, also from the same state
+    mi.set_particles_in_cameras(false);
+    CHECK(!mi.are_particles_in_cameras());
+    CHECK(same_colors(image(), clean));
+    mi.set_particles_in_cameras(true);
+    CHECK(same_colors(image(), smoke));
+
+    mi.reset_simulation();
+    CHECK(same_colors(image(), clean));
+    mi.remove_smoke("smoke");
+    mi.emit_sparks(0.5*k_, k_, 1);
+    step(0.05);
+    const auto sparks = image();
+    CHECK(!same_colors(sparks, clean) && sparks.depth == clean.depth);
+    step(1.5);
+    CHECK(same_colors(image(), clean));  // they went out
+
+    // Another context, and another model
+    mi.stop_camera("cam");
+    mi.load_model(smoking_scene().build());
+    mi.start_camera("cam", 200, false, Simulator::CAMERA_QUALITY::FAST);
+    const auto fast = image();
+    mi.emit_sparks(0.5*k_, k_, 1);
+    CHECK(!same_colors(image(), fast));
+}
+
+static void smoke_and_sparks_in_recordings()
+{
+    const TestDirectory folder("mujoco_stage_test_smoke_recordings");
+    const std::string file = (folder.path / "a.mjrec").string(), plain = (folder.path / "plain.mjrec").string();
+    Simulator mi(HEADLESS);
+    mi.load_model(smoking_scene().build());
+    mi.start_state_recording(plain);
+    for (int k = 0; k < 100; k++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    mi.reset_simulation();
+
+    // Smoke from 0.5 s to 2.5 s, whose intensity changes at 1 s, and sparks at 3.5 s
+    mi.start_state_recording(file);
+    for (int k = 0; k < 2000; k++)
+    {
+        if (k == 250)
+            mi.add_smoke("smoke", "box", TRAIL::BODY, 1, 0.2, 0.5, {1, 0, 0});
+        if (k == 500)
+            mi.set_smoke_intensity("smoke", 0.5);
+        if (k == 1000)
+            mi.set_smoke_enabled("smoke", false);
+        if (k == 1250)
+            mi.remove_smoke("smoke");
+        if (k == 1750)
+            mi.emit_sparks(0.5*k_, k_, 1);
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+    CHECK(mi.get_smoke_names().empty());
+
+    // As a program that has the smoke with the same name, and another one
+    mi.add_smoke("smoke", "box", TRAIL::BODY, 0.1);
+    mi.add_smoke("mine", "box", TRAIL::BODY, 0);
+    mi.load_state_recording(file);
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto clean = image();
+    auto check_at = [&](const double& t) {
+        using Names = std::vector<std::string>;
+        const bool exists = t >= 0.5 && t < 2.5;
+        CHECK((mi.get_smoke_names() == (exists ? Names{"mine", "smoke"} : Names{"mine"})));
+        if (exists)
+        {
+            CHECK_NEAR(mi.get_smoke_intensity("smoke"), t < 1 ? 1.0 : 0.5);
+            CHECK(mi.is_smoke_enabled("smoke") == (t < 2));
+        }
+        const bool seen = (t > 0.7 && t < 2) || (t > 3.5 && t < 3.7);
+        const auto now = image();
+        CHECK(now.depth == clean.depth);
+        CHECK(same_colors(now, clean) != seen);
+    };
+    // Jumps
+    for (const double t : {3.6, 1.5, 0.3, 0.9, 3.0, 1.9, 3.55, 0.0})
+    {
+        mi.set_replay_time(t);
+        check_at(t);
+    }
+    // Step by step, with a program that makes the calls again: they do nothing
+    for (int k = 0; k < 2000; k++)
+    {
+        mi.add_smoke("smoke", "box", TRAIL::BODY, 0.1);
+        mi.set_smoke_intensity("smoke", 0.2);
+        mi.set_smoke_enabled("smoke", true);
+        mi.remove_smoke("smoke");
+        mi.emit_sparks(0.5*k_, k_, 1);
+        mi.trigger_next_simulation_step();
+        if (k == 100 || k == 400 || k == 800 || k == 1500 || k == 1775)
+            check_at((k + 1)*0.002);
+    }
+    // Backwards
+    mi.set_replay_time(1.5);
+    mi.set_replay_speed(-1);
+    mi.start_simulation();
+    CHECK(soon([&]() { return mi.get_replay_time() < 1.2; }));
+    mi.stop_simulation();
+    CHECK(mi.get_replay_time() > 0.7);
+    check_at(mi.get_replay_time());
+    mi.end_replay();
+
+    // A recording without them: those of the program are seen
+    mi.stop_camera("cam");
+    mi.load_state_recording(plain);
+    mi.start_camera("cam", 200);
+    const auto before = image();
+    mi.emit_sparks(0.5*k_, k_, 1);
+    CHECK(!same_colors(image(), before));
+}
+
 /*********************************************
  * PLOTS
  * *******************************************/
@@ -9865,6 +10020,8 @@ int main(int argc, char** argv)
         {"trajectories_in_window", trajectories_in_window},
         {"smoke_and_sparks", smoke_and_sparks},
         {"smoke_and_sparks_in_window", smoke_and_sparks_in_window},
+        {"smoke_and_sparks_in_cameras", smoke_and_sparks_in_cameras},
+        {"smoke_and_sparks_in_recordings", smoke_and_sparks_in_recordings},
         {"center_of_mass", center_of_mass},
         {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
         {"center_of_mass_in_window", center_of_mass_in_window},

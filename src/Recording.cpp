@@ -253,6 +253,14 @@ void StateRecorder::add_event(const RecordedEvent::Type& type, const void* data,
     std::lock_guard<std::mutex> lock(events_mutex_);
     if (events_size_ + size > MAX_SIZE || failed_)
         return;
+    if (type == RecordedEvent::Type::SPARKS && !has_smokes_)
+    {
+        // No smokes: it says that the recording has sparks (see StateRecording::has_particles())
+        ByteWriter none;
+        none.value(std::uint64_t{0});
+        smokes_.push_back({head_, std::move(none.bytes)});
+        has_smokes_ = true;
+    }
     events_size_ += size;
     events_.push_back({type, head_, std::vector<char>(bytes, bytes + size)});
 }
@@ -279,6 +287,13 @@ void StateRecorder::add_drawings(std::vector<char> bytes)
 {
     std::lock_guard<std::mutex> lock(events_mutex_);
     drawings_.push_back({head_, std::move(bytes)});
+}
+
+void StateRecorder::add_smokes(std::vector<char> bytes)
+{
+    std::lock_guard<std::mutex> lock(events_mutex_);
+    smokes_.push_back({head_, std::move(bytes)});
+    has_smokes_ = true;
 }
 
 void StateRecorder::finish()
@@ -380,7 +395,7 @@ void StateRecorder::_write_steps(const bool& all)
 
     // First the steps and then the events: those of the steps read here are already in the list
     const long head = head_.load(std::memory_order_acquire);
-    std::vector<Drawings> drawings;
+    std::vector<Drawings> drawings, smokes;
     std::vector<std::string> plots;
     {
         std::lock_guard<std::mutex> lock(events_mutex_);
@@ -389,6 +404,7 @@ void StateRecorder::_write_steps(const bool& all)
         events_.clear();
         events_size_ = 0;
         drawings.swap(drawings_);
+        smokes.swap(smokes_);
         plots.swap(new_plots_);
     }
     for (const Drawings& d : drawings)
@@ -397,6 +413,18 @@ void StateRecorder::_write_steps(const bool& all)
         bytes.value(static_cast<std::int64_t>(d.step));
         bytes.raw(d.bytes.data(), d.bytes.size());
         _write_block("DRAW", bytes.bytes);
+    }
+    if (!smokes.empty())
+    {
+        // Together, as their intensity can change at every step
+        ByteWriter bytes;
+        for (const Drawings& s : smokes)
+        {
+            bytes.value(static_cast<std::int64_t>(s.step));
+            bytes.value(static_cast<std::uint64_t>(s.bytes.size()));
+            bytes.raw(s.bytes.data(), s.bytes.size());
+        }
+        _write_block("SMOK", bytes.bytes);
     }
     if (!plots.empty())
     {
@@ -525,6 +553,17 @@ StateRecording::StateRecording(const std::string& file) : file_(file)
             const std::vector<char> bytes = _read(offset, sizeof(std::int64_t));
             drawings_.push_back({offset + bytes.size(), size - bytes.size(),
                                  static_cast<long>(ByteReader(bytes).value<std::int64_t>())});
+        }
+        else if (type == "SMOK")
+        {
+            const std::vector<char> bytes = _read(offset, size);
+            for (ByteReader reader(bytes); !reader.at_end();)
+            {
+                const long step = static_cast<long>(reader.value<std::int64_t>());
+                const std::uint64_t length = reader.value<std::uint64_t>();
+                smokes_.push_back({offset + size - reader.left(), length, step});
+                reader.raw(length);
+            }
         }
         else if (type == "STEP")
         {
@@ -711,6 +750,18 @@ int StateRecording::drawings_index(const long& step) const
 std::vector<char> StateRecording::drawings(const int& index) const
 {
     return _read(drawings_[index].offset, drawings_[index].size);
+}
+
+int StateRecording::smokes_index(const long& step) const
+{
+    const auto next = std::upper_bound(smokes_.begin(), smokes_.end(), step,
+                                       [](const long& s, const DrawingsBlock& b) { return s < b.step; });
+    return static_cast<int>(next - smokes_.begin()) - 1;
+}
+
+std::vector<char> StateRecording::smokes(const int& index) const
+{
+    return _read(smokes_[index].offset, smokes_[index].size);
 }
 
 //--------------------------------------------------------------------------------------------------

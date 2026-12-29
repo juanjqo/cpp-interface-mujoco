@@ -478,7 +478,7 @@ public:
     // What the program draws (the reference frames, the trajectories and the harnesses) changed, or only the poses of
     // the frames. And the last versions in the recording, protected by physics_mutex_.
     std::atomic<long> drawings_version_{0}, frame_poses_version_{0};
-    long recorded_drawings_ = -1, recorded_frame_poses_ = -1;
+    long recorded_drawings_ = -1, recorded_frame_poses_ = -1, recorded_smokes_ = -1;  // their versions
 
     // The recording that is replayed instead of simulating (load_state_recording()). The main thread changes the pointer,
     // with physics_mutex_, which protects all of them.
@@ -487,6 +487,8 @@ public:
     mjData* replay_data_ = nullptr;     // where the plots and the trails of the last seconds are computed
     double anchor_replay_step_ = 0;     // as anchor_simulation_time_
     int replay_drawings_ = -1;          // the ones shown
+    int replay_smokes_ = -1;           // the same with the smokes
+    std::atomic<bool> replay_has_particles_{false};
     steady_clock::time_point last_replay_history_;
     steady_clock::duration replay_history_time_{};  // how long it took
     std::atomic<bool> replaying_{false};
@@ -495,7 +497,7 @@ public:
     std::atomic<double> replay_speed_{1};
     std::atomic<double> replay_timestep_{0};
     // The names that are of the recording: those of the program are ignored
-    struct ReplayNames { std::set<std::string> frames, trajectories, plots; };
+    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes; };
     ReplayNames replay_names_;
     std::mutex replay_names_mutex_;  // a leaf
 
@@ -809,6 +811,7 @@ public:
     bool preview_view_chosen_{false};  // with set_view_option(). Otherwise, it is shown in the editor.
 
     Particles particles_;  // the smoke and the sparks
+    ParticlePainter particle_painter_;  // of the window
 
     std::mutex trajectories_mutex_;  // the trails grow in the physics thread while the viewer draws them
 
@@ -885,7 +888,7 @@ public:
     {
         if (!cameras_)
         {
-            auto cameras = std::make_unique<CameraRenderer>(display_ == DISPLAY::WINDOW, m_, d_, physics_mutex_);
+            auto cameras = std::make_unique<CameraRenderer>(display_ == DISPLAY::WINDOW, m_, d_, physics_mutex_, particles_);
             cameras->set_filament(image_renderer_ == RENDERER::FILAMENT ? filament_.get() : nullptr);
             std::lock_guard<std::mutex> lock(viewer_mutex_);  // the viewer reads the images of the camera windows
             cameras_ = std::move(cameras);
@@ -1024,7 +1027,7 @@ public:
             // mjr_freeContext releases OpenGL resources, so it needs this window's context
             glfwMakeContextCurrent(window_);
             mjr_freeContext(&con_);
-            particles_.free_textures();
+            particle_painter_.free_texture();
         }
         mjv_freeScene(&scn_);
     }
@@ -1174,6 +1177,7 @@ public:
         }
         if (!same_model)
             particles_.update_sources([](const Particles::Smoke& smoke) { return smoke.source == TRAIL_SOURCE::REFERENCE_FRAME; });
+        particles_.clear(d_->time);
         xfrc_before_wrenches_.assign(6 * m_->nbody, 0);
         max_steps_per_tick_ = max_steps_per_tick(m_->opt.timestep);
         xml_model_ = xml_model;
@@ -1241,6 +1245,7 @@ public:
             // update body/site poses, etc. to match the reset state
             mj_forward(m_, d_);
             _clear_trails();  // without a line from the last positions to the initial ones
+            particles_.clear(d_->time);
             signals_.clear();
             // The reset sets the time and the controls: keep real time from the new time, and drop
             // the commands written before the reset
@@ -1376,6 +1381,7 @@ public:
             _record_event(RecordedEvent::Type::CLEAR);
             drawings_version_++;  // the harnesses
             _clear_trails();  // as in reset(): the time and the positions jump
+            particles_.clear(d_->time);
             signals_.clear();
             _anchor_real_time();
 
@@ -2601,6 +2607,7 @@ public:
             std::vector<mjtNum> harness_points(3 * harnesses.size(), 0);
             std::vector<CenterOfMassMarker> centers_of_mass;
             std::vector<SupportPolygonMarker> support_polygons;
+            ParticleSnapshot particles;
             {
                 std::lock_guard<std::mutex> physics_lock(physics_mutex_);
                 centers_of_mass = _get_center_of_mass_markers();
@@ -2628,18 +2635,7 @@ public:
                 }
 #endif
                 simulation_time = d_->time;
-                particles_.update(m_, d_, [&](const Particles::Smoke& smoke) -> const mjtNum* {
-                    if (smoke.source == TRAIL_SOURCE::REFERENCE_FRAME)
-                    {
-                        for (const auto& [name, frame] : frames)
-                            if (name == smoke.source_name)
-                                return frame.pos;
-                        return nullptr;
-                    }
-                    const bool is_body = smoke.source == TRAIL_SOURCE::BODY;
-                    const int id = mj_name2id(m_, is_body ? mjOBJ_BODY : mjOBJ_SITE, smoke.source_name.c_str());
-                    return id < 0 ? nullptr : (is_body ? d_->xpos : d_->site_xpos) + 3 * id;
-                });
+                particles = particles_.snapshot(d_->time);
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
                         _harness_point(harnesses[i].second, harness_points.data() + 3 * i);
@@ -2694,7 +2690,7 @@ public:
                 _draw_polylines(polylines);
                 draw_support_polygons(scn_, support_polygons);
                 draw_centers_of_mass(scn_, centers_of_mass);
-                particles_.draw(scn_);
+                particle_painter_.draw(scn_, particles);
                 _read_window(capture, CAPTURE_AREA::VIEW_3D, rect);
             };
 
@@ -2766,7 +2762,7 @@ public:
                 _joint(gui->joint_input());
                 _harness(gui->harness_input());
                 _trajectory_input(gui->trajectory_input());
-                if (gui->smoke_input().changed)
+                if (gui->smoke_input().changed && !_is_replayed(&ReplayNames::smokes, gui->smoke_input().name))
                     particles_.set_smoke_intensity(gui->smoke_input().name, gui->smoke_input().intensity);
                 _camera_input(gui->camera_input());
                 if (gui->plots_changed())
@@ -5862,9 +5858,38 @@ public:
         avg_computation_time_microseconds_ = (1.0/N)*computation_time_ + ((N-1.0)/N)*avg_computation_time_microseconds_;
     }
 
+    /**
+     * @brief _step_particles advances the smoke and the sparks to the time of the data. The caller must hold physics_mutex_.
+     */
+    void _step_particles(const mjData* d, const double& max_elapsed = 0.5)
+    {
+        particles_.step(m_, d, [&](const Particles::Smoke& smoke, Particles::Vector& position) {
+            const mjtNum* p = nullptr;
+            std::unique_lock<std::mutex> lock(reference_frames_mutex_, std::defer_lock);
+            if (smoke.source == TRAIL_SOURCE::REFERENCE_FRAME)
+            {
+                lock.lock();
+                const auto it = reference_frames_.find(smoke.source_name);
+                if (it != reference_frames_.end())
+                    p = it->second.pos;
+            }
+            else
+            {
+                const bool is_body = smoke.source == TRAIL_SOURCE::BODY;
+                const int id = mj_name2id(m_, is_body ? mjOBJ_BODY : mjOBJ_SITE, smoke.source_name.c_str());
+                if (id >= 0)
+                    p = (is_body ? d->xpos : d->site_xpos) + 3 * id;
+            }
+            if (p)
+                std::copy_n(p, 3, position.begin());
+            return p != nullptr;
+        }, max_elapsed);
+    }
+
     void _finish_step()
     {
         _update_trails();
+        _step_particles(d_);
         messages_.set_simulation_time(d_->time);
     }
 
@@ -6118,7 +6143,7 @@ public:
 
         std::lock_guard<std::mutex> lock(physics_mutex_);
         auto recorder = std::make_shared<StateRecorder>(file, m_, std::move(model));
-        recorded_drawings_ = recorded_frame_poses_ = -1;
+        recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = -1;
         std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
         state_recorder_ = std::move(recorder);
         state_recording_error_.clear();
@@ -6254,6 +6279,27 @@ public:
      */
     void _record_drawings()
     {
+        const long smokes_version = particles_.version();
+        if (recorded_smokes_ != smokes_version)
+        {
+            const std::map<std::string, Particles::Smoke> smokes = particles_.smokes();
+            if (!smokes.empty() || recorded_smokes_ >= 0)
+            {
+                ByteWriter w;
+                w.value(static_cast<std::uint64_t>(smokes.size()));
+                for (const auto& [name, smoke] : smokes)
+                {
+                    w.text(name);
+                    w.value(static_cast<std::int32_t>(smoke.source));
+                    w.text(smoke.source_name);
+                    for (const float v : {smoke.intensity, smoke.size, smoke.duration, smoke.rgb[0], smoke.rgb[1], smoke.rgb[2]})
+                        w.value(v);
+                    w.value(static_cast<std::uint8_t>(smoke.enabled));
+                }
+                state_recorder_->add_smokes(std::move(w.bytes));
+                recorded_smokes_ = smokes_version;
+            }
+        }
         const long drawings = drawings_version_, poses = frame_poses_version_;
         if (recorded_drawings_ != drawings)
         {
@@ -6366,11 +6412,17 @@ public:
         {
             std::lock_guard<std::mutex> names_lock(replay_names_mutex_);
             replay_names_.plots.insert(recording->plots().begin(), recording->plots().end());
+            // Of the whole recording: those of the program with the same names do not appear before their time
+            for (int i = recording->smokes_index(recording->steps()); i >= 0; i--)
+                for (const auto& [name, smoke] : _read_smokes(*recording, i))
+                    replay_names_.smokes.insert(name);
         }
+        replay_smokes_ = -2;  // none was applied yet
         replay_ = std::move(recording);
         replay_layout_ = std::make_unique<RowLayout>(m_);
         replay_steps_ = replay_->steps();
         replay_timestep_ = replay_->timestep();
+        replay_has_particles_ = replay_->has_particles();
         replay_speed_ = 1;
         replay_notice_ = false;
         replaying_ = true;
@@ -6390,7 +6442,8 @@ public:
             mj_deleteData(replay_data_);
         replay_data_ = nullptr;
         replay_step_ = replay_steps_ = 0;
-        replay_drawings_ = -1;
+        replay_drawings_ = replay_smokes_ = -1;
+        replay_has_particles_ = false;
         std::lock_guard<std::mutex> lock(replay_names_mutex_);
         replay_names_ = ReplayNames();
     }
@@ -6465,14 +6518,59 @@ public:
         _finish_step();
         replay_step_++;
         _apply_replay_drawings(replay_step_);
-        _apply_replay_events(replay_step_, true);
+        _apply_replay_smokes(replay_step_);
+        _apply_replay_events(replay_step_, true, true);
+    }
+
+    // The time of the simulation after some steps of the recording: the state starts with it
+    double _replay_time(const long& step)
+    {
+        return step < replay_steps_ ? replay_->row(step)[0] : replay_->row(replay_steps_ - 1)[0] + replay_timestep_;
+    }
+
+    /**
+     * @brief _apply_replay_smokes puts the smokes that the program had after some steps, if they are not there yet. The caller
+     *        must hold physics_mutex_.
+     */
+    void _apply_replay_smokes(const long& step)
+    {
+        const int index = replay_->smokes_index(step);
+        if (index == replay_smokes_)
+            return;
+        replay_smokes_ = index;
+        std::set<std::string> names;
+        {
+            std::lock_guard<std::mutex> lock(replay_names_mutex_);
+            names = replay_names_.smokes;
+        }
+        particles_.replace_smokes(names, _read_smokes(*replay_, index));
+    }
+
+    static std::map<std::string, Particles::Smoke> _read_smokes(const StateRecording& recording, const int& index)
+    {
+        std::map<std::string, Particles::Smoke> smokes;
+        if (index < 0)
+            return smokes;
+        const std::vector<char> bytes = recording.smokes(index);
+        ByteReader r(bytes);
+        for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
+        {
+            Particles::Smoke& smoke = smokes[r.text()];
+            smoke.source = static_cast<TRAIL_SOURCE>(r.value<std::int32_t>());
+            smoke.source_name = r.text();
+            for (float* v : {&smoke.intensity, &smoke.size, &smoke.duration, &smoke.rgb[0], &smoke.rgb[1], &smoke.rgb[2]})
+                *v = r.value<float>();
+            smoke.enabled = r.value<std::uint8_t>() != 0;
+        }
+        return smokes;
     }
 
     /**
      * @brief _apply_replay_events does what the program did after some steps. The caller must hold physics_mutex_.
      * @param with_messages False to go through the past again
+     * @param with_sparks False if they went out before what will be shown
      */
-    void _apply_replay_events(const long& step, const bool& with_messages)
+    void _apply_replay_events(const long& step, const bool& with_messages, const bool& with_sparks)
     {
         for (const RecordedEvent* e : replay_->events(step))
         {
@@ -6482,6 +6580,15 @@ public:
             case RecordedEvent::Type::CLEAR:
                 signals_.clear();
                 _clear_trails();
+                particles_.clear(_replay_time(step));
+                break;
+            case RecordedEvent::Type::SPARKS:
+                if (with_sparks)
+                {
+                    const auto position = reader.value<Particles::Vector>(), direction = reader.value<Particles::Vector>();
+                    const float intensity = reader.value<float>(), speed = reader.value<float>();
+                    particles_.emit_sparks(position, direction, intensity, speed, _replay_time(step));
+                }
                 break;
             case RecordedEvent::Type::FRAMES:
                 _set_replay_frames(e->bytes, true);
@@ -6547,6 +6654,7 @@ public:
         }
         ReplayNames now;
         now.plots = before.plots;
+        now.smokes = before.smokes;
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -6627,6 +6735,7 @@ public:
         _apply_replay_drawings(step);
         if (with_history)
             _replay_history(step);
+        _apply_replay_smokes(step);
         _apply_replay_row(d_, replay_->row(std::max(0L, step - 1)));
         messages_.set_simulation_time(d_->time);
         if (step > 0)
@@ -6665,7 +6774,10 @@ public:
         } keep_drawing(*this);
         signals_.clear();
         _clear_trails();
-        bool sampled = false;
+        const long first = std::max(0L, step - std::lround(SECONDS / replay_->timestep()));
+        particles_.clear(_replay_time(first));
+        _apply_replay_smokes(first);
+        bool sampled = replay_has_particles_ || !particles_.smokes().empty();
         {
             std::lock_guard<std::mutex> lock(trajectories_mutex_);
             _for_each_trajectory([&](const Trajectory& t) { sampled = sampled || t.is_trail; });
@@ -6675,7 +6787,6 @@ public:
 #endif
         if (!sampled && (!signals_.is_enabled() || replay_->plots().empty()))
             return;
-        const long first = std::max(0L, step - std::lround(SECONDS / replay_->timestep()));
         const double samples = std::clamp(MAX_TIME_US / std::max(1.0, avg_computation_time_microseconds_.load()), 20.0, 300.0);
         // A third of the samples are in the last tenth of the time, for the trails of what moves fast
         const double span = static_cast<double>(step - first);
@@ -6686,11 +6797,13 @@ public:
         std::map<std::string, std::pair<long, std::vector<double>>> sampled_trails;
         for (long k = first; k <= step; k++)
         {
-            _apply_replay_events(k, false);
+            _apply_replay_smokes(k);
+            _apply_replay_events(k, false, static_cast<double>(step - k) * replay_->timestep() < Particles::SPARKS_LAST);
             if (!sampled || k == step || (step - k) % (k >= recent ? recent_stride : stride) != 0)
                 continue;
             _apply_replay_row(replay_data_, replay_->row(k));
             mj_forward(m_, replay_data_);
+            _step_particles(replay_data_, SECONDS);
 #ifdef MUJOCO_STAGE_HAS_GUI
             _sample_signals(replay_data_, replay_data_->time);
 #endif
@@ -9427,8 +9540,9 @@ static void _check_intensity(const double& intensity, const std::string& functio
  * @param duration How long it takes to vanish, up to 10 s.
  * @param rgb Its color.
  *
- * The smoke does not push anything, goes through the objects, and is not in the images of the cameras. It is removed with its
- * source, and load_model() removes that of the bodies and the sites of the previous model.
+ * The smoke does not push anything, and goes through the objects. The images of the cameras also have it, unless
+ * set_particles_in_cameras() removes it. It is removed with its source, and load_model() removes that of the bodies and the
+ * sites of the previous model.
  *
  * Example usage:
  * @code
@@ -9480,6 +9594,8 @@ void Simulator::add_smoke(const std::string& name,
     smoke.intensity = static_cast<float>(intensity);
     for (int k = 0; k < 3; k++)
         smoke.rgb[k] = static_cast<float>(rgb(k));
+    if (impl_->_is_replayed(&Impl::ReplayNames::smokes, name))
+        return;
     if (!impl_->particles_.add_smoke(name, smoke))
         throw std::invalid_argument(function_name + ". The smoke \"" + name + "\" already exists.");
 }
@@ -9495,6 +9611,8 @@ void Simulator::set_smoke_intensity(const std::string& name, const double& inten
 {
     const std::string function_name = error_msg_layout_ + "set_smoke_intensity";
     _check_intensity(intensity, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::smokes, name))
+        return;
     if (!impl_->particles_.set_smoke_intensity(name, static_cast<float>(intensity)))
         throw std::runtime_error(function_name + ". The smoke \"" + name + "\" does not exist.");
 }
@@ -9517,6 +9635,8 @@ double Simulator::get_smoke_intensity(const std::string& name) const
  */
 void Simulator::set_smoke_enabled(const std::string& name, const bool& flag)
 {
+    if (impl_->_is_replayed(&Impl::ReplayNames::smokes, name))
+        return;
     if (!impl_->particles_.set_smoke_enabled(name, flag))
         throw std::runtime_error(error_msg_layout_ + "set_smoke_enabled. The smoke \"" + name + "\" does not exist.");
 }
@@ -9539,6 +9659,8 @@ bool Simulator::is_smoke_enabled(const std::string& name) const
  */
 void Simulator::remove_smoke(const std::string& name)
 {
+    if (impl_->_is_replayed(&Impl::ReplayNames::smokes, name))
+        return;
     if (!impl_->particles_.remove_smoke(name))
         throw std::runtime_error(error_msg_layout_ + "remove_smoke. The smoke \"" + name + "\" does not exist.");
 }
@@ -9552,7 +9674,22 @@ std::vector<std::string> Simulator::get_smoke_names() const
 }
 
 /**
- * @brief Make sparks jump from a point, only drawn in the viewer
+ * @brief Choose whether the images of the cameras have the smoke and the sparks (the default), as those of a real camera
+ *
+ * The depth never has them, nor the images rendered with Filament (set_image_renderer()).
+ */
+void Simulator::set_particles_in_cameras(const bool& flag)
+{
+    impl_->particles_.in_cameras = flag;
+}
+
+bool Simulator::are_particles_in_cameras() const
+{
+    return impl_->particles_.in_cameras;
+}
+
+/**
+ * @brief Make sparks jump from a point, only drawn
  * @param position Where they start, in the world (a pure quaternion).
  * @param direction Where they go, more or less (a pure quaternion, of any length).
  * @param intensity How many (100 with 1), how thick they are, and the size of the flash, from 0 (nothing) to 1.
@@ -9582,7 +9719,19 @@ void Simulator::emit_sparks(const DQ& position, const DQ& direction, const doubl
     auto to_float = [](const VectorXd& a) {
         return Particles::Vector{static_cast<float>(a(0)), static_cast<float>(a(1)), static_cast<float>(a(2))};
     };
-    impl_->particles_.emit_sparks(to_float(p), to_float(v.normalized()), static_cast<float>(intensity), static_cast<float>(speed));
+    if (impl_->replay_has_particles_)  // the recording has its sparks
+        return;
+    const Particles::Vector point = to_float(p), towards = to_float(v.normalized());
+    impl_->particles_.emit_sparks(point, towards, static_cast<float>(intensity), static_cast<float>(speed));
+    if (const auto recorder = impl_->_state_recorder())
+    {
+        ByteWriter w;
+        w.value(point);
+        w.value(towards);
+        w.value(static_cast<float>(intensity));
+        w.value(static_cast<float>(speed));
+        recorder->add_event(RecordedEvent::Type::SPARKS, w.bytes.data(), w.bytes.size());
+    }
 }
 
 /**

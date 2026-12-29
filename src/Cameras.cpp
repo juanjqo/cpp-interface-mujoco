@@ -35,8 +35,9 @@ constexpr double max_rate_hz = 1.0 / tick_period;
 constexpr int max_scene_geoms = 10000;
 }
 
-CameraRenderer::CameraRenderer(const bool& window_mode, mjModel* const& m, mjData* const& d, std::mutex& physics_mutex)
-    : window_mode_(window_mode), m_(m), d_(d), physics_mutex_(physics_mutex)
+CameraRenderer::CameraRenderer(const bool& window_mode, mjModel* const& m, mjData* const& d, std::mutex& physics_mutex,
+                               Particles& particles)
+    : window_mode_(window_mode), m_(m), d_(d), physics_mutex_(physics_mutex), particles_(particles)
 {
     mjv_defaultOption(&option_);
     std::fill(option_.sitegroup, option_.sitegroup + mjNGROUP, 0);  // no sites (e.g., sensors)
@@ -49,7 +50,10 @@ CameraRenderer::~CameraRenderer()
     for (auto& [name, camera] : cameras_)
         mjv_freeScene(&camera.scene);
     if (gpu_created_ && !_context_is_lost())
-        _with_context([&]() { mjr_freeContext(&gpu_); });
+        _with_context([&]() {
+            mjr_freeContext(&gpu_);
+            particle_painter_.free_texture();
+        });
     _destroy_context();
 }
 
@@ -238,6 +242,7 @@ void CameraRenderer::_make_gpu_resources(const bool& rebuild)
     if (_context_is_lost())
     {
         mjr_defaultContext(&gpu_);  // its resources were lost with it
+        particle_painter_.forget_texture();
         gpu_created_ = false;
         _destroy_context();
         _create_context();
@@ -544,6 +549,7 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
     std::unique_ptr<FilamentRenderer::Shot> shot;
 #endif
+    ParticleSnapshot particles;
     {
         std::lock_guard<std::mutex> lock(physics_mutex_);
         if (with_opengl)
@@ -553,6 +559,8 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
             shot = filament_->take_shot(d_, option_, camera.camera);
 #endif
         time = d_->time;
+        if (!filament_ && particles_.in_cameras)
+            particles = particles_.snapshot(time);
     }
     std::vector<unsigned char> filament_rgb;  // rows from top to bottom
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
@@ -573,6 +581,7 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
         const mjrRect viewport = {0, 0, camera.width, camera.height};
         mjr_setBuffer(mjFB_OFFSCREEN, &gpu_);
         mjr_render(viewport, &camera.scene, &gpu_);
+        particle_painter_.draw(camera.scene, particles);
         mjr_readPixels(filament_ ? nullptr : camera.rgb.data(),
                        camera.settings.with_depth ? camera.depth.data() : nullptr, viewport, &gpu_);
     }
