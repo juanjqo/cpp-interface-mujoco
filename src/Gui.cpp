@@ -8406,7 +8406,7 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
     const float margin = 12 * content_scale_;
     const ImVec2 size = ImVec2(60, 100) * content_scale_;
     const ImVec2 view(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
-    if (!show_assistant_ || view.x < 5 * size.x || view.y < 2.5f * size.y)
+    if (!show_assistant_ || view.x < 5 * size.x || view.y < 2 * size.y)
         return;
 
     const Assistant::Tip tip = assistant_.tip();
@@ -8415,7 +8415,11 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
                                                     : "Cappy has a message: click to read it";
     const double time = ImGui::GetTime();
     const float room = 10 * content_scale_;  // for its jump
-    const ImVec2 corner(view_rect[0] + margin, view_rect[3] - margin - size.y);
+    ImVec2 corner(view_rect[0] + margin, view_rect[3] - margin - size.y);
+    // In a view that is not very high, it is at the right of the toolbar
+    const ImGuiWindow* tools = ImGui::FindWindowByName("##viewport_toolbar");
+    if (tools && tools->WasActive && tools->Pos.y + tools->Size.y > corner.y - room)
+        corner.x = std::max(corner.x, tools->Pos.x + tools->Size.x + 0.5f * margin);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing
                              | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
     if (!library_drag_.object.empty())

@@ -375,6 +375,8 @@ Cappy is a capybara in the bottom-left corner of the 3D view of the editor:
   error. A click on the cloud opens it again, and then it is closed on its own.
 - A click on Cappy gives another tip, which is also closed on its own. While the mouse is over the text, it stays.
 
+It is not shown while the 3D view is too small for it.
+
 **Hide Cappy** hides it for good, and **View > Cappy, the assistant** shows it again. `mujoco_stage_editor` remembers it, and which tips it
 gave, in the same file as the recent files.
 
@@ -398,6 +400,8 @@ The type chooses the capybara: with a notebook for `INFO`, and with a warning si
 ```cpp
 sim.show_assistant_message("The energy is conserved", Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON);
 ```
+
+Among the [examples](examples.md), `solar_system`, `sun_earth_moon`, `tennis_racket`, `free_flying_robot` and `gui` use it.
 
 The message is also in the [Messages](#messages) panel, so it is not lost if Cappy is hidden. As `log_message()`, it can be called from any
 thread and in each iteration of a controller: Cappy says it once, and again only if it stops for some seconds.
