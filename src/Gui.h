@@ -21,6 +21,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <set>
 #include <string>
 #include <vector>
+#include "Assistant.h"
 #include "mujoco/mujoco.h"
 #include "mujoco_stage/SceneBuilder.h"
 #include "ElementValues.h"
@@ -486,6 +487,11 @@ public:
     void deselect();
     bool& panel(const Simulator::PANEL& panel);  // whether it is shown
     void reset_panels();
+    // The assistant (PANEL::ASSISTANT)
+    void next_tip();
+    void close_tip() { assistant_.close(); }
+    std::string tip() const { return show_assistant_ ? assistant_.tip().text : ""; }
+    std::vector<std::string> take_seen_tips();  // main thread: those that it gave on its own, to keep them
     void read_library_folder(const std::string& folder);  // again, if it was already read
     void set_editor(const bool& flag);  // whether the Library panel is shown at first, and with reset_panels()
     // The Plots panel. The signals of the program are hidden instead of removed, since their samples keep coming.
@@ -706,6 +712,14 @@ private:
     bool show_physics_ = false;
     std::optional<double> edited_timestep_;  // in ms, while it is edited in the Physics panel
     bool show_about_ = false;
+
+    // The assistant
+    bool show_assistant_ = false;
+    Assistant assistant_;
+    bool assistant_read_ = false;          // the mouse is over what it says
+    long assistant_message_ = 0;           // the last one of messages_ that it read
+    int assistant_image_ = -1;             // in the texture of the fonts, as logo_
+    std::vector<std::string> seen_tips_;   // see take_seen_tips() (requests_mutex_)
 
     // The Library panel
     struct LibraryItem
@@ -947,7 +961,12 @@ private:
     bool _draw_plot(const mjModel* m, const Plot& plot, const float& width, const float& height, bool& hovered);
     void _profiler_chart(const float& height, const double& mean);
     void _about_window();
+    // Puts an image in the texture of the fonts the first time (id is then -1), and draws a part of it, in pixels
+    void _draw_embedded(int& id, const unsigned char* pixels, const int& width, const int& height, const float part[4],
+                        const float corner[2], const float size[2]);
     void _draw_logo(const float& size);
+    void _update_assistant(const Frame& frame);
+    void _assistant(const Frame& frame, const float view_rect[4]);
     void _camera_windows(const Frame& frame, const float view_rect[4]);
     void _camera_window(const Frame& frame, const std::string& name, CameraWindow& window, const float corner[2],
                         const float default_size[2]);

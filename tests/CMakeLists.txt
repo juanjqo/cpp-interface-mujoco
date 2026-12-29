@@ -219,7 +219,10 @@ set(TESTS
     large_scene_in_window
     window_functions_without_window
     gui_functions_in_window
+    assistant_tips
+    assistant_explains_errors
     library_panel_in_window
+    assistant_in_window
     physics_panel_in_window
     library_folders_in_window
     library_robots_in_window
@@ -275,6 +278,7 @@ set_tests_properties(
     large_scene_in_window
     gui_functions_in_window
     library_panel_in_window
+    assistant_in_window
     physics_panel_in_window
     library_folders_in_window
     library_robots_in_window

@@ -114,14 +114,15 @@ MessageLog::~MessageLog()
         mju_setLogHandler(current);  // the program set another one since then, which may call this one
 }
 
-void MessageLog::add(const MESSAGE& type, const std::string& text, const std::string& details, const bool& only_new)
+void MessageLog::add(const MESSAGE& type, const std::string& text, const std::string& details, const bool& only_new,
+                     const bool& for_assistant)
 {
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(mutex_);
     std::size_t after = 0;
     for (auto it = entries_.rbegin(); it != entries_.rend() && (only_new || after < MAX_BETWEEN); ++it, ++after)
     {
-        if (it->type != type || it->text != text || it->details != details)
+        if (it->type != type || it->text != text || it->details != details || it->for_assistant != for_assistant)
             continue;
         if (only_new)
             return;
@@ -136,6 +137,7 @@ void MessageLog::add(const MESSAGE& type, const std::string& text, const std::st
     entry.type = type;
     entry.text = text;
     entry.details = details;
+    entry.for_assistant = for_assistant;
     entry.time = simulation_time_;
     entry.id = ++last_id_;
     entry.clock = std::chrono::system_clock::now();

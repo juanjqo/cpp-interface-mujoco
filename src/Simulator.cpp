@@ -5371,6 +5371,8 @@ public:
                     gui_->show_message(call.error, e.what(), true);
                 }
             }
+            for (const std::string& tip : gui_->take_seen_tips())
+                file_history_.add_tip(tip);
             _run_gui_capture(gui_->take_capture_request());
             _run_scene_edits();
             _run_file_request(gui_->take_file_request());
@@ -6131,6 +6133,21 @@ public:
             _report(MESSAGE::FAILURE, state_recording_error_);
         else if (!reason.empty())
             _report(MESSAGE::WARNING, "The recording of the simulation ended, since " + reason + ".");
+    }
+
+    /**
+     * @brief _log_message keeps a message of the program, also in the recording of the simulation.
+     */
+    void _log_message(const std::string& text, const MESSAGE& type, const bool& for_assistant)
+    {
+        messages_.add(type, text, "", false, for_assistant);
+        if (const auto recorder = _state_recorder())
+        {
+            ByteWriter bytes;
+            bytes.value(static_cast<std::int32_t>(type));
+            bytes.text(text);
+            recorder->add_event(RecordedEvent::Type::MESSAGE, bytes.bytes.data(), bytes.bytes.size());
+        }
     }
 
     void _report(const MESSAGE& type, const std::string& text)
@@ -11177,7 +11194,8 @@ void Simulator::set_file_history(const std::string& file)
  * @param flag true to show it.
  *
  * Call it after load_model(), which opens the window. Without the GUI (see is_gui_enabled()) it has no effect, and PANEL::PHYSICS is
- * only shown in an editor (see set_editor_enabled()).
+ * only shown in an editor (see set_editor_enabled()). An editor remembers whether PANEL::ASSISTANT is shown, also in the next programs
+ * with the same file of set_file_history().
  * @throws std::runtime_error If no model is loaded
  */
 void Simulator::set_panel_visible([[maybe_unused]] const PANEL& panel, [[maybe_unused]] const bool& flag)
@@ -11187,7 +11205,89 @@ void Simulator::set_panel_visible([[maybe_unused]] const PANEL& panel, [[maybe_u
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_ && (panel != PANEL::PHYSICS || impl_->editor_enabled_))
         impl_->gui_->panel(panel) = flag;
+    if (impl_->gui_ && panel == PANEL::ASSISTANT && impl_->editor_enabled_)
+        impl_->file_history_.set_assistant(flag);
 #endif
+}
+
+/**
+ * @brief Make Cappy, the assistant of the GUI, say something, e.g., when an event happens in the program
+ * @param text The message.
+ * @param type INFO, or WARNING and FAILURE, with which it shows a warning sign.
+ *
+ * The message is also in the Messages panel, as those of log_message(), so it is not lost if Cappy is not shown, or in HEADLESS mode.
+ * Cappy is not shown unless the program asks for it (see set_panel_visible() and PANEL::ASSISTANT): this function does not do it.
+ *
+ * It replaces what Cappy was saying. After some seconds, it shrinks to a small cloud, which stays until the user opens it. The next
+ * message replaces it too.
+ *
+ * It can be called from any thread, and in each iteration of a controller: as with log_message(), a message that is repeated is
+ * counted, and Cappy does not say it again until it stops for some seconds. For that, do not write numbers that change in the text.
+ *
+ * Example usage:
+ * @code
+ * sim.load_model("scene.xml");
+ * sim.set_panel_visible(Simulator::PANEL::ASSISTANT, true);
+ * ...
+ * if (distance < 0.05)
+ *     sim.show_assistant_message("The robot is very close to the wall", Simulator::MESSAGE::WARNING);
+ * @endcode
+ *
+ * @throws std::invalid_argument If the text is empty
+ */
+void Simulator::show_assistant_message(const std::string& text, const MESSAGE& type)
+{
+    if (text.empty())
+        throw std::invalid_argument("Bad call in Simulator::show_assistant_message. The text is empty.");
+    impl_->_log_message(text, type, true);
+}
+
+/**
+ * @brief Ask Cappy, the assistant of the GUI, for another tip, as a click on it. The first ones are about what the user is doing.
+ *        If what it says is shrunk to a small cloud, it opens it instead.
+ *
+ * It has no effect if it is not shown (see set_panel_visible() and PANEL::ASSISTANT). On its own, Cappy gives each tip only once, and
+ * explains some errors of MuJoCo. Those shrink to a cloud after some seconds. What
+ * the user asks for, or opens, is closed instead.
+ *
+ * Example usage:
+ * @code
+ * sim.set_panel_visible(Simulator::PANEL::ASSISTANT, true);  // an editor shows it at first
+ * sim.show_assistant_tip();
+ * @endcode
+ */
+void Simulator::show_assistant_tip()
+{
+#ifdef MUJOCO_STAGE_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->next_tip();
+#endif
+}
+
+/**
+ * @brief Close the tip of the assistant of the GUI, if there is one. Cappy stays there: to hide it, see set_panel_visible().
+ */
+void Simulator::close_assistant_tip()
+{
+#ifdef MUJOCO_STAGE_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->close_tip();
+#endif
+}
+
+/**
+ * @brief What the assistant of the GUI is saying now, also while it is shrunk to a cloud. Empty if it says nothing, or if it is not shown.
+ */
+std::string Simulator::get_assistant_tip() const
+{
+#ifdef MUJOCO_STAGE_HAS_GUI
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        return impl_->gui_->tip();
+#endif
+    return "";
 }
 
 /**
@@ -11228,14 +11328,7 @@ bool Simulator::is_panel_visible([[maybe_unused]] const PANEL& panel) const
  */
 void Simulator::log_message(const std::string& text, const MESSAGE& type)
 {
-    impl_->messages_.add(type, text);
-    if (const auto recorder = impl_->_state_recorder())
-    {
-        ByteWriter bytes;
-        bytes.value(static_cast<std::int32_t>(type));
-        bytes.text(text);
-        recorder->add_event(RecordedEvent::Type::MESSAGE, bytes.bytes.data(), bytes.bytes.size());
-    }
+    impl_->_log_message(text, type, false);
 }
 
 /**

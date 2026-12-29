@@ -31,6 +31,7 @@ ffmpeg (it is skipped without it).
 #include "mujoco_stage/robots/UMIRobot.h"
 #endif
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
+#include "Assistant.h"  // internal: when the assistant of the GUI speaks
 #include "Cursors.h"  // internal: those that move and rotate the camera
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
@@ -8918,6 +8919,256 @@ static void library_panel_in_window()
     CHECK(glfw_errors == 0);
 }
 
+// When the assistant speaks, without its drawing
+static void assistant_tips()
+{
+    Assistant assistant;
+    Assistant::Situation now;
+    auto advance = [&](const double& seconds) {  // as the frames of the window
+        for (const double end = now.now + seconds; now.now < end; now.now += 0.1)
+            assistant.update(now);
+    };
+    auto says = [&](const std::string& id) { return assistant.tip().id == id && assistant.tip().text.empty() == id.empty(); };
+
+    // Not at once, nor while the user is busy
+    advance(1);
+    CHECK(says(""));
+    now.busy = true;
+    advance(10);
+    CHECK(says(""));
+    now.busy = false;
+    advance(0.5);
+    CHECK(says("empty_scene"));
+    CHECK(assistant.seen().count("empty_scene") == 1);
+    // It goes away when the user does it, and the next one waits
+    now.bodies = now.added = 1;
+    advance(0.5);
+    CHECK(says(""));
+    advance(30);
+    CHECK(says(""));
+    advance(20);
+    CHECK(says("play"));
+    // When there was time to read it, it shrinks. Not while the mouse is over it
+    CHECK(!assistant.is_shrunk());
+    now.reading = true;
+    advance(30);
+    CHECK(!assistant.is_shrunk());
+    now.reading = false;
+    advance(4);
+    CHECK(!assistant.is_shrunk());
+    advance(7);
+    CHECK(says("play") && assistant.is_shrunk());
+    // A click opens it, and it is closed when there was time to read it again
+    assistant.click();
+    advance(4);
+    CHECK(says("play") && !assistant.is_shrunk());
+    now.reading = true;
+    advance(30);
+    CHECK(says("play"));
+    now.reading = false;
+    advance(11);
+    CHECK(says("") && !assistant.is_shrunk());
+    // It is not said again
+    now.bodies = now.added = 0;
+    advance(200);
+    CHECK(says(""));
+
+    // An error is explained at once, but not many times
+    const std::string unstable = "Nan, Inf or huge value in QACC at DOF 0. The simulation is unstable.";
+    assistant.explain("Another error");
+    CHECK(says(""));
+    assistant.explain(unstable);
+    CHECK(says("unstable") && assistant.tip().pose == Assistant::POSE::WARNING);
+    advance(11);
+    CHECK(says("unstable") && assistant.is_shrunk());
+    assistant.close();
+    advance(1);
+    assistant.explain(unstable);
+    CHECK(says("") && !assistant.is_shrunk());
+    advance(Assistant::WAIT + 1);
+    assistant.explain(unstable);
+    CHECK(says("unstable"));
+
+    // An error replaces a tip, also a shrunk one, and what is shrunk goes away when it is not needed
+    Assistant another;
+    Assistant::Situation empty;
+    for (; empty.now < 20; empty.now += 0.1)
+        another.update(empty);
+    CHECK(another.tip().id == "empty_scene" && another.is_shrunk());
+    another.explain(unstable);
+    CHECK(another.tip().id == "unstable" && !another.is_shrunk());
+    Assistant shrunk;
+    for (empty.now = 0; empty.now < 20; empty.now += 0.1)
+        shrunk.update(empty);
+    CHECK(shrunk.is_shrunk());
+    empty.bodies = 1;
+    shrunk.update(empty);
+    CHECK(shrunk.tip().text.empty() && !shrunk.is_shrunk());
+
+    // Those that the user asks for: first, about what they are doing. They are closed on their own too, and none is repeated before the others
+    assistant.close();
+    assistant.next();
+    CHECK(says("empty_scene"));
+    advance(4);
+    CHECK(says("empty_scene") && !assistant.is_shrunk());
+    advance(7);
+    CHECK(says("") && !assistant.is_shrunk());
+    assistant = Assistant();
+    assistant.update(now);
+    assistant.next();
+    std::set<std::string> given;
+    while (given.insert(assistant.tip().id).second)
+        assistant.next();
+    CHECK(given.size() > 5);
+    CHECK(says("empty_scene"));
+
+    // Those of another program are not said either
+    Assistant other;
+    other.set_seen({"empty_scene"});
+    now = Assistant::Situation();
+    for (now.now = 0; now.now < 20; now.now += 0.1)
+        other.update(now);
+    CHECK(other.tip().text.empty());
+}
+
+// It can explain the errors that MuJoCo gives now
+static void assistant_explains_errors()
+{
+    const std::map<std::string, std::string> models = {
+        {"no_mass", "<worldbody><body><freejoint/></body></worldbody>"},
+        {"inertia", "<worldbody><body><freejoint/><inertial pos='0 0 0' mass='1' diaginertia='1 1 9'/></body></worldbody>"},
+        {"repeated_name", "<worldbody><body name='a'/><body name='a'/></worldbody>"},
+        {"missing_file", "<asset><mesh file='none.stl'/></asset>"},
+        {"schema", "<worldbody><bodi/></worldbody>"},
+        {"xml", "<worldbody><body></worldbody>"},
+        {"actuator", "<actuator><motor joint='none'/></actuator>"},
+    };
+    for (const auto& [id, xml] : models)
+    {
+        std::string error;
+        try
+        {
+            Simulator mi(HEADLESS);
+            mi.load_model(Model{"model.xml", "<mujoco>" + xml + "</mujoco>", {}});
+        }
+        catch (const std::exception& e)
+        {
+            error = e.what();
+        }
+        CHECK(!error.empty());
+        Assistant assistant;
+        assistant.explain(error);
+        CHECK(assistant.tip().id == id);
+    }
+}
+
+// The assistant of the GUI, and what an editor remembers of it
+static void assistant_in_window()
+{
+    using PANEL = Simulator::PANEL;
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    const TestDirectory folder("mujoco_stage_test_assistant");
+    const std::string history = (folder.path / "files.txt").string();
+    SceneBuilder scene("assistant");
+    scene.add_floor();
+    const Model model = scene.build();
+    {
+        // A program does not have it, unless it asks for it
+        Simulator mi;
+        mi.show_assistant_tip();
+        CHECK(mi.get_assistant_tip().empty());
+        mi.load_model(model);
+        CHECK(!mi.is_panel_visible(PANEL::ASSISTANT));
+        mi.show_assistant_tip();
+        CHECK(mi.get_assistant_tip().empty());
+        mi.set_panel_visible(PANEL::ASSISTANT, true);
+        show_for(mi, 0.1);
+        mi.show_assistant_tip();
+        const std::string tip = mi.get_assistant_tip();
+        CHECK(!tip.empty());
+        show_for(mi, 0.1);
+        CHECK(mi.get_assistant_tip() == tip);
+        mi.show_assistant_tip();
+        CHECK(!mi.get_assistant_tip().empty() && mi.get_assistant_tip() != tip);
+        mi.close_assistant_tip();
+        CHECK(mi.get_assistant_tip().empty());
+        mi.log_message("Nan, Inf or huge value in QACC at DOF 0. The simulation is unstable.", Simulator::MESSAGE::WARNING);
+        show_for(mi, 0.2);
+        CHECK(mi.get_assistant_tip().find("unstable") != std::string::npos);
+
+        // The messages of the program. One that is repeated is said once, also if it was closed
+        auto count = [&mi](const std::string& text) {
+            int found = 0;
+            for (const auto& message : mi.get_messages())
+                found += message.text == text ? message.count : 0;
+            return found;
+        };
+        mi.show_assistant_message("The target was reached");
+        show_for(mi, 0.2);
+        CHECK(mi.get_assistant_tip() == "The target was reached");
+        std::thread([&mi]() { mi.show_assistant_message("100% close to the wall", Simulator::MESSAGE::WARNING); }).join();
+        show_for(mi, 0.2);
+        CHECK(mi.get_assistant_tip() == "100% close to the wall");
+        mi.close_assistant_tip();
+        for (int i = 0; i < 20; i++)
+        {
+            mi.show_assistant_message("100% close to the wall", Simulator::MESSAGE::WARNING);
+            show_for(mi, 0.02);
+        }
+        CHECK(mi.get_assistant_tip().empty());
+        CHECK(count("100% close to the wall") == 21);
+        // Those of the panel are not for it
+        mi.log_message("Only in the panel", Simulator::MESSAGE::WARNING);
+        show_for(mi, 0.1);
+        CHECK(mi.get_assistant_tip().empty());
+        CHECK_THROWS(std::invalid_argument, mi.show_assistant_message(""));
+
+        // While it is hidden, they are only in the panel, and it is not shown on its own
+        mi.set_panel_visible(PANEL::ASSISTANT, false);
+        mi.show_assistant_message("Nobody sees it");
+        show_for(mi, 0.2);
+        CHECK(!mi.is_panel_visible(PANEL::ASSISTANT) && mi.get_assistant_tip().empty());
+        mi.set_panel_visible(PANEL::ASSISTANT, true);
+        show_for(mi, 0.2);
+        CHECK(mi.get_assistant_tip().empty());
+        CHECK(count("Nobody sees it") == 1);
+    }
+    {
+        Simulator mi(HEADLESS);
+        mi.show_assistant_message("Without a window");
+        CHECK(mi.get_messages().size() == 1 && mi.get_messages().front().text == "Without a window");
+        CHECK(mi.get_assistant_tip().empty());
+    }
+    {
+        // An editor has it from the start. It is not shown again after the user hides it, also in the next one
+        Simulator mi;
+        mi.set_editor_enabled(true);
+        mi.set_file_history(history);
+        mi.load_model(model);
+        CHECK(mi.is_panel_visible(PANEL::ASSISTANT));
+        for (int i = 0; i < 100 && mi.get_assistant_tip().empty(); i++)
+            show_for(mi, 0.1);
+        CHECK(mi.get_assistant_tip().find("empty") != std::string::npos);
+        show_for(mi, 0.1);
+        CHECK(read_binary(history).find("tip empty_scene") != std::string::npos);
+        mi.set_panel_visible(PANEL::ASSISTANT, false);
+        mi.reset_panels();
+        CHECK(!mi.is_panel_visible(PANEL::ASSISTANT));
+    }
+    for (const bool shown : {false, true})
+    {
+        Simulator mi;
+        mi.set_editor_enabled(true);
+        mi.set_file_history(history);
+        mi.load_model(model);
+        CHECK(mi.is_panel_visible(PANEL::ASSISTANT) == shown);
+        mi.set_panel_visible(PANEL::ASSISTANT, true);
+    }
+    CHECK(glfw_errors == 0);
+}
+
 // The Physics panel, which only an editor has
 static void physics_panel_in_window()
 {
@@ -9482,6 +9733,9 @@ int main(int argc, char** argv)
         {"window_functions_without_window", window_functions_without_window},
         {"gui_functions_in_window", gui_functions_in_window},
         {"library_panel_in_window", library_panel_in_window},
+        {"assistant_tips", assistant_tips},
+        {"assistant_explains_errors", assistant_explains_errors},
+        {"assistant_in_window", assistant_in_window},
 #ifdef __APPLE__
         {"screens_change_in_window", screens_change_in_window},
 #endif

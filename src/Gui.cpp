@@ -47,6 +47,8 @@ thread_local ImPlotContext* MujocoStageImPlotContext = nullptr;
 // The font of the GUI, embedded by CMakeLists.txt
 extern const unsigned char mujoco_stage_gui_font[];
 extern const unsigned int mujoco_stage_gui_font_size;
+// The drawings of the assistant (see tools/assistant/assistant.py)
+extern const unsigned char mujoco_stage_assistant[];
 
 namespace mujoco_stage
 {
@@ -1495,6 +1497,8 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _viewport_toolbar(frame, overlay_rect);
     _view_mode_toolbar(frame, overlay_rect);
     _camera_windows(frame, overlay_rect);
+    _update_assistant(frame);
+    _assistant(frame, overlay_rect);
     _update_library_drag(frame, overlay_rect);
     wants_mouse_ = io.WantCaptureMouse || gizmo_hovered_;
 
@@ -1633,6 +1637,7 @@ bool& MujocoGui::panel(const Simulator::PANEL& panel)
     case PANEL::MESSAGES:      return show_messages_;
     case PANEL::LIBRARY:       return show_library_;
     case PANEL::PHYSICS:       return show_physics_;
+    case PANEL::ASSISTANT:     return show_assistant_;
     case PANEL::NAVIGATION_GIZMO: break;
     }
     return show_navigation_;
@@ -1657,6 +1662,8 @@ void MujocoGui::read_library_folder(const std::string& folder)
 void MujocoGui::set_editor(const bool& flag)
 {
     editor_panels_ = show_library_ = show_physics_ = flag;
+    show_assistant_ = flag && file_history_.assistant();
+    assistant_.set_seen(file_history_.tips());
 }
 
 void MujocoGui::select_site(const mjModel* m, const int& site)
@@ -3593,6 +3600,8 @@ void MujocoGui::_menu_bar(const Frame& frame)
         }
         ImGui::Separator();
         ImGui::MenuItem("Navigation gizmo", nullptr, &show_navigation_);
+        if (ImGui::MenuItem("Cappy, the assistant", nullptr, show_assistant_))
+            _call([flag = !show_assistant_](Simulator& sim) { sim.set_panel_visible(Simulator::PANEL::ASSISTANT, flag); });
         ImGui::Separator();
         if (ImGui::MenuItem("Reset layout"))
             reset_panels();
@@ -8265,19 +8274,245 @@ bool MujocoGui::_draw_plot(const mjModel* m, const Plot& plot, const float& widt
  */
 void MujocoGui::_draw_logo(const float& size)
 {
+    const float part[4] = {0, 0, LOGO_SIZE, LOGO_SIZE};
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    const float corner_values[2] = {corner.x, corner.y};
+    const float sizes[2] = {size, size};
+    _draw_embedded(logo_, mujoco_stage_logo, LOGO_SIZE, LOGO_SIZE, part, corner_values, sizes);
+    ImGui::Dummy(ImVec2(size, size));
+}
+
+void MujocoGui::_draw_embedded(int& id, const unsigned char* pixels, const int& width, const int& height, const float part[4],
+                               const float corner[2], const float size[2])
+{
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     ImFontAtlasRect rect;
-    if (logo_ < 0)
+    if (id < 0)
     {
-        logo_ = atlas->AddCustomRect(LOGO_SIZE, LOGO_SIZE, &rect);
-        if (logo_ < 0)
+        id = atlas->AddCustomRect(width, height, &rect);
+        if (id < 0)
             return;
-        for (int row = 0; row < LOGO_SIZE; row++)
-            std::memcpy(atlas->TexData->GetPixelsAt(rect.x, rect.y + row), mujoco_stage_logo + 4 * LOGO_SIZE * row,
-                        4 * LOGO_SIZE);
+        for (int row = 0; row < height; row++)
+            std::memcpy(atlas->TexData->GetPixelsAt(rect.x, rect.y + row), pixels + 4 * width * row, 4 * width);
     }
-    if (atlas->GetCustomRect(logo_, &rect))  // it moves when the texture grows
-        ImGui::Image(atlas->TexRef, ImVec2(size, size), rect.uv0, rect.uv1);
+    if (!atlas->GetCustomRect(id, &rect))  // it moves when the texture grows
+        return;
+    auto uv = [&](const float& x, const float& y) {
+        return ImVec2(rect.uv0.x + (rect.uv1.x - rect.uv0.x) * x / width, rect.uv0.y + (rect.uv1.y - rect.uv0.y) * y / height);
+    };
+    const ImVec2 start(corner[0], corner[1]);
+    ImGui::GetWindowDrawList()->AddImage(atlas->TexRef, start, start + ImVec2(size[0], size[1]), uv(part[0], part[1]),
+                                         uv(part[2], part[3]));
+}
+
+
+//--------------------------------------------------------------------------------------------------
+// The assistant
+//--------------------------------------------------------------------------------------------------
+
+void MujocoGui::next_tip()
+{
+    if (show_assistant_)
+        assistant_.click();
+}
+
+std::vector<std::string> MujocoGui::take_seen_tips()
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    return std::exchange(seen_tips_, {});
+}
+
+/**
+ * @brief _update_assistant tells the assistant what the user is doing, and the new errors.
+ */
+void MujocoGui::_update_assistant(const Frame& frame)
+{
+    const long last_message = entries_.empty() ? assistant_message_ : entries_.back().id;  // see _unread_messages()
+    if (!show_assistant_)
+    {
+        assistant_message_ = last_message;
+        assistant_.close();
+        return;
+    }
+    const mjModel* m = frame.m;
+    const int b = selected_body_;
+    const Document document = _document();
+    Assistant::Situation situation;
+    situation.now = ImGui::GetTime();
+    situation.busy = ImGui::IsAnyMouseDown() || ImGui::GetIO().WantTextInput || !library_drag_.object.empty()
+                     || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) || frame.recording || frame.capture_busy;
+    situation.reading = std::exchange(assistant_read_, false);
+    situation.running = frame.statistics.running;
+    situation.replaying = frame.replay.active;
+    situation.simulation_time = frame.state.time;
+    situation.real_time_factor = frame.statistics.stepped_by_program ? 1 : frame.statistics.real_time_factor;
+    situation.bodies = m->nbody - 1;
+    situation.added = static_cast<int>(added_.size());
+    situation.sensors = m->nsensor;
+    situation.plots = show_plots_;
+    situation.selected = b > 0;
+    situation.selected_moves = b > 0 && m->body_weldid[b] != 0;
+    situation.selected_fixed = b > 0 && _was_added(m, mjOBJ_BODY, b) && is_object(m, b) && m->body_parentid[b] == 0
+                               && m->body_weldid[b] == 0 && m->body_mocapid[b] < 0;
+    situation.modified = document.editor && document.modified;
+    situation.realistic_available = frame.view_mode != Simulator::VIEW_MODE::REALISTIC
+                                    && Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT);
+    const std::set<std::string> seen = assistant_.seen();
+    assistant_.update(situation);
+    for (const MessageLog::Entry& entry : entries_)
+    {
+        if (entry.id <= assistant_message_)
+            continue;
+        if (entry.for_assistant)
+            assistant_.say(entry.text, entry.type == MESSAGE::INFO ? Assistant::POSE::NOTES : Assistant::POSE::WARNING);
+        else if (entry.type != MESSAGE::INFO)
+            assistant_.explain(entry.text + "\n" + entry.details);
+    }
+    assistant_message_ = last_message;
+    if (assistant_.seen().size() == seen.size())
+        return;
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    for (const std::string& tip : assistant_.seen())
+        if (!seen.count(tip))
+            seen_tips_.push_back(tip);
+}
+
+/**
+ * @brief _assistant draws the assistant in the bottom-left corner of the 3D view, and what it says beside it, or a small cloud
+ *        if it is shrunk. It never takes the keyboard, and a click on it opens what is in the cloud, or asks for another tip.
+ */
+void MujocoGui::_assistant(const Frame&, const float view_rect[4])
+{
+    constexpr int IMAGE_WIDTH = 120, IMAGE_HEIGHT = 200, POSES = 5;  // of mujoco_stage_assistant
+    const float margin = 12 * content_scale_;
+    const ImVec2 size = ImVec2(60, 100) * content_scale_;
+    const ImVec2 view(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
+    if (!show_assistant_ || view.x < 5 * size.x || view.y < 2.5f * size.y)
+        return;
+
+    const Assistant::Tip tip = assistant_.tip();
+    const bool shrunk = assistant_.is_shrunk();
+    const char* const cloud_tooltip = tip.pose == Assistant::POSE::WARNING ? "Cappy has a warning: click to read it"
+                                                                          : "Cappy has a message: click to read it";
+    const double time = ImGui::GetTime();
+    const float room = 10 * content_scale_;  // for its jump
+    const ImVec2 corner(view_rect[0] + margin, view_rect[3] - margin - size.y);
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing
+                             | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+    if (!library_drag_.object.empty())
+        flags |= ImGuiWindowFlags_NoMouseInputs;  // what is dragged falls behind it
+
+    ImGui::SetNextWindowPos(corner - ImVec2(0, room));
+    ImGui::SetNextWindowSize(size + ImVec2(0, room));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    if (ImGui::Begin("##assistant", nullptr, flags | ImGuiWindowFlags_NoBackground))
+    {
+        ImGui::SetCursorPosY(room);
+        if (ImGui::InvisibleButton("##cappy", size))
+            assistant_.click();
+        if (ImGui::IsItemHovered() && (tip.text.empty() || shrunk))
+            ImGui::SetTooltip("%s", shrunk ? cloud_tooltip : "Cappy: click for a tip");
+        // It breathes, and jumps when it begins to speak
+        const float breath = 0.012f * static_cast<float>(std::sin(time * 1.8));
+        const double spoken = tip.text.empty() ? 1 : time - assistant_.tip_time();
+        const float jump = spoken < 0.45 ? 0.9f * room * static_cast<float>(std::sin(IM_PI * spoken / 0.45)) : 0.0f;
+        const float drawn[2] = {size.x, size.y * (0.985f + breath)};
+        const float place[2] = {corner.x, corner.y + size.y - drawn[1] - jump};
+        const int pose = std::min(static_cast<int>(tip.text.empty() ? Assistant::POSE::CALM : tip.pose), POSES - 1);
+        const float part[4] = {pose * IMAGE_WIDTH + 0.5f, 0, (pose + 1) * IMAGE_WIDTH - 0.5f, IMAGE_HEIGHT};
+        _draw_embedded(assistant_image_, mujoco_stage_assistant, POSES * IMAGE_WIDTH, IMAGE_HEIGHT, part, place, drawn);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    if (tip.text.empty())
+        return;
+
+    const ImU32 paper = IM_COL32(255, 244, 214, 255);
+    const float font = ImGui::GetFontSize();
+    if (shrunk)
+    {
+        // A cloud beside its head, which grows when it appears
+        const ImVec2 cloud = ImVec2(46, 34) * content_scale_;
+        const ImVec2 place(corner.x + size.x - 16 * content_scale_, corner.y - 4 * content_scale_);
+        ImGui::SetNextWindowPos(place);
+        ImGui::SetNextWindowSize(cloud);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        if (ImGui::Begin("##assistant_cloud", nullptr, flags | ImGuiWindowFlags_NoBackground))
+        {
+            if (ImGui::InvisibleButton("##cloud", cloud))
+                assistant_.click();
+            const bool hovered = ImGui::IsItemHovered();
+            if (hovered)
+                ImGui::SetTooltip("%s", cloud_tooltip);
+            const float grown = std::min(1.0f, static_cast<float>((time - assistant_.shrunk_time()) / 0.2));
+            const ImVec2 center = place + ImVec2(26, 15) * content_scale_;
+            const ImU32 fill = hovered ? IM_COL32_WHITE : paper;
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            // x, y and radius of its circles. The last two go to its head
+            constexpr float CIRCLES[][3] = {{0, 0, 11}, {-10, 2, 8}, {10, 2, 8}, {-5, -5, 8}, {6, -5, 8}, {-16, 12, 3.2f}, {-21, 16, 2}};
+            for (const auto& circle : CIRCLES)
+                draw->AddCircleFilled(center + ImVec2(circle[0], circle[1]) * (grown * content_scale_), circle[2] * grown * content_scale_, fill);
+            if (grown == 1)
+            {
+                const char* text = tip.pose == Assistant::POSE::WARNING ? "!" : "1";
+                draw->AddText(center - ImGui::CalcTextSize(text) * 0.5f - ImVec2(0, content_scale_), IM_COL32(150, 30, 36, 255), text);
+            }
+        }
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+        return;
+    }
+
+    // The balloon, whose tail points to its mouth
+    const float tail = 10 * content_scale_;
+    const ImVec2 mouth(corner.x + size.x, corner.y + 0.36f * size.y);
+    const float close = 1.4f * font;
+    const float width = std::min(21 * font, view_rect[2] - margin - mouth.x - tail - 2 * margin - close);
+    ImGui::SetNextWindowPos(ImVec2(mouth.x + tail, mouth.y + 2.2f * tail), ImGuiCond_Always, ImVec2(0, 1));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(margin, 0.8f * margin));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8 * content_scale_);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, paper);
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(50, 34, 24, 255));
+    ImGui::PushStyleColor(ImGuiCol_TextLink, IM_COL32(150, 30, 36, 255));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(120, 80, 50, 60));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(120, 80, 50, 100));
+    if (ImGui::Begin("##assistant_tip", nullptr, flags | ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        assistant_read_ = ImGui::IsWindowHovered();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->PushClipRectFullScreen();
+        draw->AddTriangleFilled(ImVec2(mouth.x + 0.2f * tail, mouth.y), ImVec2(mouth.x + tail + 1, mouth.y - 0.6f * tail),
+                                ImVec2(mouth.x + tail + 1, mouth.y + 0.6f * tail), paper);
+        draw->PopClipRect();
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+        ImGui::TextUnformatted(tip.text.c_str());
+        ImGui::PopTextWrapPos();
+        const float text_width = ImGui::GetItemRectSize().x;
+        if (ImGui::TextLink("Another tip"))
+            assistant_.next();
+        ImGui::SameLine(0, 1.2f * font);
+        if (ImGui::TextLink("Hide Cappy"))
+            _call([](Simulator& sim) { sim.set_panel_visible(Simulator::PANEL::ASSISTANT, false); });
+        ImGui::SetItemTooltip("View > Cappy, the assistant shows it again");
+        const float right = std::max(text_width, ImGui::GetItemRectMax().x - start.x);
+        ImGui::SetCursorScreenPos(ImVec2(start.x + right + close - font, start.y));
+        if (ImGui::InvisibleButton("##close", ImVec2(font, font)))
+            assistant_.close();
+        const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+        if (ImGui::IsItemHovered())
+            draw->AddRectFilled(low, high, ImGui::GetColorU32(ImGuiCol_ButtonHovered), 3 * content_scale_);
+        const ImVec2 inside(0.3f * font, 0.3f * font);
+        const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
+        draw->AddLine(low + inside, high - inside, ink, 1.5f * content_scale_);
+        draw->AddLine(ImVec2(low.x + inside.x, high.y - inside.y), ImVec2(high.x - inside.x, low.y + inside.y), ink, 1.5f * content_scale_);
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(5);
+    ImGui::PopStyleVar(3);
 }
 
 /**
@@ -8306,7 +8541,7 @@ void MujocoGui::_about_window()
         ImGui::Spacing();
         ImGui::TextUnformatted("Copyright (C) 2025-2026 Juan Jose Quiroz Omana\n"
                                "License: LGPL-3.0-or-later. It comes with ABSOLUTELY NO WARRANTY.\n"
-                               "The capybara of the logo was designed by Camila Andrea Quiroz Omana.");
+                               "The capybaras were designed by Camila Andrea Quiroz Omana.");
         ImGui::EndGroup();
 
         ImGui::SeparatorText("Libraries");

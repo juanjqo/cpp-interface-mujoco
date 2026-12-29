@@ -36,6 +36,7 @@ public:
     struct Entry : Simulator::LogMessage
     {
         long id = 0;  // they grow
+        bool for_assistant = false;  // the assistant of the GUI says it too (Simulator::show_assistant_message())
         std::chrono::system_clock::time_point clock;        // of the first time
         std::chrono::steady_clock::time_point last_time;    // it was repeated
     };
@@ -50,8 +51,10 @@ public:
     /**
      * @brief add adds a message. If the same one was repeated in the last seconds, that one counts it instead.
      * @param only_new Do not add it, nor count it, if the log has it already.
+     * @param for_assistant See Entry.
      */
-    void add(const MESSAGE& type, const std::string& text, const std::string& details = "", const bool& only_new = false);
+    void add(const MESSAGE& type, const std::string& text, const std::string& details = "", const bool& only_new = false,
+             const bool& for_assistant = false);
     void clear();
     std::vector<Entry> entries() const;
     long version() const { return version_; }  // it changes with the entries

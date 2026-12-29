@@ -167,7 +167,7 @@ They are also in the [web page](https://juanjqo.github.io/mujoco_stage/), with t
 
 ## Credits
 
-The capybaras of the logo, of this page and of the web page were designed by Camila Andrea Quiroz Omana.
+The capybaras of the logo, of the assistant of the editor, of this page and of the web page were designed by Camila Andrea Quiroz Omana.
 
 ## License
 

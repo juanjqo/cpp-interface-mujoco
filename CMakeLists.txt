@@ -42,7 +42,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(mujoco_stage
-        VERSION 2.4.0
+        VERSION 2.5.0
         DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
         HOMEPAGE_URL "https://github.com/juanjqo/mujoco_stage"
         LANGUAGES CXX)
@@ -82,6 +82,7 @@ include(GNUInstallDirs)
 # Library
 #---------------------------------------------------------------------------------------------------
 add_library(${PROJECT_NAME}
+    src/Assistant.cpp
     src/Simulator.cpp
     src/SceneBuilder.cpp
     src/Cameras.cpp
@@ -213,9 +214,12 @@ if(MUJOCO_STAGE_BUILD_GUI)
         src/Gui.cpp
         src/OpenUrl.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/generated/mujoco_stage_gui_font.cpp
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/mujoco_stage_assistant.cpp
     )
     # The font of the GUI (Roboto, in ImGui's sources)
     embed_as_array(${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf mujoco_stage_gui_font "Roboto-Medium.ttf (Apache-2.0)")
+    # The assistant of the GUI (see tools/assistant/assistant.py)
+    embed_as_array(${CMAKE_CURRENT_SOURCE_DIR}/resources/assistant.rgba mujoco_stage_assistant "resources/assistant.rgba")
 
     target_sources(${PROJECT_NAME} PRIVATE ${IMGUI_SOURCES} ${GUI_SOURCES})
     if(NOT WIN32)
