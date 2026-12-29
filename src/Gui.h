@@ -445,6 +445,7 @@ public:
     // The model was saved, or not: what was waiting for it (e.g., to open another one) goes on, or is dropped
     void file_saved(const bool& saved);
     void ask_to_quit();  // the window is being closed with changes that are not saved
+    void open_file(const std::string& file);  // as File > Open
     void on_drop(const std::vector<std::string>& files);  // on the window of the editor: it opens the model, as File > Open
     // Shows a short text in the status bar for some seconds, and the details with the mouse over it. They are also kept in
     // the messages. Any thread.
@@ -564,6 +565,7 @@ private:
     Document document_;
     bool quit_asked_ = false;
     std::vector<std::string> dropped_files_;
+    std::string file_to_open_;  // open_file()
     enum class SaveResult { NONE, SAVED, FAILED } save_result_ = SaveResult::NONE;
     struct Message
     {
@@ -605,8 +607,11 @@ private:
         char name[256] = "";
         std::string error;
         std::string replace;  // the existing file that it asks to replace
+        bool making_folder = false;  // the window to write the name of a new folder is open
+        char new_folder[256] = "";
+        std::string new_folder_error;
         bool open_popup = false;
-        bool focus_name = false, focus_folder = false, focus_search = false;
+        bool focus_name = false, focus_new_folder = false, focus_folder = false, focus_search = false;
     };
     FileDialog file_dialog_;
     SceneEdit texture_edit_;  // the one that waits for the image chosen in the dialog
@@ -878,6 +883,7 @@ private:
     void _open_file_dialog(const FileRequest::Action& action, const std::string& folder, const std::string& name);
     void _recent_menu();
     void _file_dialog();
+    void _new_folder(const bool& open, std::optional<std::string>& go_to);
     std::string _folder_bar(const float& width);
     void _type_folder();
     void _file_places(std::optional<std::string>& go_to);

@@ -197,6 +197,66 @@ touch ~/.local/share/icons/hicolor   # so that the desktop looks for new icons: 
 install -Dm644 resources/mujoco_stage.desktop -t ~/.local/share/applications   # the last one: GNOME reads the icons again after it
 ```
 
+## The editor as an application
+
+The installation adds [`mujoco_stage_editor`](gui.md#editor) to the menu of applications:
+
+- On Linux, search for "mujoco_stage editor". Desktops look for applications in `/usr/local`, but not in a folder of your own. For
+  `$HOME/opt`, copy the icon as shown [above](#installation-without-sudo), and then these files (the second one is for the
+  double click on recordings):
+
+  ```shell
+  install -Dm644 ~/opt/share/applications/mujoco_stage_editor.desktop -t ~/.local/share/applications
+  install -Dm644 ~/opt/share/mime/packages/mujoco_stage_editor.xml -t ~/.local/share/mime/packages
+  update-mime-database ~/.local/share/mime && update-desktop-database ~/.local/share/applications
+  ```
+
+- On macOS, `mujoco_stage_editor.app` is in `/Applications`, or in `~/Applications` if the library is in a folder of your own.
+  `-DMUJOCO_STAGE_APPLICATIONS_DIR=<folder>` changes it. The app uses the installed library, so it does not work if you copy it to
+  another computer.
+
+## Uninstall
+
+The installation writes the list of its files in `build/install_manifest.txt`. It has only those of the last installation, so look at
+their folders before you delete them:
+
+```shell
+cut -d/ -f1-4 build/install_manifest.txt | sort | uniq -c
+```
+
+Without the `build` folder, build and install the library again with the same options, to have the list. If you installed the library
+in a folder of your own, `sudo` is not needed below.
+
+<!-- tabs -->
+
+### Ubuntu
+
+```shell
+sudo xargs rm < build/install_manifest.txt
+sudo update-desktop-database /usr/local/share/applications
+sudo update-mime-database /usr/local/share/mime
+sudo ldconfig
+```
+
+If you copied files to `~/.local/share` for the icon or the editor, delete them too.
+
+### macOS
+
+```shell
+sudo xargs rm < build/install_manifest.txt
+sudo rm -rf /Applications/mujoco_stage_editor.app   # or in ~/Applications: what is left of the app
+```
+
+### Windows
+
+Delete the folder that you gave to `--prefix`, if it only has this library.
+
+<!-- /tabs -->
+
+This also deletes the MuJoCo that was installed with the library. Some empty folders are left. The editor keeps its recent files and
+favorites in `~/.config/mujoco_stage_editor` (macOS: `~/Library/Application Support/mujoco_stage_editor`): delete that folder too if you
+do not want them.
+
 ## What each dependency is for
 
 | Dependency | How it is obtained |

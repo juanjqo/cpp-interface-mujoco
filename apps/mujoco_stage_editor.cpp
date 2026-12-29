@@ -23,6 +23,9 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #ifdef HAS_UMIROBOT
 #include <mujoco_stage/robots/UMIRobot.h>  // its model is under the GPL-3.0-or-later
 #endif
+#ifdef IS_MACOS_APP
+#include "macos/opened_files.h"
+#endif
 #include <chrono>
 #include <cstdlib>
 #include <exception>
@@ -31,6 +34,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <string>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 using namespace mujoco_stage;
 
@@ -66,6 +70,32 @@ static std::string history_file()
     return file.string();
 }
 
+static void load_new_scene(Simulator& sim)
+{
+    SceneBuilder scene("scene");
+    scene.add_floor();
+    sim.load_model(scene.build());
+}
+
+#ifdef IS_MACOS_APP
+/// The Finder starts the app in other conditions than a terminal
+static void prepare_macos_app()
+{
+    listen_to_opened_files();
+    // ffmpeg, for the videos: the PATH of the apps does not have the folders of Homebrew
+    const char* path = std::getenv("PATH");
+    setenv("PATH", (std::string(path ? path : "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin").c_str(), 1);
+}
+
+/// It starts in the root folder, and GLFW changes to a folder of the app: files are saved in that of the user instead
+static void go_to_home()
+{
+    std::error_code error;
+    if (const char* home = std::getenv("HOME"))
+        std::filesystem::current_path(home, error);
+}
+#endif
+
 int main(int argc, char** argv)
 {
     const std::string file = argc > 1 ? argv[1] : "";
@@ -78,6 +108,9 @@ int main(int argc, char** argv)
     }
     try
     {
+#ifdef IS_MACOS_APP
+        prepare_macos_app();
+#endif
         Simulator sim(Simulator::DISPLAY::WINDOW, "mujoco_stage_editor");
         sim.set_editor_enabled(true);
         sim.set_file_history(history_file());
@@ -91,18 +124,36 @@ int main(int argc, char** argv)
         sim.add_library_robot("UMIRobot", robots::UMIRobot::description(), "A low-cost arm with 5 joints, by Murilo M. Marinho (GPL-3.0-or-later)");
 #endif
         if (file.empty())
-        {
-            SceneBuilder scene("scene");
-            scene.add_floor();
-            sim.load_model(scene.build());
-        }
-        else if (std::filesystem::path(file).extension() == ".mjrec")
-            sim.load_state_recording(file);
+            load_new_scene(sim);
         else
-            sim.load_model(file);
+        {
+            try
+            {
+                if (std::filesystem::path(file).extension() == ".mjrec")
+                    sim.load_state_recording(file);
+                else
+                    sim.load_model(file);
+            }
+            catch (const std::exception& e)
+            {
+                // There is no terminal if it was opened from the desktop: the window tries it again, and says why it cannot
+                std::cerr << "mujoco_stage_editor: " << e.what() << std::endl;
+                load_new_scene(sim);
+                sim.open_file(file);
+            }
+        }
         // The simulation is paused, so that the model is edited as it starts: play it to try it, and reset it
+#ifdef IS_MACOS_APP
+        go_to_home();
+#endif
         while (!sim.should_close_window())
+        {
+#ifdef IS_MACOS_APP
+            if (const std::vector<std::string> files = take_opened_files(); !files.empty())
+                sim.open_file(files.back());
+#endif
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
     }
     catch (const std::exception& e)
     {

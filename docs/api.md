@@ -10,6 +10,7 @@ The documentation of each class and method, with all its details, is at
 | `load_model(model)` | Same, from a `Model` held in memory (e.g., `GenericQuadrupedRobot::description().model` or `SceneBuilder::build()`) |
 | `edit_scene(edit)` | Edit the loaded scene with a `SceneBuilder` (add/remove objects, lights, sites, robots), also while it runs; the state is kept |
 | `save_model(file)` | Save the loaded scene, with its changes, in an MJCF file, and its meshes and textures next to it (see [Editor](gui.md#editor)) |
+| `open_file(file)` | In an editor, open a model or a recording as **File > Open** does: it asks before it loses changes that are not saved |
 | `get_recent_files()` / `clear_recent_files()`, `set_favorite_folder(folder, flag)` / `get_favorite_folders()`, `set_file_history(file)` | The files opened or saved last, and the favorite folders, of the [File menu](gui.md#editor) / keep them in a file for the next time |
 | `add_library_folder(folder)`, `remove_library_folder(folder)`, `get_library_folders()` | The folders with models of the [Library panel](gui.md#your-folders) |
 | `add_library_robot(name, robot, description)`, `remove_library_robot(name)`, `get_library_robots()` | The [robots](gui.md#robots) of the Library panel |

@@ -10,6 +10,7 @@ It writes these files. Run it after changing the drawing or the curtains:
 
     docs/images/logo.png        512 x 512: the icon of the Linux desktops, and the lid of tools/coffee_cup
     docs/images/logo_small.png  192 x 192, closer to the face, for small sizes: the web page
+    apps/macos/mujoco_stage.icns   the icon of the editor on macOS
     resources/logo_192.rgba     the pixels that CMakeLists.txt embeds in the library (rows from top to bottom, 4 bytes per pixel)
     resources/logo_96.rgba      those of the small one
 
@@ -81,7 +82,16 @@ def save(image, size, png, rgba, rgba_size):
         file.write(image.resize((rgba_size, rgba_size), Image.LANCZOS).tobytes())
 
 
+def save_icns(image, icns):
+    """The icons of macOS have a margin around them."""
+    icon = Image.new('RGBA', (N, N))
+    icon.paste(image.resize((864, 864), Image.LANCZOS), (80, 80))
+    icon.save(os.path.join(ROOT, icns))
+
+
 if __name__ == '__main__':
     capybara = load(os.path.join(HERE, 'capybara.webp'))
-    save(logo(capybara, (1062, 520), 1250, 222, 110, 3), 512, 'docs/images/logo.png', 'resources/logo_192.rgba', 192)
+    large = logo(capybara, (1062, 520), 1250, 222, 110, 3)
+    save_icns(large, 'apps/macos/mujoco_stage.icns')
+    save(large, 512, 'docs/images/logo.png', 'resources/logo_192.rgba', 192)
     save(logo(capybara, (1062, 480), 1010, 185, 85, 2), 192, 'docs/images/logo_small.png', 'resources/logo_96.rgba', 96)

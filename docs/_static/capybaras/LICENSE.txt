@@ -10,8 +10,8 @@ you changed them. For example:
     Capybaras by Camila Andrea Quiroz Omana, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
 
 They are the drawings of this folder, tools/logo/capybara.webp and tools/assistant/eyelids.webp, and the images that are made
-from them: the logo (docs/images/logo*.png and resources/logo_*.rgba, also on examples/models/coffee_cup/lid.png) and the
-assistant of the GUI (resources/assistant.rgba).
+from them: the logo (docs/images/logo*.png, resources/logo_*.rgba and apps/macos/mujoco_stage.icns, also on
+examples/models/coffee_cup/lid.png) and the assistant of the GUI (resources/assistant.rgba).
 
 The text of the license:
 

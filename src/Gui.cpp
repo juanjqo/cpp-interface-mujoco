@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "Logo.h"
 #include "OpenUrl.h"
 #include "Placement.h"
+#include "SaveFolder.h"
 #include "SceneBuilderImpl.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "imgui.h"
@@ -1253,6 +1254,12 @@ void MujocoGui::ask_to_quit()
 {
     std::lock_guard<std::mutex> lock(requests_mutex_);
     quit_asked_ = true;
+}
+
+void MujocoGui::open_file(const std::string& file)
+{
+    std::lock_guard<std::mutex> lock(requests_mutex_);
+    file_to_open_ = file;
 }
 
 void MujocoGui::on_drop(const std::vector<std::string>& files)
@@ -2559,11 +2566,20 @@ void MujocoGui::_file_windows(const Frame& frame)
     SaveResult result;
     bool quit_asked;
     std::vector<std::string> dropped_files;
+    std::string file_to_open;
     {
         std::lock_guard<std::mutex> lock(requests_mutex_);
         result = std::exchange(save_result_, SaveResult::NONE);
         quit_asked = std::exchange(quit_asked_, false);
         dropped_files = std::exchange(dropped_files_, {});
+        file_to_open = std::exchange(file_to_open_, {});
+    }
+    if (!file_to_open.empty())
+    {
+        if (ImGui::GetTopMostPopupModal())
+            show_message("Not opened: close the dialog first", "Then open the file again", true);
+        else
+            _leave_model(Action::OPEN, file_to_open);
     }
     if (!dropped_files.empty())
         _open_dropped(dropped_files, frame.replay.active);
@@ -3159,6 +3175,58 @@ void MujocoGui::_select_file(const FileDialog::Entry& entry)
 }
 
 /**
+ * @brief _new_folder draws the button of the dialog to make a folder, and the window with its name. The dialog then goes to it.
+ * @param open true to open the window, as the button does
+ */
+void MujocoGui::_new_folder(const bool& open, std::optional<std::string>& go_to)
+{
+    FileDialog& dialog = file_dialog_;
+    const float em = ImGui::GetFontSize();
+    if (ImGui::Button("New folder...") || open)
+    {
+        dialog.new_folder[0] = 0;
+        dialog.new_folder_error.clear();
+        ImGui::OpenPopup("##new_folder");
+    }
+    ImGui::SetItemTooltip("Make a folder in %s (Ctrl+Shift+N)", short_folder(dialog.folder).c_str());
+    ImGui::SetNextWindowPos(ImGui::GetItemRectMin() - ImVec2(0, ImGui::GetStyle().ItemSpacing.y), ImGuiCond_Always, ImVec2(0, 1));
+    dialog.making_folder = ImGui::BeginPopup("##new_folder");
+    if (!dialog.making_folder)
+        return;
+    ImGui::TextUnformatted("Name of the folder");
+    if (std::exchange(dialog.focus_new_folder, false) || ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(16 * em);
+    bool make = ImGui::InputText("##new_name", dialog.new_folder, sizeof(dialog.new_folder),
+                                 ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    if (ImGui::IsItemEdited())
+        dialog.new_folder_error.clear();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(dialog.new_folder[0] == 0);
+    make = ImGui::Button("Create") || make;
+    ImGui::EndDisabled();
+    if (make && dialog.new_folder[0] != 0)
+    {
+        try
+        {
+            go_to = make_folder(dialog.folder, dialog.new_folder);
+            dialog.focus_name = true;
+            ImGui::CloseCurrentPopup();
+        }
+        catch (const std::exception& e)
+        {
+            dialog.new_folder_error = e.what();
+            dialog.focus_new_folder = true;  // to write another one
+        }
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        ImGui::CloseCurrentPopup();
+    if (!dialog.new_folder_error.empty())
+        ImGui::TextColored(color(SELECTION), "%s", dialog.new_folder_error.c_str());
+    ImGui::EndPopup();
+}
+
+/**
  * @brief _file_dialog draws the dialog to choose the file to open or to save.
  */
 void MujocoGui::_file_dialog()
@@ -3256,12 +3324,27 @@ void MujocoGui::_file_dialog()
     }
     const auto selected = std::find_if(dialog.entries.begin(), dialog.entries.end(),
                                        [&](const FileDialog::Entry& e) { return e.path == dialog.selected; });
+    // One click selects a folder, and the file is saved there
+    const fs::path to_save = file_to_save(dialog.folder, selected != dialog.entries.end() && selected->is_folder ? selected->path : "",
+                                          dialog.name);
     if (!dialog.error.empty())
         ImGui::TextColored(color(SELECTION), "%s", dialog.error.c_str());
     else if (!dialog.replace.empty())
         ImGui::TextColored(color(SELECTION), "%s already exists. Replace it?", fs::path(dialog.replace).filename().string().c_str());
     else if (saving)
-        ImGui::TextDisabled("Its meshes and textures are copied next to it");
+    {
+        // The end of the path is what matters, if it does not fit
+        const std::string where = short_folder(to_save.parent_path().string());
+        const float room = ImGui::GetContentRegionAvail().x;
+        std::string text = "Saved in " + where + ", with its meshes and textures";
+        if (ImGui::CalcTextSize(text.c_str()).x > room)
+            text = "Saved in " + where;
+        for (std::size_t at = where.find('/', 1); at != std::string::npos && ImGui::CalcTextSize(text.c_str()).x > room;
+             at = where.find('/', at + 1))
+            text = "Saved in ..." + where.substr(at);
+        ImGui::TextDisabled("%s", text.c_str());
+        ImGui::SetItemTooltip("%s\nIts meshes and textures are copied next to it", to_save.parent_path().string().c_str());
+    }
     else if (choosing_folder)
         ImGui::TextDisabled("The models (.xml) of %s and its folders",
                             short_folder(selected != dialog.entries.end() ? selected->path : dialog.folder).c_str());
@@ -3274,6 +3357,13 @@ void MujocoGui::_file_dialog()
 
     const ImVec2 button_size(7 * em, 0);
     bool accept = name_entered;
+    const bool making_folder = dialog.making_folder;  // the keys are for its window, also the one that closes it
+    if (saving)
+    {
+        const ImGuiIO& keys = ImGui::GetIO();
+        _new_folder(!making_folder && keys.KeyCtrl && keys.KeyShift && ImGui::IsKeyPressed(ImGuiKey_N, false), go_to);
+        ImGui::SameLine();
+    }
     ImGui::SetCursorPosX(ImGui::GetCursorPosX()
                          + std::max(0.0f, ImGui::GetContentRegionAvail().x - 2 * button_size.x - style.ItemSpacing.x));
     bool close = ImGui::Button("Cancel", button_size);
@@ -3301,7 +3391,7 @@ void MujocoGui::_file_dialog()
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             dialog.type_folder = false;
     }
-    else if (!close && !accept && !opened)
+    else if (!close && !accept && !opened && !making_folder && !dialog.making_folder)
     {
         const int page = std::max(1, static_cast<int>(ImGui::GetWindowHeight() / ImGui::GetTextLineHeightWithSpacing()) - 8);
         const int rows = static_cast<int>(dialog.shown.size());
@@ -3356,7 +3446,7 @@ void MujocoGui::_file_dialog()
     else if (opened && !saving)
         file = opened->path;
     else if (opened || accept)
-        file = (folder / dialog.name).string();  // the name can be a path
+        file = to_save.string();
     if (!written.empty())
     {
         std::error_code error;

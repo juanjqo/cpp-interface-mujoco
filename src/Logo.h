@@ -22,6 +22,7 @@ constexpr int LOGO_SMALL_SIZE = 96;
 
 /// The class of the windows: the desktop finds their icon with the .desktop file of this name
 constexpr const char* WINDOW_CLASS = "mujoco_stage";
+constexpr const char* EDITOR_WINDOW_CLASS = "mujoco_stage_editor";  // it is an application of the desktop
 
 /**
  * @brief set_window_class_hints sets the class (X11) or the application id (Wayland) of the windows

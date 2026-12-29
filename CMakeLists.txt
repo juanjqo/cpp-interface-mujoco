@@ -42,7 +42,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(mujoco_stage
-        VERSION 2.5.0
+        VERSION 2.5.1
         DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
         HOMEPAGE_URL "https://github.com/juanjqo/mujoco_stage"
         LANGUAGES CXX)
@@ -375,6 +375,7 @@ if(MUJOCO_STAGE_BUILD_EDITOR AND MUJOCO_STAGE_BUILD_GUI)
         set_target_properties(mujoco_stage_editor PROPERTIES INSTALL_RPATH "$ORIGIN/${LIBRARY_FROM_BIN}")
     endif()
     install(TARGETS mujoco_stage_editor RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    include(cmake/EditorApplication.cmake)  # in the menu of applications
 endif()
 
 if(MUJOCO_STAGE_BUILD_EXAMPLES)
