@@ -65,6 +65,8 @@ set(TESTS
     trails_follow_their_sources
     trails_after_edits_and_loads
     trajectories_in_window
+    smoke_and_sparks
+    smoke_and_sparks_in_window
     center_of_mass
     center_of_mass_after_edits_and_loads
     center_of_mass_in_window
@@ -257,6 +259,7 @@ set_tests_properties(
     two_interfaces_at_once
     reference_frames_more_than_scene_capacity
     trajectories_in_window
+    smoke_and_sparks_in_window
     center_of_mass_in_window
     support_polygon_in_window
     camera_tracking

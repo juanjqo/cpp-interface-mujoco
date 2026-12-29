@@ -35,6 +35,12 @@ They are built with the library, in ``build/examples``. These are some of them: 
 
       The UMIRobot on a bench, in a room made for the realistic images.
 
+   .. grid-item-card:: welding
+      :img-top: _static/welding.jpg
+      :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/welding.cpp
+
+      An arm welds two plates, with sparks and smoke that are only drawn.
+
    .. grid-item-card:: free_flying_robot
       :img-top: _static/free_flying_robot.jpg
       :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/free_flying_robot.cpp

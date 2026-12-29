@@ -147,6 +147,16 @@ public:
     };
 
     /**
+     * @brief The smoke of the program (Simulator::add_smoke()).
+     */
+    struct Smoke
+    {
+        std::string name;
+        bool enabled = true;
+        float intensity = 0;
+    };
+
+    /**
      * @brief What the viewer thread gives the GUI to draw a frame. The caller holds the viewer lock,
      *        which protects m (its structure), opt, scn and cam. The GUI only shows them: to change something, it calls
      *        the methods of Simulator (see Call), or while it is dragged, it gives it to the viewer thread
@@ -181,6 +191,7 @@ public:
         const std::vector<Harness>& harnesses;
         const CameraRenderer* cameras;  // the images of the camera windows (nullptr: no camera was started)
         const std::vector<Trajectory>& trajectories;
+        const std::vector<Smoke>& smokes;
         bool recording;      // the window is being recorded
         bool capture_busy;   // a screenshot or a video is being started or written
         bool screenshot;     // this frame is a screenshot
@@ -394,6 +405,16 @@ public:
     };
 
     /**
+     * @brief The intensity of the smoke whose slider is dragged, as set_smoke_intensity().
+     */
+    struct SmokeInput
+    {
+        bool changed = false;
+        std::string name;
+        float intensity = 0;
+    };
+
+    /**
      * @brief A trail whose color, width or length was changed in the last frame.
      */
     struct TrajectoryInput
@@ -530,6 +551,7 @@ public:
     int interaction() const { return interaction_; }
     const HarnessInput& harness_input() const { return harness_; }
     const TrajectoryInput& trajectory_input() const { return trajectory_; }
+    const SmokeInput& smoke_input() const { return smoke_; }
     const CameraInput& camera_input() const { return camera_; }
     // Makes the geoms of the selected body and of its children glow, in the selection color (amber) (call it
     // after mjv_updateScene(), which makes the geoms of the frame)
@@ -707,6 +729,7 @@ private:
     CameraInput camera_;
     // The trail changed in the Properties panel
     TrajectoryInput trajectory_;
+    SmokeInput smoke_;
     int trails_added_ = 0;  // each new trail has the next color
     bool show_scene_ = true;
     bool show_properties_ = true;
@@ -985,6 +1008,7 @@ private:
     void _harness_section(const Harness& harness);
     void _trails_section(const Frame& frame, const int& body);
     void _trajectories_section(const Frame& frame);
+    void _smoke_section(const Frame& frame);
     void _viewport_overlay(const Frame& frame, const float view_rect[4]);
     void _viewport_toolbar(const Frame& frame, const float view_rect[4]);
     void _fit_view(const mjModel* m);  // to the selection, or to the whole scene

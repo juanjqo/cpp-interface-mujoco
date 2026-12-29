@@ -95,6 +95,7 @@ add_library(${PROJECT_NAME}
     src/LibraryFolder.cpp
     src/Messages.cpp
     src/FitView.cpp
+    src/Particles.cpp
     src/Placement.cpp
     src/Preview.cpp
     src/Recording.cpp

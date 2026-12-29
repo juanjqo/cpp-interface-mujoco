@@ -1465,6 +1465,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     site_ = ElementValues();
     harness_ = HarnessInput();
     trajectory_ = TrajectoryInput();
+    smoke_ = SmokeInput();
     camera_ = CameraInput();
     _scene_panel(frame);
     _properties_panel(frame);
@@ -6360,6 +6361,28 @@ void MujocoGui::_trajectories_section(const Frame& frame)
     ImGui::TreePop();
 }
 
+/**
+ * @brief _smoke_section has a checkbox and the intensity of each smoke of the program.
+ */
+void MujocoGui::_smoke_section(const Frame& frame)
+{
+    for (const Smoke& smoke : frame.smokes)
+    {
+        ImGui::PushID(smoke.name.c_str());
+        bool enabled = smoke.enabled;
+        if (ImGui::Checkbox(smoke.name.c_str(), &enabled))
+            _call([name = smoke.name, enabled](Simulator& sim) { sim.set_smoke_enabled(name, enabled); });
+        ImGui::SetItemTooltip("Whether the smoke comes out");
+        ImGui::Indent();
+        float intensity = smoke.intensity;
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::SliderFloat("##intensity", &intensity, 0, 1, "Intensity %.2f", ImGuiSliderFlags_AlwaysClamp))
+            smoke_ = {true, smoke.name, intensity};
+        ImGui::Unindent();
+        ImGui::PopID();
+    }
+}
+
 void MujocoGui::_pose_section(const Frame& frame, const int& b)
 {
     // In the world frame (the bodies that can be moved are attached to the world)
@@ -6771,6 +6794,12 @@ void MujocoGui::_visualization_panel(const Frame& frame)
 
         ImGui::SeparatorText("Trajectories");
         _trajectories_section(frame);
+
+        if (!frame.smokes.empty())
+        {
+            ImGui::SeparatorText("Smoke");
+            _smoke_section(frame);
+        }
 
         ImGui::SeparatorText("Show");
         const bool centers_of_mass = opt.flags[mjVIS_COM] != 0;

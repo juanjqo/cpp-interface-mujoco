@@ -26,6 +26,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "LibraryFolder.h"
 #include "Messages.h"
 #include "NearPlane.h"
+#include "Particles.h"
 #include "Placement.h"
 #include "Preview.h"
 #include "Recording.h"
@@ -807,6 +808,8 @@ public:
     bool preview_view_{false};
     bool preview_view_chosen_{false};  // with set_view_option(). Otherwise, it is shown in the editor.
 
+    Particles particles_;  // the smoke and the sparks
+
     std::mutex trajectories_mutex_;  // the trails grow in the physics thread while the viewer draws them
 
     /**
@@ -1021,6 +1024,7 @@ public:
             // mjr_freeContext releases OpenGL resources, so it needs this window's context
             glfwMakeContextCurrent(window_);
             mjr_freeContext(&con_);
+            particles_.free_textures();
         }
         mjv_freeScene(&scn_);
     }
@@ -1168,6 +1172,8 @@ public:
                 return !same_model && t.second.is_trail && t.second.source != TRAIL_SOURCE::REFERENCE_FRAME;
             });
         }
+        if (!same_model)
+            particles_.update_sources([](const Particles::Smoke& smoke) { return smoke.source == TRAIL_SOURCE::REFERENCE_FRAME; });
         xfrc_before_wrenches_.assign(6 * m_->nbody, 0);
         max_steps_per_tick_ = max_steps_per_tick(m_->opt.timestep);
         xml_model_ = xml_model;
@@ -1857,6 +1863,14 @@ public:
                         trail.key() = gui_trail_name(of_site, new_name);
                         trajectories_.insert(std::move(trail));
                     }
+            particles_.update_sources([&](Particles::Smoke& smoke) {
+                if (smoke.source == TRAIL_SOURCE::REFERENCE_FRAME)
+                    return true;
+                const bool of_body = smoke.source == TRAIL_SOURCE::BODY;
+                const mjtObj type = of_body ? mjOBJ_BODY : mjOBJ_SITE;
+                smoke.source_name = new_name_of(of_body ? scene.renamed_bodies_ : scene.renamed_sites_, smoke.source_name);
+                return mj_name2id(m_, type, smoke.source_name.c_str()) >= 0 && !scene.was_removed(type, smoke.source_name);
+            });
             // Those of the GUI are edited with their body: they are removed with it
             std::erase_if(trajectories_, [](const auto& t) { return !t.second.has_source && is_gui_trail(t.first); });
         }
@@ -2614,6 +2628,18 @@ public:
                 }
 #endif
                 simulation_time = d_->time;
+                particles_.update(m_, d_, [&](const Particles::Smoke& smoke) -> const mjtNum* {
+                    if (smoke.source == TRAIL_SOURCE::REFERENCE_FRAME)
+                    {
+                        for (const auto& [name, frame] : frames)
+                            if (name == smoke.source_name)
+                                return frame.pos;
+                        return nullptr;
+                    }
+                    const bool is_body = smoke.source == TRAIL_SOURCE::BODY;
+                    const int id = mj_name2id(m_, is_body ? mjOBJ_BODY : mjOBJ_SITE, smoke.source_name.c_str());
+                    return id < 0 ? nullptr : (is_body ? d_->xpos : d_->site_xpos) + 3 * id;
+                });
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
                         _harness_point(harnesses[i].second, harness_points.data() + 3 * i);
@@ -2668,6 +2694,7 @@ public:
                 _draw_polylines(polylines);
                 draw_support_polygons(scn_, support_polygons);
                 draw_centers_of_mass(scn_, centers_of_mass);
+                particles_.draw(scn_);
                 _read_window(capture, CAPTURE_AREA::VIEW_3D, rect);
             };
 
@@ -2689,7 +2716,7 @@ public:
                                              center_of_mass_projection_, support_polygon_view_, statistics,
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
-                                             _gui_trajectories(), _is_recording(),
+                                             _gui_trajectories(), _gui_smoke(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
@@ -2739,6 +2766,8 @@ public:
                 _joint(gui->joint_input());
                 _harness(gui->harness_input());
                 _trajectory_input(gui->trajectory_input());
+                if (gui->smoke_input().changed)
+                    particles_.set_smoke_intensity(gui->smoke_input().name, gui->smoke_input().intensity);
                 _camera_input(gui->camera_input());
                 if (gui->plots_changed())
                 {
@@ -3604,6 +3633,14 @@ public:
                 g.hidden = t.hidden;
             }
         return trajectories;
+    }
+
+    std::vector<MujocoGui::Smoke> _gui_smoke()
+    {
+        std::vector<MujocoGui::Smoke> smokes;
+        for (const auto& [name, smoke] : particles_.smokes())
+            smokes.push_back({name, smoke.enabled, smoke.intensity});
+        return smokes;
     }
 
     /**
@@ -9116,6 +9153,9 @@ void Simulator::remove_reference_frame(const std::string& name)
             throw std::runtime_error(error_msg_layout_ + "remove_reference_frame. The reference frame \""
                                      + name + "\" does not exist.");
     }
+    impl_->particles_.update_sources([&name](const Particles::Smoke& smoke) {
+        return smoke.source != TRAIL_SOURCE::REFERENCE_FRAME || smoke.source_name != name;
+    });
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     for (auto& [trajectory_name, t] : impl_->trajectories_)
         if (t.source == TRAIL_SOURCE::REFERENCE_FRAME && t.source_name == name)
@@ -9369,6 +9409,180 @@ void Simulator::set_trail_length(const std::string& name, const int& max_points,
 void Simulator::clear_trails()
 {
     impl_->_clear_trails();
+}
+
+static void _check_intensity(const double& intensity, const std::string& function_name)
+{
+    if (!(intensity >= 0 && intensity <= 1))
+        throw std::invalid_argument(function_name + ". The intensity must be from 0 to 1.");
+}
+
+/**
+ * @brief Add smoke that comes out of a body, a site or a reference frame, only drawn in the viewer
+ * @param name Unique name of the smoke.
+ * @param source_name Name of the body, the site or the reference frame.
+ * @param source What source_name is: TRAIL_SOURCE::BODY, SITE or REFERENCE_FRAME.
+ * @param intensity How dense it is, from 0 (nothing) to 1 (what is behind is not seen). set_smoke_intensity() changes it.
+ * @param size Size of the smoke where it comes out, up to 1 m. It grows as it rises.
+ * @param duration How long it takes to vanish, up to 10 s.
+ * @param rgb Its color.
+ *
+ * The smoke does not push anything, goes through the objects, and is not in the images of the cameras. It is removed with its
+ * source, and load_model() removes that of the bodies and the sites of the previous model.
+ *
+ * Example usage:
+ * @code
+ * sim.add_smoke("fumes", "torch_tip", Simulator::TRAIL_SOURCE::SITE);
+ * @endcode
+ *
+ * @throws std::invalid_argument if the name is empty or already used, or the intensity, the size, the duration or the color is
+ *         out of range.
+ * @throws std::runtime_error if the source does not exist.
+ */
+void Simulator::add_smoke(const std::string& name,
+                          const std::string& source_name,
+                          const TRAIL_SOURCE& source,
+                          const double& intensity,
+                          const double& size,
+                          const double& duration,
+                          const Vector3d& rgb)
+{
+    const std::string function_name = error_msg_layout_ + "add_smoke";
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    _check_intensity(intensity, function_name);
+    if (!(size > 0 && size <= 1) || !(duration > 0 && duration <= 10))
+        throw std::invalid_argument(function_name + ". The size must be up to 1 m, and the duration up to 10 s, both positive.");
+    if (!rgb.allFinite() || rgb.minCoeff() < 0 || rgb.maxCoeff() > 1)
+        throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+
+    if (source == TRAIL_SOURCE::REFERENCE_FRAME)
+    {
+        std::lock_guard<std::mutex> lock(impl_->reference_frames_mutex_);
+        if (!impl_->reference_frames_.count(source_name))
+            throw std::runtime_error(function_name + ". The reference frame \"" + source_name
+                                     + "\" does not exist. Add it with add_reference_frame() first.");
+    }
+    else
+    {
+        _check_model();
+        const bool is_body = source == TRAIL_SOURCE::BODY;
+        std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
+        if (mj_name2id(impl_->m_, is_body ? mjOBJ_BODY : mjOBJ_SITE, source_name.c_str()) < 0)
+            throw std::runtime_error(function_name + ". The " + (is_body ? "body" : "site") + " \"" + source_name
+                                     + "\" does not exist in the model.");
+    }
+    Particles::Smoke smoke;
+    smoke.source_name = source_name;
+    smoke.source = source;
+    smoke.size = static_cast<float>(size);
+    smoke.duration = static_cast<float>(duration);
+    smoke.intensity = static_cast<float>(intensity);
+    for (int k = 0; k < 3; k++)
+        smoke.rgb[k] = static_cast<float>(rgb(k));
+    if (!impl_->particles_.add_smoke(name, smoke))
+        throw std::invalid_argument(function_name + ". The smoke \"" + name + "\" already exists.");
+}
+
+/**
+ * @brief Change how dense the smoke that comes out is, also while the simulation runs. That in the air stays as it is
+ * @param name Name of the smoke.
+ * @param intensity From 0 (nothing comes out) to 1.
+ * @throws std::invalid_argument if the intensity is out of range.
+ * @throws std::runtime_error if the smoke does not exist.
+ */
+void Simulator::set_smoke_intensity(const std::string& name, const double& intensity)
+{
+    const std::string function_name = error_msg_layout_ + "set_smoke_intensity";
+    _check_intensity(intensity, function_name);
+    if (!impl_->particles_.set_smoke_intensity(name, static_cast<float>(intensity)))
+        throw std::runtime_error(function_name + ". The smoke \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the smoke does not exist.
+ */
+double Simulator::get_smoke_intensity(const std::string& name) const
+{
+    const auto smokes = impl_->particles_.smokes();
+    const auto it = smokes.find(name);
+    if (it == smokes.end())
+        throw std::runtime_error(error_msg_layout_ + "get_smoke_intensity. The smoke \"" + name + "\" does not exist.");
+    return it->second.intensity;
+}
+
+/**
+ * @brief Choose whether smoke comes out. That in the air vanishes little by little
+ * @throws std::runtime_error if the smoke does not exist.
+ */
+void Simulator::set_smoke_enabled(const std::string& name, const bool& flag)
+{
+    if (!impl_->particles_.set_smoke_enabled(name, flag))
+        throw std::runtime_error(error_msg_layout_ + "set_smoke_enabled. The smoke \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the smoke does not exist.
+ */
+bool Simulator::is_smoke_enabled(const std::string& name) const
+{
+    const auto smokes = impl_->particles_.smokes();
+    const auto it = smokes.find(name);
+    if (it == smokes.end())
+        throw std::runtime_error(error_msg_layout_ + "is_smoke_enabled. The smoke \"" + name + "\" does not exist.");
+    return it->second.enabled;
+}
+
+/**
+ * @brief Remove smoke. That in the air vanishes little by little
+ * @throws std::runtime_error if the smoke does not exist.
+ */
+void Simulator::remove_smoke(const std::string& name)
+{
+    if (!impl_->particles_.remove_smoke(name))
+        throw std::runtime_error(error_msg_layout_ + "remove_smoke. The smoke \"" + name + "\" does not exist.");
+}
+
+std::vector<std::string> Simulator::get_smoke_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, smoke] : impl_->particles_.smokes())
+        names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief Make sparks jump from a point, only drawn in the viewer
+ * @param position Where they start, in the world (a pure quaternion).
+ * @param direction Where they go, more or less (a pure quaternion, of any length).
+ * @param intensity How many (100 with 1), how thick they are, and the size of the flash, from 0 (nothing) to 1.
+ * @param speed That of the fastest ones, up to 20 m/s.
+ *
+ * They fall with the gravity of the model and bounce on its geometries, but they push nothing. For a continuous jet (e.g., of a
+ * welding torch), call it many times with a low intensity.
+ *
+ * Example usage:
+ * @code
+ * sim.emit_sparks(sim.get_site_pose("torch_tip").translation(), k_, 0.5);
+ * @endcode
+ *
+ * @throws std::invalid_argument if an argument is out of range.
+ */
+void Simulator::emit_sparks(const DQ& position, const DQ& direction, const double& intensity, const double& speed)
+{
+    const std::string function_name = error_msg_layout_ + "emit_sparks";
+    if (!is_pure_quaternion(position) || !is_pure_quaternion(direction) || !position.q.allFinite() || !direction.q.allFinite())
+        throw std::invalid_argument(function_name + ". The position and the direction must be pure quaternions.");
+    const VectorXd p = position.vec3(), v = direction.vec3();
+    if (v.norm() < DQ_threshold)
+        throw std::invalid_argument(function_name + ". The direction cannot be zero.");
+    _check_intensity(intensity, function_name);
+    if (!(speed > 0 && speed <= 20))
+        throw std::invalid_argument(function_name + ". The speed must be positive, up to 20 m/s.");
+    auto to_float = [](const VectorXd& a) {
+        return Particles::Vector{static_cast<float>(a(0)), static_cast<float>(a(1)), static_cast<float>(a(2))};
+    };
+    impl_->particles_.emit_sparks(to_float(p), to_float(v.normalized()), static_cast<float>(intensity), static_cast<float>(speed));
 }
 
 /**

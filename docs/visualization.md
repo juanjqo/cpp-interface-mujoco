@@ -147,6 +147,36 @@ full, the oldest point is removed before a new one is added. With the defaults, 
 motion. `reset_simulation()` clears the trails. The color (red, green, blue, opacity) and the line width (in pixels) are
 the last two arguments of both functions.
 
+## Smoke and sparks
+
+![An arm welds two plates: sparks jump from the torch, whose smoke rises, and the seam behind it is red-hot](_static/welding.jpg)
+
+As the trajectories, they are only drawn: they push nothing, there is no heat, and no sensor detects them.
+
+```cpp
+//            name     source       what that is        intensity  size (m)  duration (s)  color
+sim.add_smoke("fumes", "torch_tip", TRAIL_SOURCE::SITE, 0.4,       0.04,     2.5,          {0.75, 0.75, 0.78});  // the defaults
+sim.set_smoke_intensity("fumes", 0.8);   // also while the simulation runs
+sim.set_smoke_enabled("fumes", false);   // no more smoke comes out, and that in the air vanishes
+sim.remove_smoke("fumes");
+
+//              point     direction  intensity  speed of the fastest ones (m/s)
+sim.emit_sparks(p,        k_,        0.4,       2.5);  // once: call it again for more
+```
+
+The **intensity** goes from 0 (nothing) to 1. For the smoke, it is how dense it is: with 1, what is behind is not seen. For the
+sparks, it is how many jump (100 with 1), how thick they are, and the size of the flash. For a jet of sparks, as that of a torch,
+call `emit_sparks()` many times per second with a low intensity, e.g., 0.08 each 0.02 s, as the example
+[`welding`](examples.md) does.
+
+- The size of the smoke where it comes out is up to 1 m, its duration, up to 10 s, and the speed of the sparks, up to 20 m/s.
+- They move with the time of the simulation: they stop when it is paused, and `reset_simulation()` removes them. The sparks fall
+  with the gravity of the model and bounce on its geometries. The smoke always rises along z, and goes through the objects.
+- The smoke is removed with its body, site or reference frame.
+- They are drawn in the window, in all the view modes, and in its screenshots and videos. They are **not** in the images of the
+  cameras, in those that are [rendered with Filament](gui.md#realistic-images), nor in the
+  [recordings of the state](simulation.md#record-and-replay-a-simulation).
+
 ## Center of mass
 
 ```cpp

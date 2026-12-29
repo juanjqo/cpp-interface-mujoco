@@ -15,7 +15,7 @@ or a single one (this is how CTest calls them) with
 
 The tests must run from the directory that contains the test models (CTest does this).
 Most tests run in HEADLESS mode. The ones that check the window (load_model_twice,
-two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window,
+two_interfaces_at_once, reference_frames_more_than_scene_capacity, trajectories_in_window, smoke_and_sparks_in_window,
 center_of_mass_in_window, support_polygon_in_window, camera_tracking,
 viewer_draws_in_both_modes, edit_scene_with_window, gui_in_window_mode, shadows_and_reflections_in_window_mode,
 window_screenshots, window_recording, size_of_the_frames_in_window, plots_in_window, replay_in_window) need a display; on a headless machine, use xvfb-run. window_recording needs
@@ -6012,6 +6012,144 @@ static void window_screenshots()
 }
 
 /*********************************************
+ * SMOKE AND SPARKS
+ * *******************************************/
+
+static void smoke_and_sparks()
+{
+    using Names = std::vector<std::string>;
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.add_smoke("smoke", "a", TRAIL::BODY));  // no model
+    SceneBuilder scene("smoke");
+    scene.add_sphere("a", DQ(1), 0.05, SceneBuilder::BODY::KINEMATIC);
+    scene.add_sphere("b", 1 + 0.5*E_*j_, 0.05, SceneBuilder::BODY::KINEMATIC);
+    scene.add_site("s", 1 + 0.5*E_*k_);
+    mi.load_model(scene.build());
+    mi.add_reference_frame("x");
+    mi.add_smoke("1", "a", TRAIL::BODY);
+    mi.add_smoke("2", "b", TRAIL::BODY, 1, 1, 10, {1, 0, 0});  // the limits
+    mi.add_smoke("3", "s", TRAIL::SITE, 0);
+    mi.add_smoke("4", "x", TRAIL::REFERENCE_FRAME);
+    CHECK((mi.get_smoke_names() == Names{"1", "2", "3", "4"}));
+
+    CHECK_NEAR(mi.get_smoke_intensity("2"), 1.0);
+    mi.set_smoke_intensity("2", 0.25);
+    CHECK_NEAR(mi.get_smoke_intensity("2"), 0.25);
+    CHECK(mi.is_smoke_enabled("2"));
+    mi.set_smoke_enabled("2", false);
+    CHECK(!mi.is_smoke_enabled("2") && mi.is_smoke_enabled("1"));
+
+    CHECK_THROWS(std::invalid_argument, mi.add_smoke("1", "b", TRAIL::BODY));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_smoke("", "b", TRAIL::BODY));
+    for (const double& intensity : {-0.1, 1.1, std::nan("")})
+    {
+        CHECK_THROWS(std::invalid_argument, mi.add_smoke("5", "b", TRAIL::BODY, intensity));
+        CHECK_THROWS(std::invalid_argument, mi.set_smoke_intensity("1", intensity));
+        CHECK_THROWS(std::invalid_argument, mi.emit_sparks(k_, k_, intensity));
+    }
+    for (const double& size : {0.0, 1.1, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, mi.add_smoke("5", "b", TRAIL::BODY, 0.5, size));
+    for (const double& duration : {0.0, 10.1, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, mi.add_smoke("5", "b", TRAIL::BODY, 0.5, 0.1, duration));
+    CHECK_THROWS(std::invalid_argument, mi.add_smoke("5", "b", TRAIL::BODY, 0.5, 0.1, 1, {1.1, 0, 0}));
+    CHECK_THROWS(std::runtime_error, mi.add_smoke("5", "s", TRAIL::BODY));  // it is a site
+    CHECK_THROWS(std::runtime_error, mi.add_smoke("5", "unknown", TRAIL::REFERENCE_FRAME));
+    CHECK_THROWS(std::runtime_error, mi.set_smoke_intensity("5", 0.5));
+    CHECK_THROWS(std::runtime_error, mi.get_smoke_intensity("5"));
+    CHECK_THROWS(std::runtime_error, mi.set_smoke_enabled("5", true));
+    CHECK_THROWS(std::runtime_error, mi.is_smoke_enabled("5"));
+    CHECK_THROWS(std::runtime_error, mi.remove_smoke("5"));
+
+    mi.emit_sparks(k_, -2*k_);
+    mi.emit_sparks(k_, i_ + k_, 1, 20);
+    CHECK_THROWS(std::invalid_argument, mi.emit_sparks(k_, DQ(0)));
+    CHECK_THROWS(std::invalid_argument, mi.emit_sparks(1 + E_*k_, k_));  // a pose
+    for (const double& speed : {0.0, 20.1, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, mi.emit_sparks(k_, k_, 0.5, speed));
+
+    // It follows a body that is renamed, and is removed with its source
+    mi.edit_scene([](SceneBuilder& s) { s.rename("a", "c"); });
+    CHECK((mi.get_smoke_names() == Names{"1", "2", "3", "4"}));
+    mi.edit_scene([](SceneBuilder& s) { s.remove("c"); });
+    CHECK((mi.get_smoke_names() == Names{"2", "3", "4"}));
+    mi.remove_smoke("2");
+    CHECK((mi.get_smoke_names() == Names{"3", "4"}));
+    mi.load_model("test_scene.xml");
+    CHECK((mi.get_smoke_names() == Names{"4"}));
+    mi.remove_reference_frame("x");
+    CHECK(mi.get_smoke_names().empty());
+}
+
+static void smoke_and_sparks_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    const std::filesystem::path folder = empty_folder("smoke_and_sparks_in_window");
+    SceneBuilder scene("smoke");  // nothing moves, so only the smoke and the sparks change the image
+    scene.add_floor("floor");
+    scene.add_box("box", 1 + 0.5*E_*(0.2*k_), {0.2, 0.2, 0.2});
+    Simulator mi;
+    mi.set_gui_enabled(false);
+    mi.load_model(scene.build());
+    auto image = [&]() {
+        const std::string file = (folder / "image.png").string();
+        mi.save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+        return read_binary(file);
+    };
+    auto step = [&](const double& seconds) {
+        const double end = mi.get_simulation_time() + seconds;
+        while (mi.get_simulation_time() < end)
+            mi.trigger_next_simulation_step();
+    };
+    image();  // some colors of the first image of a window can differ by 1/255
+    const std::string clean = image();
+
+    // It moves with the time of the simulation, and a reset removes it
+    mi.add_smoke("smoke", "box", TRAIL::BODY, 1, 0.2);
+    CHECK(image() == clean);
+    step(0.4);
+    const std::string smoke = image();
+    CHECK(smoke != clean);
+    CHECK(image() == smoke);
+    mi.reset_simulation();
+    CHECK(image() == clean);
+
+    // Nothing comes out with an intensity of 0, or if it is disabled
+    mi.set_smoke_intensity("smoke", 0);
+    step(0.4);
+    CHECK(image() == clean);
+    mi.set_smoke_intensity("smoke", 1);
+    mi.set_smoke_enabled("smoke", false);
+    step(0.4);
+    CHECK(image() == clean);
+    mi.remove_smoke("smoke");
+
+    mi.emit_sparks(0.5*k_, k_, 0);
+    CHECK(image() == clean);
+    mi.emit_sparks(0.5*k_, k_, 0.5);
+    CHECK(image() != clean);
+    step(0.1);
+    CHECK(image() != clean);
+    mi.reset_simulation();
+    CHECK(image() == clean);
+
+    // With another model, while it runs
+    mi.load_model("test_scene.xml");
+    mi.add_reference_frame("x");
+    mi.add_smoke("smoke", "x", TRAIL::REFERENCE_FRAME);
+    mi.start_simulation();
+    for (int i = 0; i < 100; i++)
+    {
+        mi.emit_sparks(k_, k_, 0.2);
+        mi.set_reference_frame_pose("x", 1 + 0.5*E_*(0.01*i*i_ + k_));
+        mi.should_close_window();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    mi.stop_simulation();
+    CHECK(glfw_errors == 0);
+    std::filesystem::remove_all(folder);
+}
+
+/*********************************************
  * PLOTS
  * *******************************************/
 
@@ -9725,6 +9863,8 @@ int main(int argc, char** argv)
         {"trails_follow_their_sources", trails_follow_their_sources},
         {"trails_after_edits_and_loads", trails_after_edits_and_loads},
         {"trajectories_in_window", trajectories_in_window},
+        {"smoke_and_sparks", smoke_and_sparks},
+        {"smoke_and_sparks_in_window", smoke_and_sparks_in_window},
         {"center_of_mass", center_of_mass},
         {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
         {"center_of_mass_in_window", center_of_mass_in_window},

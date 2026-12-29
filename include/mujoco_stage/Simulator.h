@@ -760,6 +760,32 @@ public:
     void set_trail_length(const std::string& name, const int& max_points, const double& min_distance = 0.002);
     void clear_trails();
 
+    // Smoke and sparks: only drawn in the viewer. They push nothing, and neither the sensors nor the cameras
+    // see them. They move with the time of the simulation.
+    // The intensity goes from 0 (nothing) to 1 (the most).
+    // Smoke comes out of a body, a site or a reference frame until it is disabled. The size (up to 1 m) is that of
+    // the smoke where it comes out, and the duration (up to 10 s), how long it takes to vanish
+    void add_smoke(const std::string& name,
+                   const std::string& source_name,
+                   const TRAIL_SOURCE& source,
+                   const double& intensity = 0.4,
+                   const double& size = 0.04,
+                   const double& duration = 2.5,
+                   const Eigen::Vector3d& rgb = Eigen::Vector3d(0.75, 0.75, 0.78));
+    void set_smoke_intensity(const std::string& name, const double& intensity);
+    double get_smoke_intensity(const std::string& name) const;
+    void set_smoke_enabled(const std::string& name, const bool& flag);
+    bool is_smoke_enabled(const std::string& name) const;
+    void remove_smoke(const std::string& name);
+    std::vector<std::string> get_smoke_names() const;
+    // Sparks that jump from a point around a direction (pure quaternions, in the world), up to a speed
+    // (at most 20 m/s).
+    // They fall, bounce on the objects and go out in less than a second
+    void emit_sparks(const DQ_robotics::DQ& position,
+                     const DQ_robotics::DQ& direction,
+                     const double& intensity = 0.4,
+                     const double& speed = 2.5);
+
     // Center of mass of a body and everything attached below it (e.g., the floating base: the whole
     // robot), in the world (a pure quaternion), also while the simulation runs
     DQ_robotics::DQ get_center_of_mass(const std::string& bodyname) const;

@@ -210,6 +210,8 @@ leaves as it moves, with the color, the width and the length that you choose. Fo
 names `gui:body:NAME` and `gui:site:NAME`, and they are removed with their body. **Visualization > Trajectories** lists all the lines, also the
 [trajectories](visualization.md#trajectories) of the program, to hide them or to start the trails again.
 
+If the program adds [smoke](visualization.md#smoke-and-sparks), **Visualization > Smoke** turns it on and off, and changes its intensity.
+
 ## Exact poses and joint positions
 
 For exact values, the **Pose** fields of the Properties panel set the position (m) and the rotation of those bodies,
@@ -257,6 +259,7 @@ window does the same as the function in each frame.
 | Physics panel, only in an editor | `set_integrator()`, `set_timestep()` |
 | Harness | `set_harness()` |
 | Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
+| Smoke | `set_smoke_enabled()`, `set_smoke_intensity()` |
 | Camera menu, mouse and navigation gizmo | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |
