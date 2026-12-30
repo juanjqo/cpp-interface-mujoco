@@ -11,6 +11,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "OpenUrl.h"
 #include "Placement.h"
 #include "PluginFile.h"
+#include "PluginSettings.h"
 #include "SaveFolder.h"
 #include "SceneBuilderImpl.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
@@ -25,6 +26,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <array>
 #include <cctype>
 #include <cfloat>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -884,6 +886,13 @@ void edit_row(const char* label, mjtNum* values, const int& n, const char* const
     ImGui::PopID();
 }
 
+/// Whether a plugin has settings, for the Plugins panel
+template <typename Plugins>
+bool has_settings(const Plugins& plugins)
+{
+    return std::any_of(plugins.begin(), plugins.end(), [](const auto& plugin) { return !plugin.settings.empty(); });
+}
+
 /**
  * @brief scalar_row draws a label and a field to drag a non-negative value, or type it with a
  *        double-click, as edit_row().
@@ -1540,6 +1549,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _visualization_panel(frame);
     _profiler_panel(frame);
     _physics_panel(frame);
+    _plugins_panel();
     _layers_panel(frame);
     _plots_panel(frame);
     _messages_panel();
@@ -1715,6 +1725,7 @@ bool& MujocoGui::panel(const Simulator::PANEL& panel)
     case PANEL::PHYSICS:       return show_physics_;
     case PANEL::ASSISTANT:     return show_assistant_;
     case PANEL::LAYERS:        return show_layers_;
+    case PANEL::PLUGINS:       return show_plugins_;
     case PANEL::NAVIGATION_GIZMO: break;
     }
     return show_navigation_;
@@ -1723,7 +1734,7 @@ bool& MujocoGui::panel(const Simulator::PANEL& panel)
 void MujocoGui::reset_panels()
 {
     show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = show_profiler_ = true;
-    show_messages_ = true;
+    show_messages_ = show_plugins_ = true;
     show_library_ = show_physics_ = editor_panels_;
     show_layers_ = false;
     layers_frames_ = 0;
@@ -2310,6 +2321,7 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     ImGui::DockBuilderDockWindow("Sensors", left_top);
     ImGui::DockBuilderDockWindow("Profiler", right_bottom);
     ImGui::DockBuilderDockWindow("Physics", right_bottom);
+    ImGui::DockBuilderDockWindow("Plugins", right_bottom);
     ImGui::DockBuilderDockWindow("Plots", bottom);
     ImGui::DockBuilderDockWindow("Messages", below_view);
     ImGui::DockBuilderDockWindow("Library", below_view);
@@ -3875,6 +3887,8 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::MenuItem("Profiler", nullptr, &show_profiler_);
         if (is_editor_)
             ImGui::MenuItem("Physics", nullptr, &show_physics_);
+        if (has_settings(_document().plugins))
+            ImGui::MenuItem("Plugins", nullptr, &show_plugins_);
         ImGui::MenuItem("Plots", nullptr, &show_plots_);
         if (ImGui::MenuItem("Messages", nullptr, &show_messages_))
             open_messages_ = show_messages_;
@@ -7586,6 +7600,160 @@ void MujocoGui::_physics_panel(const Frame& frame)
             ImGui::TextDisabled("%.0f steps per second", 1000 / timestep);
     }
     ImGui::End();
+}
+
+/**
+ * @brief _plugins_panel shows the settings of the plugins, to change them. It is only there while a plugin has some.
+ */
+void MujocoGui::_plugins_panel()
+{
+    if (!show_plugins_)
+        return;
+    const std::vector<LoadedPlugin> plugins = _document().plugins;
+    if (!has_settings(plugins))
+        return;
+    if (ImGui::Begin("Plugins", &show_plugins_))
+    {
+        float label_width = 4 * ImGui::GetFontSize();
+        for (const LoadedPlugin& plugin : plugins)
+            for (const PluginSetting& setting : plugin.settings)
+                label_width = std::max(label_width, ImGui::CalcTextSize(setting.name.c_str()).x);
+        label_width = std::min(label_width + ImGui::GetStyle().ItemSpacing.x, 0.5f * ImGui::GetContentRegionAvail().x);
+        for (const LoadedPlugin& plugin : plugins)
+        {
+            if (plugin.settings.empty())
+                continue;
+            ImGui::PushID(plugin.name.c_str());
+            ImGui::SeparatorText(plugin.name.c_str());
+            for (const PluginSetting& setting : plugin.settings)
+                _setting_row(plugin.name, setting, label_width);
+            ImGui::PopID();
+        }
+    }
+    ImGui::End();
+}
+
+/**
+ * @brief _setting_row draws a setting. What is dragged or written changes when it ends, since the plugin may need some time for it,
+ *        e.g., to connect again to its robot.
+ */
+void MujocoGui::_setting_row(const std::string& plugin, const PluginSetting& setting, const float& label_width)
+{
+    using TYPE = PluginValue::TYPE;
+    ImGui::PushID(setting.name.c_str());
+    const bool is_edited = edited_setting_ && edited_setting_->plugin == plugin && edited_setting_->setting == setting.name
+                           && edited_setting_->value.type() == setting.value.type();
+    PluginValue value = is_edited ? edited_setting_->value : setting.value;
+    const TYPE type = value.type();
+    const bool is_number = type == TYPE::INTEGER || type == TYPE::NUMBER;
+    const bool has_range = is_number && std::isfinite(setting.min) && std::isfinite(setting.max);
+
+    std::string help = setting.description;
+    auto add_help = [&](const std::string& text) { help += (help.empty() ? "" : "\n") + text; };
+    if (has_range)
+        add_help("From " + text_of(setting.min) + " to " + text_of(setting.max));
+    if (is_number)
+        add_help(has_range ? "Drag it, or Ctrl+click to type it" : "Drag it, or double-click to type it");
+
+    const float left = ImGui::GetCursorPosX();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(setting.name.c_str());
+    if (!help.empty())
+        ImGui::SetItemTooltip("%s", help.c_str());
+    ImGui::SameLine(left + label_width);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+
+    bool changed = false;
+    if (type == TYPE::BOOLEAN)
+    {
+        bool flag = value.as_bool();
+        changed = ImGui::Checkbox("##value", &flag);
+        value = flag;
+    }
+    else if (!setting.choices.empty())
+    {
+        if (ImGui::BeginCombo("##value", value.as_text().c_str()))
+        {
+            for (const std::string& choice : setting.choices)
+            {
+                const bool selected = choice == setting.value.as_text();
+                ImGui::PushID(choice.c_str());
+                if (ImGui::Selectable(choice.empty() ? "(none)" : choice.c_str(), selected) && !selected)
+                {
+                    value = choice;
+                    changed = true;
+                }
+                ImGui::PopID();
+                if (selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    }
+    else
+    {
+        if (type == TYPE::TEXT)
+        {
+            const std::string text = value.as_text();
+            std::vector<char> buffer(text.size() + 1024, 0);
+            std::copy(text.begin(), text.end(), buffer.begin());
+            ImGui::InputText("##value", buffer.data(), buffer.size());
+            value = std::string(buffer.data());
+        }
+        else
+        {
+            const ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
+            if (type == TYPE::INTEGER)
+            {
+                int number = value.as_int();
+                const int low = static_cast<int>(std::max<double>(std::ceil(setting.min), INT_MIN / 2)),
+                          high = static_cast<int>(std::min<double>(std::floor(setting.max), INT_MAX / 2));
+                if (has_range)
+                    ImGui::SliderInt("##value", &number, low, high, "%d", flags);
+                else
+                    ImGui::DragInt("##value", &number, 0.2f, low, high, "%d", flags);
+                value = number;
+            }
+            else
+            {
+                double number = value.as_double();
+                const double low = std::max(setting.min, -DBL_MAX / 2), high = std::min(setting.max, DBL_MAX / 2);
+                if (has_range)
+                {
+                    // About a thousandth of its range, and all the digits that were written
+                    const std::string digits = text_of(setting.value);
+                    const std::size_t point = digits.find('.');
+                    const int written = point == std::string::npos || digits.find('e') != std::string::npos
+                                            ? 0 : static_cast<int>(digits.size() - point - 1);
+                    const int needed = static_cast<int>(std::ceil(3 - std::log10(std::max(setting.max - setting.min, 1e-9))));
+                    const std::string format = "%." + std::to_string(std::clamp(std::max(written, needed), 0, 12)) + "f";
+                    ImGui::SliderScalar("##value", ImGuiDataType_Double, &number, &low, &high, format.c_str(), flags);
+                }
+                else
+                    ImGui::DragScalar("##value", ImGuiDataType_Double, &number,
+                                      static_cast<float>(std::max(1e-4, 0.005 * std::abs(setting.value.as_double()))), &low, &high, "%.6g",
+                                      flags | ImGuiSliderFlags_NoRoundToFormat);
+                value = number;
+            }
+        }
+        changed = ImGui::IsItemDeactivatedAfterEdit();
+        if (ImGui::IsItemActive())
+            edited_setting_ = {plugin, setting.name, value};
+        else if (is_edited)
+            edited_setting_.reset();
+    }
+    if (!help.empty() && !ImGui::IsItemActive())
+        ImGui::SetItemTooltip("%s", help.c_str());
+    if (changed && value != setting.value)
+    {
+        SceneEdit edit;
+        edit.action = SceneEdit::Action::SET_PLUGIN_SETTING;
+        edit.plugin = plugin;
+        edit.setting = setting.name;
+        edit.value = value;
+        _request_edit(edit);
+    }
+    ImGui::PopID();
 }
 
 /**

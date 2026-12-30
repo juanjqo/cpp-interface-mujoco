@@ -24,103 +24,35 @@ namespace
 const std::string LAYER_TEXT = "mujoco_stage_layer:";
 const std::string HIDDEN_TEXT = "mujoco_stage_hidden_layers";
 const std::string BODY = "body:";
-
-std::string join(const std::vector<std::string>& names)
-{
-    std::string text;
-    for (const std::string& name : names)
-    {
-        if (!text.empty())
-            text += "; ";
-        for (std::size_t i = 0; i < name.size(); i++)
-        {
-            const char c = name[i];
-            if (c == ';')
-                text += "%3B";
-            else if (c == '%')
-                text += "%25";
-            else if (c == ' ' && (i == 0 || i + 1 == name.size()))
-                text += "%20";  // split() removes the others
-            else
-                text += c;
-        }
-    }
-    return text;
-}
-
-std::vector<std::string> split(const std::string& text)
-{
-    std::vector<std::string> names;
-    for (std::size_t start = 0; start <= text.size();)
-    {
-        const std::size_t end = std::min(text.find(';', start), text.size());
-        std::string name = text.substr(start, end - start);
-        start = end + 1;
-        const char* const spaces = " \t\r\n";
-        name.erase(0, std::min(name.find_first_not_of(spaces), name.size()));
-        name.erase(name.find_last_not_of(spaces) + 1);
-        for (const auto& [code, character] : {std::pair("%3B", ";"), std::pair("%20", " "), std::pair("%25", "%")})  // % at the end
-            for (std::size_t i = 0; (i = name.find(code, i)) != std::string::npos; i++)
-                name.replace(i, 3, character);
-        if (!name.empty())
-            names.push_back(name);
-    }
-    return names;
-}
 }  // namespace
 
-LayerTexts take_layer_texts(mjSpec* spec)
-{
-    LayerTexts texts;
-    std::vector<mjsElement*> elements;
-    for (mjsElement* e = mjs_firstElement(spec, mjOBJ_TEXT); e; e = mjs_nextElement(spec, e))
-    {
-        const std::string name = mjs_getString(mjs_getName(e));
-        if (name != HIDDEN_TEXT && name.rfind(LAYER_TEXT, 0) != 0)
-            continue;
-        texts[name] = mjs_getString(mjs_asText(e)->data);
-        elements.push_back(e);
-    }
-    for (mjsElement* e : elements)
-        mjs_delete(spec, e);
-    return texts;
-}
-
-void add_layer_texts(mjSpec* spec, const LayerTexts& texts)
-{
-    for (const auto& [name, data] : texts)
-    {
-        mjsText* text = mjs_addText(spec);
-        mjs_setName(text->element, name.c_str());
-        mjs_setString(text->data, data.c_str());
-    }
-}
-
-LayerTexts write_layers(const SavedLayers& layers)
+SceneTexts write_layers(const SavedLayers& layers)
 {
     std::map<std::string, std::vector<std::string>> members;
     for (const auto& [body, layer] : layers.bodies)
         members[layer].push_back(BODY + body);
-    LayerTexts texts;
+    SceneTexts texts;
     for (const auto& [layer, names] : members)
-        texts[LAYER_TEXT + layer] = join(names);
+        texts[LAYER_TEXT + layer] = join_items(names);
     if (!layers.hidden.empty())
-        texts[HIDDEN_TEXT] = join(layers.hidden);
+        texts[HIDDEN_TEXT] = join_items(layers.hidden);
     return texts;
 }
 
-SavedLayers read_layers(const LayerTexts& texts)
+SavedLayers read_layers(const SceneTexts& texts)
 {
     SavedLayers layers;
     for (const auto& [name, data] : texts)
     {
         if (name == HIDDEN_TEXT)
         {
-            layers.hidden = split(data);
+            layers.hidden = split_items(data);
             continue;
         }
+        if (name.rfind(LAYER_TEXT, 0) != 0)
+            continue;  // of something else
         const std::string layer = name.substr(LAYER_TEXT.size());
-        for (const std::string& member : split(data))
+        for (const std::string& member : split_items(data))
         {
             const std::string body = member.rfind(BODY, 0) == 0 ? member.substr(BODY.size()) : "";
             if (layer.empty() || body.empty() || !layers.bodies.emplace(body, layer).second)

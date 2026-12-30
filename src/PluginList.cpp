@@ -75,7 +75,30 @@ std::vector<std::string> PluginList::names() const
 
 void PluginList::add(const std::string& name, const std::shared_ptr<Plugin>& plugin, Simulator& simulator)
 {
-    plugin->start(simulator);
+    // Those of the scene, also for the settings that it adds in start()
+    const auto saved = saved_settings_.find(name);
+    std::vector<std::string> warnings;
+    {
+        const std::lock_guard<std::mutex> lock(plugin->settings_mutex_);
+        plugin->saved_settings_ = saved != saved_settings_.end() ? saved->second : SavedSettings();
+        plugin->own_settings_ = plugin->settings_.size();
+        for (PluginSetting& setting : plugin->settings_)
+            if (std::string warning = plugin->_use_saved(setting); !warning.empty())
+                warnings.push_back(std::move(warning));
+    }
+    for (const std::string& warning : warnings)
+        report_warning(warning);
+    try
+    {
+        plugin->start(simulator);
+    }
+    catch (...)
+    {
+        const std::lock_guard<std::mutex> lock(plugin->settings_mutex_);
+        plugin->settings_.resize(plugin->own_settings_);
+        throw;
+    }
+    saved_settings_.erase(name);
     plugins_.emplace_back(name, plugin);
     if (plugin->has_before_step())
         _change_stepped([&]() { stepped_.emplace_back(name, plugin); });
@@ -111,6 +134,129 @@ void PluginList::remove(const std::string& name, Simulator& simulator)
     }
     if (const std::string error = error_of([&, &stopped = *plugin]() { stopped.stop(simulator); }); !error.empty())
         report_warning("The plugin \"" + removed_name + "\" failed when it was stopped: " + error);
+    // They are still of the scene. If the same object is added again, its start() adds its settings again
+    if (SavedSettings settings = _settings_to_save(*plugin); !settings.empty())
+        saved_settings_[removed_name] = std::move(settings);
+    const std::lock_guard<std::mutex> lock(plugin->settings_mutex_);
+    plugin->settings_.resize(plugin->own_settings_);
+}
+
+std::shared_ptr<Plugin> PluginList::_find(const std::string& name) const
+{
+    const auto it = std::find_if(plugins_.begin(), plugins_.end(), [&](const auto& plugin) { return plugin.first == name; });
+    return it != plugins_.end() ? it->second : nullptr;
+}
+
+std::vector<PluginSetting> PluginList::settings(const std::string& name) const
+{
+    const std::shared_ptr<Plugin> plugin = _find(name);
+    if (!plugin)
+        return {};
+    const std::lock_guard<std::mutex> lock(plugin->settings_mutex_);
+    return plugin->settings_;
+}
+
+SavedSettings PluginList::_settings_to_save(const Plugin& plugin)
+{
+    const std::lock_guard<std::mutex> lock(plugin.settings_mutex_);
+    SavedSettings settings = plugin.saved_settings_;
+    for (const PluginSetting& setting : plugin.settings_)
+        settings[setting.name] = text_of(setting.value);
+    return settings;
+}
+
+PluginSettings PluginList::all_settings() const
+{
+    PluginSettings settings = saved_settings_;
+    for (const auto& [name, plugin] : plugins_)
+        if (SavedSettings saved = _settings_to_save(*plugin); !saved.empty())
+            settings[name] = std::move(saved);
+    return settings;
+}
+
+PluginValue PluginList::_set_setting(Plugin& plugin, const std::string& setting, const PluginValue& value, Simulator& simulator)
+{
+    // Changes the value and returns the previous one
+    const auto change = [&](const PluginValue& new_value) {
+        const std::lock_guard<std::mutex> lock(plugin.settings_mutex_);
+        for (PluginSetting& other : plugin.settings_)
+            if (other.name == setting)
+                return std::exchange(other.value, checked_value(other, new_value));
+        throw std::invalid_argument("There is no setting \"" + setting + "\"");
+    };
+    const PluginValue previous = change(value);
+    if (previous == value)
+        return previous;
+    if (const std::string error = error_of([&]() { plugin.setting_changed(simulator, setting); }); !error.empty())
+    {
+        change(previous);
+        throw std::runtime_error(error);
+    }
+    return previous;
+}
+
+PluginValue PluginList::set_setting(const std::string& name, const std::string& setting, const PluginValue& value,
+                                    Simulator& simulator)
+{
+    const std::shared_ptr<Plugin> plugin = _find(name);
+    if (!plugin)
+        throw std::invalid_argument("The plugin \"" + name + "\" does not exist");
+    // No before_step() meanwhile. A plugin can also change a setting while it is told of a change
+    std::unique_lock<std::mutex> lock;
+    if (!changing_)
+        lock = lock_step(true);
+    struct Changing
+    {
+        bool& flag;
+        const bool previous;
+        ~Changing() { flag = previous; }
+    } const changing{changing_, std::exchange(changing_, true)};
+    const CallScope scope(this, CALL::CHANGE);
+    return _set_setting(*plugin, setting, value, simulator);
+}
+
+void PluginList::restore_setting(const std::string& name, const std::string& setting, const PluginValue& value, Simulator& simulator)
+{
+    const std::vector<PluginSetting> current = settings(name);
+    if (std::any_of(current.begin(), current.end(), [&](const PluginSetting& other) { return other.name == setting; }))
+        set_setting(name, setting, value, simulator);
+    else if (const std::shared_ptr<Plugin> plugin = _find(name))
+    {
+        const std::lock_guard<std::mutex> lock(plugin->settings_mutex_);
+        plugin->saved_settings_[setting] = text_of(value);
+    }
+    else
+        saved_settings_[name][setting] = text_of(value);
+}
+
+/**
+ * @brief _load_settings gives the plugins the settings of a new model. The caller must hold the lock of the steps.
+ */
+void PluginList::_load_settings(PluginSettings settings, Simulator& simulator)
+{
+    for (const auto& [name, plugin] : std::vector(plugins_))
+    {
+        SavedSettings saved;
+        if (const auto it = settings.find(name); it != settings.end())
+            saved = std::move(it->second);
+        settings.erase(name);
+        for (const PluginSetting& setting : this->settings(name))
+        {
+            const auto it = saved.find(setting.name);
+            if (it == saved.end())
+                continue;
+            const std::string error = error_of([&, &changed = *plugin]() {
+                _set_setting(changed, setting.name, value_of(it->second, setting.value.type()), simulator);
+            });
+            if (!error.empty())
+                report_warning("The setting \"" + setting.name + "\" of the plugin \"" + name + "\" stays as it is, since the value of the "
+                               "scene cannot be used: " + error + ".");
+            saved.erase(it);
+        }
+        const std::lock_guard<std::mutex> lock(plugin->settings_mutex_);
+        plugin->saved_settings_ = std::move(saved);
+    }
+    saved_settings_ = std::move(settings);
 }
 
 void PluginList::remove_all(Simulator& simulator)
@@ -203,8 +349,8 @@ void PluginList::check_model_can_change(const std::string& function) const
 {
     check_not_in_before_step(function);
     if (calling.list == this && calling.call == CALL::CHANGE)
-        throw std::runtime_error("Bad call in Simulator::" + function + ". A plugin cannot call it in before_model_change() nor in "
-                                 "model_changed(). Call it in update().");
+        throw std::runtime_error("Bad call in Simulator::" + function + ". A plugin cannot call it in before_model_change(), "
+                                 "model_changed() nor setting_changed(). Call it in update().");
 }
 
 PluginList::Change::Change(PluginList& plugins, Simulator& simulator) : plugins_(plugins), simulator_(simulator)
@@ -221,6 +367,8 @@ PluginList::Change::~Change()
     {
         const CallScope scope(&plugins_, CALL::CHANGE);
         plugins_._call_all(&Plugin::model_changed, "model_changed", simulator_);
+        if (settings_)
+            plugins_._load_settings(std::move(*settings_), simulator_);
     }
     plugins_.changing_ = false;
 }

@@ -41,6 +41,7 @@ ffmpeg (it is skipped without it).
 #include "LayerEdit.h"  // internal: the changes of the Layers panel
 #include "FitView.h"  // internal: from where an object is seen whole
 #include "NearPlane.h"  // internal: from where the view draws the objects
+#include "PluginSettings.h"  // internal: their text in the files
 #include "PluginFile.h"  // internal: the names of the files of the plugins
 #include "Placement.h"  // internal: where an object is dropped
 #include "SaveFolder.h"  // internal: where the dialog of the GUI saves a file
@@ -2531,6 +2532,14 @@ static void load_plugins()
         mi.trigger_next_simulation_step();
     mi.remove_plugin("good");
     CHECK(mi.get_text("plugin") == "stopped after 3");
+    // Its settings, and what it throws
+    mi.load_plugin("tuned", GOOD_PLUGIN);
+    CHECK(mi.get_plugin_setting("tuned", "gain") == 50.0);
+    mi.set_plugin_setting("tuned", "gain", 80);
+    CHECK(mi.get_text("plugin") == "gain");
+    CHECK(has(message_of([&]() { mi.set_plugin_setting("tuned", "gain", 13); }), "bad luck"));
+    CHECK(mi.get_plugin_setting("tuned", "gain") == 80.0);
+    mi.remove_plugin("tuned");
     // Again, and twice: each one is another object. A relative path too
     mi.set_text("plugin", "");
     mi.load_plugin("good", std::filesystem::relative(GOOD_PLUGIN).string());
@@ -2607,6 +2616,320 @@ static void recent_plugins()
     mi.set_file_history(file.string());
     CHECK(mi.get_recent_plugins().empty());
 #endif
+}
+
+static void plugin_values()
+{
+    using TYPE = PluginValue::TYPE;
+    CHECK(PluginValue().type() == TYPE::BOOLEAN && !PluginValue().as_bool());
+    CHECK(PluginValue("text").type() == TYPE::TEXT && PluginValue("text").as_text() == "text");  // not a bool
+    CHECK(PluginValue(3).as_int() == 3 && PluginValue(3).as_double() == 3);
+    CHECK_THROWS(std::runtime_error, PluginValue(3.0).as_int());
+    CHECK_THROWS(std::runtime_error, PluginValue("3").as_double());
+    CHECK_THROWS(std::runtime_error, PluginValue(true).as_text());
+    CHECK(PluginValue(3) != PluginValue(3.0) && PluginValue(3) == PluginValue(3));
+
+    // Their texts say the same value
+    for (const double number : {0.0, 0.1, -50.0, 1.0/3, 1e-300, 123456789.125, 6.02214076e23})
+        CHECK(value_of(text_of(number), TYPE::NUMBER) == PluginValue(number));
+    CHECK(text_of(0.1) == "0.1" && text_of(50.0) == "50" && text_of(true) == "true");
+    CHECK(value_of("-7", TYPE::INTEGER) == PluginValue(-7));
+    CHECK(value_of("50", TYPE::NUMBER) == PluginValue(50.0));
+    CHECK_THROWS(std::invalid_argument, value_of("1.5", TYPE::INTEGER));
+    CHECK_THROWS(std::invalid_argument, value_of("99999999999", TYPE::INTEGER));
+    CHECK_THROWS(std::invalid_argument, value_of("2 m", TYPE::NUMBER));
+    CHECK_THROWS(std::invalid_argument, value_of("", TYPE::NUMBER));
+    CHECK_THROWS(std::invalid_argument, value_of("yes", TYPE::BOOLEAN));
+
+    // With any characters
+    const PluginSettings settings = {{"driver", {{"address", "192.168.1.10"}, {"empty", ""}, {"a=b; %3D", " x=1; y=%25 \n\tz "}}},
+                                     {"my plugin: 2", {{"\u00F1", "\u00E1<&\"'>"}}}};
+    CHECK(read_plugin_settings(write_plugin_settings(settings)) == settings);
+    CHECK(write_plugin_settings({{"none", {}}}).empty());
+    CHECK((write_plugin_settings({{"driver", {{"gain", "50"}, {"on", "true"}}}})
+           == SceneTexts{{"mujoco_stage_plugin:driver", "gain=50; on=true"}}));
+}
+
+// It has one setting of each type, and notes those that change
+class TunedPlugin : public Plugin
+{
+public:
+    std::string changes;
+    std::function<void(Simulator&, const std::string&)> on_setting;
+    std::vector<std::string> robots = {"left", "right"};
+    std::string robot_at_start;
+    TunedPlugin()
+    {
+        add_setting("enabled", true);
+        add_number_setting("gain", 50.0, 0, 500, "Of the error");
+        add_number_setting("port", 7400, 1, 65535);
+        add_setting("address", "127.0.0.1");
+    }
+    void start(Simulator&) override
+    {
+        add_choice_setting("robot", robots.front(), robots);  // it can depend on the scene
+        robot_at_start = value("robot").as_text();
+    }
+    void model_changed(Simulator&) override { changes += "model "; }
+    void setting_changed(Simulator& sim, const std::string& name) override
+    {
+        changes += name + " ";
+        if (on_setting)
+            on_setting(sim, name);
+    }
+    PluginValue value(const std::string& name) const { return get_setting(name); }
+    void add(const std::string& name, const PluginValue& value) { add_setting(name, value); }
+    void add_number(const PluginValue& value, const double& min, const double& max) { add_number_setting("number", value, min, max); }
+    void add_choice(const std::string& value, const std::vector<std::string>& choices) { add_choice_setting("choice", value, choices); }
+};
+
+static void plugin_settings()
+{
+    const auto plugin = std::make_shared<TunedPlugin>();
+    CHECK_THROWS(std::invalid_argument, plugin->add("", 1));
+    CHECK_THROWS(std::invalid_argument, plugin->add("gain", 1));  // it already exists
+    CHECK_THROWS(std::invalid_argument, plugin->add("infinite", std::numeric_limits<double>::infinity()));
+    CHECK_THROWS(std::invalid_argument, plugin->add_number(6, 0, 5));
+    CHECK_THROWS(std::invalid_argument, plugin->add_number("text", 0, 5));
+    CHECK_THROWS(std::invalid_argument, plugin->add_choice("a", {}));
+    CHECK_THROWS(std::invalid_argument, plugin->add_choice("a", {"b"}));
+    CHECK_THROWS(std::runtime_error, plugin->value("none"));
+
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_balls(1));
+    CHECK_THROWS(std::invalid_argument, mi.get_plugin_settings("tuned"));
+    mi.add_plugin("tuned", plugin);
+    const std::vector<PluginSetting> settings = mi.get_plugin_settings("tuned");
+    CHECK(settings.size() == 5);
+    CHECK(settings[1].name == "gain" && settings[1].value == 50.0 && settings[1].min == 0 && settings[1].max == 500
+          && settings[1].description == "Of the error");
+    CHECK(settings[4].name == "robot" && settings[4].choices == plugin->robots);
+    CHECK(plugin->changes.empty());
+
+    mi.set_plugin_setting("tuned", "gain", 80.5);
+    mi.set_plugin_setting("tuned", "gain", 80.5);  // the same: it is not told
+    mi.set_plugin_setting("tuned", "gain", 90);    // an integer is a number
+    mi.set_plugin_setting("tuned", "enabled", false);
+    mi.set_plugin_setting("tuned", "address", "10.0.0.1");
+    mi.set_plugin_setting("tuned", "robot", "right");
+    CHECK(plugin->changes == "gain gain enabled address robot ");
+    CHECK(plugin->value("gain") == 90.0 && mi.get_plugin_setting("tuned", "gain") == 90.0);
+    CHECK(!plugin->value("enabled").as_bool() && plugin->value("address") == "10.0.0.1" && plugin->value("robot") == "right");
+
+    // What it cannot have
+    plugin->changes.clear();
+    CHECK_THROWS(std::invalid_argument, mi.set_plugin_setting("none", "gain", 1.0));
+    CHECK_THROWS(std::invalid_argument, mi.set_plugin_setting("tuned", "none", 1.0));
+    CHECK_THROWS(std::invalid_argument, mi.get_plugin_setting("tuned", "none"));
+    CHECK_THROWS(std::invalid_argument, mi.set_plugin_setting("tuned", "gain", 501));
+    CHECK_THROWS(std::invalid_argument, mi.set_plugin_setting("tuned", "gain", -0.1));
+    CHECK_THROWS(std::invalid_argument, mi.set_plugin_setting("tuned", "gain", std::nan("")));
+    CHECK_THROWS(std::invalid_argument, mi.set_plugin_setting("tuned", "gain", "80"));
+    CHECK_THROWS(std::invalid_argument, mi.set_plugin_setting("tuned", "port", 7400.5));
+    CHECK_THROWS(std::invalid_argument, mi.set_plugin_setting("tuned", "enabled", 1));
+    CHECK_THROWS(std::invalid_argument, mi.set_plugin_setting("tuned", "robot", "middle"));
+    CHECK(plugin->changes.empty());
+    // or does not accept
+    plugin->on_setting = [](Simulator&, const std::string&) { throw std::runtime_error("no connection"); };
+    CHECK(message_of([&]() { mi.set_plugin_setting("tuned", "address", "nowhere"); }).find("no connection") != std::string::npos);
+    CHECK(plugin->value("address") == "10.0.0.1");
+    CHECK(mi.get_plugin_names().size() == 1);  // it stays
+
+    // While it is told, it can change others, but not the scene
+    int refused = 0;
+    plugin->on_setting = [&](Simulator& sim, const std::string& name) {
+        if (name == "gain")
+            sim.set_plugin_setting("tuned", "enabled", true);
+        for (const std::function<void()>& call : std::vector<std::function<void()>>{
+                 [&]() { sim.edit_scene([](SceneBuilder&) {}); }, [&]() { sim.remove_plugin("tuned"); },
+                 [&]() { sim.trigger_next_simulation_step(); }})
+            refused += message_of(call).find("setting_changed()") != std::string::npos;
+    };
+    mi.set_plugin_setting("tuned", "gain", 1.0);
+    CHECK(refused == 6);
+    CHECK(plugin->value("enabled").as_bool());
+    plugin->on_setting = nullptr;
+
+    // If it is removed and added again, also the same object, its settings are still there
+    mi.remove_plugin("tuned");
+    CHECK_THROWS(std::invalid_argument, mi.set_plugin_setting("tuned", "gain", 2.0));
+    mi.add_plugin("tuned", plugin);
+    CHECK(mi.get_plugin_settings("tuned").size() == 5);
+    CHECK(plugin->robot_at_start == "right");
+    mi.remove_plugin("tuned");
+    const auto other = std::make_shared<TunedPlugin>();
+    other->changes.clear();
+    mi.add_plugin("tuned", other);
+    CHECK(other->value("gain") == 1.0 && other->robot_at_start == "right" && other->changes.empty());
+    // With another name, they are others
+    const auto third = std::make_shared<TunedPlugin>();
+    mi.add_plugin("third", third);
+    CHECK(third->value("gain") == 50.0);
+    // Without its robot, it cannot use the saved one
+    mi.remove_plugin("tuned");
+    const auto without = std::make_shared<TunedPlugin>();
+    without->robots = {"left"};
+    mi.add_plugin("tuned", without);
+    CHECK(without->value("robot") == "left" && without->value("gain") == 1.0);
+    CHECK(mi.get_messages().back().text.find("robot") != std::string::npos);
+}
+
+static void plugin_settings_in_the_scene()
+{
+    const TestDirectory folder("mujoco_stage_test_plugin_settings");
+    const std::string file = (folder.path / "scene.xml").string(), plain = (folder.path / "plain.xml").string();
+    auto text_of_file = [](const std::string& name) {
+        std::ifstream in(name);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    {
+        Simulator mi(HEADLESS);
+        mi.load_model(scene_with_balls(1));
+        mi.save_model(plain);
+        CHECK(text_of_file(plain).find("mujoco_stage_plugin") == std::string::npos);
+        mi.add_plugin("tuned", std::make_shared<TunedPlugin>());
+        mi.set_plugin_setting("tuned", "gain", 80.25);
+        mi.set_plugin_setting("tuned", "address", " a; b=\"c\" ");
+        mi.set_plugin_setting("tuned", "robot", "right");
+        mi.save_model(file);
+    }
+    // Any program can open it
+    char error[1000] = "";
+    mjModel* m = mj_loadXML(file.c_str(), nullptr, error, sizeof(error));
+    CHECK(m && m->ntext == 1);
+    mj_deleteModel(m);
+
+    Simulator mi(HEADLESS);
+    mi.load_model(file);
+    CHECK(mi.get_plugin_names().empty());  // the file does not load any plugin
+    // Without the plugin, they are still in the file, also after changes of the scene
+    const std::string copy = (folder.path / "copy.xml").string();
+    mi.edit_scene([](SceneBuilder& s) { s.add_sphere("other", 1 + 0.5*E_*(3*k_), 0.1); });
+    mi.save_model(copy);
+    mi.load_model(copy);
+    auto plugin = std::make_shared<TunedPlugin>();
+    mi.add_plugin("tuned", plugin);
+    CHECK(plugin->value("gain") == 80.25 && plugin->value("address") == " a; b=\"c\" " && plugin->robot_at_start == "right");
+    CHECK(plugin->changes.empty());
+
+    // Another scene: it is told after the model. Those that the scene does not have stay
+    mi.set_plugin_setting("tuned", "gain", 10.0);
+    plugin->changes.clear();
+    mi.load_model(plain);
+    CHECK(plugin->value("gain") == 10.0 && plugin->changes == "model ");
+    plugin->changes.clear();
+    mi.load_model(file);
+    CHECK(plugin->value("gain") == 80.25 && plugin->changes == "model gain ");
+    // A file that cannot be loaded changes nothing
+    mi.set_plugin_setting("tuned", "gain", 10.0);
+    CHECK_THROWS(std::runtime_error, mi.load_model((folder.path / "none.xml").string()));
+    CHECK(plugin->value("gain") == 10.0);
+
+    // Those that the plugin cannot use are ignored, with a warning, and those that it does not have are kept
+    auto scene = [](const std::string& data) {
+        return Model{"scene.xml", "<mujoco><custom><text name='mujoco_stage_plugin:tuned' data='" + data + "'/>"
+                                  "<text name='mine' data='mine'/></custom><worldbody><geom size='1'/></worldbody></mujoco>", {}};
+    };
+    mi.load_model(scene("gain=900; port=a; enabled=false; future=1; broken"));
+    CHECK(plugin->value("gain") == 10.0 && plugin->value("port") == 7400 && !plugin->value("enabled").as_bool());
+    CHECK(mi.get_messages().size() >= 2);
+    mi.save_model(copy);
+    CHECK(text_of_file(copy).find("future=1") != std::string::npos);
+    CHECK(text_of_file(copy).find("name=\"mine\"") != std::string::npos);
+    plugin->on_setting = [](Simulator&, const std::string&) { throw std::runtime_error("no connection"); };
+    mi.load_model(scene("gain=20"));
+    CHECK(plugin->value("gain") == 10.0 && mi.get_messages().back().text.find("no connection") != std::string::npos);
+    CHECK(mi.get_plugin_names().size() == 1);
+    plugin->on_setting = nullptr;
+
+    // Those of a model that is added to the scene are of another scene
+    mi.load_model(plain);
+    mi.edit_scene([&](SceneBuilder& s) { s.add_model_from_file(file, "other_"); });
+    CHECK(plugin->value("gain") == 10.0);
+    // A plugin that does not start does not lose them
+    mi.load_model(file);
+    mi.remove_plugin("tuned");
+    const auto bad = std::make_shared<FunctionPlugin>();
+    bad->on_start = [](Simulator&) { throw std::runtime_error("bad"); };
+    CHECK_THROWS(std::runtime_error, mi.add_plugin("tuned", bad));
+    plugin = std::make_shared<TunedPlugin>();
+    mi.add_plugin("tuned", plugin);
+    CHECK(plugin->value("gain") == 80.25);
+}
+
+// A setting never changes during before_step()
+static void plugin_settings_and_steps()
+{
+    class Controller : public Plugin
+    {
+    public:
+        std::atomic<int> steps{0}, errors{0};
+        Controller() { add_setting("count", 0); }
+        bool has_before_step() const override { return true; }
+        void before_step(Simulator& sim) override
+        {
+            const int count = get_setting("count").as_int();
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+            if (count != count_ || count != get_setting("count").as_int())
+                errors++;
+            if (steps++ == 0 && message_of([&]() { sim.set_plugin_setting("controller", "count", -1); }).find("before_step()")
+                                    == std::string::npos)
+                errors++;
+        }
+        void setting_changed(Simulator&, const std::string&) override { count_ = get_setting("count").as_int(); }
+    private:
+        int count_ = 0;  // without a mutex
+    };
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_balls(1));
+    const auto controller = std::make_shared<Controller>();
+    mi.add_plugin("controller", controller);
+    mi.start_simulation();
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    int count = 0;
+    while (std::chrono::steady_clock::now() < end)
+    {
+        mi.set_plugin_setting("controller", "count", ++count);
+        std::this_thread::sleep_for(std::chrono::microseconds(300));
+    }
+    mi.stop_simulation();
+    CHECK(count > 10 && controller->steps > 10);
+    CHECK(controller->errors == 0);
+}
+
+static void plugins_panel_in_window()
+{
+    using PANEL = Simulator::PANEL;
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    Simulator mi;
+    mi.load_model(scene_with_balls(1));
+    CHECK(mi.is_panel_visible(PANEL::PLUGINS));
+    show_for(mi, 0.1);
+    const auto plugin = std::make_shared<TunedPlugin>();
+    mi.add_plugin("tuned", plugin);
+    mi.add_plugin("second", std::make_shared<TunedPlugin>());
+    mi.add_plugin("without", std::make_shared<FunctionPlugin>());
+    show_for(mi, 0.2);
+    // It is drawn while they change
+    for (int i = 0; i < 20; i++)
+    {
+        mi.set_plugin_setting("tuned", "gain", 10*i);
+        mi.set_plugin_setting("tuned", "address", std::string(static_cast<std::size_t>(200*i), 'a'));
+        show_for(mi, 0.01);
+    }
+    CHECK(!mi.undo());  // only what the user changes can be undone
+    CHECK(plugin->value("gain") == 190.0);
+    mi.set_panel_visible(PANEL::PLUGINS, false);
+    show_for(mi, 0.05);
+    mi.reset_panels();
+    CHECK(mi.is_panel_visible(PANEL::PLUGINS));
+    show_for(mi, 0.05);
+    mi.remove_plugin("tuned");
+    mi.remove_plugin("second");
+    show_for(mi, 0.05);
+    CHECK(glfw_errors == 0);
 }
 
 static void plugins_update()
@@ -13521,6 +13844,11 @@ int main(int argc, char** argv)
         {"plugins_in_window", plugins_in_window},
         {"load_plugins", load_plugins},
         {"recent_plugins", recent_plugins},
+        {"plugin_values", plugin_values},
+        {"plugin_settings", plugin_settings},
+        {"plugin_settings_in_the_scene", plugin_settings_in_the_scene},
+        {"plugin_settings_and_steps", plugin_settings_and_steps},
+        {"plugins_panel_in_window", plugins_panel_in_window},
         {"plugin_with_a_thread", plugin_with_a_thread},
         {"plugin_before_step", plugin_before_step},
         {"plugin_before_step_in_real_time", plugin_before_step_in_real_time},

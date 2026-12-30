@@ -23,7 +23,8 @@ contact forces, frames, labels, groups, ...). The **Profiler** shows what takes 
 constraints and iterations of the [solver](https://mujoco.readthedocs.io/en/stable/computation/index.html#constraint-solver). It measures the physics, not the program. **Plots** draws joints, sensors and signals
 of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). **Library** has
 the objects that can be added, with their images (see [Library](#library)). An editor also has **Physics**, with the integrator and the
-timestep of the model (see [Editor](#editor)). **Layers** (View menu) shows or hides many elements at once (see [Layers](#layers)). The panels can be moved, docked elsewhere
+timestep of the model (see [Editor](#editor)). **Layers** (View menu) shows or hides many elements at once (see [Layers](#layers)). **Plugins** has the settings of the
+[plugins](plugins.md#settings), if they have some. The panels can be moved, docked elsewhere
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
 [Cameras](sensors_and_cameras.md#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About mujoco_stage), and
@@ -312,6 +313,7 @@ window does the same as the function in each frame.
 | Camera menu, mouse, navigation gizmo and its buttons | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |
+| Plugins panel | `set_plugin_setting()` |
 | Plugins menu (editor) | `load_plugin()`, `remove_plugin()`, `get_recent_plugins()`, `clear_recent_plugins()` |
 | View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |
@@ -396,7 +398,7 @@ file is saved. **New folder...** makes one in the folder that the dialog shows, 
 | Esc | Clear the search, or close the dialog |
 
 The **Plugins** menu loads [plugins](plugins.md#plugins-in-a-library), which add something to the editor, e.g., the connection to the driver of a
-robot. They run their code in the editor: load only those that you trust.
+robot. They run their code in the editor: load only those that you trust. Their settings are in the **Plugins** panel, and are saved with the scene.
 
 `mujoco_stage_editor` keeps the recent files, the recent plugins, the favorites and the folders of the library for the next time, in
 `~/.config/mujoco_stage_editor/files.txt` (Linux). Your own programs write nothing, unless they call `sim.set_file_history(file)`.

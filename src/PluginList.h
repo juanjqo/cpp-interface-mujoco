@@ -9,9 +9,11 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
+#include "PluginSettings.h"
 #include "mujoco_stage/Plugin.h"
 
 namespace mujoco_stage
@@ -37,6 +39,20 @@ public:
     std::vector<std::string> names() const;
 
     void update(Simulator& simulator);
+
+    //---- The settings
+    std::vector<PluginSetting> settings(const std::string& name) const;
+    /**
+     * @brief Changes a setting, and tells the plugin
+     * @return its previous value
+     * @throws std::invalid_argument if the plugin does not have it, or it cannot have the value
+     * @throws std::runtime_error if the plugin does not take it. It keeps the previous one
+     */
+    PluginValue set_setting(const std::string& name, const std::string& setting, const PluginValue& value, Simulator& simulator);
+    /// As set_setting(), to undo and redo: if the plugin was removed, it is for when it is added again
+    void restore_setting(const std::string& name, const std::string& setting, const PluginValue& value, Simulator& simulator);
+    /// Those of the plugins, and those of the scene for others that were not added
+    PluginSettings all_settings() const;
 
     // Removes those whose before_step() failed, which stop in the main thread
     void remove_failed(Simulator& simulator);
@@ -65,10 +81,14 @@ public:
         ~Change();
         Change(const Change&) = delete;
         Change& operator=(const Change&) = delete;
+        /// The new model has these settings. The plugins get them at the end, after model_changed(): those that the model does not
+        /// have stay as they are.
+        void set_settings(const PluginSettings& settings) { settings_ = settings; }
     private:
         PluginList& plugins_;
         Simulator& simulator_;
         std::unique_lock<std::mutex> lock_;  // no before_step() meanwhile
+        std::optional<PluginSettings> settings_;
     };
 
 private:
@@ -79,6 +99,12 @@ private:
 
     using Plugins = std::vector<std::pair<std::string, std::shared_ptr<Plugin>>>;
     Plugins plugins_;
+    PluginSettings saved_settings_;  // of the plugins that are not in the list
+
+    std::shared_ptr<Plugin> _find(const std::string& name) const;  // nullptr: there is none
+    static SavedSettings _settings_to_save(const Plugin& plugin);
+    static PluginValue _set_setting(Plugin& plugin, const std::string& setting, const PluginValue& value, Simulator& simulator);
+    void _load_settings(PluginSettings settings, Simulator& simulator);
 
     std::mutex step_mutex_;
     std::mutex step_turn_;  // of who waits for step_mutex_, so that the steps do not take it always before the main thread

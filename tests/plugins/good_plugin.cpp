@@ -16,6 +16,13 @@ namespace test_plugins
 class GoodPlugin : public mujoco_stage::Plugin
 {
 public:
+    GoodPlugin() { add_number_setting("gain", 50.0, 0, 500, "It does nothing"); }
+    void setting_changed(mujoco_stage::Simulator& sim, const std::string& name) override
+    {
+        if (get_setting(name).as_double() == 13)
+            throw std::runtime_error("bad luck");  // it crosses from one library to the other
+        sim.set_text("plugin", name);
+    }
     void start(mujoco_stage::Simulator& sim) override
     {
         if (sim.get_joint_names().empty())

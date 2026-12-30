@@ -1135,7 +1135,7 @@ public:
         if (!spec)
             throw std::runtime_error("Failed to load the xml model \"" + xml_model + "\": " + error);
         CompiledModel compiled;
-        compiled.layer_texts = take_layer_texts(spec);
+        compiled.texts = take_scene_texts(spec);
         mjModel* m = mj_compile(spec, nullptr);
         if (!m)
         {
@@ -1145,8 +1145,10 @@ public:
         }
         compiled.spec = spec;
         compiled.model = m;
-        const PluginList::Change plugin_change(plugins_, *interface_);
+        PluginList::Change plugin_change(plugins_, *interface_);
+        const PluginSettings settings = read_plugin_settings(compiled.texts);
         _set_model(compiled, xml_model);
+        plugin_change.set_settings(settings);
         memory_files_.clear();
         model_folder_ = std::filesystem::absolute(xml_model).parent_path();
         document_file_ = std::filesystem::absolute(xml_model).lexically_normal().string();
@@ -1167,8 +1169,10 @@ public:
         // The virtual file system is kept with the model: edit_scene() compiles it again
         CompiledModel compiled;
         compile_model(model, compiled);
-        const PluginList::Change plugin_change(plugins_, *interface_);
+        PluginList::Change plugin_change(plugins_, *interface_);
+        const PluginSettings settings = read_plugin_settings(compiled.texts);
         _set_model(compiled, model.name);
+        plugin_change.set_settings(settings);
         memory_files_ = model.assets;
         model_folder_.clear();
     }
@@ -1253,7 +1257,7 @@ public:
         harnesses_.clear();
         external_wrenches_.clear();
         if (!same_model)
-            _load_body_layers(compiled.layer_texts);
+            _load_body_layers(compiled.texts);
         {
             std::lock_guard<std::mutex> lock(centers_of_mass_mutex_);
             centers_of_mass_.clear();
@@ -3553,7 +3557,7 @@ public:
         for (const std::string& name : plugins_.names())
         {
             const auto file = plugin_files_.find(name);
-            plugins.push_back({name, file != plugin_files_.end() ? file->second : ""});
+            plugins.push_back({name, file != plugin_files_.end() ? file->second : "", plugins_.settings(name)});
         }
         return plugins;
     }
@@ -3848,7 +3852,7 @@ public:
     /**
      * @brief _load_body_layers takes the layers that the file of a new model has, instead of those of the bodies of the previous one.
      */
-    void _load_body_layers(const LayerTexts& texts)
+    void _load_body_layers(const SceneTexts& texts)
     {
         std::set<std::string> unused = {};  // the layers of the previous model
         for (const auto& [body, layer] : body_layers_.given())
@@ -3886,7 +3890,7 @@ public:
     /**
      * @brief _layer_texts returns what save_model() writes: the layers of the bodies, and those of them that are hidden. Main thread only.
      */
-    LayerTexts _layer_texts() const
+    SceneTexts _layer_texts() const
     {
         if (!m_)
             return {};
@@ -4713,8 +4717,10 @@ public:
         // Saving changes for a moment the attached models, which the copy that is being recorded also has
         if (const auto recorder = _state_recorder())
             recorder->wait_for_model();
+        SceneTexts texts = _layer_texts();
+        texts.merge(write_plugin_settings(plugins_.all_settings()));
         const SceneBuilder::Impl::SavedScene scene =
-            SceneBuilder::Impl::save(spec_, memory_files_, model_folder_, folder, _layer_texts());
+            SceneBuilder::Impl::save(spec_, memory_files_, model_folder_, folder, texts);
 
         auto write = [&](const fs::path& path, const void* content, const std::size_t& size) {
             std::ofstream stream(path, std::ios::binary);
@@ -4762,7 +4768,8 @@ public:
             catch (const std::exception& e)
             {
                 std::cerr << "mujoco_stage: " << e.what() << std::endl;
-                gui_->show_message("The scene was not changed", e.what(), true);
+                const bool is_setting = edit.action == MujocoGui::SceneEdit::Action::SET_PLUGIN_SETTING;
+                gui_->show_message(is_setting ? "The setting was not changed" : "The scene was not changed", e.what(), true);
                 std::lock_guard<std::mutex> lock(viewer_mutex_);
                 gui_->scene_edit_failed();
             }
@@ -4812,11 +4819,23 @@ public:
             return entry;
         case Action::CHANGE_LAYERS:
         {
-            const LayerTexts before = _layer_texts();
+            const SceneTexts before = _layer_texts();
             entry.layers = std::make_shared<LayerChange>(edit.layers);
             entry.label = entry.layers->label();
             entry.layers->run(*interface_, _layer_elements());
             entry.in_file = _layer_texts() != before;
+            return entry;
+        }
+        case Action::SET_PLUGIN_SETTING:
+        {
+            // To undo it, the plugin can have been removed
+            const std::vector<PluginSetting> settings = plugins_.settings(edit.plugin);
+            const auto setting = std::find_if(settings.begin(), settings.end(), [&](const auto& s) { return s.name == edit.setting; });
+            if (setting != settings.end())
+                entry.undo.value = setting->value;
+            entry.label = "change " + edit.setting + " of the plugin " + edit.plugin;
+            const MessageScope scope(messages_);
+            plugins_.restore_setting(edit.plugin, edit.setting, edit.value, *interface_);
             return entry;
         }
         case Action::SET_TIMESTEP:
@@ -14586,6 +14605,65 @@ void Simulator::remove_plugin(const std::string& name)
 std::vector<std::string> Simulator::get_plugin_names() const
 {
     return impl_->plugins_.names();
+}
+
+/**
+ * @brief Change a setting of a plugin, as the Plugins panel does
+ * @param plugin The name of the plugin.
+ * @param setting The name of the setting, which the plugin gave to Plugin::add_setting().
+ * @param value It must be of the type of the setting. An integer is also a number.
+ *
+ * The plugin is told of it (see Plugin::setting_changed()). save_model() writes the settings in the file of the scene, and
+ * load_model() gives them to the plugins with the same names, also if they are added later. Call it from the main thread.
+ *
+ * @code
+ * sim.add_plugin("controller", std::make_shared<MyController>());
+ * sim.set_plugin_setting("controller", "gain", 80.0);
+ * @endcode
+ * @throws std::invalid_argument If there is no such plugin or setting, or it cannot have that value
+ * @throws std::runtime_error If the plugin does not accept it. The setting keeps the previous one
+ */
+void Simulator::set_plugin_setting(const std::string& plugin, const std::string& setting, const PluginValue& value)
+{
+    const std::string function_name = "Bad call in Simulator::set_plugin_setting. ";
+    impl_->plugins_.check_not_in_before_step("set_plugin_setting");
+    const MessageScope scope(impl_->messages_);
+    try
+    {
+        impl_->plugins_.set_setting(plugin, setting, value, *this);
+    }
+    catch (const std::invalid_argument& e)
+    {
+        throw std::invalid_argument(function_name + e.what() + ".");
+    }
+    catch (const std::runtime_error& e)
+    {
+        throw std::runtime_error(function_name + "The plugin \"" + plugin + "\" did not accept \"" + setting + "\": " + e.what());
+    }
+}
+
+/**
+ * @brief The value of a setting of a plugin (see set_plugin_setting())
+ * @throws std::invalid_argument If there is no such plugin or setting
+ */
+PluginValue Simulator::get_plugin_setting(const std::string& plugin, const std::string& setting) const
+{
+    for (const PluginSetting& other : get_plugin_settings(plugin))
+        if (other.name == setting)
+            return other.value;
+    throw std::invalid_argument("Bad call in Simulator::get_plugin_setting. The plugin \"" + plugin + "\" has no setting \"" + setting + "\".");
+}
+
+/**
+ * @brief The settings of a plugin, in the order in which it added them, with their values. Call it from the main thread
+ * @throws std::invalid_argument If there is no such plugin
+ */
+std::vector<PluginSetting> Simulator::get_plugin_settings(const std::string& plugin) const
+{
+    impl_->plugins_.check_not_in_before_step("get_plugin_settings");
+    if (!impl_->plugins_.has(plugin))
+        throw std::invalid_argument("Bad call in Simulator::get_plugin_settings. The plugin \"" + plugin + "\" does not exist.");
+    return impl_->plugins_.settings(plugin);
 }
 
 } // namespace mujoco_stage

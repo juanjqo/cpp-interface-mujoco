@@ -264,6 +264,7 @@ public:
     {
         std::string name;
         std::string file;  // empty: the program added it
+        std::vector<PluginSetting> settings;
     };
     struct Document
     {
@@ -355,7 +356,7 @@ public:
     struct SceneEdit
     {
         enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, ADD_MODEL, ADD_ASSET,
-                            SET_INTEGRATOR, SET_TIMESTEP, CHANGE_LAYERS };
+                            SET_INTEGRATOR, SET_TIMESTEP, CHANGE_LAYERS, SET_PLUGIN_SETTING };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
         mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_BODY: an object with physics, or mjOBJ_GEOM: the floor
@@ -409,6 +410,9 @@ public:
         SceneBuilder::INTEGRATOR integrator = SceneBuilder::INTEGRATOR::IMPLICITFAST;
         double timestep = 0;
         LayerEdit layers;  // CHANGE_LAYERS
+        // SET_PLUGIN_SETTING: as Simulator::set_plugin_setting()
+        std::string plugin, setting;
+        PluginValue value;
     };
 
     /**
@@ -774,6 +778,14 @@ private:
     bool show_visualization_ = true;
     bool show_profiler_ = true;
     bool show_physics_ = false;
+    bool show_plugins_ = true;  // while a plugin has settings
+    // The setting that is being dragged or written in the Plugins panel. It changes when that ends
+    struct EditedSetting
+    {
+        std::string plugin, setting;
+        PluginValue value;
+    };
+    std::optional<EditedSetting> edited_setting_;
     bool show_layers_ = false;
     int layers_frames_ = 0;  // since it was opened, up to those in which it is put in front of the panels with which it shares its place
     // The popup of the Layers or the Properties panel that asks for the name of a new layer
@@ -1022,6 +1034,8 @@ private:
     void _update_profiler(const State& state);
     void _profiler_panel(const Frame& frame);
     void _physics_panel(const Frame& frame);
+    void _plugins_panel();
+    void _setting_row(const std::string& plugin, const PluginSetting& setting, const float& label_width);
     void _layers_panel(const Frame& frame);
     void _layer_row(const mjModel* m, const LayerList& list, const LayerElement& element, const bool& visible);
     void _new_layer_popup(const LayerList& list, const bool& in_properties);

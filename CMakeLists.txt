@@ -84,6 +84,7 @@ include(GNUInstallDirs)
 add_library(${PROJECT_NAME}
     src/Assistant.cpp
     src/BodyLayers.cpp
+    src/SceneTexts.cpp
     src/Simulator.cpp
     src/SceneBuilder.cpp
     src/Cameras.cpp
@@ -98,8 +99,10 @@ add_library(${PROJECT_NAME}
     src/FitView.cpp
     src/Particles.cpp
     src/Placement.cpp
+    src/Plugin.cpp
     src/PluginFile.cpp
     src/PluginList.cpp
+    src/PluginSettings.cpp
     src/Preview.cpp
     src/Recording.cpp
     src/Signals.cpp

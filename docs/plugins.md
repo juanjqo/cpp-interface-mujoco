@@ -38,14 +38,65 @@ while (!sim.should_close_window())
 | `before_model_change(sim)` | Before the model changes: `edit_scene()`, a change in the window, undo and redo, `load_model()`, `load_state_recording()` |
 | `model_changed(sim)` | After it, also if the change failed. Names that the plugin uses may have disappeared |
 | `update(sim)` | In each `should_close_window()`, also in headless mode |
+| `setting_changed(sim, name)` | When one of its [settings](#settings) changed |
 | `before_step(sim)` | [Before each step](#controllers-before-each-step) of the simulation, if `has_before_step()` returns `true` |
 
 All of them are optional, and are called from the main thread, except `before_step()`. The scene can be edited in `start()`, `update()` and `stop()`, but not
-in `before_model_change()` nor in `model_changed()`. Moving an object, or changing its color in the window, may not change the model: then
+in `before_model_change()`, `model_changed()` nor `setting_changed()`. Moving an object, or changing its color in the window, may not change the model: then
 the plugins are not told.
 
-If one of them throws an exception (except `start()`), a warning tells it, in the terminal and in the Messages panel, the plugin is
+If one of them throws an exception (except `start()` and `setting_changed()`), a warning tells it, in the terminal and in the Messages panel, the plugin is
 stopped and removed, and the program continues.
+
+## Settings
+
+A plugin can have settings, e.g., the gain of a controller or the address of a robot. They appear in the **Plugins** panel of the window, and are
+saved with the scene. Add them in the constructor or in `start()`, and read them with `get_setting()`, which any thread can call:
+
+```cpp
+class Controller : public mujoco_stage::Plugin
+{
+public:
+    Controller()
+    {
+        add_setting("enabled", true);
+        add_number_setting("gain", 50.0, 0, 500, "Of the position error (Nm/rad)");
+        add_choice_setting("mode", "position", {"position", "torque"});
+        add_setting("address", "192.168.1.10");
+    }
+    bool has_before_step() const override { return true; }
+    void before_step(mujoco_stage::Simulator& sim) override
+    {
+        const double gain = get_setting("gain").as_double();
+        // ...
+    }
+};
+```
+
+The first value gives the type of the setting: `true` or `false`, an integer (`50`), a number (`50.0`) or a text. From your code:
+
+```cpp
+sim.set_plugin_setting("controller", "gain", 80.0);
+const double gain = sim.get_plugin_setting("controller", "gain").as_double();
+```
+
+- **In the panel**, a value that is dragged or written changes when you finish, and Ctrl+Z undoes it.
+- **`setting_changed(sim, name)`** is for what must be done then, e.g., connecting to another address. It is never called at the same time as
+  `before_step()`. If it throws an exception, the setting goes back to its previous value, and the window shows the message.
+- **`save_model()` and File > Save write them** in the XML file, as custom texts, which MuJoCo ignores. So its `simulate` and any other program
+  open the same file:
+
+  ```xml
+  <custom>
+    <text name="mujoco_stage_plugin:controller" data="address=192.168.1.10; enabled=true; gain=80; mode=position"/>
+  </custom>
+  ```
+
+- **The file does not load the plugin.** When a plugin with that name is added, now or later, it gets those values. If it never is, they stay in the
+  file.
+- **When another scene is loaded**, a plugin gets the values of that scene. The settings that the scene does not have stay as they are.
+
+Do not use a setting for a password: anyone with the file can read it.
 
 ## Plugins in a library
 

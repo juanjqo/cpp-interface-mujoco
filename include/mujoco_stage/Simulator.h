@@ -9,6 +9,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #pragma once
 #include <dqrobotics/DQ.h>
 #include <mujoco_stage/Model.h>
+#include <mujoco_stage/PluginSetting.h>
 #include <mujoco_stage/SceneBuilder.h>
 #include <cstdint>
 #include <functional>
@@ -270,7 +271,8 @@ public:
                   ///< add_library_robot(), with an image. Only an editor shows it at first
         PHYSICS,  ///< the integrator and the timestep of the model. Only an editor has it (see set_editor_enabled())
         ASSISTANT,  ///< Cappy, a capybara over the 3D view that gives tips and explains errors. Only an editor shows it at first
-        LAYERS  ///< the layers of set_layer(), to show and hide them. It is not shown at first
+        LAYERS,  ///< the layers of set_layer(), to show and hide them. It is not shown at first
+        PLUGINS  ///< the settings of the plugins. It is only there while a plugin has some
     };
 
     /**
@@ -1029,6 +1031,10 @@ public:
     void load_plugin(const std::string& name, const std::string& file);  // from its library. It runs its code
     void remove_plugin(const std::string& name);
     std::vector<std::string> get_plugin_names() const;
+    // Their settings (see Plugin::add_setting()), which are saved with the scene
+    void set_plugin_setting(const std::string& plugin, const std::string& setting, const PluginValue& value);
+    PluginValue get_plugin_setting(const std::string& plugin, const std::string& setting) const;
+    std::vector<PluginSetting> get_plugin_settings(const std::string& plugin) const;
     std::vector<std::string> get_recent_plugins() const;  // the files loaded last
     void clear_recent_plugins();
 

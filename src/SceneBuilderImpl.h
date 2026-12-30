@@ -252,7 +252,7 @@ public:
     };
     // spec is not changed. Its files are in memory_files, or in the disk, in model_folder (if it is not empty).
     static SavedScene save(const mjSpec* spec, const Files& memory_files, const std::filesystem::path& model_folder,
-                           const std::filesystem::path& folder, const LayerTexts& layers = {});
+                           const std::filesystem::path& folder, const SceneTexts& texts = {});
 };
 
 }

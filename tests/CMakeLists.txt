@@ -134,6 +134,11 @@ set(TESTS
     plugins_in_window
     load_plugins
     recent_plugins
+    plugin_values
+    plugin_settings
+    plugin_settings_in_the_scene
+    plugin_settings_and_steps
+    plugins_panel_in_window
     plugin_with_a_thread
     plugin_before_step
     plugin_before_step_in_real_time
@@ -357,6 +362,7 @@ set_tests_properties(
     replay_in_window
     large_scene_in_window
     gui_functions_in_window
+    plugins_panel_in_window
     plugins_in_window
     plugin_before_step_in_window
     library_panel_in_window

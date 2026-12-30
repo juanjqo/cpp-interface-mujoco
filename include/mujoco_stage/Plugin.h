@@ -6,7 +6,13 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #pragma once
+#include <mujoco_stage/PluginSetting.h>
 #include <mujoco_stage/Simulator.h>
+#include <cstddef>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
 
 namespace mujoco_stage
 {
@@ -77,6 +83,59 @@ public:
      * It is never called between before_model_change() and model_changed(): the simulated time stops meanwhile.
      */
     virtual void before_step(Simulator&) {}
+
+    /**
+     * @brief A setting changed (see add_setting()): in the window, with Simulator::set_plugin_setting(), or because the file of
+     *        another model has it. get_setting() already gives the new value.
+     *
+     * It is never called at the same time as before_step(), nor before start(). The model cannot be changed here. If it throws, the
+     * setting goes back to its previous value.
+     */
+    virtual void setting_changed(Simulator&, const std::string& /*name*/) {}
+
+protected:
+    /**
+     * @brief Add a setting, which the user can change in the Plugins panel and with Simulator::set_plugin_setting(). It is
+     *        saved with the scene.
+     * @param name To tell it from the others of this plugin. The user sees it.
+     * @param value The value at first. Its type (true or false, an integer, a number or a text) is that of the setting.
+     * @param description What it does, for the user.
+     *
+     * Call it in the constructor of the plugin or in start(). If the scene has a value for it, it is used from then on. Call it
+     * from the main thread.
+     *
+     * @code
+     * MyController()
+     * {
+     *     add_setting("enabled", true);
+     *     add_number_setting("gain", 50.0, 0, 500, "Of the position error (Nm/rad)");
+     *     add_choice_setting("mode", "position", {"position", "torque"});
+     * }
+     * @endcode
+     * @throws std::invalid_argument If the name is empty or already used, or the value is not valid
+     */
+    void add_setting(const std::string& name, const PluginValue& value, const std::string& description = "");
+
+    /// As add_setting(), for an integer or a number from min to max
+    void add_number_setting(const std::string& name, const PluginValue& value, const double& min, const double& max,
+                            const std::string& description = "");
+
+    /// As add_setting(), for a text that must be one of the choices
+    void add_choice_setting(const std::string& name, const std::string& value, const std::vector<std::string>& choices,
+                            const std::string& description = "");
+
+    /// The value of a setting now. It can be called from any thread. @throws std::runtime_error if it does not exist
+    PluginValue get_setting(const std::string& name) const;
+
+private:
+    friend class PluginList;
+    mutable std::mutex settings_mutex_;  // no other lock is taken while holding it
+    std::vector<PluginSetting> settings_;
+    std::map<std::string, std::string> saved_settings_;  // those of the scene that the plugin does not have, at least yet
+    std::size_t own_settings_ = 0;  // those that it had before start()
+
+    void _add_setting(PluginSetting setting);
+    std::string _use_saved(PluginSetting& setting);
 };
 
 }
