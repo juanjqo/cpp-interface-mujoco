@@ -25,6 +25,20 @@ In stepped mode, nothing slows the loop down: without pacing, the simulation run
 step it in real time, pace the loop (e.g., with a sas `Clock`, as in [`twist_open_loop`](../examples/twist_open_loop.cpp)),
 or use `start_simulation()`.
 
+### Threads of your program
+
+A controller can run in its own thread. From any thread, also while the main one edits the scene (with `edit_scene()` or in the GUI) or loads
+another one:
+
+- **Read and command the robots:** the joints and their dynamics, the bases, the bodies, the sites, the sensors, the images of
+  the cameras, the contacts, the distances, the centers of mass, the support polygons, the harnesses, the welds and the wrenches.
+- **Save, restore and reset the state:** `get_state()`, `set_state()` and `reset_simulation()`.
+
+These calls wait while the model is replaced: some milliseconds, or more with large meshes. After it, the names are the same,
+but what was removed is not found, and the method throws an exception. `load_model()` also stops the simulation.
+
+Call from the main thread those of the window, `load_model()`, `edit_scene()`, and `start_simulation()` and `stop_simulation()`.
+
 ## Integrator
 
 It computes the velocities and the positions after each step. `set_integrator()` changes that of the loaded model, also while the

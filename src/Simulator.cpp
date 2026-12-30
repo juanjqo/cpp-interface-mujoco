@@ -28,6 +28,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "FitView.h"
 #include "LibraryFolder.h"
 #include "Messages.h"
+#include "ModelLock.h"
 #include "NearPlane.h"
 #include "Particles.h"
 #include "Placement.h"
@@ -420,8 +421,9 @@ public:
     //   real time. Getters read a snapshot of the state published after each step, and the actuator
     //   commands go to a buffer applied before each step, so the user never waits for mj_step().
     //
-    // Locks, always taken in this order: viewer_mutex_ -> physics_mutex_ -> {state_mutex_,
-    // command_mutex_}. reference_frames_mutex_, trajectories_mutex_, centers_of_mass_mutex_,
+    // Locks, always taken in this order: model_lock_ -> viewer_mutex_ -> physics_mutex_ -> {state_mutex_,
+    // command_mutex_}. The first one is for the threads of the program: see ModelLock and use_model(). The threads of
+    // this object do not take it, since the main thread waits for them while it holds it. reference_frames_mutex_, trajectories_mutex_, centers_of_mass_mutex_,
     // support_polygons_mutex_, lookup_mutex_, state_recorder_mutex_, replay_names_mutex_ and that of messages_ are leaves: no other lock is taken while holding them.
     //----------------------------------------------------------------------------------------------
     using ThreadManager = marinholab::sas::core::ThreadManager;
@@ -431,6 +433,7 @@ public:
     FileHistory file_history_;
     RobotLibrary library_robots_;  // of the Library panel
 
+    ModelLock model_lock_;      // held by the methods for any thread, and by the changes of the model
     std::mutex physics_mutex_;  // protects d_ and the mutable parts of m_ (site poses)
     std::mutex viewer_mutex_;   // protects cam_, opt_, scn_
 
@@ -1184,6 +1187,7 @@ public:
         _end_state_recording("another model was loaded");
         _stop_simulation();
         physics_thread_.reset();  // its period depends on the timestep of the model
+        const ModelLock::Change model_change(model_lock_);  // the threads of the program wait for the new model
         _delete_camera_renderer();
         _stop_filament();
         model_loaded_ = false;
@@ -1715,8 +1719,8 @@ public:
      *        (mj_recompile()). Elements that did not exist before start at their "home"
      *        configuration, and the site poses set with set_site_pose() and the commands are kept.
      *
-     * The threads can keep running: the physics thread and the viewer wait for the locks (a few
-     * milliseconds), and the getters read the snapshot until the new one is published.
+     * The threads can keep running: the physics thread and the viewer wait for the locks, and those of the program that
+     * call the methods with use_model(), for the new model (a few milliseconds, or more with large meshes).
      * @param rebuild_gpu_context True if the edit added or removed GPU resources (textures,
      *        meshes, ...): the viewer must be stopped, since the context is rebuilt in this thread.
      * @param restored To go back to a previous specification: the model compiled from it, which replaces the current
@@ -1726,6 +1730,9 @@ public:
     void recompile(const SceneBuilder::Impl& scene, const bool& rebuild_gpu_context,
                    mjModel* restored = nullptr, const std::map<std::string, std::vector<mjtNum>>& restored_state = {})
     {
+        // The threads of the program wait for the new model. From here, so that what they change is not lost (e.g., the
+        // poses of the sites, which are kept below)
+        const ModelLock::Change model_change(model_lock_);
         auto names_of = [this](const mjtObj& type, const int& count) {
             std::set<std::string> names;
             for (int i = 0; i < count; i++)
@@ -6201,6 +6208,7 @@ public:
                                          + "\" does not exist. Add it with add_reference_frame() first.");
             return;
         }
+        const ModelLock::Use model(model_lock_);
         if (!model_loaded_)
             throw std::runtime_error(function_name + ". There is no model. Load it with load_model() first.");
         const bool is_body = source == TRAIL_SOURCE::BODY;
@@ -8146,6 +8154,23 @@ public:
     //----------------------------------------------------------------------------------------------
 
     /**
+     * @brief use_model lets a method be called from any thread, also while the main thread edits the scene or loads
+     *        another one: the model is not replaced until the returned object is destroyed.
+     *
+     * The methods that replace the model must not call it (see ModelLock).
+     * @throws std::runtime_error If no model is loaded
+     */
+    struct ModelUse
+    {
+        const ModelLock::Use use;
+        explicit ModelUse(Impl& impl) : use(impl.model_lock_) { impl.interface_->_check_model(); }
+    };
+    [[nodiscard]] ModelUse use_model()
+    {
+        return ModelUse(*this);
+    }
+
+    /**
      * @brief read_state calls f with the data that the getters read: the snapshot while the
      *        physics thread runs, and d_ otherwise, each one under its lock. d_ needs it too: the
      *        viewer thread writes d_ when a body or a joint is moved in the GUI.
@@ -8958,7 +8983,8 @@ void Simulator::_check_model() const
  * @brief Load a model from an MJCF (XML) file, and open the window (in WINDOW mode)
  * @param xml_model Path of the XML file.
  *
- * It can be called again to switch models. It stops the real-time simulation, if it is running.
+ * It can be called again to switch models. It stops the real-time simulation, if it is running. The other threads that
+ * read or command the robots wait for the new model, where they may not find their joints.
  *
  * @throws std::invalid_argument If the path is empty
  * @throws std::runtime_error If MuJoCo fails to load the model (the message includes MuJoCo's error)
@@ -9026,7 +9052,7 @@ void Simulator::trigger_next_simulation_step()
  */
 double Simulator::get_simulation_time() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([](const mjData* d) { return d->time; });
 }
 
@@ -9058,7 +9084,7 @@ void Simulator::set_integrator(const SceneBuilder::INTEGRATOR& integrator)
  */
 SceneBuilder::INTEGRATOR Simulator::get_integrator() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
     return impl_->_integrator();
 }
@@ -9094,7 +9120,7 @@ void Simulator::set_timestep(const double& timestep)
  */
 double Simulator::get_timestep() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
     return impl_->m_->opt.timestep;
 }
@@ -9767,7 +9793,7 @@ void Simulator::set_site_frame_view(const bool &flag)
  */
 VectorXd Simulator::get_joint_positions(const std::vector<std::string> &jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     // All the values come from the same simulation step
     return impl_->read_state([&](const mjData* d) {
         const int n = jointnames.size();
@@ -9816,7 +9842,7 @@ VectorXd Simulator::get_joint_positions(const std::vector<std::string> &jointnam
  */
 VectorXd Simulator::get_joint_velocities(const std::vector<std::string>& jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     // All the values come from the same simulation step
     return impl_->read_state([&](const mjData* d) {
         const int n = jointnames.size();
@@ -9875,7 +9901,7 @@ VectorXd Simulator::get_joint_velocities(const std::vector<std::string>& jointna
 void Simulator::set_joint_positions(const std::vector<std::string>& jointnames,
                                                     const VectorXd& angles_rad)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     check_vector_size(jointnames, angles_rad, "set_joint_positions");
     impl_->modify_state([&]() {
         for (std::size_t i = 0; i < jointnames.size(); i++)
@@ -9901,7 +9927,7 @@ void Simulator::set_joint_positions(const std::vector<std::string>& jointnames,
 void Simulator::set_joint_target_positions(const std::vector<std::string>& jointnames,
                                            const VectorXd& angles_rad)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     check_vector_size(jointnames, angles_rad, "set_joint_target_positions");
     for(std::size_t i=0;i<jointnames.size();i++)
         impl_->_set_joint_target_position(jointnames.at(i), angles_rad(i));
@@ -9922,7 +9948,7 @@ void Simulator::set_joint_target_positions(const std::vector<std::string>& joint
 void Simulator::set_joint_target_velocities(const std::vector<std::string>& jointnames,
                                             const VectorXd& velocities_rad_per_sec)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     check_vector_size(jointnames, velocities_rad_per_sec, "set_joint_target_velocities");
     for(std::size_t i=0;i<jointnames.size();i++)
         impl_->_set_joint_target_velocity(jointnames.at(i), velocities_rad_per_sec(i));
@@ -9944,7 +9970,7 @@ void Simulator::set_joint_target_velocities(const std::vector<std::string>& join
 void Simulator::set_joint_target_forces(const std::vector<std::string>& jointnames,
                                         const VectorXd& forces)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     check_vector_size(jointnames, forces, "set_joint_target_forces");
     for(std::size_t i=0;i<jointnames.size();i++)
         impl_->_set_joint_target_force(jointnames.at(i), forces(i));
@@ -9973,7 +9999,7 @@ void Simulator::set_joint_motor_commands(const std::vector<std::string>& jointna
                                          const VectorXd& kp,
                                          const VectorXd& kd)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     check_vector_size(jointnames, positions, "set_joint_motor_commands");
     check_vector_size(jointnames, velocities, "set_joint_motor_commands");
     check_vector_size(jointnames, forces, "set_joint_motor_commands");
@@ -10007,7 +10033,7 @@ void Simulator::set_joint_motor_commands(const std::vector<std::string>& jointna
  */
 VectorXd Simulator::get_joint_forces(const std::vector<std::string>& jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     // All the values come from the same simulation step
     return impl_->read_state([&](const mjData* d) {
         const int n = jointnames.size();
@@ -10033,7 +10059,7 @@ VectorXd Simulator::get_joint_forces(const std::vector<std::string>& jointnames)
  */
 VectorXd Simulator::get_joint_gravity_forces(const std::vector<std::string>& jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_get_joint_gravity_forces(jointnames);
 }
 
@@ -10059,7 +10085,7 @@ VectorXd Simulator::get_joint_gravity_forces(const std::vector<std::string>& joi
  */
 VectorXd Simulator::get_joint_bias_forces(const std::vector<std::string>& jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_get_joint_bias_forces(jointnames);
 }
 
@@ -10081,7 +10107,7 @@ VectorXd Simulator::get_joint_bias_forces(const std::vector<std::string>& jointn
  */
 MatrixXd Simulator::get_mass_matrix(const std::vector<std::string>& jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_get_mass_matrix(jointnames);
 }
 
@@ -10093,7 +10119,7 @@ MatrixXd Simulator::get_mass_matrix(const std::vector<std::string>& jointnames) 
  */
 DQ Simulator::get_site_pose(const std::string &objectname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) { return impl_->_get_site_pose(d, objectname); });
 }
 
@@ -10115,7 +10141,7 @@ void Simulator::set_site_pose(const std::string &objectname, const DQ &pose)
     std::string function_name = {"Simulator::set_site_pose"};
     if (!is_unit_pose(pose))
         throw std::runtime_error(function_name + ". The pose must be a unit dual quaternion!");
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->modify_state([&]() { impl_->_set_site_pose(objectname, pose); });
 }
 
@@ -10125,7 +10151,7 @@ void Simulator::set_site_pose(const std::string &objectname, const DQ &pose)
  */
 std::vector<std::string> Simulator::get_sensor_names() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::vector<std::string> names;
     for (int s = 0; s < impl_->m_->nsensor; s++)
         if (const char* name = mj_id2name(impl_->m_, mjOBJ_SENSOR, s))
@@ -10146,7 +10172,7 @@ std::vector<std::string> Simulator::get_sensor_names() const
  */
 VectorXd Simulator::get_sensor_data(const std::string& sensorname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_sensor_id(sensorname, error_msg_layout_ + "get_sensor_data");
     return impl_->read_state([&](const mjData* d) {
         const mjtNum* data = impl_->_sensor_data(d, id);
@@ -10162,7 +10188,7 @@ VectorXd Simulator::get_sensor_data(const std::string& sensorname) const
  */
 DQ Simulator::get_imu_orientation(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_site_sensor_id(sitename, mjSENS_FRAMEQUAT, "IMU (framequat)",
                                               error_msg_layout_ + "get_imu_orientation");
     return impl_->read_state([&](const mjData* d) {
@@ -10178,7 +10204,7 @@ DQ Simulator::get_imu_orientation(const std::string& sitename) const
  */
 DQ Simulator::get_imu_angular_velocity(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_site_sensor_id(sitename, mjSENS_GYRO, "IMU (gyro)",
                                               error_msg_layout_ + "get_imu_angular_velocity");
     return impl_->read_state([&](const mjData* d) {
@@ -10197,7 +10223,7 @@ DQ Simulator::get_imu_angular_velocity(const std::string& sitename) const
  */
 DQ Simulator::get_imu_linear_acceleration(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_site_sensor_id(sitename, mjSENS_ACCELEROMETER, "IMU (accelerometer)",
                                               error_msg_layout_ + "get_imu_linear_acceleration");
     return impl_->read_state([&](const mjData* d) {
@@ -10218,7 +10244,7 @@ DQ Simulator::get_imu_linear_acceleration(const std::string& sitename) const
  */
 DQ Simulator::get_wrench(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const std::string function_name = error_msg_layout_ + "get_wrench";
     const int force_id = impl_->_get_site_sensor_id(sitename, mjSENS_FORCE, "force", function_name);
     const int torque_id = impl_->_get_site_sensor_id(sitename, mjSENS_TORQUE, "torque", function_name);
@@ -10238,7 +10264,7 @@ DQ Simulator::get_wrench(const std::string& sitename) const
  */
 double Simulator::get_touch(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_site_sensor_id(sitename, mjSENS_TOUCH, "touch", error_msg_layout_ + "get_touch");
     return impl_->read_state([&](const mjData* d) { return impl_->_sensor_data(d, id)[0]; });
 }
@@ -10253,7 +10279,7 @@ double Simulator::get_touch(const std::string& sitename) const
  */
 double Simulator::get_range(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_site_sensor_id(sitename, mjSENS_RANGEFINDER, "rangefinder",
                                               error_msg_layout_ + "get_range");
     return impl_->read_state([&](const mjData* d) { return impl_->_sensor_data(d, id)[0]; });
@@ -10266,7 +10292,7 @@ double Simulator::get_range(const std::string& sitename) const
  */
 std::vector<std::string> Simulator::get_camera_names() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::vector<std::string> names;
     for (int c = 0; c < impl_->m_->ncam; c++)
         if (const char* name = mj_id2name(impl_->m_, mjOBJ_CAMERA, c))
@@ -10326,7 +10352,7 @@ void Simulator::stop_camera(const std::string& cameraname)
  */
 Simulator::CameraImage Simulator::get_camera_image(const std::string& cameraname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     if (!impl_->cameras_)
         throw std::runtime_error(error_msg_layout_ + "get_camera_image. The camera \"" + cameraname
                                  + "\" is not started (start_camera()).");
@@ -10347,7 +10373,7 @@ Simulator::CameraImage Simulator::get_camera_image(const std::string& cameraname
  */
 Simulator::PointCloud Simulator::get_camera_point_cloud(const std::string& cameraname, const int& stride) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const std::string function_name = error_msg_layout_ + "get_camera_point_cloud";
     if (stride < 1)
         throw std::invalid_argument(function_name + ". The stride must be positive.");
@@ -10654,7 +10680,7 @@ void Simulator::add_trail_trajectory(const std::string& name,
         return;
     }
 
-    _check_model();
+    const auto model = impl_->use_model();
     const bool is_body = source == TRAIL_SOURCE::BODY;
     std::lock_guard<std::mutex> physics_lock(impl_->physics_mutex_);
     trail.source_id = mj_name2id(impl_->m_, is_body ? mjOBJ_BODY : mjOBJ_SITE, source_name.c_str());
@@ -11599,6 +11625,7 @@ std::vector<std::string> Simulator::get_zone_names() const
  */
 void Simulator::add_ghost(const std::string& name, const std::string& bodyname, const Vector4d& rgba)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "add_ghost";
     if (name.empty())
         throw std::invalid_argument(function_name + ". The name cannot be empty.");
@@ -11627,6 +11654,7 @@ void Simulator::add_ghost(const std::string& name, const std::string& bodyname, 
 void Simulator::set_ghost_joint_positions(const std::string& name, const std::vector<std::string>& jointnames,
                                           const VectorXd& positions)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "set_ghost_joint_positions";
     check_vector_size(jointnames, positions, "set_ghost_joint_positions");
     if (!positions.allFinite())
@@ -11660,6 +11688,7 @@ void Simulator::set_ghost_joint_positions(const std::string& name, const std::ve
  */
 VectorXd Simulator::get_ghost_joint_positions(const std::string& name, const std::vector<std::string>& jointnames) const
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "get_ghost_joint_positions";
     const Particles::Ghost ghost = impl_->_ghost(name, function_name);
     VectorXd positions(jointnames.size());
@@ -11684,6 +11713,7 @@ VectorXd Simulator::get_ghost_joint_positions(const std::string& name, const std
  */
 void Simulator::set_ghost_base_pose(const std::string& name, const DQ& pose)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "set_ghost_base_pose";
     if (!pose.q.allFinite() || !is_unit(pose))
         throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion.");
@@ -11707,6 +11737,7 @@ void Simulator::set_ghost_base_pose(const std::string& name, const DQ& pose)
  */
 DQ Simulator::get_ghost_body_pose(const std::string& name, const std::string& bodyname) const
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "get_ghost_body_pose";
     const Particles::Ghost ghost = impl_->_ghost(name, function_name);
     return impl_->read_state([&](const mjData* d) {
@@ -11947,6 +11978,7 @@ std::vector<std::string> Simulator::get_point_cloud_names() const
  */
 void Simulator::set_layer(const LAYER_ELEMENT& type, const std::string& name, const std::string& layer)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "set_layer";
     if (layer.empty())
         throw std::invalid_argument(function_name + ". The name of the layer cannot be empty.");
@@ -11963,6 +11995,7 @@ void Simulator::set_layer(const LAYER_ELEMENT& type, const std::string& name, co
  */
 std::string Simulator::get_layer(const LAYER_ELEMENT& type, const std::string& name) const
 {
+    const ModelLock::Use model(impl_->model_lock_);
     std::string layer;
     impl_->_change_layer(type, name, error_msg_layout_ + "get_layer", [&layer](const std::string& current) { layer = current; });
     return layer;
@@ -12019,6 +12052,7 @@ bool Simulator::is_layer_visible(const std::string& layer) const
  */
 void Simulator::remove_layer(const std::string& layer)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "remove_layer";
     if (layer == Layers::DEFAULT)
         throw std::invalid_argument(function_name + ". The layer \"" + layer + "\" cannot be removed.");
@@ -12179,7 +12213,7 @@ void Simulator::emit_confetti(const DQ& position, const DQ& direction, const dou
  */
 DQ Simulator::get_center_of_mass(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) {
         const mjtNum* p = d->subtree_com + 3 * impl_->_get_body_handle(bodyname);
         return DQ(0, p[0], p[1], p[2]);
@@ -12212,7 +12246,7 @@ void Simulator::add_center_of_mass(const std::string& bodyname,
                                    const double& projection_radius)
 {
     const std::string function_name = error_msg_layout_ + "add_center_of_mass";
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0 || impl_->m_->body_subtreemass[body] <= 0)
         throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" is the world or has no mass.");
@@ -12262,7 +12296,7 @@ void Simulator::remove_center_of_mass(const std::string& bodyname)
  */
 std::vector<Simulator::Contact> Simulator::get_contacts(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     return impl_->read_state([&](const mjData* d) {
         const mjModel* m = impl_->m_;
@@ -12316,7 +12350,7 @@ std::vector<Simulator::Contact> Simulator::get_contacts(const std::string& bodyn
 Simulator::Distance Simulator::get_distance(const std::string& bodyname,
                                             const std::string& other_bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const std::string function_name = error_msg_layout_ + "get_distance";
     const int body = impl_->_get_body_handle(bodyname);
     const int other_body = impl_->_get_body_handle(other_bodyname);
@@ -12354,7 +12388,7 @@ Simulator::Distance Simulator::get_distance(const std::string& bodyname,
  */
 std::vector<DQ> Simulator::get_support_polygon(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "get_support_polygon. The body is the world.");
@@ -12382,7 +12416,7 @@ std::vector<DQ> Simulator::get_support_polygon(const std::string& bodyname) cons
  */
 double Simulator::get_stability_margin(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "get_stability_margin. The body is the world.");
@@ -12409,7 +12443,7 @@ double Simulator::get_stability_margin(const std::string& bodyname) const
 void Simulator::add_support_polygon(const std::string& bodyname, const double& opacity)
 {
     const std::string function_name = error_msg_layout_ + "add_support_polygon";
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(function_name + ". The body is the world.");
@@ -12467,7 +12501,7 @@ void Simulator::add_harness(const std::string& bodyname,
                             const DQ& attachment,
                             const double& swing_damping)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "add_harness. The world cannot have a harness.");
@@ -12491,6 +12525,7 @@ void Simulator::add_harness(const std::string& bodyname,
  */
 void Simulator::set_harness_length(const std::string& bodyname, const double& length)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     if (impl_->_ignore_in_replay())
         return;
     impl_->drawings_version_++;
@@ -12506,6 +12541,7 @@ void Simulator::set_harness_length(const std::string& bodyname, const double& le
  */
 void Simulator::set_harness_enabled(const std::string& bodyname, const bool& flag)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     if (impl_->_ignore_in_replay())
         return;
     impl_->drawings_version_++;
@@ -12519,6 +12555,7 @@ void Simulator::set_harness_enabled(const std::string& bodyname, const bool& fla
  */
 void Simulator::remove_harness(const std::string& bodyname)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     if (impl_->_ignore_in_replay())
         return;
     impl_->drawings_version_++;
@@ -12532,6 +12569,7 @@ void Simulator::remove_harness(const std::string& bodyname)
  */
 std::vector<std::string> Simulator::get_harness_names() const
 {
+    const ModelLock::Use model(impl_->model_lock_);
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     std::vector<std::string> names;
     for (const auto& [name, harness] : impl_->harnesses_)
@@ -12545,6 +12583,7 @@ std::vector<std::string> Simulator::get_harness_names() const
  */
 Simulator::Harness Simulator::get_harness(const std::string& bodyname) const
 {
+    const ModelLock::Use model(impl_->model_lock_);
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     return impl_->_harness_values(impl_->_harness(bodyname));
 }
@@ -12561,6 +12600,7 @@ Simulator::Harness Simulator::get_harness(const std::string& bodyname) const
  */
 void Simulator::set_harness(const std::string& bodyname, const Harness& harness)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     if (impl_->_ignore_in_replay())
         return;
     impl_->drawings_version_++;
@@ -12574,7 +12614,7 @@ void Simulator::set_harness(const std::string& bodyname, const Harness& harness)
  */
 std::vector<std::string> Simulator::get_weld_names() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::vector<std::string> names;
     for (int i = 0; i < impl_->m_->neq; i++)
         if (const char* name = mj_id2name(impl_->m_, mjOBJ_EQUALITY, i); name && impl_->m_->eq_type[i] == mjEQ_WELD)
@@ -12602,7 +12642,7 @@ std::vector<std::string> Simulator::get_weld_names() const
  */
 void Simulator::set_weld_enabled(const std::string& weldname, const bool& flag)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->modify_state([&]() { impl_->_set_weld_enabled(weldname, flag); });
 }
 
@@ -12612,7 +12652,7 @@ void Simulator::set_weld_enabled(const std::string& weldname, const bool& flag)
  */
 bool Simulator::is_weld_enabled(const std::string& weldname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) { return d->eq_active[impl_->_weld_id(weldname)] != 0; });
 }
 
@@ -12643,7 +12683,7 @@ bool Simulator::is_weld_enabled(const std::string& weldname) const
  */
 std::vector<std::string> Simulator::get_joint_names(const bool& only_single_dof) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_get_joint_names(only_single_dof);
 }
 
@@ -12664,7 +12704,7 @@ std::vector<std::string> Simulator::get_joint_names(const bool& only_single_dof)
  * @see set_joint_positions() for teleporting to specific configurations
  */
 void Simulator::reset_simulation() {
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->reset();
 }
 
@@ -12682,7 +12722,7 @@ void Simulator::reset_simulation() {
  */
 void Simulator::reset_simulation(const std::string& keyframe)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int keyframe_id = mj_name2id(impl_->m_, mjOBJ_KEY, keyframe.c_str());
     if (keyframe_id == -1)
         throw std::runtime_error(error_msg_layout_ + "reset_simulation. The keyframe \"" + keyframe
@@ -12707,7 +12747,7 @@ struct Simulator::SimulationState::Data
  */
 Simulator::SimulationState Simulator::get_state() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     SimulationState state;
     state.data_ = std::make_shared<const SimulationState::Data>(SimulationState::Data{impl_->save_state()});
     state.time_ = state.data_->state.time;
@@ -12730,7 +12770,7 @@ Simulator::SimulationState Simulator::get_state() const
  */
 void Simulator::set_state(const SimulationState& state)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const std::string function_name = error_msg_layout_ + "set_state";
     if (state.empty())
         throw std::invalid_argument(function_name + ". The state is empty: use one from get_state().");
@@ -12928,7 +12968,7 @@ void Simulator::export_state_recording(const std::string& recording, const std::
  */
 std::vector<std::string> Simulator::get_floating_base_names() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_get_floating_base_names();
 }
 
@@ -12946,7 +12986,7 @@ std::vector<std::string> Simulator::get_floating_base_names() const
  */
 DQ Simulator::get_base_pose(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) { return impl_->_get_base_pose(d, bodyname); });
 }
 
@@ -12965,7 +13005,7 @@ void Simulator::set_base_pose(const std::string& bodyname, const DQ& pose)
 {
     if (!is_unit_pose(pose))
         throw std::runtime_error(error_msg_layout_ + "set_base_pose. The pose must be a unit dual quaternion!");
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->modify_state([&]() {
         impl_->_set_base_pose(bodyname, pose);
         // update body/site poses, etc. to match the new base pose
@@ -13010,7 +13050,7 @@ void Simulator::set_base_pose(const std::string& bodyname, const DQ& pose)
  */
 DQ Simulator::get_base_twist(const std::string& bodyname, const REFERENCE_FRAME& reference_frame) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) { return impl_->_get_base_twist(d, bodyname, reference_frame); });
 }
 
@@ -13046,7 +13086,7 @@ void Simulator::set_base_twist(const std::string& bodyname, const DQ& twist,
 {
     if (!is_pure(twist))
         throw std::runtime_error(error_msg_layout_ + "set_base_twist. The twist must be a pure dual quaternion!");
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->modify_state([&]() {
         impl_->_set_base_twist(bodyname, twist, reference_frame);
         // update velocity-dependent quantities
@@ -13065,7 +13105,7 @@ void Simulator::set_base_twist(const std::string& bodyname, const DQ& twist,
  */
 DQ Simulator::get_body_pose(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) { return impl_->_get_body_pose(d, bodyname); });
 }
 
@@ -13091,7 +13131,7 @@ void Simulator::set_body_pose(const std::string& bodyname, const DQ& pose)
 {
     if (!is_unit_pose(pose))
         throw std::runtime_error(error_msg_layout_ + "set_body_pose. The pose must be a unit dual quaternion!");
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->modify_state([&]() { impl_->_set_body_pose(bodyname, pose); });
 }
 
@@ -13143,7 +13183,7 @@ void Simulator::set_initial_pose(const std::string& bodyname, const DQ& pose)
  */
 void Simulator::set_external_wrench(const std::string& bodyname, const DQ& wrench)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const std::string function_name = error_msg_layout_ + "set_external_wrench";
     if (!is_pure(wrench) || !wrench.q.allFinite())
         throw std::invalid_argument(function_name + ". The wrench must be a pure dual quaternion.");
@@ -13174,7 +13214,7 @@ void Simulator::set_external_wrench(const std::string& bodyname, const DQ& wrenc
  */
 DQ Simulator::get_external_wrench(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->_get_body_handle(bodyname);
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     const auto it = impl_->external_wrenches_.find(bodyname);
@@ -13199,7 +13239,7 @@ DQ Simulator::get_external_wrench(const std::string& bodyname) const
  */
 DQ Simulator::get_contact_wrench(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "get_contact_wrench. The world includes all the bodies: there are no "
@@ -13233,7 +13273,7 @@ DQ Simulator::get_contact_wrench(const std::string& bodyname) const
  */
 Simulator::SiteProperties Simulator::get_site_properties(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const ElementValues v = impl_->_element_values(mjOBJ_SITE, sitename, error_msg_layout_ + "get_site_properties");
     return {pose_from_mujoco(v.pos, v.quat), impl_->_site_shape(v.shape), Vector3d(v.size[0], v.size[1], v.size[2]),
             Vector4d(v.rgba[0], v.rgba[1], v.rgba[2], v.rgba[3])};
@@ -13282,7 +13322,7 @@ void Simulator::set_site_properties(const std::string& sitename, const SitePrope
  */
 Simulator::CameraProperties Simulator::get_camera_properties(const std::string& cameraname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const ElementValues v = impl_->_element_values(mjOBJ_CAMERA, cameraname, error_msg_layout_ + "get_camera_properties");
     return {pose_from_mujoco(v.pos, v.quat), v.fovy};
 }
@@ -13316,7 +13356,7 @@ void Simulator::set_camera_properties(const std::string& cameraname, const Camer
  */
 Simulator::LightProperties Simulator::get_light_properties(const std::string& lightname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const ElementValues v = impl_->_element_values(mjOBJ_LIGHT, lightname, error_msg_layout_ + "get_light_properties");
     mjtNum direction[3];
     light_direction(v.quat, direction);
@@ -13369,7 +13409,7 @@ void Simulator::set_light_properties(const std::string& lightname, const LightPr
  */
 double Simulator::get_light_intensity(const std::string& lightname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_element_values(mjOBJ_LIGHT, lightname, error_msg_layout_ + "get_light_intensity").intensity();
 }
 
@@ -13405,7 +13445,7 @@ void Simulator::set_light_intensity(const std::string& lightname, const double& 
  */
 double Simulator::get_headlight_intensity() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
     return headlight_intensity(read_headlight(impl_->m_->vis));
 }
@@ -14263,7 +14303,8 @@ std::string Simulator::get_selected_body() const
  * The edits are checked before they are applied: if they make the scene invalid (e.g., a name
  * that is already used), or edit throws, the scene is left as it was and the exception is
  * rethrown. A real-time simulation keeps running: it waits while the model is recompiled and then
- * catches up. Call it from the main thread (the one that loaded the model).
+ * catches up. Call it from the main thread (the one that loaded the model). Other threads can read and command
+ * the robots meanwhile: their calls wait for the new model.
  *
  * @note Recommendation: build the scene before starting the control loop, and do not edit it while
  *       the loop runs. Each edit recompiles the whole scene, which stalls the simulation: about 10 ms

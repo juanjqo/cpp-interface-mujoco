@@ -57,6 +57,7 @@ ffmpeg (it is skipped without it).
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -64,6 +65,7 @@ ffmpeg (it is skipped without it).
 #include <iterator>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <random>
 #include <thread>
 #include <tuple>
@@ -2032,6 +2034,167 @@ static void edit_scene_while_running()
     CHECK(advanced_after_restart > 0.55 && advanced_after_restart < 0.65);
     CHECK(std::abs(mi.get_real_time_factor() - 1.0) < 0.05);
     mi.stop_simulation();
+}
+
+// Reads and commands a robot in other threads, as fast as they can, while change() changes the scene many times
+template<typename F>
+static void use_robot_during(Simulator& mi, F&& change)
+{
+    const std::vector<std::string> joints = {"arm_joint1", "arm_joint2", "arm_joint3", "arm_joint4", "arm_joint5", "arm_joint6"};
+    const VectorXd q = vec({0, 0.5, 1.2, 0, 1.0, 0});  // its home configuration, which it holds
+    std::atomic<bool> stop{false};
+    std::atomic<int> wrong{0};
+    std::array<std::atomic<long>, 4> loops{};
+    std::mutex error_mutex;
+    std::string error;  // the first one
+    const std::vector<std::function<void()>> uses = {
+        [&]() {
+            // The joints of the scene change, but their names still give the same ones
+            wrong += (mi.get_joint_positions(joints) - q).norm() > 0.05;
+            wrong += mi.get_joint_velocities(joints).size() != 6;
+            mi.set_joint_target_positions(joints, q);
+        },
+        [&]() {
+            wrong += mi.get_mass_matrix(joints).rows() != 6;
+            wrong += mi.get_joint_gravity_forces(joints).size() != 6;
+            mi.get_joint_forces(joints);
+            mi.get_center_of_mass("arm_base");
+            mi.get_state();
+        },
+        [&]() {
+            wrong += pose_error(mi.get_site_pose("target"), 1 + 0.5*E_*(1.0*k_)) > 1e-9;
+            wrong += mi.get_imu_angular_velocity("target").q.size() != 8;
+            wrong += pose_error(mi.get_body_pose("arm_base"), DQ(1)) > 1e-9;
+            mi.get_contacts("arm_base");
+            mi.set_site_pose("target", 1 + 0.5*E_*(1.0*k_));
+        },
+        [&]() {
+            wrong += mi.get_joint_names(true).size() != 6;
+            wrong += mi.get_sensor_names().empty();
+            mi.get_floating_base_names();
+            mi.set_external_wrench("arm_base", DQ(0));
+            mi.set_layer(Simulator::LAYER_ELEMENT::BODY, "arm_base", "robot");
+        }};
+    std::vector<std::thread> threads;
+    for (std::size_t i = 0; i < uses.size(); i++)
+        threads.emplace_back([&, i]() {
+            while (!stop)
+            {
+                try
+                {
+                    uses[i]();
+                    loops[i]++;
+                }
+                catch (const std::exception& e)
+                {
+                    const std::lock_guard<std::mutex> lock(error_mutex);
+                    if (error.empty())
+                        error = e.what();
+                    stop = true;
+                }
+            }
+        });
+    std::exception_ptr failure;
+    try
+    {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        for (int k = 0; !stop && std::chrono::steady_clock::now() < end; k++)
+            change(k);
+    }
+    catch (...)
+    {
+        failure = std::current_exception();
+    }
+    stop = true;
+    for (std::thread& thread : threads)
+        thread.join();
+    if (failure)
+        std::rethrow_exception(failure);
+    if (!error.empty())
+        std::cerr << "In a thread: " << error << std::endl;
+    CHECK(error.empty());
+    CHECK(wrong == 0);
+    for (const auto& count : loops)
+        CHECK(count > 20);  // neither the threads nor the changes wait forever
+}
+
+static SceneBuilder scene_with_an_arm()
+{
+    SceneBuilder builder;
+    builder.add_floor();
+    builder.add_robot(GenericManipulatorRobot::description(), "arm_");
+    builder.add_imu("target", 1 + 0.5*E_*(1.0*k_));  // a site with sensors
+    return builder;
+}
+
+// A controller in its own thread does not need to stop when the scene is edited in the main thread
+static void robot_used_in_threads_while_editing()
+{
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_an_arm().build());
+    mi.reset_simulation("home");
+    mi.start_simulation();
+    int edits = 0;
+    use_robot_during(mi, [&](const int& k) {
+        mi.edit_scene([&](SceneBuilder& scene) {
+            if (k % 2)
+                scene.remove("ball");
+            else
+                scene.add_sphere("ball", 1 + 0.5*E_*(1.0*i_ + 1.0*k_), 0.05, BODY::FREE);
+        });
+        edits++;
+    });
+    CHECK(edits > 20);
+    CHECK(mi.is_simulation_running());
+
+    // The same when it is stopped: the getters read the state itself
+    mi.stop_simulation();
+    use_robot_during(mi, [&](const int& k) {
+        mi.edit_scene([&](SceneBuilder& scene) { scene.set_timestep(k % 2 ? 0.001 : 0.002); });
+    });
+}
+
+static void robot_used_in_threads_while_loading()
+{
+    Simulator mi(HEADLESS);
+    const Model model = scene_with_an_arm().build();
+    int loads = 0;
+    auto load = [&](const int&) {
+        mi.load_model(model);
+        mi.start_simulation();
+        loads++;
+    };
+    load(0);
+    // The robot starts at zero, and not at its home, so that only the errors are checked here
+    std::atomic<bool> stop{false};
+    std::atomic<int> errors{0};
+    std::atomic<long> loops{0};
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 2; i++)
+        threads.emplace_back([&]() {
+            while (!stop)
+            {
+                try
+                {
+                    mi.set_joint_target_positions({"arm_joint2"}, mi.get_joint_positions({"arm_joint2"}));
+                    mi.get_mass_matrix({"arm_joint2"});
+                    loops++;
+                }
+                catch (const std::exception&)
+                {
+                    errors++;
+                }
+            }
+        });
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (std::chrono::steady_clock::now() < end)
+        load(0);
+    stop = true;
+    for (std::thread& thread : threads)
+        thread.join();
+    CHECK(errors == 0);
+    CHECK(loads > 20);
+    CHECK(loops > 20);
 }
 
 static void edit_scene_of_a_model_file()
@@ -12508,6 +12671,8 @@ int main(int argc, char** argv)
         {"scene_builder_exact_numbers", scene_builder_exact_numbers},
         {"scene_builder_options_and_errors", scene_builder_options_and_errors},
         {"edit_scene_while_running", edit_scene_while_running},
+        {"robot_used_in_threads_while_editing", robot_used_in_threads_while_editing},
+        {"robot_used_in_threads_while_loading", robot_used_in_threads_while_loading},
         {"edit_scene_of_a_model_file", edit_scene_of_a_model_file},
         {"edit_scene_with_window", edit_scene_with_window},
         {"kinematic_body", kinematic_body},
