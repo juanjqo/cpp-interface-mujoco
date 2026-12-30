@@ -36,6 +36,12 @@ struct LayerElement
 /**
  * @brief A change of the layers asked in the GUI.
  */
+/// Whether it is part of the model, and follows the layer of the body that carries it unless it has another one
+inline bool has_parent_layer(const Simulator::LAYER_ELEMENT& type)
+{
+    return type == Simulator::LAYER_ELEMENT::BODY || type == Simulator::LAYER_ELEMENT::CAMERA;
+}
+
 struct LayerEdit
 {
     enum class Action { ADD, REMOVE, SHOW, HIDE, MOVE };
@@ -142,7 +148,7 @@ public:
                     return e.type == edit_.type && e.name == edit_.name; }), left.end());
             }
             for (LayerElement& element : left)  // what hangs from the body moved with it
-                if (element.type == Simulator::LAYER_ELEMENT::BODY)
+                if (has_parent_layer(element.type))
                     element.layer = sim.get_layer(element.type, element.name);
             if (created_)
                 _remove_empty(sim, left);
@@ -175,11 +181,11 @@ private:
         return std::any_of(elements.begin(), elements.end(), [&](const LayerElement& e) {
             return e.type == type && e.name == name && e.layer == layer; });
     }
-    // The bodies that had their own layer, and that now are in that of their parent. Each parent is before its children
+    // The bodies and cameras that had their own layer, and that now are in that of their parent. Each parent is before its children
     void _restore_bodies(Simulator& sim, const Elements& elements, const std::string& layer) const
     {
         for (const LayerElement& element : before_)
-            if (element.type == Simulator::LAYER_ELEMENT::BODY && _is_in(elements, element.type, element.name, layer)
+            if (has_parent_layer(element.type) && _is_in(elements, element.type, element.name, layer)
                 && sim.get_layer(element.type, element.name) != element.layer)
                 sim.set_layer(element.type, element.name, element.layer);
     }

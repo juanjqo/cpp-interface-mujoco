@@ -48,12 +48,16 @@ the objects. Hold one, and drag:
 | Two curved arrows | Rotates the camera |
 
 The drag can go out of the 3D view, and when the cursor arrives at a side of the window it goes on from the other one (not on Wayland).
-The hand is disabled while the camera follows a body. The buttons are not shown with a camera of the model, which does not move, nor if the
+The hand is disabled while the camera follows a body. With a camera of the model, which does not move, only the last button is shown. There is none if the
 3D view is too low for them. **View > Navigation gizmo and buttons** hides them, with the gizmo.
 
-**5**, or the last of those buttons (a grid), changes between the view in perspective and the **orthographic** one, in which what is far
+**5**, or the button with a grid, changes between the view in perspective and the **orthographic** one, in which what is far
 looks as large as what is near, e.g., to align objects or to compare their sizes. It is also in the Camera menu, and
 `sim.set_orthographic_view(true)` in the code. It is not saved with the scene.
+
+The last button, a **camera**, looks from a camera of the scene, and another click goes back to the free view. If there are several, it opens
+a list to choose one. In the code, it is `sim.set_view_camera("name")`. The cameras are drawn as pyramids in the editor, and in other programs with
+**Visualization > Cameras**; the selected one is always drawn (see [The cameras of the model](visualization.md#the-cameras-of-the-model)).
 
 **F**, or the last button of the toolbar of the 3D view, moves the camera to see the selected object whole, with all that hangs
 from it (e.g., the base of a robot is the whole robot). If nothing is selected, it is the whole scene, without its floor. The
@@ -144,8 +148,8 @@ copy is placed beside the original one, and the names of what it has end in a nu
 
 **Add > Sensor** adds an IMU, a force/torque sensor, a touch sensor, a rangefinder or a camera, as the
 [scene builder](sensors_and_cameras.md#sensors) does, and they are placed and moved to another body in the same way. The Properties panel shows
-what a sensor measures (right click: plot it). A camera added in the world sees what the 3D view shows; **Align with the
-view** does the same later, and its field of view can be changed. The program reads them by their names, e.g., with
+what a sensor measures (right click: plot it). A camera added in the world is in front of the 3D view, and looks in the same
+direction; with **Align with the view**, it sees exactly what the 3D view shows. Its field of view can be changed. The program reads them by their names, e.g., with
 `get_wrench()` or `start_camera()`.
 
 **Add > Light** adds a **spot** light (a cone, as a lamp) or a **sun** (a directional light, from far away). In the world, it shines down on what
@@ -244,20 +248,20 @@ it again.
 
 ![The Layers panel, with the layers constraints, which is hidden, and default, and the elements of each one](images/layers.jpg)
 
-**View > Layers** opens a panel with the [layers](visualization.md#layers) and what each one has: the objects and robots, the
+**View > Layers** opens a panel with the [layers](visualization.md#layers) and what each one has: the objects and robots, the cameras, the
 reference frames, the trails and trajectories, the arrows, the texts, the zones, the ghosts and the point clouds, of the program or
 added in the window.
 
 - The **eye** of a layer hides everything in it, or shows it again. What is gray is not seen.
 - **Drag** an element to another layer to move it, or use its menu (right click), which also moves it to a new layer.
 - **New layer...** adds an empty one, and the menu of a layer (right click) removes it. What it has goes to the layer `default`.
-- **Layer**, in the Properties panel, is that of the selected body, also of a part of a robot, e.g., its hand. A robot moves whole to
+- **Layer**, in the Properties panel, is that of the selected camera or body, also of a part of a robot, e.g., its hand. A robot moves whole to
   another layer, except the parts that have their own.
 
 A hidden body is still in the simulation: the panels say **Hidden, but it still collides**. A click in the 3D view goes through it, but
 it can be selected in the Scene panel.
 
-All these changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies are saved with the scene. The changes that the
+All these changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies and the cameras are saved with the scene. The changes that the
 program makes cannot be undone.
 
 In a [replay](simulation.md#record-and-replay-a-simulation), the eye also shows what was hidden during the simulation. What the recording
@@ -412,7 +416,7 @@ Both are saved with the model (see [Lights](visualization.md#lights)).
 The **Physics** panel has the [integrator](simulation.md#integrator) and the [timestep](simulation.md#timestep), which are also saved
 with the model. Drag the timestep, or double-click to type it. Both changes can be undone.
 
-The [layers](#layers) of the objects and robots are saved too. Any program that uses MuJoCo can open the file: it ignores them, and shows
+The [layers](#layers) of the objects, robots and cameras are saved too. Any program that uses MuJoCo can open the file: it ignores them, and shows
 everything.
 
 The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a

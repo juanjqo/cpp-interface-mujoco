@@ -219,6 +219,7 @@ public:
         bool preview_environment;  // the light, floor and background that are only drawn
         bool preview_floor;        // the model has no floor, so one of those is drawn
         bool world_axes;
+        bool cameras_view;
         Replay replay;
         bool filament;  // the images are rendered with Filament (set_image_renderer())
         ThumbnailRenderer* thumbnails;  // the images of the Library panel (nullptr: see wants_thumbnails())
@@ -525,6 +526,7 @@ public:
 
     // Viewer thread, with the viewer lock held: the selected body (-1: none)
     int selected_body() const { return selected_body_; }
+    bool has_selected_camera() const { return object_.id >= 0 && object_.type == mjOBJ_CAMERA; }
     // The selected body, or another object of the 3D view, for the outline of the view mode REALISTIC
     void selection(mjtObj& type, int& id) const
     {
@@ -1044,7 +1046,7 @@ private:
     void _layers_panel(const Frame& frame);
     void _layer_row(const mjModel* m, const LayerList& list, const LayerElement& element, const bool& visible);
     void _new_layer_popup(const LayerList& list, const bool& in_properties);
-    void _body_layer(const mjModel* m, const LayerList& list, const int& b);
+    void _element_layer(const LayerList& list, const Simulator::LAYER_ELEMENT& type, const char* name);
     void _edit_layers(const LayerEdit::Action& action, const std::string& layer, const LayerElement* element = nullptr);
     void _joint_plot_menu(const mjModel* m, const int& joint);
     void _plots_panel(const Frame& frame);
@@ -1092,6 +1094,7 @@ private:
     bool _has_fit_target(const mjModel* m) const;
     void _view_mode_toolbar(const Frame& frame, const float view_rect[4]);
     void _navigation_buttons(const Frame& frame, const float view_rect[4]);
+    void _camera_button(const Frame& frame);
 };
 
 }

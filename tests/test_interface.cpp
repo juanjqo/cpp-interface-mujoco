@@ -39,6 +39,7 @@ ffmpeg (it is skipped without it).
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
 #include "LayerEdit.h"  // internal: the changes of the Layers panel
+#include "CameraWires.h"  // internal: how the cameras of the model are drawn
 #include "FitView.h"  // internal: from where an object is seen whole
 #include "NearPlane.h"  // internal: from where the view draws the objects
 #include "PluginSettings.h"  // internal: their text in the files
@@ -6818,7 +6819,7 @@ static void gui_api()
     CHECK(!mi.is_editor_enabled() && mi.is_gui_enabled());
     // It shows the preview environment and the axes of the world, unless the program chooses
     using OPTION = Simulator::VIEW_OPTION;
-    for (const OPTION option : {OPTION::PREVIEW_ENVIRONMENT, OPTION::WORLD_AXES})
+    for (const OPTION option : {OPTION::PREVIEW_ENVIRONMENT, OPTION::WORLD_AXES, OPTION::CAMERAS})
     {
         mi.set_editor_enabled(false);
         CHECK(!mi.get_view_option(option));
@@ -9045,14 +9046,15 @@ static void body_layers_in_file()
     // What is not in the model is ignored, with a warning
     std::string xml = read_binary(path("with"));
     const std::string member = "body:box";
-    xml.replace(xml.find(member), member.size(), "body:gone; camera:cam");
+    xml.replace(xml.find(member), member.size(), "body:gone; camera:gone_too; site:tip");
     std::ofstream(path("changed"), std::ios::binary) << xml;
     Simulator changed(HEADLESS);
     changed.load_model(path("changed"));
     CHECK(changed.get_layer(LAYER::BODY, "box") == "default" && changed.get_layer(LAYER::BODY, "shelf") == "obstacles");
     const auto messages = changed.get_messages();
     CHECK(messages.size() == 1 && messages[0].text.find("gone") != std::string::npos
-          && messages[0].text.find("camera:cam") != std::string::npos);
+          && messages[0].text.find("gone_too") != std::string::npos
+          && messages[0].text.find("site:tip") != std::string::npos);
 
     // The layers of a file that is added to another scene stay there
     RobotDescription robot;
@@ -9129,18 +9131,141 @@ static void body_layer_changes()
     }
 }
 
-// The cameras are part of the simulation: they see the hidden bodies
-static void body_layers_in_cameras()
+// The cameras of the model in the layers: they follow their body
+static void camera_layers()
 {
+    const TestDirectory folder("mujoco_stage_test_camera_layers");
+    const std::string file = (folder.path / "scene.xml").string(), recording = (folder.path / "a.mjrec").string();
+    SceneBuilder scene = scene_with_bodies();
+    scene.add_camera("on_hand", 1 + 0.5*E_*(0.1*k_), "r_hand");
+    scene.add_camera("on_box", 1 + 0.5*E_*(0.2*k_), "box");
     Simulator mi(HEADLESS);
-    mi.load_model(scene_with_bodies().build());
-    mi.start_camera("cam", 200);
-    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
-    const auto all = image();
-    mi.set_layer(LAYER::BODY, "box", "hidden");
-    mi.set_layer(LAYER::BODY, "r_base", "hidden");
-    mi.set_layer_visible("hidden", false);
-    CHECK(same_colors(image(), all));
+    mi.load_model(scene.build());
+    auto layer = [&mi](const std::string& name) { return mi.get_layer(LAYER::CAMERA, name); };
+    CHECK(layer("cam") == "default" && layer("on_hand") == "default");
+    CHECK_THROWS(std::runtime_error, layer("none"));
+    CHECK_THROWS(std::runtime_error, mi.set_layer(LAYER::CAMERA, "none", "x"));
+    CHECK_THROWS(std::invalid_argument, mi.set_layer(LAYER::CAMERA, "cam", ""));
+    mi.set_layer(LAYER::CAMERA, "cam", "cameras");
+    CHECK(layer("cam") == "cameras");
+    // That of its body, unless it has another one
+    mi.set_layer(LAYER::BODY, "r_base", "robots");
+    CHECK(layer("on_hand") == "robots" && layer("on_box") == "default");
+    mi.set_layer(LAYER::CAMERA, "on_hand", "cameras");
+    CHECK(layer("on_hand") == "cameras" && mi.get_layer(LAYER::BODY, "r_hand") == "robots");
+    mi.set_layer(LAYER::CAMERA, "on_hand", "robots");  // it follows its body again
+    mi.set_layer(LAYER::BODY, "r_base", "default");
+    CHECK(layer("on_hand") == "default");
+    mi.set_layer(LAYER::CAMERA, "on_hand", "cameras");
+    mi.set_layer_visible("cameras", false);
+
+    // In the file and in a recording
+    auto check = [](Simulator& sim) {
+        CHECK(sim.get_layer(LAYER::CAMERA, "cam") == "cameras" && sim.get_layer(LAYER::CAMERA, "on_hand") == "cameras");
+        CHECK(sim.get_layer(LAYER::CAMERA, "on_box") == "default" && sim.get_layer(LAYER::BODY, "r_hand") == "default");
+        CHECK(!sim.is_layer_visible("cameras") && sim.is_layer_visible("default"));
+        CHECK(sim.get_messages().empty());
+    };
+    mi.save_model(file);
+    Simulator other(HEADLESS);
+    other.load_model(file);
+    check(other);
+    mi.start_state_recording(recording);
+    for (int k = 0; k < 10; k++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    Simulator replay(HEADLESS);
+    replay.load_state_recording(recording);
+    CHECK(replay.get_layer(LAYER::CAMERA, "cam") == "cameras" && replay.get_layer(LAYER::CAMERA, "on_box") == "default");
+    CHECK(!replay.is_layer_visible("cameras"));
+
+    // The edits of the scene
+    std::string copy, robot;
+    mi.edit_scene([&](SceneBuilder& s) {
+        s.rename("cam", "front", SceneBuilder::ELEMENT::CAMERA);
+        copy = s.duplicate("front", 1 + 0.5*E_*(2*k_), SceneBuilder::ELEMENT::CAMERA);
+        robot = s.duplicate("r_base", 1 + 0.5*E_*(1.0*j_ + 0.3*k_));
+    });
+    CHECK(layer("front") == "cameras" && layer(copy) == "cameras" && layer("on_hand") == "cameras" && layer("on_hand_2") == "cameras");
+    mi.edit_scene([&](SceneBuilder& s) { s.remove(copy); });
+    mi.edit_scene([&](SceneBuilder& s) { s.add_camera(copy, 1 + 0.5*E_*(2*k_)); });  // another one
+    CHECK(layer(copy) == "default");
+
+    // Undone, as in the Layers panel
+    auto elements = [&]() {
+        LayerChange::Elements all;
+        for (const std::string name : {"r_base", "r_arm", "r_hand", "box"})
+            all.push_back({LAYER::BODY, name, mi.get_layer(LAYER::BODY, name)});
+        for (const std::string name : {"front", "on_hand", "on_box"})
+            all.push_back({LAYER::CAMERA, name, layer(name)});
+        return all;
+    };
+    using Action = LayerEdit::Action;
+    LayerChange move({Action::MOVE, "new", LAYER::CAMERA, "on_box"});
+    move.run(mi, elements());
+    CHECK(layer("on_box") == "new");
+    move.undo(mi, elements());
+    const std::vector<std::string> names = mi.get_layer_names();
+    CHECK(layer("on_box") == "default" && std::find(names.begin(), names.end(), "new") == names.end());
+    LayerChange remove({Action::REMOVE, "cameras"});
+    remove.run(mi, elements());
+    CHECK(layer("front") == "default" && layer("on_hand") == "default");
+    remove.undo(mi, elements());
+    CHECK(layer("front") == "cameras" && layer("on_hand") == "cameras" && !mi.is_layer_visible("cameras"));
+}
+
+// How a camera of the model is drawn
+static void shape_of_cameras()
+{
+    char error[500] = "";
+    const TestDirectory directory("mujoco_stage_test_camera_wires");
+    mjModel* m = mj_loadXML(directory.write("scene.xml", R"(<mujoco><worldbody>
+        <camera name="a" fovy="60" resolution="200 100"/>
+        <camera name="wide" fovy="170"/>
+        <camera name="sensor" focal="0.02 0.01" sensorsize="0.02 0.02" resolution="100 100"/>
+        <camera name="box" projection="orthographic" fovy="3" resolution="300 100"/>
+        </worldbody></mujoco>)").c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    mjvGLCamera eye{};
+    eye.forward[0] = 1;
+    eye.up[2] = 1;
+    eye.frustum_near = 0.01f;
+    eye.frustum_top = 0.005f;
+    eye.frustum_bottom = -0.005f;
+    const mjtNum mat[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    auto wires = [&](const int& id, const double& distance) {
+        const mjtNum pos[3] = {distance, 0, 0};
+        return camera_wires(m, id, pos, mat, eye);
+    };
+    // The first corner of the image is at the left and below
+    auto corner = [&](const int& id, const double& distance) { return wires(id, distance)[0][0]; };
+    auto length = [&](const double& distance) {
+        const auto p = corner(0, distance);
+        return std::hypot(p[0] - distance, p[1], p[2]);
+    };
+    CHECK_NEAR(length(2), 0.2);
+    CHECK_NEAR(length(100), 5);      // the view is 100 m high there
+    CHECK_NEAR(length(0.1), 0.015);
+    for (const double distance : {-1.0, 0.0})
+        CHECK(wires(0, distance).empty());
+    const auto a = corner(0, 2), sensor = corner(2, 2);
+    CHECK_NEAR(a[1]/a[2], std::tan(mjPI/6));  // it looks along -z
+    CHECK_NEAR((a[0] - 2)/a[2], 2*std::tan(mjPI/6));
+    CHECK_NEAR((sensor[0] - 2)/sensor[2], 0.5);
+    CHECK_NEAR(sensor[1]/sensor[2], 1.0);
+    for (int id = 0; id < m->ncam; id++)
+        for (const WireStrip& strip : wires(id, 2))
+            for (const auto& p : strip)
+                CHECK(p[2] <= 1e-9 && std::hypot(p[0] - 2, p[1], p[2]) < 0.5);
+    // The triangle is above the image
+    const std::vector<WireStrip> strips = wires(0, 2);
+    for (const auto& p : strips.back())
+        CHECK(p[1] > -a[1]);
+    eye.orthographic = 1;
+    eye.frustum_top = 1;
+    eye.frustum_bottom = -1;
+    CHECK_NEAR(length(100), 0.2);
+    mj_deleteModel(m);
 }
 
 // The colors of an image in a file, which MuJoCo reads as a texture
@@ -9159,6 +9284,82 @@ static std::vector<unsigned char> colors_of(const std::filesystem::path& file)
     mj_deleteSpec(spec);
     CHECK(!colors.empty());
     return colors;
+}
+
+// They are drawn in the window, and their layer hides them, but not their images
+static void cameras_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    const std::filesystem::path folder = empty_folder("cameras_in_window");
+    SceneBuilder scene("cameras");
+    scene.add_floor("floor");
+    scene.add_box("box", 1 + 0.5*E_*(0.2*k_), {0.2, 0.2, 0.2});
+    scene.add_camera("a", SceneBuilder::look_at(1.0*k_ + 1.2*i_, 0.2*k_));
+    scene.add_camera("b", 1 + 0.5*E_*(0.5*k_), "box");
+    Simulator mi;
+    mi.set_gui_enabled(false);
+    mi.load_model(scene.build());
+    using OPTION = Simulator::VIEW_OPTION;
+    std::vector<Simulator::VIEW_MODE> modes = {Simulator::VIEW_MODE::NORMAL};
+    if (Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
+        modes.push_back(Simulator::VIEW_MODE::REALISTIC);
+    mi.set_camera_view({0.5*k_, 3, 120, -25});
+    int images = 0;
+    for (const auto& mode : modes)
+    {
+        mi.set_view_mode(mode);
+        auto image = [&]() {
+            const std::filesystem::path file = folder / (std::to_string(images++) + ".png");  // MuJoCo keeps the images that it read
+            mi.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
+            return colors_of(file);
+        };
+        // How many pixels change a lot: the realistic images are not always the same
+        auto difference = [](const std::vector<unsigned char>& x, const std::vector<unsigned char>& y) {
+            CHECK(x.size() == y.size());
+            int count = 0;
+            for (std::size_t i = 0; i + 2 < x.size(); i += 3)
+                count += std::abs(x[i] - y[i]) + std::abs(x[i + 1] - y[i + 1]) + std::abs(x[i + 2] - y[i + 2]) > 60;
+            return count;
+        };
+        mi.set_view_option(OPTION::CAMERAS, false);
+        image();
+        const auto clean = image();
+        mi.set_view_option(OPTION::CAMERAS, true);
+        const int both = difference(image(), clean);
+        CHECK(both > 200);
+        mi.set_layer(LAYER::CAMERA, "a", "cameras");
+        mi.set_layer_visible("cameras", false);
+        const int one = difference(image(), clean);
+        CHECK(one > 50 && one < both);
+        // With its name too, which MuJoCo writes
+        mi.set_view_labels(Simulator::VIEW_LABELS::CAMERAS);
+        CHECK(difference(image(), clean) > one);
+        mi.set_layer(LAYER::CAMERA, "b", "cameras");
+        CHECK(difference(image(), clean) < 20);
+        mi.set_view_labels(Simulator::VIEW_LABELS::NONE);
+        mi.remove_layer("cameras");
+        // From one of them, only the other can be seen
+        mi.set_view_camera("a");
+        const auto from_a = image();
+        mi.set_view_option(OPTION::CAMERAS, false);
+        CHECK(difference(image(), from_a) > 50);
+        mi.set_view_camera("");
+    }
+    CHECK(glfw_errors == 0);
+}
+
+// The cameras are part of the simulation: they see the hidden bodies
+static void body_layers_in_cameras()
+{
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_bodies().build());
+    mi.start_camera("cam", 200);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto all = image();
+    mi.set_layer(LAYER::BODY, "box", "hidden");
+    mi.set_layer(LAYER::BODY, "r_base", "hidden");
+    mi.set_layer_visible("hidden", false);
+    CHECK(same_colors(image(), all));
 }
 
 static void body_layers_in_window()
@@ -10408,14 +10609,17 @@ static void view_options()
     CHECK(!mi.get_view_option(OPTION::FOG));
     mi.set_view_option(OPTION::FOG, true);  // before load_model(), and kept
     mi.set_view_option(OPTION::SKYBOX, false);
-    CHECK(!mi.get_view_option(OPTION::WORLD_AXES));
-    mi.set_view_option(OPTION::WORLD_AXES, true);
+    for (const OPTION option : {OPTION::WORLD_AXES, OPTION::CAMERAS})
+    {
+        CHECK(!mi.get_view_option(option));
+        mi.set_view_option(option, true);
+    }
     CHECK_THROWS(std::runtime_error, mi.set_view_option(OPTION::JOINTS, true));
     CHECK_THROWS(std::runtime_error, mi.set_view_frames(FRAMES::BODIES));
     mi.load_model("test_scene.xml");
     CHECK(mi.get_view_option(OPTION::FOG));
     CHECK(!mi.get_view_option(OPTION::SKYBOX));
-    CHECK(mi.get_view_option(OPTION::WORLD_AXES));
+    CHECK(mi.get_view_option(OPTION::WORLD_AXES) && mi.get_view_option(OPTION::CAMERAS));
 
     // Each one changes only itself
     const int count = static_cast<int>(OPTION::WORLD_AXES) + 1;
@@ -14024,6 +14228,9 @@ int main(int argc, char** argv)
         {"layers_in_window", layers_in_window},
         {"body_layers", body_layers},
         {"body_layers_in_file", body_layers_in_file},
+        {"camera_layers", camera_layers},
+        {"shape_of_cameras", shape_of_cameras},
+        {"cameras_in_window", cameras_in_window},
         {"body_layer_changes", body_layer_changes},
         {"body_layers_in_cameras", body_layers_in_cameras},
         {"body_layers_in_window", body_layers_in_window},

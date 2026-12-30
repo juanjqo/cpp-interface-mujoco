@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "Gui.h"
+#include "CameraWires.h"
 #include "Cameras.h"
 #include "Logo.h"
 #include "OpenUrl.h"
@@ -445,7 +446,7 @@ constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
                   BACK, FORWARD, UP, STAR, STAR_ON, EYE, EYE_CLOSED, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC,
-                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC };
+                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
 
@@ -707,6 +708,10 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         }
         break;
     }
+    case Icon::CAMERA_VIEW:  // as in the Scene panel
+        draw->AddRectFilled(c + ImVec2(-1.15f * r, -0.68f * r), c + ImVec2(0.4f * r, 0.68f * r), col, 0.22f * r);
+        draw->AddTriangleFilled(c + ImVec2(0.5f * r, 0), c + ImVec2(1.15f * r, -0.65f * r), c + ImVec2(1.15f * r, 0.65f * r), col);
+        break;
     }
     if (hovered && tooltip)
         ImGui::SetTooltip("%s", tooltip);
@@ -2247,20 +2252,24 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
 }
 
 /**
- * @brief _navigation_buttons draws the buttons that zoom, move and rotate the camera while they are held, and that of its projection,
- *        below the navigation gizmo, as those of Blender. The main thread moves the camera (see Simulator::Impl::mouse_move()), as with a drag in the 3D view.
+ * @brief _navigation_buttons draws the buttons that zoom, move and rotate the camera while they are held, that of its projection and the
+ *        one that looks from the cameras of the model, below the navigation gizmo, as those of Blender. The main thread moves the camera (see Simulator::Impl::mouse_move()), as with a drag in the 3D view.
  */
 void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4])
 {
     VIEW_BUTTON held = VIEW_BUTTON::NONE;
     const float margin = 6.0f * content_scale_, spacing = 1;
     const ImVec2 padding(2, 2);
-    const float height = 4 * ImGui::GetFrameHeight() + 3 * spacing + 2 * padding.y;
+    const float height = 5 * ImGui::GetFrameHeight() + 4 * spacing + 2 * padding.y;
+    // From a camera of the model, which does not move, only the last button is left. It stays in the same place, to click it again
+    const bool from_camera = frame.cam.type == mjCAMERA_FIXED;
     ImVec2 corner(view_rect[2] - margin, view_rect[1] + margin + 124.0f * content_scale_);  // the top-right one of the column
     if (const ImGuiWindow* modes = ImGui::FindWindowByName("##view_mode_toolbar"); modes && modes->Pos.y + 1 > corner.y)
         corner.y = modes->Pos.y + modes->Size.y + margin;  // they are below the gizmo, in a narrow view
-    if (show_navigation_ && frame.cam.type != mjCAMERA_FIXED && corner.y + height + margin <= view_rect[3])
+    if (show_navigation_ && corner.y + height + margin <= view_rect[3])
     {
+        if (from_camera)
+            corner.y += 4 * (ImGui::GetFrameHeight() + spacing);
         ImGui::SetNextWindowPos(corner, ImGuiCond_Always, ImVec2(1, 0));
         ImGui::SetNextWindowBgAlpha(0.85f);
         const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
@@ -2277,26 +2286,76 @@ void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4]
                 if (is_held())
                     held = kind;
             };
-            button("##zoom", Icon::CAMERA_ZOOM, VIEW_BUTTON::ZOOM,
-                   "Zoom: hold it, and drag up or down\nAlso with the wheel, or the middle button in the 3D view");
-            const bool follows = frame.cam.type == mjCAMERA_TRACKING;
-            button("##pan", Icon::CAMERA_MOVE, VIEW_BUTTON::MOVE,
-                   follows ? "The camera follows a body, so it cannot be moved"
-                           : "Move the camera: hold it, and drag\nAlso with the right button in the 3D view (with Shift: horizontally)",
-                   !follows);
-            button("##orbit", Icon::CAMERA_ROTATE, VIEW_BUTTON::ROTATE,
-                   "Rotate the camera: hold it, and drag\nAlso with the left button in the 3D view");
-            const bool orthographic = frame.cam.orthographic;
-            if (icon_button("##projection", orthographic ? Icon::ORTHOGRAPHIC : Icon::PERSPECTIVE,
-                            orthographic ? "Orthographic view: what is far looks as large as what is near\nClick (or 5): in perspective"
-                                         : "View in perspective\nClick (or 5): orthographic, to align objects or to compare their sizes",
-                            true, orthographic))
-                _call([orthographic](Simulator& sim) { sim.set_orthographic_view(!orthographic); });
+            if (!from_camera)
+            {
+                button("##zoom", Icon::CAMERA_ZOOM, VIEW_BUTTON::ZOOM,
+                       "Zoom: hold it, and drag up or down\nAlso with the wheel, or the middle button in the 3D view");
+                const bool follows = frame.cam.type == mjCAMERA_TRACKING;
+                button("##pan", Icon::CAMERA_MOVE, VIEW_BUTTON::MOVE,
+                       follows ? "The camera follows a body, so it cannot be moved"
+                               : "Move the camera: hold it, and drag\nAlso with the right button in the 3D view (with Shift: horizontally)",
+                       !follows);
+                button("##orbit", Icon::CAMERA_ROTATE, VIEW_BUTTON::ROTATE,
+                       "Rotate the camera: hold it, and drag\nAlso with the left button in the 3D view");
+                const bool orthographic = frame.cam.orthographic;
+                if (icon_button("##projection", orthographic ? Icon::ORTHOGRAPHIC : Icon::PERSPECTIVE,
+                                orthographic ? "Orthographic view: what is far looks as large as what is near\nClick (or 5): in perspective"
+                                             : "View in perspective\nClick (or 5): orthographic, to align objects or to compare their sizes",
+                                true, orthographic))
+                    _call([orthographic](Simulator& sim) { sim.set_orthographic_view(!orthographic); });
+            }
+            _camera_button(frame);
         }
         ImGui::End();
         ImGui::PopStyleVar(3);
     }
     held_view_button_ = held;
+}
+
+/**
+ * @brief _camera_button draws the button that looks from a camera of the model, and goes back to the free view. With several cameras, it
+ *        opens a list of them.
+ */
+void MujocoGui::_camera_button(const Frame& frame)
+{
+    const mjModel* m = frame.m;
+    const bool from_camera = frame.cam.type == mjCAMERA_FIXED;
+    std::vector<std::string> names;  // a camera without a name cannot be asked for
+    for (int i = 0; i < m->ncam; i++)
+        if (const char* name = mj_id2name(m, mjOBJ_CAMERA, i))
+            names.emplace_back(name);
+    const char* seen_from = from_camera ? mj_id2name(m, mjOBJ_CAMERA, frame.cam.fixedcamid) : nullptr;
+    const std::string from = "You are looking from the camera " + std::string(seen_from ? seen_from : "of the model") + "\nClick: ";
+    const std::string tooltip = from_camera      ? from + (names.size() > 1 ? "another one, or the free view" : "back to the free view")
+                                : names.empty()  ? "The scene has no cameras to look from (Add > Sensor > Camera)"
+                                : names.size() == 1 ? "Look from the camera " + names[0]
+                                                    : "Look from a camera of the scene";
+    auto look_from = [this](const std::string& name) { _call([name](Simulator& sim) { sim.set_view_camera(name); }); };
+    if (icon_button("##camera_view", Icon::CAMERA_VIEW, ImGui::IsPopupOpen("##cameras") ? nullptr : tooltip.c_str(),
+                    from_camera || !names.empty(), from_camera))
+    {
+        if (names.size() > 1)
+            ImGui::OpenPopup("##cameras");
+        else
+            look_from(from_camera ? "" : names[0]);
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 8) * content_scale_);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 4) * content_scale_);
+    if (ImGui::BeginPopup("##cameras"))
+    {
+        if (ImGui::MenuItem("Free view", nullptr, !from_camera))
+            look_from("");
+        ImGui::Separator();
+        for (const std::string& name : names)
+        {
+            ImGui::PushID(name.c_str());
+            if (ImGui::MenuItem(name.c_str(), nullptr, seen_from && name == seen_from))
+                look_from(name);
+            ImGui::PopID();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(2);
 }
 
 /// The mouse moved the camera. Main thread
@@ -4833,7 +4892,12 @@ void MujocoGui::_add_sensor_menu(const Frame& frame, const int& body)
         edit.name = "camera";
         edit.parent = name;
         if (body == 0)
+        {
+            // Halfway to where the view looks: at its eye, the camera would not be seen
             view_pose(frame.scn, frame.cam, edit.pos, edit.quat);
+            for (int k = 0; k < 3 && frame.cam.type != mjCAMERA_FIXED; k++)
+                edit.pos[k] = 0.5 * (edit.pos[k] + frame.cam.lookat[k]);
+        }
         else
         {
             // Along the x axis of the body, with its z axis up
@@ -4842,7 +4906,9 @@ void MujocoGui::_add_sensor_menu(const Frame& frame, const int& body)
         }
         _request_edit(edit);
     }
-    ImGui::SetItemTooltip("%s", body == 0 ? "It sees what the 3D view shows now" : "It looks along the x axis of the body");
+    ImGui::SetItemTooltip("%s", body == 0 ? "In front of the 3D view, looking in the same direction.\n"
+                                              "Align with the view (Properties panel): to see exactly what the 3D view shows"
+                                            : "It looks along the x axis of the body");
 }
 
 /**
@@ -5382,7 +5448,7 @@ void MujocoGui::_properties_panel(const Frame& frame)
         }
         ImGui::Spacing();
         if (b > 0)
-            _body_layer(m, frame.layers, b);
+            _element_layer(frame.layers, Simulator::LAYER_ELEMENT::BODY, mj_id2name(m, mjOBJ_BODY, b));
 
         if (ImGui::CollapsingHeader("Pose", ImGuiTreeNodeFlags_DefaultOpen))
             _pose_section(frame, b);
@@ -6170,6 +6236,8 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
 
     // The pose, in the world or in the frame of the body. Some cameras and lights move by themselves to look at a body
     const bool can_move = name && (is_site || (is_light ? m->light_mode : m->cam_mode)[i] == mjCAMLIGHT_FIXED);
+    if (type == mjOBJ_CAMERA)
+        _element_layer(frame.layers, Simulator::LAYER_ELEMENT::CAMERA, name);
     ImGui::SeparatorText("Pose");
     label("Relative to");
     int in_body = site_in_body_ && body > 0 ? 1 : 0;
@@ -6642,7 +6710,14 @@ void MujocoGui::_object_overlay(const Frame& frame, const float view_rect[4], co
         if (project(a, start) && project(b, end))
             draw->AddLine(start, end, col, line);
     };
-    if (mat)
+    if (object_.type == mjOBJ_CAMERA)  // its own shape, instead of other axes at the same place as those of the gizmo
+    {
+        for (const WireStrip& strip : camera_wires(frame.m, object_.id, pos, mat, mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1)))
+            for (std::size_t k = 0; k + 1 < strip.size(); k++)
+                if (ImVec2 start, end; project(strip[k].data(), start) && project(strip[k + 1].data(), end))
+                    draw->AddLine(start, end, amber, 2 * content_scale_);
+    }
+    else if (mat)
         for (int k = 0; k < 3; k++)
         {
             const double direction[3] = {mat[k], mat[3 + k], mat[6 + k]};
@@ -7296,6 +7371,8 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         ImGui::SeparatorText("Show");
         checkbox("World axes", frame.world_axes, VIEW_OPTION::WORLD_AXES);
         ImGui::SetItemTooltip("The X axis (red) and the Y axis (green) of the world, which cross at its origin. They are only drawn.");
+        checkbox("Cameras", frame.cameras_view, VIEW_OPTION::CAMERAS);
+        ImGui::SetItemTooltip("Where the cameras of the model are, and where they look. The selected one is always drawn.");
         const bool centers_of_mass = opt.flags[mjVIS_COM] != 0;
         checkbox("Center of Mass", centers_of_mass, VIEW_OPTION::CENTERS_OF_MASS);
         ImGui::Indent();
@@ -7306,7 +7383,7 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         checkbox("Support Polygon", frame.support_polygons, VIEW_OPTION::SUPPORT_POLYGONS);
         checkboxes("##elements", {VIEW_OPTION::JOINTS, VIEW_OPTION::ACTUATORS, VIEW_OPTION::INERTIAS,
                                   VIEW_OPTION::CONTACT_POINTS, VIEW_OPTION::CONTACT_FORCES, VIEW_OPTION::TRANSPARENT,
-                                  VIEW_OPTION::CONVEX_HULLS, VIEW_OPTION::CAMERAS, VIEW_OPTION::LIGHTS,
+                                  VIEW_OPTION::CONVEX_HULLS, VIEW_OPTION::LIGHTS,
                                   VIEW_OPTION::TENDONS, VIEW_OPTION::RANGEFINDERS, VIEW_OPTION::CONSTRAINTS,
                                   VIEW_OPTION::STATIC_BODIES, VIEW_OPTION::TEXTURES, VIEW_OPTION::PERTURBED_BODY,
                                   VIEW_OPTION::PERTURBATION_FORCES});
@@ -7521,6 +7598,7 @@ const char* layer_element_kind(const Simulator::LAYER_ELEMENT& type)
     case LAYER_ELEMENT::ZONE:            return "Zone";
     case LAYER_ELEMENT::GHOST:           return "Ghost";
     case LAYER_ELEMENT::BODY:            return "Body";
+    case LAYER_ELEMENT::CAMERA:          return "Camera";
     case LAYER_ELEMENT::POINT_CLOUD:     break;
     }
     return "Points";
@@ -7642,7 +7720,7 @@ void MujocoGui::_layers_panel(const Frame& frame)
         if (list.elements.empty())
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("The objects, robots, reference frames, trails, arrows, texts, zones, ghosts and point clouds are listed here.");
+            ImGui::TextWrapped("The objects, robots, cameras, reference frames, trails, arrows, texts, zones, ghosts and point clouds are listed here.");
             ImGui::PopStyleColor();
         }
     }
@@ -7655,12 +7733,15 @@ void MujocoGui::_layer_row(const mjModel* m, const LayerList& list, const LayerE
     const std::string label = layer_element_label(element);
     ImGui::PushID(static_cast<int>(element.type));
     ImGui::PushID(element.name.c_str());
-    if (ImGui::Selectable("##element") && element.type == Simulator::LAYER_ELEMENT::BODY)
-        if (const int body = mj_name2id(m, mjOBJ_BODY, element.name.c_str()); body > 0)
+    if (ImGui::Selectable("##element") && has_parent_layer(element.type))
+    {
+        const mjtObj type = element.type == Simulator::LAYER_ELEMENT::BODY ? mjOBJ_BODY : mjOBJ_CAMERA;
+        if (const int id = mj_name2id(m, type, element.name.c_str()); id >= (type == mjOBJ_BODY ? 1 : 0))
         {
-            _select(m, mjOBJ_BODY, body);
+            _select(m, type, id);
             reveal_selection_ = true;
         }
+    }
     // Its texts are drawn over it. They are cut at the side of the panel
     const ImU32 disabled = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     const ImVec2 position = ImGui::GetItemRectMin() + ImVec2(0.5f * ImGui::GetStyle().ItemSpacing.x, 0.5f * ImGui::GetStyle().ItemSpacing.y);
@@ -7705,13 +7786,12 @@ void MujocoGui::_layer_row(const mjModel* m, const LayerList& list, const LayerE
 }
 
 /**
- * @brief _body_layer shows the layer of a body in the Properties panel, to change it.
+ * @brief _element_layer shows the layer of a body or of a camera in the Properties panel, to change it.
  */
-void MujocoGui::_body_layer(const mjModel* m, const LayerList& list, const int& b)
+void MujocoGui::_element_layer(const LayerList& list, const Simulator::LAYER_ELEMENT& type, const char* name)
 {
-    const char* name = mj_id2name(m, mjOBJ_BODY, b);
     const auto element = std::find_if(list.elements.begin(), list.elements.end(), [&](const LayerElement& e) {
-        return name && e.type == Simulator::LAYER_ELEMENT::BODY && e.name == name; });
+        return name && e.type == type && e.name == name; });
     if (element == list.elements.end())
         return;
     ImGui::AlignTextToFramePadding();
@@ -7737,7 +7817,9 @@ void MujocoGui::_body_layer(const mjModel* m, const LayerList& list, const int& 
         ImGui::EndCombo();
     }
     else
-        ImGui::SetItemTooltip("To hide it with the others of its layer (Layers panel), with what hangs from it");
+        ImGui::SetItemTooltip("%s", type == Simulator::LAYER_ELEMENT::CAMERA
+                                        ? "To hide its drawing with the others of its layer (Layers panel). It has the same images"
+                                        : "To hide it with the others of its layer (Layers panel), with what hangs from it");
     _new_layer_popup(list, true);
     if (const auto layer = list.layers.find(element->layer); layer != list.layers.end() && !layer->second)
     {
