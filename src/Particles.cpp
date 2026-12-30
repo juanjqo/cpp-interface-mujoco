@@ -11,6 +11,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <utility>
 
 #ifndef GL_TEXTURE_CUBE_MAP  // of OpenGL 1.3: gl.h of Windows only has 1.1
 #define GL_TEXTURE_CUBE_MAP 0x8513
@@ -191,6 +192,8 @@ void add_arrow(std::vector<Vertex>& vertices, const ParticleSnapshot::Arrow& arr
     }
 }
 
+bool is_opaque(const ParticleSnapshot::Zone& zone) { return zone.rgba[3] >= 1; }
+
 /**
  * @brief add_zone makes the faces of a zone, and its edges, which are lines that face the camera. The curved faces are more opaque
  *        where they are seen from the side, so that their shape is understood.
@@ -198,24 +201,30 @@ void add_arrow(std::vector<Vertex>& vertices, const ParticleSnapshot::Arrow& arr
 void add_zone(std::vector<Vertex>& faces, std::vector<Vertex>& edges, const ParticleSnapshot::Zone& zone, const Vector& eye)
 {
     using ZONE = Simulator::ZONE;
-    constexpr int SIDES = 64, RINGS = 32;
     const Vector &x = zone.axes[0], &y = zone.axes[1], &z = zone.axes[2];
     const std::array<float, 4>& c = zone.rgba;
     const float a = zone.size[0], b = zone.size[1], h = zone.size[2];
+    // Fewer sides if it looks small: there can be hundreds of such ones
+    const float apparent = a/std::max(norm(eye - zone.position), 1e-6f);
+    const int RINGS = std::clamp(static_cast<int>(100*std::sqrt(apparent)), 8, 32), SIDES = 2*RINGS;
     const std::array<GLubyte, 3> color = {byte(c[0]), byte(c[1]), byte(c[2])};
     auto at = [&](const float& u, const float& v, const float& w) { return zone.position + u*x + v*y + w*z; };
     auto face = [&](const std::array<Vector, 4>& corners, const std::array<Vector, 4>* normals = nullptr) {
         for (int i = 0; i < 4; i++)
         {
             const Vector& p = corners[i];
-            float alpha = c[3];
+            float alpha = c[3], light = 1;
             if (normals)
             {
                 const Vector to_eye = eye - p;
                 const float side = 1 - std::abs(dot((*normals)[i], to_eye))/std::max(norm(to_eye), 1e-6f);
-                alpha *= 0.6f + 1.6f*side*side*side;
+                if (is_opaque(zone))
+                    light = 1 - 0.5f*side;
+                else
+                    alpha *= 0.6f + 1.6f*side*side*side;
             }
-            faces.push_back({{p[0], p[1], p[2]}, {0, 0}, {color[0], color[1], color[2], byte(std::min(alpha, std::max(c[3], 0.9f)))}});
+            faces.push_back({{p[0], p[1], p[2]}, {0, 0}, {byte(light*c[0]), byte(light*c[1]), byte(light*c[2]),
+                                                          byte(std::min(alpha, std::max(c[3], 0.9f)))}});
         }
     };
     auto edge = [&](const Vector& from, const Vector& to) {
@@ -228,7 +237,7 @@ void add_zone(std::vector<Vertex>& faces, std::vector<Vertex>& edges, const Part
         for (const Vector& p : {from - w_from*side, from + w_from*side, to + w_to*side, to - w_to*side})
             edges.push_back({{p[0], p[1], p[2]}, {0, 0}, {color[0], color[1], color[2], alpha}});
     };
-    auto angle = [](const int& i) { return 2*PI*i/SIDES; };
+    auto angle = [&SIDES](const int& i) { return 2*PI*i/SIDES; };
 
     if (zone.shape == ZONE::SPHERE)
     {
@@ -1870,23 +1879,44 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
         glEnable(GL_TEXTURE_2D);
     }
 
-    // The zones, from the farthest one: first the faces of its other side, and then those that face the camera
+    // The zones. First the opaque ones, which hide what is behind them. Then the others, from the farthest one: first the faces of its
+    // other side, and then those that face the camera
     if (!zones.empty())
     {
         std::sort(zones.begin(), zones.end(), [&forward](const ParticleSnapshot::Zone& a, const ParticleSnapshot::Zone& b) {
-            return dot(forward, a.position) > dot(forward, b.position);
+            return std::pair(!is_opaque(a), -dot(forward, a.position)) < std::pair(!is_opaque(b), -dot(forward, b.position));
         });
         glDisable(GL_TEXTURE_2D);
         glFrontFace(GL_CCW);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glEnable(GL_POLYGON_OFFSET_FILL);
-        glPolygonOffset(1, 1);  // nearer to the camera, for a zone on the floor
         std::vector<Vertex> faces, edges;
-        for (const ParticleSnapshot::Zone& zone : zones)
+        auto add = [&](const ParticleSnapshot::Zone& zone) {
+            const std::size_t first_face = faces.size(), first_edge = edges.size();
+            add_zone(faces, edges, zone, eye);
+            // Nearer to the camera, for a zone on the floor. Not with glPolygonOffset(), which moves the faces that are seen from their
+            // side so much that they appear through what hides them
+            for (const auto& [vertices, first] : {std::pair(&faces, first_face), std::pair(&edges, first_edge)})
+                for (std::size_t i = first; i < vertices->size(); i++)
+                    for (int k = 0; k < 3; k++)
+                    {
+                        float& p = (*vertices)[i].position[k];
+                        p += 0.0005f*(eye[k] - p);
+                    }
+        };
+        const auto first = std::find_if_not(zones.begin(), zones.end(), is_opaque);
+        if (first != zones.begin())  // all at once
+        {
+            std::for_each(zones.begin(), first, add);
+            glDepthMask(GL_TRUE);
+            draw_quads(faces);
+            draw_quads(edges);
+            glDepthMask(GL_FALSE);
+        }
+        for (auto zone = first; zone != zones.end(); ++zone)
         {
             faces.clear();
             edges.clear();
-            add_zone(faces, edges, zone, eye);
+            add(*zone);
             glEnable(GL_CULL_FACE);
             for (const GLenum hidden : {GL_FRONT, GL_BACK})
             {
@@ -1896,7 +1926,6 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
             glDisable(GL_CULL_FACE);
             draw_quads(edges);
         }
-        glDisable(GL_POLYGON_OFFSET_FILL);
         glEnable(GL_TEXTURE_2D);
     }
 

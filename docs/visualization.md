@@ -357,7 +357,8 @@ sim.add_zone("workspace", "world", TRAIL_SOURCE::BODY, ZONE::BOX, {0.5, 0.4, 0.3
 - The **pose** is in the frame of the source. The body `world` does not move.
 - It is **only drawn**: nothing collides with it, and the simulator does not check what is inside. The program does, e.g., with
   the position of a body or with [`get_distance()`](#distances), and changes the color.
-- The objects in front hide it, and what is inside is seen through it. It is removed with its body, site or reference frame.
+- The objects in front hide it, and what is inside is seen through it, unless its opacity is 1: then it hides what is behind it. It is
+  removed with its body, site or reference frame.
 - It is drawn where the [arrows](#arrows) and the [texts](#texts) are: in the window, in the images of the cameras (unless
   `set_annotations_in_cameras(false)`) and in the [recordings](simulation.md#record-and-replay-a-simulation), with its size and its
   color at each step, but not in the depth nor in the images rendered with Filament.
