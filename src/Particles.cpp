@@ -55,6 +55,15 @@ Vector cross(const Vector& a, const Vector& b)
     return {a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]};
 }
 
+// The eye of the view. In an orthographic view, it is seen in the same direction from all the points, and MuJoCo puts it far away,
+// behind the model. The widths in pixels need the distance that would see the same in perspective.
+struct Eye
+{
+    Vector position;            // if it is orthographic, from any point
+    bool orthographic = false;
+};
+Vector operator-(const Eye& eye, const Vector& p) { return eye.orthographic ? eye.position : eye.position - p; }
+
 // Any unit vector that is perpendicular to a unit vector
 Vector perpendicular(const Vector& z)
 {
@@ -110,7 +119,7 @@ void add_quad(std::vector<Vertex>& vertices, const Vector& center, const Vector&
 
 // A line that faces the camera, brighter in its middle, with round ends (the last one, only if it is open). It is not thinner
 // than about a pixel
-void add_beam(std::vector<Vertex>& vertices, const Vector& start, const Vector& end, const Vector& eye, const Vector& right,
+void add_beam(std::vector<Vertex>& vertices, const Vector& start, const Vector& end, const Eye& eye, const Vector& right,
               const float& width, const float& pixels, const bool& open, const std::array<float, 4>& rgba)
 {
     const Vector along = end - start;
@@ -147,7 +156,7 @@ void add_beam(std::vector<Vertex>& vertices, const Vector& start, const Vector& 
 /**
  * @brief add_arrow makes a cylinder and a cone, with the light of the camera. The arrows that are shorter than their head are smaller.
  */
-void add_arrow(std::vector<Vertex>& vertices, const ParticleSnapshot::Arrow& arrow, const Vector& eye, const Vector& light)
+void add_arrow(std::vector<Vertex>& vertices, const ParticleSnapshot::Arrow& arrow, const Eye& eye, const Vector& light)
 {
     constexpr int SIDES = 24;
     const float length = norm(arrow.end - arrow.start);
@@ -198,7 +207,7 @@ bool is_opaque(const ParticleSnapshot::Zone& zone) { return zone.rgba[3] >= 1; }
  * @brief add_zone makes the faces of a zone, and its edges, which are lines that face the camera. The curved faces are more opaque
  *        where they are seen from the side, so that their shape is understood.
  */
-void add_zone(std::vector<Vertex>& faces, std::vector<Vertex>& edges, const ParticleSnapshot::Zone& zone, const Vector& eye)
+void add_zone(std::vector<Vertex>& faces, std::vector<Vertex>& edges, const ParticleSnapshot::Zone& zone, const Eye& eye)
 {
     using ZONE = Simulator::ZONE;
     const Vector &x = zone.axes[0], &y = zone.axes[1], &z = zone.axes[2];
@@ -409,7 +418,7 @@ void draw_quads(const std::vector<Vertex>& vertices)
  * @brief draw_cloud draws each point as a square that faces the camera. A point on a surface, as those that a camera sees, would be cut by
  *        it: it is drawn nearer to the camera, by its size, and smaller, so that it looks the same.
  */
-void draw_cloud(const ParticleSnapshot::Cloud& cloud, const Vector& eye, const Vector& forward, const Vector& right, const Vector& up)
+void draw_cloud(const ParticleSnapshot::Cloud& cloud, const Eye& eye, const Vector& forward, const Vector& right, const Vector& up)
 {
     struct CloudVertex
     {
@@ -431,14 +440,14 @@ void draw_cloud(const ParticleSnapshot::Cloud& cloud, const Vector& eye, const V
         for (int k = 0; k < 3; k++)
         {
             center[k] = cloud.position[k] + p[0]*x[k] + p[1]*y[k] + p[2]*z[k];
-            to_eye[k] = eye[k] - center[k];
+            to_eye[k] = eye.position[k] - (eye.orthographic ? 0 : center[k]);
         }
         if (dot(forward, to_eye) >= 0)
             continue;  // behind the camera
         const float distance = std::sqrt(dot(to_eye, to_eye));
         const float half = std::max(0.5f*cloud.size, 0.0006f*distance);  // not smaller than about a pixel
         const float moved = std::min(2*half, 0.5f*distance)/distance;
-        const float h = (1 - moved)*half;
+        const float h = eye.orthographic ? half : (1 - moved)*half;
         if (!colors.empty())
             std::copy_n(&colors[i], 3, rgba);
         for (const auto& [a, b] : {std::pair(-h, -h), std::pair(h, -h), std::pair(h, h), std::pair(-h, h)})
@@ -1774,14 +1783,21 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
         || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
-    Vector eye, forward, up;
+    Eye eye;
+    Vector forward, up;
     for (int k = 0; k < 3; k++)
     {
-        eye[k] = 0.5f*(scn.camera[0].pos[k] + scn.camera[1].pos[k]);
+        eye.position[k] = 0.5f*(scn.camera[0].pos[k] + scn.camera[1].pos[k]);
         forward[k] = scn.camera[0].forward[k];
         up[k] = scn.camera[0].up[k];
     }
     const Vector right = cross(forward, up);
+    if (scn.camera[0].orthographic)
+    {
+        constexpr float DISTANCE = 1.2071f;  // for each meter of height, with the field of view of MuJoCo, 45 degrees
+        eye.position = -DISTANCE*static_cast<float>(mjv_frustumHeight(&scn))*forward;
+        eye.orthographic = true;
+    }
 
     glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_POLYGON_BIT | GL_LIGHTING_BIT
                  | GL_TEXTURE_BIT);
@@ -1897,11 +1913,12 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
             // side so much that they appear through what hides them
             for (const auto& [vertices, first] : {std::pair(&faces, first_face), std::pair(&edges, first_edge)})
                 for (std::size_t i = first; i < vertices->size(); i++)
+                {
+                    float* p = (*vertices)[i].position;
+                    const Vector to_eye = eye - Vector{p[0], p[1], p[2]};
                     for (int k = 0; k < 3; k++)
-                    {
-                        float& p = (*vertices)[i].position[k];
-                        p += 0.0005f*(eye[k] - p);
-                    }
+                        p[k] += 0.0005f*to_eye[k];
+                }
         };
         const auto first = std::find_if_not(zones.begin(), zones.end(), is_opaque);
         if (first != zones.begin())  // all at once
@@ -1935,7 +1952,7 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
         const Vector to_eye = eye - position;
         const float distance = norm(to_eye);
         const float moved = std::min(size, 0.5f*distance);
-        scale = distance > 0 ? 1 - moved/distance : 1;
+        scale = distance > 0 && !eye.orthographic ? 1 - moved/distance : 1;
         return position + (distance > 0 ? moved/distance : 0)*to_eye;
     };
 
@@ -2101,7 +2118,7 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
     }
     for (const ParticleSnapshot::Text& text : texts)
     {
-        const float distance = dot(forward, text.position - eye);
+        const float distance = -dot(forward, eye - text.position);
         if (distance <= 0)
             continue;
         // Nearer to the camera, so that the floor or the body below it does not cut it

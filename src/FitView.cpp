@@ -116,6 +116,8 @@ ScenePoses::ScenePoses(const mjModel* m, const mjData* d)
 {
 }
 
+bool has_environment(const mjModel* m) { return !find_environments(m).empty(); }
+
 bool find_fit_target(const mjModel* m, const ScenePoses& poses, const mjtObj& type, const int& id, const mjtByte* geomgroup,
                      const HiddenBodies& hidden, FitTarget& target)
 {
@@ -212,7 +214,7 @@ double stay_inside(const mjModel* m, const ScenePoses& poses, const mjvCamera& c
                    const double& distance)
 {
     const std::set<int> environments = find_environments(m);
-    if (environments.empty() || camera.orthographic)  // the eye of an orthographic view is always outside
+    if (environments.empty())
         return distance;
     mjvCamera view = camera;  // its angles
     view.type = mjCAMERA_FREE;

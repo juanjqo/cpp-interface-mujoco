@@ -38,7 +38,7 @@ Drag in the 3D view with the left button to rotate the camera, and with the righ
 curved arrows, or a closed hand. With Shift, the right button moves it in the horizontal
 plane. The wheel, or a drag with the middle button, zooms.
 
-The three buttons on the right of the 3D view do the same with only the left button, as in Blender. They are for the camera, not for
+The first three buttons on the right of the 3D view do the same with only the left button, as in Blender. They are for the camera, not for
 the objects. Hold one, and drag:
 
 | Button | Drag |
@@ -50,6 +50,10 @@ the objects. Hold one, and drag:
 The drag can go out of the 3D view, and when the cursor arrives at a side of the window it goes on from the other one (not on Wayland).
 The hand is disabled while the camera follows a body. The buttons are not shown with a camera of the model, which does not move, nor if the
 3D view is too low for them. **View > Navigation gizmo and buttons** hides them, with the gizmo.
+
+**5**, or the last of those buttons (a grid), changes between the view in perspective and the **orthographic** one, in which what is far
+looks as large as what is near, e.g., to align objects or to compare their sizes. It is also in the Camera menu, and
+`sim.set_orthographic_view(true)` in the code. It is not saved with the scene.
 
 **F**, or the last button of the toolbar of the 3D view, moves the camera to see the selected object whole, with all that hangs
 from it (e.g., the base of a robot is the whole robot). If nothing is selected, it is the whole scene, without its floor. The
@@ -308,7 +312,7 @@ window does the same as the function in each frame.
 | Ghosts | `set_ghost_visible()` |
 | Point clouds | `set_point_cloud_visible()` |
 | Layers panel | `set_layer()`, `set_layer_visible()`, `add_layer()`, `remove_layer()` |
-| Camera menu, mouse, navigation gizmo and its buttons | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
+| Camera menu, mouse, navigation gizmo and its buttons | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()`, `set_orthographic_view()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |
 | Plugins panel | `set_plugin_setting()` |

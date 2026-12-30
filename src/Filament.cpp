@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "Filament.h"
+#include "FitView.h"
 #include "NearPlane.h"
 #include "Relief.h"
 #include "StudioLight.h"
@@ -952,7 +953,7 @@ std::unique_ptr<FilamentRenderer::Shot> FilamentRenderer::take_shot(const mjData
     mjv_defaultPerturb(&shot->perturb);
     shot->model_camera_ = camera;
     shot->camera = mjv_camera2GLCamera(m_, d, &camera);
-    fit_near_plane(shot->camera, camera);
+    fit_near_plane(shot->camera, camera, has_environment(m_));
     return shot;
 }
 

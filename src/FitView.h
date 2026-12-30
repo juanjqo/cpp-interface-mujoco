@@ -37,6 +37,9 @@ struct FitTarget
     double interior = 0;  ///< not 0: it is an environment, which is seen from the inside, at this distance from its center
 };
 
+/// Whether the scene has an environment, e.g., a laboratory, with walls around the rest
+bool has_environment(const mjModel* m);
+
 /**
  * @brief find_fit_target finds what to fit in the view.
  * @param type, id A body (with all that hangs from it), a geometry, a site, a camera or a light. mjOBJ_UNKNOWN: the whole

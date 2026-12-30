@@ -57,6 +57,7 @@ The documentation of each class and method, with all its details, is at
 | `fit_view(name, transition_time, type)` | Move the camera to see a body whole, with what hangs from it, or a site, a camera or a light. Empty name: the whole scene |
 | `set_camera_tracking(body)` / `get_camera_tracking()` | Make the view follow a body (empty name: free view) / the body it follows |
 | `set_view_camera(name)` / `get_view_camera()` | Look from a camera of the model (empty name: free view) / that camera |
+| `set_orthographic_view(flag)` / `is_orthographic_view()` | Draw the window with an orthographic projection, instead of in perspective |
 | `add_reference_frame(name, length, width, opacity, label)` / `remove_reference_frame(name)` | Create or remove a frame that is only drawn (no XML needed) |
 | `set_reference_frame_pose(name, x)` / `get_reference_frame_pose(name)` | Pose of a reference frame as a unit dual quaternion |
 | `add_trajectory(name, points, rgba, line_width)` | Draw a line through fixed points (pure quaternions, in the world) |

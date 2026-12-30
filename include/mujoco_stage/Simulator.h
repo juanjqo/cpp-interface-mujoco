@@ -575,6 +575,8 @@ public:
     std::string get_camera_tracking() const;
     void set_view_camera(const std::string& cameraname);  // empty: free again
     std::string get_view_camera() const;
+    void set_orthographic_view(const bool& flag);  // instead of in perspective
+    bool is_orthographic_view() const;
     // Shadows and reflections of the window, as the checkboxes of the GUI. Turning them off makes the
     // rendering faster, e.g. without a GPU. They can be set before load_model().
     void set_shadows_enabled(const bool& flag);

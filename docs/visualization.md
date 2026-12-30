@@ -53,7 +53,13 @@ sim.set_view_frames(Simulator::VIEW_FRAMES::BODIES);              // the frames 
 sim.set_view_labels(Simulator::VIEW_LABELS::JOINTS);              // the names of the joints
 sim.set_view_group(Simulator::VIEW_GROUP::GEOMETRIES, 3, true);   // usually, the collision geometries
 sim.set_camera_view({0.5*k_, 2.0, 135, -20});                     // 2 m away from (0, 0, 0.5)
+sim.set_orthographic_view(true);                                  // instead of in perspective
 ```
+
+In an **orthographic** view, what is far looks as large as what is near, and parallel lines stay parallel. It is useful to align objects
+or to compare their sizes. A model can start with it, also in the `simulate` program of MuJoCo, if its XML has
+`<visual><global orthographic="true"/></visual>`. The cameras of the model keep their own projection. In an environment with
+walls, such as the laboratory, what is behind the point of view is not drawn, as in perspective.
 
 The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`), `PREVIEW_ENVIRONMENT` and `WORLD_AXES` are kept when another
 model is loaded. The others start again with each model.

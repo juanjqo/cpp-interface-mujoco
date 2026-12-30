@@ -118,6 +118,7 @@ set(TESTS
     center_of_mass
     center_of_mass_after_edits_and_loads
     center_of_mass_in_window
+    orthographic_view_in_window
     contacts
     contacts_of_robots
     distances
@@ -260,6 +261,7 @@ set(TESTS
     preview_environment
     world_axes
     camera_view
+    orthographic_view
     trajectory_styles
     harness_values
     external_wrench
@@ -356,6 +358,7 @@ set_tests_properties(
     layers_panel_in_window
     body_layers_in_window
     center_of_mass_in_window
+    orthographic_view_in_window
     support_polygon_in_window
     camera_tracking
     edit_scene_with_window

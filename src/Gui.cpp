@@ -136,6 +136,7 @@ ImGuiKey glfw_to_imgui_key(const int& key)
     case GLFW_KEY_SPACE:         return ImGuiKey_Space;
     case GLFW_KEY_ENTER:         return ImGuiKey_Enter;
     case GLFW_KEY_KP_ENTER:      return ImGuiKey_KeypadEnter;
+    case GLFW_KEY_KP_5:          return ImGuiKey_Keypad5;
     case GLFW_KEY_ESCAPE:        return ImGuiKey_Escape;
     case GLFW_KEY_MINUS:         return ImGuiKey_Minus;
     case GLFW_KEY_PERIOD:        return ImGuiKey_Period;
@@ -444,7 +445,7 @@ constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
                   BACK, FORWARD, UP, STAR, STAR_ON, EYE, EYE_CLOSED, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC,
-                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE };
+                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
 
@@ -688,6 +689,21 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
             draw->PathStroke(col, t);
             const ImVec2 out(std::cos(end), std::sin(end)), along(-out.y, out.x), tip = c + out * (0.95f * r);
             draw->AddTriangleFilled(tip + along * (0.55f * r), tip - out * (0.42f * r), tip + out * (0.42f * r), col);
+        }
+        break;
+    }
+    case Icon::PERSPECTIVE:  // a grid that is seen so: its far side is shorter
+    case Icon::ORTHOGRAPHIC:
+    {
+        const float t = std::max(1.0f, 0.16f * r), far = icon == Icon::PERSPECTIVE ? 0.5f * r : r, h = icon == Icon::PERSPECTIVE ? 0.75f * r : r;
+        for (const float x : {-1.0f, -1.0f / 3, 1.0f / 3, 1.0f})
+            draw->AddLine(c + ImVec2(x * far, -h), c + ImVec2(x * 1.15f * r, h), col, t);
+        // The rows of a grid in perspective are nearer to each other when they are farther
+        for (const float s : {0.0f, 1.0f / 3, 2.0f / 3, 1.0f})
+        {
+            const float y = s * far / (s * far + (1 - s) * 1.15f * r);  // from the near side to the far one
+            const float half = 1.15f * r + (far - 1.15f * r) * (1 - y);
+            draw->AddLine(c + ImVec2(-half, -h + 2 * h * y), c + ImVec2(half, -h + 2 * h * y), col, t);
         }
         break;
     }
@@ -2231,15 +2247,15 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
 }
 
 /**
- * @brief _navigation_buttons draws the buttons that zoom, move and rotate the camera while they are held, below the navigation gizmo,
- *        as those of Blender. The main thread moves the camera (see Simulator::Impl::mouse_move()), as with a drag in the 3D view.
+ * @brief _navigation_buttons draws the buttons that zoom, move and rotate the camera while they are held, and that of its projection,
+ *        below the navigation gizmo, as those of Blender. The main thread moves the camera (see Simulator::Impl::mouse_move()), as with a drag in the 3D view.
  */
 void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4])
 {
     VIEW_BUTTON held = VIEW_BUTTON::NONE;
     const float margin = 6.0f * content_scale_, spacing = 1;
     const ImVec2 padding(2, 2);
-    const float height = 3 * ImGui::GetFrameHeight() + 2 * spacing + 2 * padding.y;
+    const float height = 4 * ImGui::GetFrameHeight() + 3 * spacing + 2 * padding.y;
     ImVec2 corner(view_rect[2] - margin, view_rect[1] + margin + 124.0f * content_scale_);  // the top-right one of the column
     if (const ImGuiWindow* modes = ImGui::FindWindowByName("##view_mode_toolbar"); modes && modes->Pos.y + 1 > corner.y)
         corner.y = modes->Pos.y + modes->Size.y + margin;  // they are below the gizmo, in a narrow view
@@ -2270,6 +2286,12 @@ void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4]
                    !follows);
             button("##orbit", Icon::CAMERA_ROTATE, VIEW_BUTTON::ROTATE,
                    "Rotate the camera: hold it, and drag\nAlso with the left button in the 3D view");
+            const bool orthographic = frame.cam.orthographic;
+            if (icon_button("##projection", orthographic ? Icon::ORTHOGRAPHIC : Icon::PERSPECTIVE,
+                            orthographic ? "Orthographic view: what is far looks as large as what is near\nClick (or 5): in perspective"
+                                         : "View in perspective\nClick (or 5): orthographic, to align objects or to compare their sizes",
+                            true, orthographic))
+                _call([orthographic](Simulator& sim) { sim.set_orthographic_view(!orthographic); });
         }
         ImGui::End();
         ImGui::PopStyleVar(3);
@@ -2409,6 +2431,9 @@ void MujocoGui::_shortcuts(const Frame& frame)
             tool_ = Tool::ROTATE;
         if (ImGui::IsKeyPressed(ImGuiKey_F, false))
             _fit_view(frame.m);
+        // Of the numeric keypad, as in Blender, or not
+        if ((ImGui::IsKeyPressed(ImGuiKey_5, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad5, false)) && frame.cam.type != mjCAMERA_FIXED)
+            _call([flag = !frame.cam.orthographic](Simulator& sim) { sim.set_orthographic_view(flag); });
     }
 }
 
@@ -4152,6 +4177,9 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::Separator();
         if (ImGui::MenuItem(_has_fit_target(m) ? "Fit the selected object to the view" : "Fit the whole scene to the view", "F"))
             _fit_view(m);
+        if (ImGui::MenuItem("Orthographic", "5", cam.orthographic && cam.type != mjCAMERA_FIXED, cam.type != mjCAMERA_FIXED))
+            _call([flag = !cam.orthographic](Simulator& sim) { sim.set_orthographic_view(flag); });
+        ImGui::SetItemTooltip("What is far looks as large as what is near, instead of in perspective");
         if (m->ncam > 0)
         {
             ImGui::SeparatorText("Cameras of the model");
@@ -4653,14 +4681,15 @@ namespace
 {
 /**
  * @brief view_pose gives the pose of a camera of the model that sees the same as the 3D view: it looks along its -z axis.
+ *        MuJoCo puts the eye of an orthographic view behind the whole model: the pose is that of the same view in perspective.
  */
-void view_pose(const mjvScene& scn, mjtNum pos[3], mjtNum quat[4])
+void view_pose(const mjvScene& scn, const mjvCamera& view, mjtNum pos[3], mjtNum quat[4])
 {
     const mjvGLCamera cam = mjv_averageCamera(scn.camera, scn.camera + 1);
     mjtNum x[3], y[3], z[3], mat[9];
     for (int k = 0; k < 3; k++)
     {
-        pos[k] = cam.pos[k];
+        pos[k] = view.orthographic && view.type != mjCAMERA_FIXED ? view.lookat[k] - view.distance*cam.forward[k] : cam.pos[k];
         y[k] = cam.up[k];
         z[k] = -cam.forward[k];
     }
@@ -4804,7 +4833,7 @@ void MujocoGui::_add_sensor_menu(const Frame& frame, const int& body)
         edit.name = "camera";
         edit.parent = name;
         if (body == 0)
-            view_pose(frame.scn, edit.pos, edit.quat);
+            view_pose(frame.scn, frame.cam, edit.pos, edit.quat);
         else
         {
             // Along the x axis of the body, with its z axis up
@@ -6192,7 +6221,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
         ImGui::BeginDisabled(frame.cam.type == mjCAMERA_FIXED);
         if (ImGui::Button("Align with the view", ImVec2(-FLT_MIN, 0)))
         {
-            view_pose(frame.scn, pos, quat);
+            view_pose(frame.scn, frame.cam, pos, quat);
             mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, pos, quat);
             site_.moved = true;
             site_.type = static_cast<mjtObj>(type);

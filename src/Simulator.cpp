@@ -2719,7 +2719,7 @@ public:
                 mjvOption options = view_options;
                 options.flags[mjVIS_COM] = 0;  // the markers replace the spheres of MuJoCo
                 mjv_updateScene(seen, d_, &options, &pert_, &cam_, mjCAT_ALL, &scn_);
-                fit_near_plane(scn_, cam_);
+                fit_near_plane(scn_, cam_, has_environment(m_));
                 apply_view_mode(view_mode_, m_, d_, options, scn_);
                 remove_hidden_bodies(m_, d_, options, hidden, scn_);
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
@@ -9619,6 +9619,43 @@ std::string Simulator::get_view_camera() const
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     const char* name = impl_->cam_.type == mjCAMERA_FIXED ? mj_id2name(impl_->m_, mjOBJ_CAMERA, impl_->cam_.fixedcamid) : nullptr;
     return name ? name : "";
+}
+
+/**
+ * @brief Choose the projection of the window: orthographic, or in perspective
+ * @param flag true for the orthographic one, in which what is far looks as large as what is near, and parallel lines stay
+ *        parallel, e.g., to align objects or to compare their sizes. false for the perspective, as the eye sees.
+ *
+ * What is at the target of the view (see CameraView) keeps its size in the window, and the distance of the view zooms as before.
+ * It is kept by edit_scene(). load_model() starts with that of the model, which is the perspective unless its XML has
+ * `<visual><global orthographic="true"/></visual>`, and save_model() does not save this choice.
+ *
+ * It does not change the images of the cameras of the model, nor the view of the window from one of them (see
+ * set_view_camera()): they have their own projection.
+ *
+ * Example usage:
+ * @code
+ * sim.set_orthographic_view(true);
+ * sim.set_camera_view({0.5*k_, 2.0, 90, 0});  // from the front
+ * @endcode
+ * @throws std::runtime_error If no model is loaded
+ */
+void Simulator::set_orthographic_view(const bool& flag)
+{
+    _check_model();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->cam_.orthographic = flag;
+}
+
+/**
+ * @brief Whether the view of the window is orthographic (see set_orthographic_view())
+ * @throws std::runtime_error If no model is loaded
+ */
+bool Simulator::is_orthographic_view() const
+{
+    _check_model();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->cam_.orthographic != 0;
 }
 
 /**

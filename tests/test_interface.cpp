@@ -10519,6 +10519,100 @@ static void camera_view()
     CHECK_THROWS(std::invalid_argument, mi.set_camera_view({DQ(0), 1, 0, 91}));
 }
 
+static void orthographic_view()
+{
+    SceneBuilder scene("views");
+    scene.add_sphere("ball", DQ(1), 0.1, BODY::KINEMATIC);
+    scene.add_camera("front", 1 + E_*0.5*(2*i_));
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.set_orthographic_view(true));
+    CHECK_THROWS(std::runtime_error, mi.is_orthographic_view());
+    Model model = scene.build();
+    mi.load_model(model);
+    CHECK(!mi.is_orthographic_view());
+
+    // The point of view does not change, and the other functions keep the projection
+    const Simulator::CameraView view = mi.get_camera_view();
+    mi.set_orthographic_view(true);
+    CHECK(mi.is_orthographic_view());
+    CHECK(mi.get_camera_view().target == view.target && mi.get_camera_view().distance == view.distance);
+    mi.set_camera_view({0.5*k_, 2, 90, 0});
+    mi.set_camera_tracking("ball");
+    mi.set_view_camera("front");
+    mi.set_view_camera("");
+    mi.fit_view("ball");
+    mi.edit_scene([](SceneBuilder& s) { s.add_sphere("other", 1 + E_*0.5*j_, 0.1, BODY::KINEMATIC); });
+    CHECK(mi.is_orthographic_view());
+    mi.set_orthographic_view(false);
+    CHECK(!mi.is_orthographic_view());
+
+    // Another model starts with its own one
+    mi.set_orthographic_view(true);
+    mi.load_model("test_scene.xml");
+    CHECK(!mi.is_orthographic_view());
+    model.xml.insert(model.xml.find('>', model.xml.find("<mujoco")) + 1, R"(<visual><global orthographic="true"/></visual>)");
+    mi.load_model(model);
+    CHECK(mi.is_orthographic_view());
+}
+
+static void orthographic_view_in_window()
+{
+    using MODE = Simulator::VIEW_MODE;
+    // Two equal boxes, one 4 m behind the other, and a thin arrow at the target of the view
+    const std::filesystem::path folder = empty_folder("orthographic_view_in_window");
+    SceneBuilder scene;
+    scene.add_box("near", 1 + E_*0.5*(-0.25*i_), {0.1, 0.1, 0.1}, BODY::FIXED, {1, 0, 0, 1});
+    scene.add_box("far", 1 + E_*0.5*(0.25*i_ + 4*j_), {0.1, 0.1, 0.1}, BODY::FIXED, {0, 1, 0, 1});
+    scene.add_site("start", 1 + E_*0.5*(-0.3*i_ + 0.25*k_), 0.001);
+    Simulator mi(Simulator::DISPLAY::WINDOW, "test", 640, 480);
+    mi.set_gui_enabled(false);
+    mi.load_model(scene.build());
+    mi.add_arrow("arrow", "start", TRAIL::SITE, 0.6*i_, 1, {0, 0, 1, 1}, 1e-4);
+    mi.set_view_frames(Simulator::VIEW_FRAMES::NONE);
+    mi.set_camera_view({DQ(0), 1.5, 90, 0});
+    std::vector<MODE> modes = {MODE::NORMAL};
+    if (Simulator::is_renderer_available(RENDERER::FILAMENT))
+        modes.push_back(MODE::REALISTIC);
+    for (const MODE& mode : modes)
+    {
+        mi.set_view_mode(mode);
+        // The number of pixels of each color
+        auto count = [&](const bool& orthographic) {
+            mi.set_orthographic_view(orthographic);
+            const std::filesystem::path file = folder / "view.png";
+            for (int i = 0; i < 2; i++)
+                mi.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
+            const std::vector<unsigned char> image = colors_of(file);
+            std::array<double, 3> pixels{};
+            for (std::size_t i = 0; i + 2 < image.size(); i += 3)
+                for (int k = 0; k < 3; k++)
+                    pixels[k] += image[i + k] > 40 && image[i + k] > 1.8*image[i + (k + 1)%3] && image[i + k] > 1.8*image[i + (k + 2)%3];
+            return pixels;
+        };
+        const auto perspective = count(false), orthographic = count(true);
+        CHECK(perspective[1] > 0 && perspective[0] > 5*perspective[1]);
+        CHECK(std::abs(orthographic[0]/orthographic[1] - 1) < 0.05);
+        // What is at the target keeps its size, and the arrow, the width of some pixels
+        CHECK(std::abs(orthographic[0]/perspective[0] - 1) < 0.25);
+        CHECK(perspective[2] > 100 && std::abs(orthographic[2]/perspective[2] - 1) < 0.25);
+    }
+
+    // The walls of an environment do not hide what is inside
+    scene.add_asset("room", "environment_laboratory");
+    mi.load_model(scene.build());
+    mi.set_view_mode(MODE::NORMAL);
+    mi.set_view_frames(Simulator::VIEW_FRAMES::NONE);
+    mi.set_orthographic_view(true);
+    mi.set_camera_view({DQ(0), 1.5, 90, -10});
+    const std::filesystem::path file = folder / "room.png";
+    mi.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
+    const std::vector<unsigned char> image = colors_of(file);
+    int red = 0;
+    for (std::size_t i = 0; i + 2 < image.size(); i += 3)
+        red += image[i] > 40 && image[i] > 1.8*image[i + 1] && image[i] > 1.8*image[i + 2];
+    CHECK(red > 3000);
+}
+
 static void trajectory_styles()
 {
     Simulator mi(HEADLESS);
@@ -12460,7 +12554,7 @@ static void near_plane_of_view()
         camera.distance = distance;
         const mjvGLCamera before = mjv_camera2GLCamera(m, d, &camera);
         mjvGLCamera view = before;
-        fit_near_plane(view, camera);
+        fit_near_plane(view, camera, false);
         CHECK(view.frustum_near > 0 && view.frustum_near <= before.frustum_near && view.frustum_far == before.frustum_far);
         CHECK(view.frustum_near < std::max(0.2*distance, 0.0101));  // the shadows need 1 cm
         if (distance == 1e4)
@@ -12487,7 +12581,7 @@ static void near_plane_of_view()
         drawn.lights[i].dir[2] = -1;
     }
     const float near_before = drawn.camera[0].frustum_near;
-    fit_near_plane(drawn, camera);
+    fit_near_plane(drawn, camera, false);
     CHECK(drawn.camera[0].frustum_near < near_before && drawn.camera[1].frustum_near == drawn.camera[0].frustum_near);
     CHECK_NEAR(drawn.lights[0].pos[2] - drawn.camera[0].frustum_near, 3 - near_before);
     CHECK(drawn.lights[1].pos[2] == 3);
@@ -12496,8 +12590,20 @@ static void near_plane_of_view()
     camera.orthographic = 1;
     mjvGLCamera view = mjv_camera2GLCamera(m, d, &camera);
     const float orthographic_near = view.frustum_near, orthographic_top = view.frustum_top;
-    fit_near_plane(view, camera);
+    fit_near_plane(view, camera, false);
     CHECK(view.frustum_near == orthographic_near && view.frustum_top == orthographic_top);
+    // With walls around the scene, the eye is where it would be in perspective, instead of behind them, and its size does not change
+    camera.distance = 2;
+    view = mjv_camera2GLCamera(m, d, &camera);
+    const float top = view.frustum_top;
+    auto distance = [&]() {
+        const mjtNum eye[3] = {view.pos[0], view.pos[1], view.pos[2]};
+        return mju_dist3(eye, camera.lookat);
+    };
+    CHECK(distance() > m->stat.extent);
+    fit_near_plane(view, camera, true);
+    CHECK(std::abs(distance() - camera.distance) < 1e-4);
+    CHECK(view.frustum_top == top && view.frustum_near < 0.1);
     mj_deleteData(d);
     mj_deleteModel(m);
 }
@@ -14074,6 +14180,8 @@ int main(int argc, char** argv)
         {"world_axes", world_axes},
         {"world_axes_in_window", world_axes_in_window},
         {"camera_view", camera_view},
+        {"orthographic_view", orthographic_view},
+        {"orthographic_view_in_window", orthographic_view_in_window},
         {"trajectory_styles", trajectory_styles},
         {"harness_values", harness_values},
         {"external_wrench", external_wrench},
