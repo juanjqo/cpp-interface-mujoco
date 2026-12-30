@@ -1373,6 +1373,8 @@ void MujocoGui::_process_events()
     ImGuiIO& io = ImGui::GetIO();
     for (const Event& e : events)
     {
+        if (e.type != Event::Type::FOCUS)  // another window can take it
+            last_input_ = ImGui::GetTime();
         switch (e.type)
         {
         case Event::Type::MOUSE_BUTTON:
@@ -8715,6 +8717,7 @@ void MujocoGui::_update_assistant(const Frame& frame)
     situation.busy = ImGui::IsAnyMouseDown() || ImGui::GetIO().WantTextInput || !library_drag_.object.empty()
                      || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) || frame.recording || frame.capture_busy;
     situation.reading = std::exchange(assistant_read_, false);
+    situation.idle = situation.now - last_input_;
     situation.running = frame.statistics.running;
     situation.replaying = frame.replay.active;
     situation.simulation_time = frame.state.time;
@@ -8768,7 +8771,9 @@ void MujocoGui::_update_assistant(const Frame& frame)
  */
 void MujocoGui::_assistant(const Frame&, const float view_rect[4])
 {
-    constexpr int IMAGE_WIDTH = 120, IMAGE_HEIGHT = 200, POSES = 5;  // of mujoco_stage_assistant, and then the closed eyes
+    // mujoco_stage_assistant has the poses, the closed eyes, and two wider drawings: the one that celebrates, whose body begins after
+    // WIDE_LEFT pixels, and the one that sleeps
+    constexpr int IMAGE_WIDTH = 120, IMAGE_HEIGHT = 200, POSES = 5, WIDE = 192, WIDE_LEFT = 32;
     const float margin = 12 * content_scale_;
     const ImVec2 size = ImVec2(60, 100) * content_scale_;
     const ImVec2 view(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
@@ -8777,6 +8782,8 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
 
     const Assistant::Tip tip = assistant_.tip();
     const bool shrunk = assistant_.is_shrunk();
+    const bool asleep = assistant_.is_asleep();
+    const bool celebrating = !asleep && !tip.text.empty() && tip.cappy == Assistant::CAPPY::CELEBRATING;
     const char* const cloud_tooltip = tip.is_warning ? "Cappy has a warning: click to read it"
                                                     : "Cappy has a message: click to read it";
     const double time = ImGui::GetTime();
@@ -8791,6 +8798,8 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
     if (!library_drag_.object.empty())
         flags |= ImGuiWindowFlags_NoMouseInputs;  // what is dragged falls behind it
 
+    if (celebrating)  // the confetti begins before its body
+        corner.x = std::max(corner.x, view_rect[0] + WIDE_LEFT * size.x / IMAGE_WIDTH);
     ImGui::SetNextWindowPos(corner - ImVec2(0, room));
     ImGui::SetNextWindowSize(size + ImVec2(0, room));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -8803,35 +8812,48 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
         if (ImGui::IsItemHovered() && (tip.text.empty() || shrunk))
             ImGui::SetTooltip("%s", shrunk ? cloud_tooltip : "Cappy: click for a tip");
         // It breathes, blinks (sometimes twice), and jumps when it begins to speak
-        const float breath = 0.012f * static_cast<float>(std::sin(time * 1.8));
+        const float breath = 0.012f * static_cast<float>(std::sin(time * (asleep ? 1.0 : 1.8)));
         const double spoken = tip.text.empty() ? 1 : time - assistant_.tip_time();
         const float jump = spoken < 0.45 ? 0.9f * room * static_cast<float>(std::sin(IM_PI * spoken / 0.45)) : 0.0f;
-        const float drawn[2] = {size.x, size.y * (0.985f + breath)};
-        const float place[2] = {corner.x, corner.y + size.y - drawn[1] - jump};
+        const float pixel = size.x / IMAGE_WIDTH;
+        const float height = size.y * (0.985f + breath);
+        const float top = corner.y + size.y - height - jump;
         const int pose = std::min(static_cast<int>(tip.text.empty() ? Assistant::CAPPY::COFFEE : tip.cappy), POSES - 1);
-        auto draw = [&](const int& column) {
-            const float part[4] = {column * IMAGE_WIDTH + 0.5f, 0, (column + 1) * IMAGE_WIDTH - 0.5f, IMAGE_HEIGHT};
-            _draw_embedded(assistant_image_, mujoco_stage_assistant, (POSES + 1) * IMAGE_WIDTH, IMAGE_HEIGHT, part, place, drawn);
+        auto draw = [&](const int& first, const int& width, const float& x) {  // columns of the image
+            const float part[4] = {first + 0.5f, 0, first + width - 0.5f, IMAGE_HEIGHT};
+            const float place[2] = {x, top}, drawn[2] = {width * pixel, height};
+            _draw_embedded(assistant_image_, mujoco_stage_assistant, (POSES + 1) * IMAGE_WIDTH + 2 * WIDE, IMAGE_HEIGHT, part, place, drawn);
         };
-        draw(pose);
+        // The wide ones do not fit in this window, which only takes the clicks on its body
+        constexpr int WIDE_START = (POSES + 1) * IMAGE_WIDTH;
+        ImGui::PushClipRect(ImVec2(view_rect[0], view_rect[1]), ImVec2(view_rect[2], view_rect[3]), false);
+        if (asleep)
+            draw(WIDE_START + WIDE, WIDE, corner.x);
+        else if (celebrating)
+            draw(WIDE_START, WIDE, corner.x - WIDE_LEFT * pixel);
+        else
+            draw(pose * IMAGE_WIDTH, IMAGE_WIDTH, corner.x);
         constexpr double BLINK_PERIOD = 4.3, BLINK = 0.15;  // seconds
         const double blink = std::fmod(time, BLINK_PERIOD);
         const bool twice = std::fmod(time, 3 * BLINK_PERIOD) < BLINK_PERIOD;
-        if (blink < BLINK || (twice && blink > 2 * BLINK && blink < 3 * BLINK))
-            draw(POSES);
+        if (!asleep && (blink < BLINK || (twice && blink > 2 * BLINK && blink < 3 * BLINK)))
+            draw(POSES * IMAGE_WIDTH, IMAGE_WIDTH, corner.x);
+        ImGui::PopClipRect();
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
     if (tip.text.empty())
         return;
 
+    // What it says is beside the drawing
+    const float side = corner.x + size.x + (celebrating || asleep ? (WIDE - IMAGE_WIDTH - WIDE_LEFT) * size.x / IMAGE_WIDTH : 0);
     const ImU32 paper = IM_COL32(255, 244, 214, 255);
     const float font = ImGui::GetFontSize();
     if (shrunk)
     {
         // A cloud beside its head, which grows when it appears
         const ImVec2 cloud = ImVec2(46, 34) * content_scale_;
-        const ImVec2 place(corner.x + size.x - 16 * content_scale_, corner.y - 4 * content_scale_);
+        const ImVec2 place(side - 16 * content_scale_, corner.y - 4 * content_scale_);
         ImGui::SetNextWindowPos(place);
         ImGui::SetNextWindowSize(cloud);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -8864,7 +8886,7 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
 
     // The balloon, whose tail points to its mouth
     const float tail = 10 * content_scale_;
-    const ImVec2 mouth(corner.x + size.x, corner.y + 0.36f * size.y);
+    const ImVec2 mouth(side, corner.y + 0.36f * size.y);
     const float close = 1.4f * font;
     const float width = std::min(21 * font, view_rect[2] - margin - mouth.x - tail - 2 * margin - close);
     ImGui::SetNextWindowPos(ImVec2(mouth.x + tail, mouth.y + 2.2f * tail), ImGuiCond_Always, ImVec2(0, 1));

@@ -10851,6 +10851,32 @@ static void assistant_tips()
     shrunk.update(empty);
     CHECK(shrunk.tip().text.empty() && !shrunk.is_shrunk());
 
+    // It sleeps when nobody uses the window, and then it gives no tips. An error wakes it up, until it shrinks
+    Assistant sleepy;
+    Assistant::Situation alone;
+    alone.bodies = 1;
+    auto wait = [&](const double& seconds) {
+        for (const double end = alone.now + seconds; alone.now < end; alone.now += 0.1, alone.idle += 0.1)
+            sleepy.update(alone);
+    };
+    wait(Assistant::SLEEP - 1);
+    CHECK(!sleepy.is_asleep());
+    wait(2);
+    CHECK(sleepy.is_asleep());
+    alone.bodies = 0;
+    wait(60);
+    CHECK(sleepy.is_asleep() && sleepy.tip().text.empty() && sleepy.seen().empty());
+    sleepy.explain(unstable);
+    CHECK(!sleepy.is_asleep() && sleepy.tip().id == "unstable");
+    wait(11);
+    CHECK(sleepy.is_asleep() && sleepy.is_shrunk() && sleepy.tip().id == "unstable");
+    alone.idle = 0;  // the mouse moves
+    wait(0.1);
+    CHECK(!sleepy.is_asleep() && sleepy.is_shrunk());
+    sleepy.close();
+    wait(Assistant::WAIT + 1);
+    CHECK(!sleepy.is_asleep() && sleepy.tip().id == "empty_scene");
+
     // Those that the user asks for: first, about what they are doing. They are closed on their own too, and none is repeated before the others
     assistant.close();
     assistant.next();
@@ -11053,14 +11079,14 @@ static void assistant_in_window()
         CHECK(count("100% close to the wall") == 21);
         // The program can choose the capybara, and it changes with the same text
         for (const auto cappy : {Simulator::CAPPY::COFFEE, Simulator::CAPPY::TIPS, Simulator::CAPPY::NOTES, Simulator::CAPPY::WARNING,
-                                 Simulator::CAPPY::NEWTON})
+                                 Simulator::CAPPY::NEWTON, Simulator::CAPPY::CELEBRATING})
         {
             mi.show_assistant_message("The energy is conserved", Simulator::MESSAGE::INFO, cappy);
             show_for(mi, 0.1);
             CHECK(mi.get_assistant_tip() == "The energy is conserved");
             mi.close_assistant_tip();
         }
-        CHECK(count("The energy is conserved") == 5);
+        CHECK(count("The energy is conserved") == 6);
         CHECK(mi.get_messages().back().type == Simulator::MESSAGE::INFO);
         CHECK_THROWS(std::invalid_argument, mi.show_assistant_message("", Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON));
         // Those of the panel are not for it
@@ -11106,21 +11132,27 @@ static void assistant_in_window()
         Simulator mi;
         mi.set_editor_enabled(true);
         mi.load_model(model);
-        auto recommends = [&mi](const std::string& name) {
-            show_for(mi, 0.1);
-            bool found = false;
-            for (int i = 0; i < 25; i++)
+        // It knows the folders after the next frame, and the first one can be slow
+        auto recommends = [&mi](const std::string& name, const bool& wanted = true) {
+            for (int attempt = 0; attempt < 100; attempt++)
             {
-                mi.show_assistant_tip();
-                found = found || mi.get_assistant_tip().find(name) != std::string::npos;
+                show_for(mi, 0.1);
+                bool found = false;
+                for (int i = 0; i < 25; i++)
+                {
+                    mi.show_assistant_tip();
+                    found = found || mi.get_assistant_tip().find(name) != std::string::npos;
+                }
+                if (found == wanted)
+                    return true;
             }
-            return found;
+            return false;
         };
         CHECK(recommends("MuJoCo Menagerie") && recommends("mujoco_stage_assets") && recommends("documentation"));
         const std::string menagerie = (folder.path / "mujoco_menagerie").string();
         std::filesystem::create_directories(menagerie);
         mi.add_library_folder(menagerie);
-        CHECK(!recommends("MuJoCo Menagerie") && recommends("mujoco_stage_assets"));
+        CHECK(recommends("MuJoCo Menagerie", false) && recommends("mujoco_stage_assets"));
         mi.remove_library_folder(menagerie);
         CHECK(recommends("MuJoCo Menagerie"));
     }

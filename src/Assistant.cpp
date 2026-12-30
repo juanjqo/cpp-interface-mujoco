@@ -121,6 +121,8 @@ void Assistant::update(const Situation& situation)
     const double now = situation.now;
     if (free_time_ < 0)
         free_time_ = now + FIRST_WAIT;
+    if (situation.idle >= SLEEP)
+        free_time_ = std::max(free_time_, now + FIRST_WAIT);  // nobody would read a tip
 
     const SituationTip* wanted = nullptr;
     bool still_applies = true;

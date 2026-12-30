@@ -25,11 +25,13 @@ namespace mujoco_stage
  * it, or it is not about what they are doing any more. What they open, or ask for, is closed when there was time to read it, so nobody
  * needs to close anything. There is only one: an error, or a message of the
  * program (say()), replaces a tip.
+ *
+ * It sleeps when nobody uses the window for a while (is_asleep()). Then it gives no tips, but errors and messages wake it up.
  */
 class Assistant
 {
 public:
-    /// The drawings of resources/assistant.rgba, in their order (see tools/assistant/assistant.py). NEWTON is for what is about physics
+    /// The drawings of resources/assistant.rgba (see tools/assistant/assistant.py). NEWTON is for what is about physics
     using CAPPY = Simulator::CAPPY;
 
     /// What the user is doing, in a frame
@@ -38,6 +40,7 @@ public:
         double now = 0;             // seconds, of a clock that never stops
         bool busy = false;          // do not interrupt: something is dragged, written, asked or recorded
         bool reading = false;       // the mouse is over what it says
+        double idle = 0;            // seconds without the mouse and the keyboard
         bool running = false;
         bool replaying = false;
         double simulation_time = 0;
@@ -67,6 +70,7 @@ public:
 
     static constexpr double FIRST_WAIT = 3;    // seconds until the first tip, and from one to the next
     static constexpr double WAIT = 45;
+    static constexpr double SLEEP = 120;       // seconds without the mouse and the keyboard until it sleeps
     static double reading_time(const std::string& text);  // seconds until it shrinks, or is closed
 
     /// The tips that it already gave, e.g., in other programs. It does not give them again, unless the user asks for them
@@ -83,6 +87,7 @@ public:
     double tip_time() const { return tip_time_; }  // when it began (Situation::now)
     bool is_shrunk() const { return shrunk_time_ >= 0; }
     double shrunk_time() const { return shrunk_time_; }  // when it shrank
+    bool is_asleep() const { return situation_.idle >= SLEEP && (tip_.text.empty() || is_shrunk()); }
 
 private:
     Situation situation_;

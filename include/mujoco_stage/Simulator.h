@@ -286,7 +286,8 @@ public:
         TIPS,     ///< with a sign that says TIPS
         NOTES,    ///< with a notebook
         WARNING,  ///< with a warning sign
-        NEWTON    ///< dressed as Isaac Newton: about physics
+        NEWTON,   ///< dressed as Isaac Newton: about physics
+        CELEBRATING  ///< with its arms up, and confetti: for good news
     };
 
     /**

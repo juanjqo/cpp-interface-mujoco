@@ -413,6 +413,8 @@ Cappy is a capybara in the bottom-left corner of the 3D view of the editor:
 - What it says shrinks to a small cloud when there was time to read it: with a **1** if it is a tip, or a **!** if it explains an
   error. A click on the cloud opens it again, and then it is closed on its own.
 - A click on Cappy gives another tip, which is also closed on its own. While the mouse is over the text, it stays.
+- It falls asleep when the mouse and the keyboard are not used in the window for two minutes, and then it gives no tips. The mouse, a key, an
+  error or a message of your program wakes it up.
 
 It is not shown while the 3D view is too small for it.
 
@@ -434,11 +436,14 @@ if (distance < 0.05)
 ```
 
 The type chooses the capybara: with a notebook for `INFO`, and with a warning sign for the others. You can also choose it, among `COFFEE`,
-`TIPS`, `NOTES`, `WARNING` and `NEWTON`:
+`TIPS`, `NOTES`, `WARNING`, `NEWTON` and `CELEBRATING`, with its arms up and confetti, for good news:
 
 ```cpp
 sim.show_assistant_message("The energy is conserved", Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON);
+sim.show_assistant_message("The robot reached the target", Simulator::MESSAGE::INFO, Simulator::CAPPY::CELEBRATING);
 ```
+
+![Cappy celebrates, with its arms up and confetti, that the robot reached the target, and sleeps](images/assistant_poses.jpg)
 
 Among the [examples](examples.md), `solar_system`, `sun_earth_moon`, `tennis_racket`, `free_flying_robot` and `gui` use it.
 
