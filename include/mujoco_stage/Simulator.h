@@ -920,6 +920,9 @@ public:
     Eigen::Vector4d get_zone_color(const std::string& name) const;
     void set_zone_visible(const std::string& name, const bool& flag);
     bool is_zone_visible(const std::string& name) const;
+    // Whether the panels list it (the default). It is drawn anyway
+    void set_zone_listed(const std::string& name, const bool& flag);
+    bool is_zone_listed(const std::string& name) const;
     void remove_zone(const std::string& name);
     std::vector<std::string> get_zone_names() const;
     // Ghosts: a transparent copy of a body and of everything attached below it (the base: all the robot), with other joint

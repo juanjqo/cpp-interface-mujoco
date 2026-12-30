@@ -2880,7 +2880,7 @@ public:
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _gui_effects(particles_.smokes()), _gui_effects(particles_.flames()),
                                              _gui_effects(particles_.lasers()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
-                                             _gui_annotations(particles_.zones()), _gui_annotations(particles_.ghosts()),
+                                             _gui_zones(), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_,
@@ -3947,8 +3947,8 @@ public:
             for (const auto& [name, t] : trajectories_)
                 elements.push_back({LAYER_ELEMENT::TRAJECTORY, name, t.layer, !t.hidden});
         }
-        particles_.for_each_in_layers([&elements](const LAYER_ELEMENT& type, const std::string& name, const std::string& layer, bool shown) {
-            elements.push_back({type, name, layer, shown});
+        particles_.for_each_in_layers([&elements](const LAYER_ELEMENT& type, const std::string& name, const std::string& layer, bool shown, bool listed) {
+            elements.push_back({type, name, layer, shown, false, listed});
         });
         return elements;
     }
@@ -3969,6 +3969,13 @@ public:
         for (const auto& [name, annotation] : annotations)
             list.push_back({name, annotation.enabled, 0});
         return list;
+    }
+
+    std::vector<MujocoGui::Effect> _gui_zones()
+    {
+        std::map<std::string, Particles::Zone> zones = particles_.zones();
+        std::erase_if(zones, [](const auto& zone) { return !zone.second.listed; });
+        return _gui_annotations(zones);
     }
 
     template<typename T>
@@ -7038,7 +7045,8 @@ public:
                     w.value(zone.rotation);
                     w.value(zone.size);
                     w.value(zone.rgba);
-                    w.value(static_cast<std::uint8_t>(zone.enabled));
+                    // One bit each, so that the recordings of the versions without the second one are read too
+                    w.value(static_cast<std::uint8_t>((zone.enabled ? 1 : 0) | (zone.listed ? 0 : 2)));
                 }
                 w.value(static_cast<std::uint64_t>(ghosts.size()));
                 for (const auto& [name, ghost] : ghosts)
@@ -7775,7 +7783,9 @@ public:
             zone.rotation = r.value<std::array<double, 4>>();
             zone.size = r.value<std::array<double, 3>>();
             zone.rgba = r.value<std::array<float, 4>>();
-            zone.enabled = r.value<std::uint8_t>() != 0;
+            const std::uint8_t flags = r.value<std::uint8_t>();
+            zone.enabled = flags & 1;
+            zone.listed = !(flags & 2);
         }
         for (std::uint64_t n = r.at_end() ? 0 : r.value<std::uint64_t>(); n > 0; n--)
         {
@@ -11679,6 +11689,30 @@ void Simulator::set_zone_visible(const std::string& name, const bool& flag)
 bool Simulator::is_zone_visible(const std::string& name) const
 {
     return impl_->_zone(name, error_msg_layout_ + "is_zone_visible").enabled;
+}
+
+/**
+ * @brief Choose whether the Visualization and Layers panels list a zone. At first, they do
+ *
+ * It does not change what is drawn. For the zones that the user does not have to know about, e.g., many small ones that a program or
+ * a plugin adds and removes all the time, which would hide the others in the list. The names of all are in get_zone_names().
+ *
+ * @throws std::runtime_error if the zone does not exist.
+ */
+void Simulator::set_zone_listed(const std::string& name, const bool& flag)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::zones, name))
+        return;
+    if (!impl_->particles_.set_zone_listed(name, flag))
+        throw std::runtime_error(error_msg_layout_ + "set_zone_listed. The zone \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the zone does not exist.
+ */
+bool Simulator::is_zone_listed(const std::string& name) const
+{
+    return impl_->_zone(name, error_msg_layout_ + "is_zone_listed").listed;
 }
 
 /**

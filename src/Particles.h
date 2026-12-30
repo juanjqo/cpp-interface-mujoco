@@ -218,6 +218,7 @@ public:
         std::array<double, 3> size{};                // see Simulator::ZONE
         std::array<float, 4> rgba{};
         bool enabled = true;  // it is seen
+        bool listed = true;   // in the panels
     };
 
     // A transparent copy of its source, which is a body, and of everything attached below it, with other joint positions. What was
@@ -291,6 +292,7 @@ public:
     bool set_zone_size(const std::string& name, const std::array<double, 3>& size);  // false if it does not exist
     bool set_zone_color(const std::string& name, const std::array<float, 4>& rgba);
     bool set_zone_visible(const std::string& name, const bool& flag);
+    bool set_zone_listed(const std::string& name, const bool& flag);
     bool remove_zone(const std::string& name);
     std::map<std::string, Zone> zones();
     void replace_zones(const std::set<std::string>& removed, const std::map<std::string, Zone>& zones);
@@ -325,8 +327,8 @@ public:
     bool set_layer(const Simulator::LAYER_ELEMENT& type, const std::string& name, const std::string& layer);  // false if it does not exist
     bool get_layer(const Simulator::LAYER_ELEMENT& type, const std::string& name, std::string& layer);
     void empty_layer(const std::string& layer);  // what it has goes to the default one
-    // Calls a function with the type, the name, the layer and enabled of each one
-    void for_each_in_layers(const std::function<void(const Simulator::LAYER_ELEMENT&, const std::string&, const std::string&, bool)>& function);
+    // Calls a function with the type, the name, the layer, enabled, and whether the panels list it, of each one
+    void for_each_in_layers(const std::function<void(const Simulator::LAYER_ELEMENT&, const std::string&, const std::string&, bool, bool)>& function);
 
     struct BodyPose
     {

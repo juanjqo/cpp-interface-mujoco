@@ -30,7 +30,7 @@ struct LayerElement
     bool shown = true;  // on its own: its layer can be hidden
     // Of a body
     bool collides = false;
-    bool listed = true;  // in the Layers panel: not those that are where their parent is
+    bool listed = true;  // in the Layers panel: not the bodies that are where their parent is, nor the zones of set_zone_listed()
 };
 
 /**
