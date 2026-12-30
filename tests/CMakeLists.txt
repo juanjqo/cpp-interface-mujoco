@@ -79,6 +79,8 @@ set(TESTS
     zones
     ghosts
     point_clouds
+    layers
+    layers_in_window
     orthographic_camera_depth
     center_of_mass
     center_of_mass_after_edits_and_loads
@@ -262,6 +264,7 @@ if(NOT MUJOCO_STAGE_HAS_EGL)
         zones
         ghosts
         point_clouds
+        layers
         orthographic_camera_depth
         cameras_headless
         cameras_while_running

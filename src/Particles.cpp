@@ -977,6 +977,58 @@ void Particles::replace_flames(const std::set<std::string>& removed, const std::
         flames_[name] = flame;
 }
 
+Particles::Source* Particles::_find(const Simulator::LAYER_ELEMENT& type, const std::string& name)
+{
+    auto find = [&name](auto& elements) -> Source* {
+        const auto it = elements.find(name);
+        return it == elements.end() ? nullptr : &it->second;
+    };
+    switch (type)
+    {
+    case Simulator::LAYER_ELEMENT::ARROW:           return find(arrows_);
+    case Simulator::LAYER_ELEMENT::TEXT:            return find(texts_);
+    case Simulator::LAYER_ELEMENT::ZONE:            return find(zones_);
+    case Simulator::LAYER_ELEMENT::GHOST:           return find(ghosts_);
+    case Simulator::LAYER_ELEMENT::POINT_CLOUD:     return find(clouds_);
+    case Simulator::LAYER_ELEMENT::REFERENCE_FRAME:  // the simulator has them
+    case Simulator::LAYER_ELEMENT::TRAJECTORY:      break;
+    }
+    return nullptr;
+}
+
+bool Particles::set_layer(const Simulator::LAYER_ELEMENT& type, const std::string& name, const std::string& layer)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    Source* source = _find(type, name);
+    if (source)
+        source->layer = layer;
+    return source != nullptr;
+}
+
+bool Particles::get_layer(const Simulator::LAYER_ELEMENT& type, const std::string& name, std::string& layer)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const Source* source = _find(type, name);
+    if (source)
+        layer = source->layer;
+    return source != nullptr;
+}
+
+void Particles::empty_layer(const std::string& layer)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto empty = [&layer](auto& elements) {
+        for (auto& [name, element] : elements)
+            if (element.layer == layer)
+                element.layer = Layers::DEFAULT;
+    };
+    empty(arrows_);
+    empty(texts_);
+    empty(zones_);
+    empty(ghosts_);
+    empty(clouds_);
+}
+
 /**
  * @brief add_tongues makes the tongues of a flame at a time. They come out one after another, always the same ones, rise and vanish.
  * @param velocity That of its source: the flame is left behind.
@@ -1480,7 +1532,7 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
     for (const auto& [name, arrow] : arrows_)
     {
         Place place;
-        if (!with_annotations || !arrow.enabled || !place_of_(arrow, d, place))
+        if (!with_annotations || !arrow.enabled || !layers_.is_visible(arrow.layer) || !place_of_(arrow, d, place))
             continue;
         ParticleSnapshot::Arrow a;
         for (int k = 0; k < 3; k++)
@@ -1495,7 +1547,7 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
     for (const auto& [name, text] : texts_)
     {
         Place place;
-        if (!with_annotations || !text.enabled || text.text.empty() || !place_of_(text, d, place))
+        if (!with_annotations || !text.enabled || !layers_.is_visible(text.layer) || text.text.empty() || !place_of_(text, d, place))
             continue;
         ParticleSnapshot::Text t;
         for (int k = 0; k < 3; k++)
@@ -1508,7 +1560,7 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
     for (const auto& [name, zone] : zones_)
     {
         Place place;
-        if (!with_annotations || !zone.enabled || !place_of_(zone, d, place))
+        if (!with_annotations || !zone.enabled || !layers_.is_visible(zone.layer) || !place_of_(zone, d, place))
             continue;
         ParticleSnapshot::Zone z;
         z.shape = zone.shape;
@@ -1521,7 +1573,7 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
     for (const auto& [name, cloud] : clouds_)
     {
         Place place;
-        if (!with_annotations || !cloud.enabled || cloud.points->size() == 0 || !place_of_(cloud, d, place))
+        if (!with_annotations || !cloud.enabled || !layers_.is_visible(cloud.layer) || cloud.points->size() == 0 || !place_of_(cloud, d, place))
             continue;
         ParticleSnapshot::Cloud c;
         c.points = cloud.points;
@@ -1533,7 +1585,7 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
     for (const auto& [name, ghost] : ghosts_)
     {
         Place place;
-        if (!with_annotations || !ghost.enabled || !place_of_(ghost, d, place))
+        if (!with_annotations || !ghost.enabled || !layers_.is_visible(ghost.layer) || !place_of_(ghost, d, place))
             continue;
         const int root = place.body;
         ParticleSnapshot::Ghost g;

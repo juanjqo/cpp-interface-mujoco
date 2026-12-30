@@ -743,6 +743,7 @@ public:
         double axis_width;
         float opacity;
         bool show_label;
+        std::string layer = Layers::DEFAULT;
 
         void set_pose(const DQ& x)
         {
@@ -763,6 +764,7 @@ public:
         std::array<float, 4> rgba;
         float line_width;  // pixels
         bool hidden{false};
+        std::string layer = Layers::DEFAULT;
         // Only trails
         bool is_trail{false};
         bool has_source{false};  // false once the source is removed: the trail stays, but it does not grow
@@ -819,10 +821,12 @@ public:
     bool preview_view_{false};
     bool preview_view_chosen_{false};  // with set_view_option(). Otherwise, it is shown in the editor.
 
+    Layers layers_;  // before the particles, which read them
+
     // The smoke, the sparks and the lasers
     Particles particles_{[this](const Particles::Source& source, const mjData* d, Particles::Place& place) {
         return _place_of(source, d, place);
-    }};
+    }, layers_};
     ParticlePainter particle_painter_;  // of the window
 
     std::mutex trajectories_mutex_;  // the trails grow in the physics thread while the viewer draws them
@@ -2367,7 +2371,7 @@ public:
             return *polylines_before_;
         std::vector<Polyline> polylines;
         _for_each_trajectory([&](const Trajectory& t) {
-            if (t.points.size() < 2 || t.hidden)
+            if (t.points.size() < 2 || t.hidden || !layers_.is_visible(t.layer))
                 return;
             Polyline& polyline = polylines.emplace_back();
             polyline.rgba = t.rgba;
@@ -2594,7 +2598,9 @@ public:
         std::vector<std::pair<std::string, ReferenceFrame>> frames;
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
-            frames.assign(reference_frames_.begin(), reference_frames_.end());
+            for (const auto& [name, frame] : reference_frames_)
+                if (layers_.is_visible(frame.layer))
+                    frames.emplace_back(name, frame);
         }
         const std::vector<Polyline> polylines = _get_polylines();
         // And the harnesses
@@ -5949,6 +5955,44 @@ public:
         return true;
     }
 
+    /**
+     * @brief _change_layer calls a function with the layer of an element, which it can change.
+     * @throws std::runtime_error if the element does not exist.
+     */
+    template <typename Function>
+    void _change_layer(const LAYER_ELEMENT& type, const std::string& name, const std::string& function_name, Function&& change)
+    {
+        const char* kind = "";
+        switch (type)
+        {
+        case LAYER_ELEMENT::REFERENCE_FRAME:
+        {
+            kind = "reference frame";
+            std::lock_guard<std::mutex> lock(reference_frames_mutex_);
+            if (const auto it = reference_frames_.find(name); it != reference_frames_.end())
+                return change(it->second.layer);
+            break;
+        }
+        case LAYER_ELEMENT::TRAJECTORY:
+        {
+            std::lock_guard<std::mutex> lock(trajectories_mutex_);
+            return change(_trajectory(name, function_name).layer);
+        }
+        case LAYER_ELEMENT::ARROW:       kind = "arrow"; break;
+        case LAYER_ELEMENT::TEXT:        kind = "text"; break;
+        case LAYER_ELEMENT::ZONE:        kind = "zone"; break;
+        case LAYER_ELEMENT::GHOST:       kind = "ghost"; break;
+        case LAYER_ELEMENT::POINT_CLOUD: kind = "point cloud"; break;
+        }
+        std::string layer;
+        if (!particles_.get_layer(type, name, layer))
+            throw std::runtime_error(function_name + ". The " + kind + " \"" + name + "\" does not exist.");
+        const std::string before = layer;
+        change(layer);
+        if (layer != before)
+            particles_.set_layer(type, name, layer);
+    }
+
     Particles::Laser _laser(const std::string& name, const std::string& function_name)
     {
         const auto lasers = particles_.lasers();
@@ -6912,6 +6956,21 @@ public:
     }
 
     // Whether something that the program names is one of the recording, which replays it
+    static std::set<std::string> ReplayNames::* _replay_names(const LAYER_ELEMENT& type)
+    {
+        switch (type)
+        {
+        case LAYER_ELEMENT::REFERENCE_FRAME: return &ReplayNames::frames;
+        case LAYER_ELEMENT::TRAJECTORY:      return &ReplayNames::trajectories;
+        case LAYER_ELEMENT::ARROW:           return &ReplayNames::arrows;
+        case LAYER_ELEMENT::TEXT:            return &ReplayNames::texts;
+        case LAYER_ELEMENT::ZONE:            return &ReplayNames::zones;
+        case LAYER_ELEMENT::GHOST:           return &ReplayNames::ghosts;
+        case LAYER_ELEMENT::POINT_CLOUD:     break;
+        }
+        return &ReplayNames::clouds;
+    }
+
     bool _is_replayed(std::set<std::string> ReplayNames::* names, const std::string& name)
     {
         if (!replaying_)
@@ -7353,6 +7412,8 @@ public:
                 const std::string name = r.text();
                 now.frames.insert(name);
                 ReferenceFrame& frame = reference_frames_[name];
+                if (!before.frames.count(name))
+                    frame.layer = Layers::DEFAULT;  // as everything else of the recording
                 frame.axis_length = r.value<double>();
                 frame.axis_width = r.value<double>();
                 frame.opacity = r.value<float>();
@@ -11391,6 +11452,109 @@ std::vector<std::string> Simulator::get_point_cloud_names() const
     for (const auto& [name, cloud] : impl_->particles_.clouds())
         names.push_back(name);
     return names;
+}
+
+/**
+ * @brief Move an element to a layer, to show or hide everything in the layer at once with set_layer_visible()
+ * @param type What the element is: a zone and an arrow can have the same name.
+ * @param name Name of the element.
+ * @param layer Name of the layer, which is created if it does not exist.
+ *
+ * Each element is in one layer, so it leaves the one where it was. At first, it is in the layer "default". What moves with a robot,
+ * e.g., a zone, has its own layer. The layers do not change the simulation, and are not in the file of save_model() nor in the
+ * recordings.
+ *
+ * Example usage:
+ * @code
+ * for (const std::string& name : {"table limit", "wall limit"})
+ *     sim.set_layer(Simulator::LAYER_ELEMENT::ZONE, name, "constraints");
+ * sim.set_layer_visible("constraints", false);
+ * @endcode
+ *
+ * @throws std::invalid_argument if the name of the layer is empty.
+ * @throws std::runtime_error if the element does not exist.
+ */
+void Simulator::set_layer(const LAYER_ELEMENT& type, const std::string& name, const std::string& layer)
+{
+    const std::string function_name = error_msg_layout_ + "set_layer";
+    if (layer.empty())
+        throw std::invalid_argument(function_name + ". The name of the layer cannot be empty.");
+    if (impl_->_is_replayed(Impl::_replay_names(type), name))
+        return;
+    impl_->_change_layer(type, name, function_name, [&layer](std::string& current) { current = layer; });
+    impl_->layers_.add(layer);
+}
+
+/**
+ * @brief The layer of an element
+ * @throws std::runtime_error if the element does not exist.
+ */
+std::string Simulator::get_layer(const LAYER_ELEMENT& type, const std::string& name) const
+{
+    std::string layer;
+    impl_->_change_layer(type, name, error_msg_layout_ + "get_layer", [&layer](const std::string& current) { layer = current; });
+    return layer;
+}
+
+/**
+ * @brief Show or hide everything in a layer
+ *
+ * An element is seen if it is shown (e.g., see set_zone_visible()) and its layer too. So what was hidden on its own stays hidden
+ * when its layer is shown again. A hidden layer is not in the images of the cameras either.
+ *
+ * @throws std::runtime_error if the layer does not exist.
+ */
+void Simulator::set_layer_visible(const std::string& layer, const bool& flag)
+{
+    if (!impl_->layers_.set_visible(layer, flag))
+        throw std::runtime_error(error_msg_layout_ + "set_layer_visible. The layer \"" + layer + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the layer does not exist.
+ */
+bool Simulator::is_layer_visible(const std::string& layer) const
+{
+    if (!impl_->layers_.exists(layer))
+        throw std::runtime_error(error_msg_layout_ + "is_layer_visible. The layer \"" + layer + "\" does not exist.");
+    return impl_->layers_.is_visible(layer);
+}
+
+/**
+ * @brief Remove a layer. Its elements are not removed: they go to the layer "default".
+ * @throws std::invalid_argument if it is the layer "default".
+ * @throws std::runtime_error if the layer does not exist.
+ */
+void Simulator::remove_layer(const std::string& layer)
+{
+    const std::string function_name = error_msg_layout_ + "remove_layer";
+    if (layer == Layers::DEFAULT)
+        throw std::invalid_argument(function_name + ". The layer \"" + layer + "\" cannot be removed.");
+    if (!impl_->layers_.exists(layer))
+        throw std::runtime_error(function_name + ". The layer \"" + layer + "\" does not exist.");
+    impl_->particles_.empty_layer(layer);
+    {
+        std::lock_guard<std::mutex> lock(impl_->reference_frames_mutex_);
+        for (auto& [name, frame] : impl_->reference_frames_)
+            if (frame.layer == layer)
+                frame.layer = Layers::DEFAULT;
+    }
+    {
+        std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+        impl_->_for_each_trajectory([&layer](Impl::Trajectory& t) {
+            if (t.layer == layer)
+                t.layer = Layers::DEFAULT;
+        });
+    }
+    impl_->layers_.remove(layer);
+}
+
+/**
+ * @return The names of all the layers, in alphabetical order. There is always one: "default".
+ */
+std::vector<std::string> Simulator::get_layer_names() const
+{
+    return impl_->layers_.names();
 }
 
 /**

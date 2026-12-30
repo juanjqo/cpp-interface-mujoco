@@ -429,6 +429,30 @@ sim.set_point_cloud("seen", cloud.points, cloud.colors);
 
 In the example [`cameras`](examples.md), a point cloud shows what the camera of a quadruped sees.
 
+## Layers
+
+A layer shows or hides many elements at once, e.g., all the zones that represent the constraints of a robot.
+
+```cpp
+using LAYER_ELEMENT = Simulator::LAYER_ELEMENT;
+sim.set_layer(LAYER_ELEMENT::ZONE, "table limit", "constraints");  // the layer is created the first time
+sim.set_layer(LAYER_ELEMENT::ZONE, "wall limit", "constraints");
+sim.set_layer(LAYER_ELEMENT::TEXT, "wall label", "constraints");
+
+sim.set_layer_visible("constraints", false);  // hides the three of them
+sim.remove_layer("constraints");              // they go back to the layer "default"
+```
+
+- The elements that can be in a layer are the reference frames, the trajectories and trails, the arrows, the texts, the zones, the
+  ghosts and the point clouds. The type is needed because, e.g., a zone and an arrow can have the same name.
+- Each element is in **one layer**. At first, it is `default`, which always exists.
+- An element is seen if it is shown and its layer is shown too. So what was hidden on its own, e.g., with `set_zone_visible()`, stays
+  hidden when its layer is shown again.
+- A hidden layer is not in the images of the cameras either. It does not change the simulation.
+- What moves with a robot, e.g., a zone, has its own layer.
+- The layers are not in the file of `save_model()` nor in the [recordings](simulation.md#record-and-replay-a-simulation): when one
+  is replayed, its elements are in the layer `default`.
+
 ## Center of mass
 
 ```cpp

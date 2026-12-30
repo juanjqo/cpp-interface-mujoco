@@ -222,6 +222,20 @@ public:
     };
 
     /**
+     * @brief What can be in a layer (see set_layer()): elements that are only drawn.
+     */
+    enum class LAYER_ELEMENT
+    {
+        REFERENCE_FRAME,
+        TRAJECTORY,  ///< also the trails
+        ARROW,
+        TEXT,
+        ZONE,
+        GHOST,
+        POINT_CLOUD
+    };
+
+    /**
      * @brief The point of view of the window (see set_camera_view()): it looks at a point from a distance.
      */
     struct CameraView
@@ -929,6 +943,14 @@ public:
     bool is_point_cloud_visible(const std::string& name) const;
     void remove_point_cloud(const std::string& name);
     std::vector<std::string> get_point_cloud_names() const;
+    // Layers: to show or hide many of the elements that are only drawn at once, e.g., all the zones that show the constraints. Each
+    // element is in one layer: "default", until set_layer() moves it to another one, which is created if it does not exist
+    void set_layer(const LAYER_ELEMENT& type, const std::string& name, const std::string& layer);
+    std::string get_layer(const LAYER_ELEMENT& type, const std::string& name) const;
+    void set_layer_visible(const std::string& layer, const bool& flag);
+    bool is_layer_visible(const std::string& layer) const;
+    void remove_layer(const std::string& layer);  // what it has goes to "default"
+    std::vector<std::string> get_layer_names() const;
     // Whether the images of the cameras have the arrows, the texts, the zones, the ghosts and the point clouds (the default). The
     // depth never does
     void set_annotations_in_cameras(const bool& flag);

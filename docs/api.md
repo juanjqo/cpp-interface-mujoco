@@ -92,6 +92,9 @@ The documentation of each class and method, with all its details, is at
 | `add_point_cloud(name, source_name, source, points, point_size, rgba, pose)` / `remove_point_cloud(name)` | A [point cloud](visualization.md#point-clouds) that moves with a `BODY`, a `SITE` or a `REFERENCE_FRAME`, only drawn / remove it |
 | `set_point_cloud(name, points, colors)` / `get_point_cloud(name)` / `get_point_cloud_names()` | Its points, and their colors if they have their own ones / the names of all |
 | `set_point_cloud_visible(name, flag)` / `is_point_cloud_visible(name)` | Show or hide a point cloud / whether it is shown |
+| `set_layer(type, name, layer)` / `get_layer(type, name)` | Move an element that is only drawn, e.g., a zone, to a [layer](visualization.md#layers), which is created if it does not exist / its layer (`"default"` at first) |
+| `set_layer_visible(layer, flag)` / `is_layer_visible(layer)` | Show or hide everything in a layer at once / whether it is shown |
+| `remove_layer(layer)` / `get_layer_names()` | Remove a layer: what it has goes to `"default"` / the names of all |
 | `set_annotations_in_cameras(flag)` / `are_annotations_in_cameras()` | Whether the images of the cameras have the arrows, the texts, the zones, the ghosts and the point clouds (the default) |
 | `set_particles_in_cameras(flag)` / `are_particles_in_cameras()` | Whether the images of the cameras have the smoke, the flames, the sparks, the confetti and the lasers (the default) |
 | `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |

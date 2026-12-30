@@ -7061,6 +7061,213 @@ static void zones()
     }
 }
 
+using LAYER = Simulator::LAYER_ELEMENT;
+static const std::vector<LAYER> LAYER_ELEMENTS = {LAYER::REFERENCE_FRAME, LAYER::TRAJECTORY, LAYER::ARROW, LAYER::TEXT,
+                                                  LAYER::ZONE, LAYER::GHOST, LAYER::POINT_CLOUD};
+
+// One element of each type, all of them with the same name
+static void add_one_of_each(Simulator& mi, const std::string& name)
+{
+    mi.add_reference_frame(name, 0.3, 0.02);
+    mi.set_reference_frame_pose(name, 1 + 0.5*E_*(-0.4*i_ + 0.5*k_));
+    mi.add_trajectory(name, {-0.5*i_ + 0.9*k_, 0.5*i_ + 0.9*k_}, {1, 0, 1, 1}, 5);
+    mi.add_arrow(name, "top", TRAIL::SITE, 0.3*k_);
+    mi.add_text(name, "world", TRAIL::BODY, "layer", 0.4*i_ + 0.3*k_, 0.1);
+    mi.add_zone(name, "top", TRAIL::SITE, Simulator::ZONE::SPHERE, {0.2, 0, 0}, {0, 1, 0, 0.5});
+    mi.add_ghost(name, "ghosted");
+    mi.set_ghost_base_pose(name, 1 + 0.5*E_*(0.4*i_ + 0.6*k_));
+    Eigen::Matrix3Xd points(3, 2);
+    points << 0.3, 0.35,  0, 0,  0.2, 0.25;
+    mi.add_point_cloud(name, "world", TRAIL::BODY, points, 0.05);
+}
+
+static SceneBuilder scene_of_layers()
+{
+    SceneBuilder scene = smoking_scene();
+    scene.add_site("top", 1 + 0.5*E_*(0.45*k_));
+    scene.add_box("ghosted", 1 + 0.5*E_*(3.0*j_ + 0.1*k_), {0.1, 0.1, 0.1}, BODY::FREE);
+    return scene;
+}
+
+static void layers()
+{
+    using Names = std::vector<std::string>;
+    const TestDirectory folder("mujoco_stage_test_layers");
+    const std::string file = (folder.path / "a.mjrec").string();
+    Simulator mi(HEADLESS);
+    // There is always one, also without a model
+    CHECK(mi.get_layer_names() == Names{"default"} && mi.is_layer_visible("default"));
+    mi.load_model(scene_of_layers().build());
+    const std::string xml = (folder.path / "before.xml").string(), xml_after = (folder.path / "after.xml").string();
+    mi.save_model(xml);
+    for (const LAYER& type : LAYER_ELEMENTS)
+    {
+        CHECK_THROWS(std::runtime_error, mi.set_layer(type, "a", "new"));
+        CHECK_THROWS(std::runtime_error, mi.get_layer(type, "a"));
+    }
+    CHECK(mi.get_layer_names() == Names{"default"});  // a failed call does not create it
+    add_one_of_each(mi, "a");
+
+    // The same name, in different layers
+    for (std::size_t i = 0; i < LAYER_ELEMENTS.size(); i++)
+    {
+        CHECK(mi.get_layer(LAYER_ELEMENTS[i], "a") == "default");
+        mi.set_layer(LAYER_ELEMENTS[i], "a", "layer " + std::to_string(i));
+    }
+    for (std::size_t i = 0; i < LAYER_ELEMENTS.size(); i++)
+        CHECK(mi.get_layer(LAYER_ELEMENTS[i], "a") == "layer " + std::to_string(i));
+    CHECK(mi.get_layer_names().size() == 1 + LAYER_ELEMENTS.size());
+
+    CHECK_THROWS(std::invalid_argument, mi.set_layer(LAYER::ZONE, "a", ""));
+    CHECK_THROWS(std::runtime_error, mi.set_layer_visible("unknown", false));
+    CHECK_THROWS(std::runtime_error, mi.is_layer_visible("unknown"));
+    CHECK_THROWS(std::runtime_error, mi.remove_layer("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.remove_layer("default"));
+
+    // Without its layer, an element goes to the default one
+    for (std::size_t i = 0; i < LAYER_ELEMENTS.size(); i++)
+    {
+        mi.set_layer_visible("layer " + std::to_string(i), false);
+        CHECK(!mi.is_layer_visible("layer " + std::to_string(i)));
+        mi.remove_layer("layer " + std::to_string(i));
+        CHECK(mi.get_layer(LAYER_ELEMENTS[i], "a") == "default");
+    }
+    CHECK(mi.get_layer_names() == Names{"default"});
+    mi.set_layer(LAYER::ZONE, "a", "layer 4");
+    CHECK(mi.is_layer_visible("layer 4"));  // it is a new one
+
+    // An element that is added again does not remember its layer, and a layer stays without elements
+    mi.remove_zone("a");
+    mi.add_zone("a", "top", TRAIL::SITE, Simulator::ZONE::SPHERE, {0.2, 0, 0}, {0, 1, 0, 0.5});
+    CHECK(mi.get_layer(LAYER::ZONE, "a") == "default" && mi.get_layer_names().size() == 2);
+    mi.remove_layer("layer 4");
+
+    // They are kept when the scene is edited, and the model does not have them
+    mi.set_layer(LAYER::ZONE, "a", "hidden");
+    mi.set_layer_visible("hidden", false);
+    mi.edit_scene([](SceneBuilder& s) { s.rename("ghosted", "b"); });
+    CHECK(mi.get_layer(LAYER::ZONE, "a") == "hidden" && !mi.is_layer_visible("hidden"));
+    mi.edit_scene([](SceneBuilder& s) { s.rename("b", "ghosted"); });
+    mi.save_model(xml_after);
+    CHECK(read_binary(xml) == read_binary(xml_after));
+
+    // In the images of the cameras, which do not have the frames nor the trajectories
+    for (const LAYER& type : LAYER_ELEMENTS)
+        mi.set_layer(type, "a", "hidden");
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto clean = image();
+    mi.set_layer_visible("hidden", true);
+    const auto all = image();
+    CHECK(!same_colors(all, clean));
+    mi.set_layer_visible("default", false);  // it has nothing
+    CHECK(same_colors(image(), all));
+    mi.set_layer_visible("default", true);
+    for (const LAYER& type : {LAYER::ARROW, LAYER::TEXT, LAYER::ZONE, LAYER::GHOST, LAYER::POINT_CLOUD})
+    {
+        mi.set_layer_visible("hidden", false);
+        mi.set_layer(type, "a", "shown");
+        CHECK(!same_colors(image(), clean));
+        mi.set_layer_visible("shown", false);
+        CHECK(same_colors(image(), clean));
+        mi.set_layer_visible("shown", true);
+        mi.set_layer(type, "a", "hidden");
+        CHECK(same_colors(image(), clean));
+    }
+    // What was hidden on its own stays hidden
+    mi.set_layer_visible("hidden", true);
+    mi.set_zone_visible("a", false);
+    const auto without_zone = image();
+    CHECK(!same_colors(without_zone, all));
+    mi.set_layer_visible("hidden", false);
+    CHECK(!mi.is_zone_visible("a") && mi.is_arrow_visible("a"));  // the layer does not change them
+    mi.set_layer_visible("hidden", true);
+    CHECK(same_colors(image(), without_zone));
+    mi.set_zone_visible("a", true);
+    mi.stop_camera("cam");
+
+    // A recording does not have the layers: its elements are in the default one, and the others keep their own
+    mi.start_state_recording(file);
+    for (int k = 0; k < 20; k++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    add_one_of_each(mi, "mine");
+    for (const LAYER& type : LAYER_ELEMENTS)
+        mi.set_layer(type, "mine", "hidden");
+    mi.load_state_recording(file);
+    mi.set_replay_time(0.01);
+    for (const LAYER& type : LAYER_ELEMENTS)
+    {
+        CHECK(mi.get_layer(type, "a") == "default" && mi.get_layer(type, "mine") == "hidden");
+        mi.set_layer(type, "a", "other");  // it does nothing: the recording has it
+        CHECK(mi.get_layer(type, "a") == "default");
+    }
+    CHECK((mi.get_layer_names() == Names{"default", "hidden", "shown"}));
+    mi.end_replay();
+    for (const LAYER& type : LAYER_ELEMENTS)
+    {
+        mi.set_layer(type, "a", "other");
+        CHECK(mi.get_layer(type, "a") == "other");
+    }
+
+    // From another thread, while the simulation runs and a camera draws them
+    mi.start_camera("cam", 200);
+    mi.start_simulation();
+    std::thread other([&mi]() {
+        for (int k = 0; k < 300; k++)
+        {
+            mi.set_layer(LAYER_ELEMENTS[k % LAYER_ELEMENTS.size()], "a", "layer " + std::to_string(k % 5));
+            if (k % 7 == 0)
+                mi.remove_layer("layer " + std::to_string(k % 5));
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+    for (int k = 0; k < 300; k++)
+    {
+        mi.set_layer_visible("default", k % 2);
+        mi.get_layer_names();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    other.join();
+}
+
+// All the elements, also the frames and the trajectories, which the cameras do not have
+static void layers_in_window()
+{
+    const std::filesystem::path folder = empty_folder("layers_in_window");
+    Simulator mi;
+    mi.set_gui_enabled(false);
+    mi.load_model(scene_of_layers().build());
+    mi.fit_view("", 0);
+    int count = 0;
+    auto shot = [&]() {
+        const std::filesystem::path file = folder / (std::to_string(count++) + ".png");
+        mi.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
+        return read_binary(file);
+    };
+    shot();  // the first image of a scene can have other roundings
+    const std::string clean = shot();
+    add_one_of_each(mi, "a");
+    const std::string all = shot();
+    CHECK(all != clean);
+    for (const LAYER& type : LAYER_ELEMENTS)
+        mi.set_layer(type, "a", "hidden");
+    CHECK(shot() == all);
+    mi.set_layer_visible("hidden", false);
+    CHECK(shot() == clean);
+    for (const LAYER& type : LAYER_ELEMENTS)
+    {
+        mi.set_layer(type, "a", "shown");
+        CHECK(shot() != clean);
+        mi.set_layer_visible("shown", false);
+        CHECK(shot() == clean);
+        mi.set_layer_visible("shown", true);
+        mi.set_layer(type, "a", "hidden");
+    }
+    mi.remove_layer("hidden");
+    CHECK(shot() == all);
+}
+
 static void ghosts()
 {
     using Names = std::vector<std::string>;
@@ -11196,6 +11403,8 @@ int main(int argc, char** argv)
         {"arrows", arrows},
         {"texts", texts},
         {"zones", zones},
+        {"layers", layers},
+        {"layers_in_window", layers_in_window},
         {"ghosts", ghosts},
         {"point_clouds", point_clouds},
         {"orthographic_camera_depth", orthographic_camera_depth},
