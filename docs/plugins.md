@@ -106,6 +106,10 @@ Do not use a setting for a password: anyone with the file can read it.
 A plugin can also be a library of its own, which a program loads while it runs. The program does not have to be built again, nor to know what
 the plugin uses, e.g., the driver of a robot. It is also how the [editor](gui.md#editor) gets plugins.
 
+[mujoco_stage_plugins](https://github.com/juanjqo/mujoco_stage_plugins) has some that are ready to build, and a
+[tutorial](https://github.com/juanjqo/mujoco_stage_plugins/blob/main/sound/README.md) to write one step by step: it gives sound to the
+simulator, with a library that mujoco_stage does not have.
+
 Write `MUJOCO_STAGE_PLUGIN()` once in its code, with the name of the class. Its constructor has no arguments:
 
 ```cpp
