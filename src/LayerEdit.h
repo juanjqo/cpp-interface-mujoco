@@ -20,7 +20,7 @@ namespace mujoco_stage
 {
 
 /**
- * @brief An element that is only drawn, and its layer.
+ * @brief An element, and its layer.
  */
 struct LayerElement
 {
@@ -28,6 +28,9 @@ struct LayerElement
     std::string name;
     std::string layer;
     bool shown = true;  // on its own: its layer can be hidden
+    // Of a body
+    bool collides = false;
+    bool listed = true;  // in the Layers panel: not those that are where their parent is
 };
 
 /**
@@ -84,10 +87,7 @@ public:
         case Action::REMOVE:
             was_visible_ = sim.is_layer_visible(layer);
             sim.remove_layer(layer);
-            members_.clear();
-            for (const LayerElement& element : elements)
-                if (element.layer == layer)
-                    members_.push_back(element);
+            before_ = elements;
             break;
         case Action::SHOW:
         case Action::HIDE:
@@ -97,6 +97,7 @@ public:
         case Action::MOVE:
             previous_ = sim.get_layer(edit_.type, edit_.name);
             created_ = !_exists(sim, layer);
+            before_ = elements;
             sim.set_layer(edit_.type, edit_.name, layer);
             if (sim.get_layer(edit_.type, edit_.name) != layer)
                 throw std::runtime_error("\"" + edit_.name + "\" is of the recording that is replayed, which does not have layers.");
@@ -117,9 +118,10 @@ public:
             if (!_exists(sim, layer))
                 sim.add_layer(layer);
             sim.set_layer_visible(layer, was_visible_);  // before it has something, so that it is not seen for an instant
-            for (const LayerElement& member : members_)
-                if (_is_in(elements, member.type, member.name, Layers::DEFAULT))
-                    sim.set_layer(member.type, member.name, layer);
+            for (const LayerElement& element : before_)
+                if (element.layer == layer && _is_in(elements, element.type, element.name, Layers::DEFAULT))
+                    sim.set_layer(element.type, element.name, layer);
+            _restore_bodies(sim, elements, Layers::DEFAULT);
             break;
         case Action::SHOW:
         case Action::HIDE:
@@ -132,9 +134,14 @@ public:
             if (_is_in(elements, edit_.type, edit_.name, layer))
             {
                 sim.set_layer(edit_.type, edit_.name, previous_);
+                if (edit_.type == Simulator::LAYER_ELEMENT::BODY)
+                    _restore_bodies(sim, elements, layer);
                 left.erase(std::remove_if(left.begin(), left.end(), [this](const LayerElement& e) {
                     return e.type == edit_.type && e.name == edit_.name; }), left.end());
             }
+            for (LayerElement& element : left)  // what hangs from the body moved with it
+                if (element.type == Simulator::LAYER_ELEMENT::BODY)
+                    element.layer = sim.get_layer(element.type, element.name);
             if (created_)
                 _remove_empty(sim, left);
             break;
@@ -166,6 +173,14 @@ private:
         return std::any_of(elements.begin(), elements.end(), [&](const LayerElement& e) {
             return e.type == type && e.name == name && e.layer == layer; });
     }
+    // The bodies that had their own layer, and that now are in that of their parent. Each parent is before its children
+    void _restore_bodies(Simulator& sim, const Elements& elements, const std::string& layer) const
+    {
+        for (const LayerElement& element : before_)
+            if (element.type == Simulator::LAYER_ELEMENT::BODY && _is_in(elements, element.type, element.name, layer)
+                && sim.get_layer(element.type, element.name) != element.layer)
+                sim.set_layer(element.type, element.name, element.layer);
+    }
     // The program may have put something else there
     void _remove_empty(Simulator& sim, const Elements& elements) const
     {
@@ -177,7 +192,7 @@ private:
     LayerEdit edit_;
     // Before the change
     bool was_visible_ = true;  // the layer
-    Elements members_;         // REMOVE: what it had
+    Elements before_;          // REMOVE and MOVE: everything
     std::string previous_;     // MOVE: the layer of the element
     bool created_ = false;     // MOVE: the layer did not exist
 };

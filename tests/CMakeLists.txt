@@ -83,6 +83,11 @@ set(TESTS
     layer_changes
     layers_in_window
     layers_panel_in_window
+    body_layers
+    body_layers_in_file
+    body_layer_changes
+    body_layers_in_cameras
+    body_layers_in_window
     orthographic_camera_depth
     center_of_mass
     center_of_mass_after_edits_and_loads
@@ -267,6 +272,7 @@ if(NOT MUJOCO_STAGE_HAS_EGL)
         ghosts
         point_clouds
         layers
+        body_layers_in_cameras
         orthographic_camera_depth
         cameras_headless
         cameras_while_running
@@ -293,6 +299,7 @@ set_tests_properties(
     flames_in_window
     layers_in_window
     layers_panel_in_window
+    body_layers_in_window
     center_of_mass_in_window
     support_polygon_in_window
     camera_tracking

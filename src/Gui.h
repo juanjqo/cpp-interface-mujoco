@@ -158,7 +158,7 @@ public:
     };
 
     /**
-     * @brief What the Layers panel shows. It is empty if the panel is not shown.
+     * @brief What the Layers panel, and the Properties panel of a body, show. It is empty if they are not shown.
      */
     struct LayerList
     {
@@ -762,12 +762,13 @@ private:
     bool show_physics_ = false;
     bool show_layers_ = false;
     int layers_frames_ = 0;  // since it was opened, up to those in which it is put in front of the panels with which it shares its place
-    // The popup of the Layers panel that asks for the name of a new layer
+    // The popup of the Layers or the Properties panel that asks for the name of a new layer
     struct NewLayer
     {
         bool open = false;  // in the next frame
         char name[128] = "";
         std::optional<LayerElement> element;  // which goes to it
+        bool in_properties = false;
     };
     NewLayer new_layer_;
     std::optional<LayerElement> dragged_element_;  // the last one that was dragged in the Layers panel
@@ -1005,8 +1006,9 @@ private:
     void _profiler_panel(const Frame& frame);
     void _physics_panel(const Frame& frame);
     void _layers_panel(const Frame& frame);
-    void _layer_row(const LayerList& list, const LayerElement& element, const bool& visible);
-    void _new_layer_popup(const LayerList& list);
+    void _layer_row(const mjModel* m, const LayerList& list, const LayerElement& element, const bool& visible);
+    void _new_layer_popup(const LayerList& list, const bool& in_properties);
+    void _body_layer(const mjModel* m, const LayerList& list, const int& b);
     void _edit_layers(const LayerEdit::Action& action, const std::string& layer, const LayerElement* element = nullptr);
     void _joint_plot_menu(const mjModel* m, const int& joint);
     void _plots_panel(const Frame& frame);

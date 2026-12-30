@@ -491,6 +491,7 @@ void parse_file(const std::string& file, ScopedModel& parsed, const std::string&
     parsed.spec = mj_parseXML(file.c_str(), nullptr, error, sizeof(error));
     if (!parsed.spec)
         throw std::runtime_error(function_name + ". Failed to parse the file \"" + file + "\": " + error);
+    take_layer_texts(parsed.spec);  // they are of that scene
 }
 
 /**
@@ -936,6 +937,11 @@ void SceneBuilder::Impl::rename_body(const std::string& name, const std::string&
     }
     const auto old = renamed_bodies_.extract(name);
     renamed_bodies_[new_name] = old ? old.mapped() : name;
+    if (auto copied = copied_bodies_.extract(name))
+    {
+        copied.key() = new_name;
+        copied_bodies_.insert(std::move(copied));
+    }
     if (retyped_bodies_.erase(name))
         retyped_bodies_.insert(new_name);
 }
@@ -1166,6 +1172,16 @@ std::string SceneBuilder::Impl::duplicate(const mjtObj& type, const std::string&
     {
         rename_body(name + suffix, copy_name);
         renamed_bodies_.erase(copy_name);  // it is new
+    }
+    for (const std::string& body : names[mjOBJ_BODY])
+    {
+        if (body.empty())
+            continue;
+        const auto copied = copied_bodies_.find(body);
+        const auto renamed = renamed_bodies_.find(body);
+        copied_bodies_[body == name ? copy_name : body + suffix] = copied != copied_bodies_.end()     ? copied->second
+                                                                   : renamed != renamed_bodies_.end() ? renamed->second
+                                                                                                      : body;
     }
     return copy_name;
 }
@@ -1766,6 +1782,7 @@ RobotDescription SceneBuilder::Impl::add_robot(const RobotDescription& robot,
     parsed.spec = mj_parseXML(file_name.c_str(), &vfs.vfs, error, sizeof(error));
     if (!parsed.spec)
         throw std::runtime_error(function_name + ". Failed to parse the model of the robot: " + error);
+    take_layer_texts(parsed.spec);  // they are of another scene
 
     // Compile the robot alone, to read its home keyframe by name
     parsed.model = mj_compile(parsed.spec, &vfs.vfs);
@@ -2331,7 +2348,7 @@ std::string SceneBuilder::Impl::write_xml(const mjSpec* spec, const std::string&
 
 SceneBuilder::Impl::SavedScene SceneBuilder::Impl::save(const mjSpec* spec, const Files& memory_files,
                                                         const std::filesystem::path& model_folder,
-                                                        const std::filesystem::path& folder)
+                                                        const std::filesystem::path& folder, const LayerTexts& layers)
 {
     namespace fs = std::filesystem;
     const std::string function_name = "Bad call in Simulator::save_model";
@@ -2344,6 +2361,7 @@ SceneBuilder::Impl::SavedScene SceneBuilder::Impl::save(const mjSpec* spec, cons
         throw std::runtime_error(function_name + ". Failed to copy the scene.");
     copy.spec->compiler.saveinertial = 1;  // as in to_xml()
     remove_unused_materials(copy.spec);
+    add_layer_texts(copy.spec, layers);
 
     // MuJoCo does not write the folders of the attached models (their meshdir, texturedir and own folder), so
     // their files would be lost, or worse, replaced by others with the same name: all the paths are written again,

@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #pragma once
 #include <array>
 #include <vector>
+#include "BodyLayers.h"
 #include "mujoco/mujoco.h"
 
 namespace mujoco_stage
@@ -41,10 +42,11 @@ struct FitTarget
  * @param type, id A body (with all that hangs from it), a geometry, a site, a camera or a light. mjOBJ_UNKNOWN: the whole
  *        scene, without the floors, nor the environments if there is something else.
  * @param geomgroup The groups of geometries that are seen (mjNGROUP values). If all those of the object are hidden, they count.
+ * @param hidden The bodies that are not seen, which do not count for the whole scene, unless there is nothing else.
  * @return false if there is nothing to fit, e.g., a floor alone.
  */
 bool find_fit_target(const mjModel* m, const ScenePoses& poses, const mjtObj& type, const int& id, const mjtByte* geomgroup,
-                     FitTarget& target);
+                     const HiddenBodies& hidden, FitTarget& target);
 
 /**
  * @brief fit_distance returns how far from a point must be the camera that looks at it, so that others are seen.

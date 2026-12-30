@@ -161,6 +161,13 @@ void add_modifiers(ImGuiIO& io, const int& glfw_mods)
     io.AddKeyEvent(ImGuiMod_Super, (glfw_mods & GLFW_MOD_SUPER) != 0);
 }
 
+void hidden_but_collides()
+{
+    ImGui::PushStyleColor(ImGuiCol_Text, color(SELECTION));
+    ImGui::TextWrapped("Hidden, but it still collides");
+    ImGui::PopStyleColor();
+}
+
 std::string body_label(const mjModel* m, const int& body)
 {
     const char* name = mj_id2name(m, mjOBJ_BODY, body);
@@ -4933,6 +4940,8 @@ void MujocoGui::_properties_panel(const Frame& frame)
             ImGui::TextDisabled("  Parent: %s", body_label(m, m->body_parentid[b]).c_str());
         }
         ImGui::Spacing();
+        if (b > 0)
+            _body_layer(m, frame.layers, b);
 
         if (ImGui::CollapsingHeader("Pose", ImGuiTreeNodeFlags_DefaultOpen))
             _pose_section(frame, b);
@@ -7064,6 +7073,7 @@ const char* layer_element_kind(const Simulator::LAYER_ELEMENT& type)
     case LAYER_ELEMENT::TEXT:            return "Text";
     case LAYER_ELEMENT::ZONE:            return "Zone";
     case LAYER_ELEMENT::GHOST:           return "Ghost";
+    case LAYER_ELEMENT::BODY:            return "Body";
     case LAYER_ELEMENT::POINT_CLOUD:     break;
     }
     return "Points";
@@ -7120,10 +7130,16 @@ void MujocoGui::_layers_panel(const Frame& frame)
             new_layer_ = NewLayer();
             new_layer_.open = true;
         }
-        _new_layer_popup(list);
+        _new_layer_popup(list, false);
         std::map<std::string, std::vector<const LayerElement*>> elements;
+        std::set<std::string> collide;
         for (const LayerElement& element : list.elements)
-            elements[element.layer].push_back(&element);
+        {
+            if (element.listed)
+                elements[element.layer].push_back(&element);
+            if (element.collides)
+                collide.insert(element.layer);
+        }
 
         for (const auto& [layer, visible] : list.layers)
         {
@@ -7155,16 +7171,22 @@ void MujocoGui::_layers_panel(const Frame& frame)
                 ImGui::SetItemTooltip("What it has goes to the layer \"%s\"", Layers::DEFAULT);
                 ImGui::EndPopup();
             }
+            const float indent = ICON_BUTTON_WIDTH * ImGui::GetFrameHeight();
+            if (!visible && collide.count(layer))
+            {
+                ImGui::Indent(indent);
+                hidden_but_collides();
+                ImGui::Unindent(indent);
+            }
             if (open)
             {
                 // Below the name of the layer. Only those that are seen: there can be thousands
-                const float indent = ICON_BUTTON_WIDTH * ImGui::GetFrameHeight();
                 ImGui::Indent(indent);
                 ImGuiListClipper clipper;
                 clipper.Begin(static_cast<int>(members.size()));
                 while (clipper.Step())
                     for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
-                        _layer_row(list, *members[static_cast<std::size_t>(i)], visible);
+                        _layer_row(frame.m, list, *members[static_cast<std::size_t>(i)], visible);
                 ImGui::Unindent(indent);
                 ImGui::TreePop();
             }
@@ -7173,7 +7195,7 @@ void MujocoGui::_layers_panel(const Frame& frame)
         if (list.elements.empty())
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("The reference frames, trails, arrows, texts, zones, ghosts and point clouds are listed here.");
+            ImGui::TextWrapped("The objects, robots, reference frames, trails, arrows, texts, zones, ghosts and point clouds are listed here.");
             ImGui::PopStyleColor();
         }
     }
@@ -7181,12 +7203,17 @@ void MujocoGui::_layers_panel(const Frame& frame)
 }
 
 // An element in its layer
-void MujocoGui::_layer_row(const LayerList& list, const LayerElement& element, const bool& visible)
+void MujocoGui::_layer_row(const mjModel* m, const LayerList& list, const LayerElement& element, const bool& visible)
 {
     const std::string label = layer_element_label(element);
     ImGui::PushID(static_cast<int>(element.type));
     ImGui::PushID(element.name.c_str());
-    ImGui::Selectable("##element");
+    if (ImGui::Selectable("##element") && element.type == Simulator::LAYER_ELEMENT::BODY)
+        if (const int body = mj_name2id(m, mjOBJ_BODY, element.name.c_str()); body > 0)
+        {
+            _select(m, mjOBJ_BODY, body);
+            reveal_selection_ = true;
+        }
     // Its texts are drawn over it. They are cut at the side of the panel
     const ImU32 disabled = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     const ImVec2 position = ImGui::GetItemRectMin() + ImVec2(0.5f * ImGui::GetStyle().ItemSpacing.x, 0.5f * ImGui::GetStyle().ItemSpacing.y);
@@ -7230,8 +7257,55 @@ void MujocoGui::_layer_row(const LayerList& list, const LayerElement& element, c
     ImGui::PopID();
 }
 
-void MujocoGui::_new_layer_popup(const LayerList& list)
+/**
+ * @brief _body_layer shows the layer of a body in the Properties panel, to change it.
+ */
+void MujocoGui::_body_layer(const mjModel* m, const LayerList& list, const int& b)
 {
+    const char* name = mj_id2name(m, mjOBJ_BODY, b);
+    const auto element = std::find_if(list.elements.begin(), list.elements.end(), [&](const LayerElement& e) {
+        return name && e.type == Simulator::LAYER_ELEMENT::BODY && e.name == name; });
+    if (element == list.elements.end())
+        return;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Layer");
+    ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##layer", element->layer.c_str()))
+    {
+        for (const auto& [layer, visible] : list.layers)
+        {
+            ImGui::PushID(layer.c_str());
+            if (ImGui::Selectable(layer.c_str(), layer == element->layer) && layer != element->layer)
+                _edit_layers(LayerEdit::Action::MOVE, layer, &*element);
+            ImGui::PopID();
+        }
+        ImGui::Separator();
+        if (ImGui::Selectable("New layer..."))
+        {
+            new_layer_ = NewLayer();
+            new_layer_.open = new_layer_.in_properties = true;
+            new_layer_.element = *element;
+        }
+        ImGui::EndCombo();
+    }
+    else
+        ImGui::SetItemTooltip("To hide it with the others of its layer (Layers panel), with what hangs from it");
+    _new_layer_popup(list, true);
+    if (const auto layer = list.layers.find(element->layer); layer != list.layers.end() && !layer->second)
+    {
+        if (element->collides)
+            hidden_but_collides();
+        else
+            ImGui::TextDisabled("Its layer is hidden");
+    }
+    ImGui::Spacing();
+}
+
+void MujocoGui::_new_layer_popup(const LayerList& list, const bool& in_properties)
+{
+    if (new_layer_.in_properties != in_properties)
+        return;
     if (std::exchange(new_layer_.open, false))
         ImGui::OpenPopup("##new_layer");
     if (!ImGui::BeginPopup("##new_layer"))

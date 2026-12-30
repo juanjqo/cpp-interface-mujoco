@@ -23,7 +23,7 @@ contact forces, frames, labels, groups, ...). The **Profiler** shows what takes 
 constraints and iterations of the [solver](https://mujoco.readthedocs.io/en/stable/computation/index.html#constraint-solver). It measures the physics, not the program. **Plots** draws joints, sensors and signals
 of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). **Library** has
 the objects that can be added, with their images (see [Library](#library)). An editor also has **Physics**, with the integrator and the
-timestep of the model (see [Editor](#editor)). **Layers** (View menu) shows or hides many drawn elements at once (see [Layers](#layers)). The panels can be moved, docked elsewhere
+timestep of the model (see [Editor](#editor)). **Layers** (View menu) shows or hides many elements at once (see [Layers](#layers)). The panels can be moved, docked elsewhere
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
 [Cameras](sensors_and_cameras.md#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About mujoco_stage), and
@@ -226,15 +226,21 @@ it again.
 
 ![The Layers panel, with the layers constraints, which is hidden, and default, and the elements of each one](images/layers.jpg)
 
-**View > Layers** opens a panel with the [layers](visualization.md#layers) and what each one has: the reference frames, the
-trails and trajectories, the arrows, the texts, the zones, the ghosts and the point clouds, of the program or added in the window.
+**View > Layers** opens a panel with the [layers](visualization.md#layers) and what each one has: the objects and robots, the
+reference frames, the trails and trajectories, the arrows, the texts, the zones, the ghosts and the point clouds, of the program or
+added in the window.
 
 - The **eye** of a layer hides everything in it, or shows it again. What is gray is not seen.
 - **Drag** an element to another layer to move it, or use its menu (right click), which also moves it to a new layer.
 - **New layer...** adds an empty one, and the menu of a layer (right click) removes it. What it has goes to the layer `default`.
+- **Layer**, in the Properties panel, is that of the selected body, also of a part of a robot, e.g., its hand. A robot moves whole to
+  another layer, except the parts that have their own.
 
-All these changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). They do not change the scene, so they are not saved with it, and
-the editor does not ask to save them. The changes that the program makes cannot be undone.
+A hidden body is still in the simulation: the panels say **Hidden, but it still collides**. A click in the 3D view goes through it, but
+it can be selected in the Scene panel.
+
+All these changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies are saved with the scene. The changes that the
+program makes cannot be undone.
 
 From the code, after `load_model()`:
 
@@ -381,6 +387,9 @@ Both are saved with the model (see [Lights](visualization.md#lights)).
 
 The **Physics** panel has the [integrator](simulation.md#integrator) and the [timestep](simulation.md#timestep), which are also saved
 with the model. Drag the timestep, or double-click to type it. Both changes can be undone.
+
+The [layers](#layers) of the objects and robots are saved too. Any program that uses MuJoCo can open the file: it ignores them, and shows
+everything.
 
 The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a
 light, a floor and a background for those models, so that they can be seen well. They are only a preview: they are not saved,

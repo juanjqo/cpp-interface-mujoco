@@ -9,6 +9,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 #pragma once
 #include <mujoco_stage/Simulator.h>
+#include "BodyLayers.h"
 #include "mujoco/mujoco.h"
 #include "PointData.h"
 #include <atomic>
@@ -47,6 +48,7 @@ struct CompiledModel
     VFSPtr vfs;
     mjSpec* spec = nullptr;
     mjModel* model = nullptr;
+    LayerTexts layer_texts;  // that its file had: they are not in the model
 
     CompiledModel() = default;
     CompiledModel(const CompiledModel&) = delete;

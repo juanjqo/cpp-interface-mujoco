@@ -431,7 +431,7 @@ In the example [`cameras`](examples.md), a point cloud shows what the camera of 
 
 ## Layers
 
-A layer shows or hides many elements at once, e.g., all the zones that represent the constraints of a robot.
+A layer shows or hides many elements at once, e.g., all the zones that represent the constraints of a robot, or all the obstacles.
 
 ```cpp
 using LAYER_ELEMENT = Simulator::LAYER_ELEMENT;
@@ -441,19 +441,37 @@ sim.set_layer(LAYER_ELEMENT::TEXT, "wall label", "constraints");
 
 sim.set_layer_visible("constraints", false);  // hides the three of them
 sim.remove_layer("constraints");              // they go back to the layer "default"
+
+sim.set_layer(LAYER_ELEMENT::BODY, "shelf", "obstacles");  // an object
+sim.set_layer(LAYER_ELEMENT::BODY, "arm_base", "robots");  // a robot, by its base
 ```
 
 In the window, **View > Layers** opens a [panel](gui.md#layers) to do it with the mouse.
 
-- The elements that can be in a layer are the reference frames, the trajectories and trails, the arrows, the texts, the zones, the
-  ghosts and the point clouds. The type is needed because, e.g., a zone and an arrow can have the same name.
+- The elements that can be in a layer are the bodies (objects and robots), the reference frames, the trajectories and trails, the
+  arrows, the texts, the zones, the ghosts and the point clouds. The type is needed because, e.g., a zone and an arrow can have the
+  same name.
 - Each element is in **one layer**. At first, it is `default`, which always exists.
 - An element is seen if it is shown and its layer is shown too. So what was hidden on its own, e.g., with `set_zone_visible()`, stays
   hidden when its layer is shown again.
-- A hidden layer is not in the images of the cameras either. It does not change the simulation.
-- What moves with a robot, e.g., a zone, has its own layer.
-- The layers are not in the file of `save_model()` nor in the [recordings](simulation.md#record-and-replay-a-simulation): when one
-  is replayed, its elements are in the layer `default`.
+- What hangs from a body is in its layer, unless it has another one. So a robot moves whole, and its hand can have its own layer. What
+  is drawn on a robot, e.g., a zone, always has its own layer.
+- What is in the world itself, e.g., the floor, is not in a layer: it is always shown.
+- The layers do not change the simulation: **a hidden body still collides**, and the cameras of the scene see it. The other elements
+  of a hidden layer, which are only drawn, are not in the images of the cameras.
+- `save_model()` writes the layers of the bodies, and whether they are hidden, and `load_model()` reads them. The other elements are not
+  part of the model, so neither are their layers.
+- The layers are not in the [recordings](simulation.md#record-and-replay-a-simulation): when one is replayed, its elements are in the
+  layer `default`.
+
+In the file, the layers are custom texts, which MuJoCo ignores, so its `simulate` and any other program open the same model:
+
+```xml
+<custom>
+  <text name="mujoco_stage_layer:obstacles" data="body:box; body:shelf"/>
+  <text name="mujoco_stage_hidden_layers" data="obstacles"/>
+</custom>
+```
 
 ## Center of mass
 

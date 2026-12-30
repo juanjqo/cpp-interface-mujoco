@@ -83,6 +83,7 @@ include(GNUInstallDirs)
 #---------------------------------------------------------------------------------------------------
 add_library(${PROJECT_NAME}
     src/Assistant.cpp
+    src/BodyLayers.cpp
     src/Simulator.cpp
     src/SceneBuilder.cpp
     src/Cameras.cpp

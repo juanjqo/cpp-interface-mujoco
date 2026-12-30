@@ -278,7 +278,18 @@ public:
         renderables_->Update(shot.data_);
         _update_mapped(shot);
         const mjrRect viewport = {0, 0, shot.width, shot.height};
-        decorations_->Update(shot.data_, &shot.options, &shot.perturb, &shot.model_camera_, viewport, nullptr, shot.geoms);
+        mjvOption decorations = shot.options;
+        if (!shot.own_decorations)
+        {
+            for (int i = 0; i < mjNVISFLAG; i++)
+                if (i != mjVIS_FLEXVERT && i != mjVIS_FLEXEDGE && i != mjVIS_FLEXFACE && i != mjVIS_FLEXSKIN)
+                    decorations.flags[i] = 0;
+            decorations.frame = mjFRAME_NONE;
+            decorations.label = mjLABEL_NONE;
+            mjv_defaultPerturb(&shot.perturb);
+        }
+        decorations_->Update(shot.data_, &decorations, &shot.perturb, &shot.model_camera_, viewport, nullptr, shot.geoms);
+        _show_hidden_bodies(shot, false);
         _add_lines(shot);
 
         mjrfRenderRequest request;
@@ -295,6 +306,7 @@ public:
 
         const std::size_t stride = 3*static_cast<std::size_t>(shot.width);
         std::vector<unsigned char> rgb = _render(request);
+        _show_hidden_bodies(shot, true);  // the images of the cameras have them
         if (shot.bottom_up)
             for (int y = 0; y < shot.height/2; y++)
                 std::swap_ranges(rgb.begin() + y*stride, rgb.begin() + (y + 1)*stride,
@@ -640,7 +652,7 @@ private:
             for (int j = 0; j < 3; j++)
                 camera[i] += axes[3*j + i]*(shot.camera.pos[j] - position[j]);
         }
-        const bool visible = camera[2] > 0
+        const bool visible = camera[2] > 0 && !is_hidden(shot.hidden, body_of_object(m_, item.object, item.id))
                              && (is_geom ? shot.options.geomgroup[m_->geom_group[item.id]] && shot.options.flags[mjVIS_STATIC]
                                          : shot.options.sitegroup[m_->site_group[item.id]]);
         if (visible != item.floor_in_scene)
@@ -679,6 +691,40 @@ private:
             material.uv_offset[i] = static_cast<float>(std::fmod((0.5*place - 0.5*radius)*repeat - 0.5, 1.0));
         }
         mjrf_setRenderableMaterial(item.floor.get(), &material);
+    }
+
+    /**
+     * @brief _show_hidden_bodies takes the hidden bodies of a shot out of the scene, or brings back those that its options show.
+     */
+    void _show_hidden_bodies(const Shot& shot, const bool& flag)
+    {
+        if (shot.hidden.empty())
+            return;
+        auto show = [&](const mjtObj& type, const int& id, const int& group, const mjtByte* groups, const bool& enabled) {
+            if (!is_hidden(shot.hidden, body_of_object(m_, type, id)))
+                return;
+            if (flag && !(enabled && groups[std::clamp(group, 0, mjNGROUP - 1)]))
+                return;
+            for (int part = 0; mjrfRenderable* renderable = renderables_->GetRenderable(type, id, part); part++)
+            {
+                if (flag)
+                    mjrf_addSceneRenderable(scene_.get(), renderable);
+                else
+                    mjrf_removeSceneRenderable(scene_.get(), renderable);
+                if (type != mjOBJ_FLEX)
+                    break;
+            }
+        };
+        const mjvOption& options = shot.options;
+        auto enabled = [&](const int& body) { return m_->body_weldid[body] != 0 || options.flags[mjVIS_STATIC]; };
+        for (int i = 0; i < m_->ngeom; i++)
+            show(mjOBJ_GEOM, i, m_->geom_group[i], options.geomgroup, enabled(m_->geom_bodyid[i]));
+        for (int i = 0; i < m_->nsite; i++)
+            show(mjOBJ_SITE, i, m_->site_group[i], options.sitegroup, enabled(m_->site_bodyid[i]));
+        for (int i = 0; i < m_->nskin; i++)
+            show(mjOBJ_SKIN, i, m_->skin_group[i], options.skingroup, options.flags[mjVIS_SKIN]);
+        for (int i = 0; i < m_->nflex; i++)
+            show(mjOBJ_FLEX, i, m_->flex_group[i], options.flexgroup, options.flags[mjVIS_FLEXSKIN]);
     }
 
     // As ModelRenderables::GetMaterial() does it for the images with colors

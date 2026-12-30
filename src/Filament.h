@@ -8,6 +8,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 // Internal header (not installed): the images rendered with Filament (set_image_renderer()).
 
 #pragma once
+#include "BodyLayers.h"
 #include "mujoco/mujoco.h"
 #include <array>
 #include <atomic>
@@ -60,6 +61,8 @@ public:
         bool reflections = true;
         bool skybox = true;
         bool haze = true;            // over the horizon of the infinite planes, if there is a skybox
+        HiddenBodies hidden;         // the bodies that are not drawn
+        bool own_decorations = true;  // the joints, contacts, frames...: otherwise, they are in geoms
         mjvPerturb perturb;          // what the mouse drags, set to none by take_shot()
         mjtObj selected_type = mjOBJ_UNKNOWN;  // of the object with an outline, if any
         int selected_id = -1;

@@ -222,7 +222,7 @@ public:
     };
 
     /**
-     * @brief What can be in a layer (see set_layer()): elements that are only drawn.
+     * @brief What can be in a layer (see set_layer()): the bodies of the model, and the elements that are only drawn.
      */
     enum class LAYER_ELEMENT
     {
@@ -232,7 +232,8 @@ public:
         TEXT,
         ZONE,
         GHOST,
-        POINT_CLOUD
+        POINT_CLOUD,
+        BODY         ///< an object or a robot: the body and what hangs from it
     };
 
     /**
@@ -945,8 +946,9 @@ public:
     bool is_point_cloud_visible(const std::string& name) const;
     void remove_point_cloud(const std::string& name);
     std::vector<std::string> get_point_cloud_names() const;
-    // Layers: to show or hide many of the elements that are only drawn at once, e.g., all the zones that show the constraints. Each
-    // element is in one layer: "default", until set_layer() moves it to another one, which is created if it does not exist
+    // Layers: to show or hide many elements at once, e.g., all the zones that show the constraints, or all the obstacles. Each
+    // element is in one layer: "default", until set_layer() moves it to another one, which is created if it does not exist. They only
+    // change the view: a hidden body still collides. save_model() writes those of the bodies
     void set_layer(const LAYER_ELEMENT& type, const std::string& name, const std::string& layer);
     std::string get_layer(const LAYER_ELEMENT& type, const std::string& name) const;
     void add_layer(const std::string& layer);  // an empty one: it is not necessary before set_layer()

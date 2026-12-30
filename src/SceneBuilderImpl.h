@@ -11,6 +11,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #pragma once
 #include <mujoco_stage/SceneBuilder.h>
 #include "mujoco/mujoco.h"
+#include "BodyLayers.h"
 #include <array>
 #include <filesystem>
 #include <functional>
@@ -69,6 +70,8 @@ public:
     // The bodies whose name was changed, by their new name: edit_scene() gives them their state
     std::map<std::string, std::string> renamed_bodies_;
     std::map<std::string, std::string> renamed_sites_;
+    // The bodies that duplicate() added, by their name, and that of the original one before all the changes
+    std::map<std::string, std::string> copied_bodies_;
 
     // An object has another type of body: MuJoCo does not adapt the keyframes, so edit_scene() does it. And the objects
     // that set_body() changed, which edit_scene() leaves where they are now.
@@ -254,7 +257,7 @@ public:
     };
     // spec is not changed. Its files are in memory_files, or in the disk, in model_folder (if it is not empty).
     static SavedScene save(const mjSpec* spec, const Files& memory_files, const std::filesystem::path& model_folder,
-                           const std::filesystem::path& folder);
+                           const std::filesystem::path& folder, const LayerTexts& layers = {});
 };
 
 }

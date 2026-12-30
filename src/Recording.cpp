@@ -175,6 +175,7 @@ void compile_model(const Model& source, CompiledModel& compiled)
     compiled.spec = mj_parseXML(source.name.c_str(), vfs, error, sizeof(error));
     if (!compiled.spec)
         throw std::runtime_error("Failed to load the model \"" + source.name + "\": " + error);
+    compiled.layer_texts = take_layer_texts(compiled.spec);
     compiled.model = mj_compile(compiled.spec, vfs);
     if (!compiled.model)
         throw std::runtime_error("Failed to load the model \"" + source.name + "\": " + mjs_getError(compiled.spec));
