@@ -79,6 +79,15 @@ set(TESTS
     zones
     ghosts
     point_clouds
+    layers
+    layer_changes
+    layers_in_window
+    layers_panel_in_window
+    body_layers
+    body_layers_in_file
+    body_layer_changes
+    body_layers_in_cameras
+    body_layers_in_window
     orthographic_camera_depth
     center_of_mass
     center_of_mass_after_edits_and_loads
@@ -210,6 +219,7 @@ set(TESTS
     record_and_replay
     recordings_of_files
     recordings_of_the_program
+    layers_in_recordings
     recordings_of_other_versions
     recordings_say_their_version
     replay_in_real_time
@@ -232,6 +242,7 @@ set(TESTS
     timesteps
     messages
     change_objects
+    duplicate_several_objects
     large_scene_in_window
     window_functions_without_window
     gui_functions_in_window
@@ -262,6 +273,8 @@ if(NOT MUJOCO_STAGE_HAS_EGL)
         zones
         ghosts
         point_clouds
+        layers
+        body_layers_in_cameras
         orthographic_camera_depth
         cameras_headless
         cameras_while_running
@@ -286,6 +299,9 @@ set_tests_properties(
     trajectories_in_window
     smoke_and_sparks_in_window
     flames_in_window
+    layers_in_window
+    layers_panel_in_window
+    body_layers_in_window
     center_of_mass_in_window
     support_polygon_in_window
     camera_tracking

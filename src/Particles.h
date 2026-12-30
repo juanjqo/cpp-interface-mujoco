@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #pragma once
 #include "mujoco_stage/Simulator.h"
 #include "mujoco/mujoco.h"
+#include "Layers.h"
 #include "PointData.h"
 #include <array>
 #include <atomic>
@@ -153,6 +154,7 @@ public:
     {
         std::string source_name;
         Simulator::TRAIL_SOURCE source = Simulator::TRAIL_SOURCE::BODY;
+        std::string layer = Layers::DEFAULT;  // the smoke, the flames and the lasers do not use it
     };
     // Where it is: its position, its rotation matrix (by rows), its z axis and its body (-1: none). False if it does not exist
     struct Place
@@ -162,7 +164,7 @@ public:
         int body;
     };
     using PlaceOf = std::function<bool(const Source&, const mjData*, Place&)>;
-    explicit Particles(PlaceOf place_of) : place_of_(std::move(place_of)) {}
+    Particles(PlaceOf place_of, const Layers& layers) : place_of_(std::move(place_of)), layers_(layers) {}
 
     struct Smoke : Source
     {
@@ -319,6 +321,13 @@ public:
     std::map<std::string, Flame> flames();
     void replace_flames(const std::set<std::string>& removed, const std::map<std::string, Flame>& flames);
 
+    // The layers of the arrows, the texts, the zones, the ghosts and the point clouds: from any thread
+    bool set_layer(const Simulator::LAYER_ELEMENT& type, const std::string& name, const std::string& layer);  // false if it does not exist
+    bool get_layer(const Simulator::LAYER_ELEMENT& type, const std::string& name, std::string& layer);
+    void empty_layer(const std::string& layer);  // what it has goes to the default one
+    // Calls a function with the type, the name, the layer and enabled of each one
+    void for_each_in_layers(const std::function<void(const Simulator::LAYER_ELEMENT&, const std::string&, const std::string&, bool)>& function);
+
     struct BodyPose
     {
         std::array<mjtNum, 3> position;
@@ -415,9 +424,11 @@ private:
     void _emit_confetti(const Vector& position, const Vector& direction, const float& intensity, const float& speed,
                         const float& size, const double& time);
     void _advance(Paper& paper, const mjModel* m, const mjData* d, const Vector& gravity);
+    Source* _find(const Simulator::LAYER_ELEMENT& type, const std::string& name);  // null if it does not exist
     static void _fall_again(Paper& paper, const Vector& position, const double& time);
 
     const PlaceOf place_of_;
+    const Layers& layers_;
     std::mutex mutex_;  // of everything
     std::map<std::string, Smoke> smokes_;
     std::map<std::string, Laser> lasers_;

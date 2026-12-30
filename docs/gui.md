@@ -23,7 +23,7 @@ contact forces, frames, labels, groups, ...). The **Profiler** shows what takes 
 constraints and iterations of the [solver](https://mujoco.readthedocs.io/en/stable/computation/index.html#constraint-solver). It measures the physics, not the program. **Plots** draws joints, sensors and signals
 of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). **Library** has
 the objects that can be added, with their images (see [Library](#library)). An editor also has **Physics**, with the integrator and the
-timestep of the model (see [Editor](#editor)). The panels can be moved, docked elsewhere
+timestep of the model (see [Editor](#editor)). **Layers** (View menu) shows or hides many elements at once (see [Layers](#layers)). The panels can be moved, docked elsewhere
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
 [Cameras](sensors_and_cameras.md#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About mujoco_stage), and
@@ -222,6 +222,35 @@ default) or as a quaternion. The **Joints** panel has a slider per hinge and sli
 the joint as `set_joint_positions()` does, holds it there while dragged, and then its actuator (and the program) move
 it again.
 
+## Layers
+
+![The Layers panel, with the layers constraints, which is hidden, and default, and the elements of each one](images/layers.jpg)
+
+**View > Layers** opens a panel with the [layers](visualization.md#layers) and what each one has: the objects and robots, the
+reference frames, the trails and trajectories, the arrows, the texts, the zones, the ghosts and the point clouds, of the program or
+added in the window.
+
+- The **eye** of a layer hides everything in it, or shows it again. What is gray is not seen.
+- **Drag** an element to another layer to move it, or use its menu (right click), which also moves it to a new layer.
+- **New layer...** adds an empty one, and the menu of a layer (right click) removes it. What it has goes to the layer `default`.
+- **Layer**, in the Properties panel, is that of the selected body, also of a part of a robot, e.g., its hand. A robot moves whole to
+  another layer, except the parts that have their own.
+
+A hidden body is still in the simulation: the panels say **Hidden, but it still collides**. A click in the 3D view goes through it, but
+it can be selected in the Scene panel.
+
+All these changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies are saved with the scene. The changes that the
+program makes cannot be undone.
+
+In a [replay](simulation.md#record-and-replay-a-simulation), the eye also shows what was hidden during the simulation. What the recording
+draws stays in its layers.
+
+From the code, after `load_model()`:
+
+```cpp
+sim.set_panel_visible(Simulator::PANEL::LAYERS, true);
+```
+
 ## Controls of the simulation
 
 Play/pause, step and reset (also with Space, Right and Backspace) act as `start_simulation()`/`stop_simulation()`,
@@ -266,6 +295,7 @@ window does the same as the function in each frame.
 | Zones | `set_zone_visible()` |
 | Ghosts | `set_ghost_visible()` |
 | Point clouds | `set_point_cloud_visible()` |
+| Layers panel | `set_layer()`, `set_layer_visible()`, `add_layer()`, `remove_layer()` |
 | Camera menu, mouse and navigation gizmo | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |
@@ -361,6 +391,9 @@ Both are saved with the model (see [Lights](visualization.md#lights)).
 The **Physics** panel has the [integrator](simulation.md#integrator) and the [timestep](simulation.md#timestep), which are also saved
 with the model. Drag the timestep, or double-click to type it. Both changes can be undone.
 
+The [layers](#layers) of the objects and robots are saved too. Any program that uses MuJoCo can open the file: it ignores them, and shows
+everything.
+
 The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a
 light, a floor and a background for those models, so that they can be seen well. They are only a preview: they are not saved,
 and nothing collides with that floor, so a robot with a floating base falls through it (the status bar says so). To hide them,
@@ -392,6 +425,8 @@ Cappy is a capybara in the bottom-left corner of the 3D view of the editor:
 - What it says shrinks to a small cloud when there was time to read it: with a **1** if it is a tip, or a **!** if it explains an
   error. A click on the cloud opens it again, and then it is closed on its own.
 - A click on Cappy gives another tip, which is also closed on its own. While the mouse is over the text, it stays.
+- It falls asleep when the mouse and the keyboard are not used in the window for two minutes, and then it gives no tips. The mouse, a key, an
+  error or a message of your program wakes it up.
 
 It is not shown while the 3D view is too small for it.
 
@@ -413,11 +448,14 @@ if (distance < 0.05)
 ```
 
 The type chooses the capybara: with a notebook for `INFO`, and with a warning sign for the others. You can also choose it, among `COFFEE`,
-`TIPS`, `NOTES`, `WARNING` and `NEWTON`:
+`TIPS`, `NOTES`, `WARNING`, `NEWTON` and `CELEBRATING`, with its arms up and confetti, for good news:
 
 ```cpp
 sim.show_assistant_message("The energy is conserved", Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON);
+sim.show_assistant_message("The robot reached the target", Simulator::MESSAGE::INFO, Simulator::CAPPY::CELEBRATING);
 ```
+
+![Cappy celebrates, with its arms up and confetti, that the robot reached the target, and sleeps](images/assistant_poses.jpg)
 
 Among the [examples](examples.md), `solar_system`, `sun_earth_moon`, `tennis_racket`, `free_flying_robot` and `gui` use it.
 

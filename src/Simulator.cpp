@@ -11,6 +11,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <chrono>
 #include <mujoco_stage/Simulator.h>
 #include "SceneBuilderImpl.h"
+#include "BodyLayers.h"
 #include "Cameras.h"
 #include "Capture.h"
 #include "Filament.h"
@@ -481,6 +482,9 @@ public:
     std::atomic<long> drawings_version_{0}, frame_poses_version_{0};
     long recorded_drawings_ = -1, recorded_frame_poses_ = -1, recorded_smokes_ = -1, recorded_vectors_ = -1, recorded_words_ = -1,
          recorded_looks_ = -1, recorded_postures_ = -1, recorded_points_version_ = -1;  // their versions
+    std::atomic<long> layers_version_{0};  // the layers, or what they have, changed
+    std::array<long, 3> recorded_layers_version_{-1, -1, -1};  // with those of what can be added to them
+    std::vector<char> recorded_layers_;
     std::map<std::string, long> recorded_points_;  // the id of those of each cloud that were recorded last
 
     // The recording that is replayed instead of simulating (load_state_recording()). The main thread changes the pointer,
@@ -495,6 +499,16 @@ public:
     int replay_words_ = -1;            // and with what the texts say
     int replay_looks_ = -1;            // and with the sizes and the colors of the zones
     int replay_postures_ = -1;         // and with the joints, the poses and the colors of the ghosts
+    // The layers of the recording at the step that is shown, and before it. The view can have others, that the user changed.
+    struct RecordedLayers
+    {
+        std::map<std::string, bool> visible;                               // all of them
+        std::map<std::pair<LAYER_ELEMENT, std::string>, std::string> drawn;  // those that are not in the default one
+        BodyLayers::Given bodies;
+    };
+    int replay_layers_index_ = -1;     // the ones shown
+    RecordedLayers replay_layers_;
+    std::optional<RecordedLayers> replay_layers_before_;  // until _finish_replay_layers()
     std::vector<std::string> replay_arrows_, replay_texts_, replay_zones_, replay_ghosts_;  // those of replay_smokes_, in the order of what changes
     std::atomic<bool> replay_has_particles_{false};
     steady_clock::time_point last_replay_history_;
@@ -611,6 +625,9 @@ public:
         ValueChange value;                   // is_value
         MujocoGui::SceneEdit undo, redo;     // otherwise. undo is not used if there is a scene
         std::shared_ptr<SceneBuilder::Impl::ObjectValues> object;  // before a change of its properties
+        std::shared_ptr<LayerChange> layers;  // it does not change the scene
+        bool in_file = true;                 // false: a change of the layers that save_model() does not write
+        BodyLayers::Given body_layers;       // before the change, for what it deleted
         SpecPtr scene;                       // before the change
         double scene_size = 0;               // bytes, about
         NamedState state;                    // before the change, for what it deleted
@@ -743,6 +760,7 @@ public:
         double axis_width;
         float opacity;
         bool show_label;
+        std::string layer = Layers::DEFAULT;
 
         void set_pose(const DQ& x)
         {
@@ -763,6 +781,7 @@ public:
         std::array<float, 4> rgba;
         float line_width;  // pixels
         bool hidden{false};
+        std::string layer = Layers::DEFAULT;
         // Only trails
         bool is_trail{false};
         bool has_source{false};  // false once the source is removed: the trail stays, but it does not grow
@@ -819,10 +838,14 @@ public:
     bool preview_view_{false};
     bool preview_view_chosen_{false};  // with set_view_option(). Otherwise, it is shown in the editor.
 
+    Layers layers_;  // before the particles, which read them
+    BodyLayers body_layers_;
+    SeenModel seen_model_;  // of the viewer thread
+
     // The smoke, the sparks and the lasers
     Particles particles_{[this](const Particles::Source& source, const mjData* d, Particles::Place& place) {
         return _place_of(source, d, place);
-    }};
+    }, layers_};
     ParticlePainter particle_painter_;  // of the window
 
     std::mutex trajectories_mutex_;  // the trails grow in the physics thread while the viewer draws them
@@ -1058,6 +1081,8 @@ public:
         mjSpec* spec = mj_parseXML(xml_model.c_str(), nullptr, error, sizeof(error));
         if (!spec)
             throw std::runtime_error("Failed to load the xml model \"" + xml_model + "\": " + error);
+        CompiledModel compiled;
+        compiled.layer_texts = take_layer_texts(spec);
         mjModel* m = mj_compile(spec, nullptr);
         if (!m)
         {
@@ -1065,7 +1090,6 @@ public:
             mj_deleteSpec(spec);
             throw std::runtime_error("Failed to load the xml model \"" + xml_model + "\": " + message);
         }
-        CompiledModel compiled;
         compiled.spec = spec;
         compiled.model = m;
         _set_model(compiled, xml_model);
@@ -1172,6 +1196,8 @@ public:
         motor_command_active_.assign(m_->nu, 0);
         harnesses_.clear();
         external_wrenches_.clear();
+        if (!same_model)
+            _load_body_layers(compiled.layer_texts);
         {
             std::lock_guard<std::mutex> lock(centers_of_mass_mutex_);
             centers_of_mass_.clear();
@@ -1838,6 +1864,8 @@ public:
             }
             xfrc_before_wrenches_.assign(6 * m_->nbody, 0);
         }
+        body_layers_.follow_edit(m_, scene.renamed_bodies_, scene.copied_bodies_,
+                                 [&scene](const std::string& name) { return scene.was_removed(mjOBJ_BODY, name); });
         {
             // The same with the centers of mass and the support polygons
             auto update_bodies = [&](auto& items) {
@@ -2120,10 +2148,12 @@ public:
      *        kinematic trees with hinge, slide or ball joints). The caller must hold viewer_mutex_
      *        and physics_mutex_.
      */
-    std::vector<CenterOfMassMarker> _get_center_of_mass_markers()
+    std::vector<CenterOfMassMarker> _get_center_of_mass_markers(const HiddenBodies& hidden)
     {
         std::vector<CenterOfMassMarker> markers;
         auto add = [&](const CenterOfMass& c) {
+            if (is_hidden(hidden, c.body))
+                return;
             CenterOfMassMarker& marker = markers.emplace_back();
             mju_copy3(marker.position, d_->subtree_com + 3 * c.body);
             marker.radius = c.radius;
@@ -2157,7 +2187,7 @@ public:
      *        add_support_polygon() and, with set_support_polygon_view(), those of all the robots with a
      *        floating base. The caller must hold viewer_mutex_ and physics_mutex_.
      */
-    std::vector<SupportPolygonMarker> _get_support_polygon_markers()
+    std::vector<SupportPolygonMarker> _get_support_polygon_markers(const HiddenBodies& hidden)
     {
         std::vector<SupportPolygonMarker> markers;
         std::map<int, double> opacities;  // by body
@@ -2181,6 +2211,8 @@ public:
         find_contacts(m_, d_, contacts);
         for (const auto& [body, opacity] : opacities)
         {
+            if (is_hidden(hidden, body))
+                continue;
             SupportPolygonMarker marker{support_polygon(m_, contacts, body), opacity, false};
             marker.stable = stability_margin(marker.vertices, d_->subtree_com + 3 * body) >= 0;
             if (!marker.vertices.empty())
@@ -2367,7 +2399,7 @@ public:
             return *polylines_before_;
         std::vector<Polyline> polylines;
         _for_each_trajectory([&](const Trajectory& t) {
-            if (t.points.size() < 2 || t.hidden)
+            if (t.points.size() < 2 || t.hidden || !layers_.is_visible(t.layer))
                 return;
             Polyline& polyline = polylines.emplace_back();
             polyline.rgba = t.rgba;
@@ -2594,7 +2626,9 @@ public:
         std::vector<std::pair<std::string, ReferenceFrame>> frames;
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
-            frames.assign(reference_frames_.begin(), reference_frames_.end());
+            for (const auto& [name, frame] : reference_frames_)
+                if (layers_.is_visible(frame.layer))
+                    frames.emplace_back(name, frame);
         }
         const std::vector<Polyline> polylines = _get_polylines();
         // And the harnesses
@@ -2621,15 +2655,27 @@ public:
             std::vector<CenterOfMassMarker> centers_of_mass;
             std::vector<SupportPolygonMarker> support_polygons;
             ParticleSnapshot particles;
+            const HiddenBodies hidden = _hidden_bodies();
+            const mjModel* seen = m_;
             {
                 std::lock_guard<std::mutex> physics_lock(physics_mutex_);
-                centers_of_mass = _get_center_of_mass_markers();
-                support_polygons = _get_support_polygon_markers();
+                if (!hidden.empty())
+                    seen = seen_model_.update(m_, hidden);
+                centers_of_mass = _get_center_of_mass_markers(hidden);
+                support_polygons = _get_support_polygon_markers(hidden);
                 mjvOption options = view_options;
                 options.flags[mjVIS_COM] = 0;  // the markers replace the spheres of MuJoCo
-                mjv_updateScene(m_, d_, &options, &pert_, &cam_, mjCAT_ALL, &scn_);
+                mjv_updateScene(seen, d_, &options, &pert_, &cam_, mjCAT_ALL, &scn_);
                 fit_near_plane(scn_, cam_);
                 apply_view_mode(view_mode_, m_, d_, options, scn_);
+                remove_hidden_bodies(m_, d_, options, hidden, scn_);
+#ifdef MUJOCO_STAGE_HAS_FILAMENT
+                // Its scene is also that of the cameras, which see the hidden bodies: it takes the frames, joints, etc. of this one
+                std::vector<mjvGeom> decorations;
+                if (!hidden.empty())
+                    std::copy_if(scn_.geoms, scn_.geoms + scn_.ngeom, std::back_inserter(decorations),
+                                 [](const mjvGeom& geom) { return geom.category == mjCAT_DECOR; });
+#endif
                 // COLLISION shows only what collides, and REALISTIC has its own light
                 if (view_mode_ != VIEW_MODE::REALISTIC)
                     preview_.draw(m_, scn_, con_, preview_view_, view_mode_ != VIEW_MODE::COLLISION,
@@ -2646,6 +2692,13 @@ public:
                     if (view_shot)
                         view_shot->perturb = pert_;
                 }
+                for (FilamentRenderer::Shot* s : {shot.get(), view_shot.get()})
+                    if (s && !hidden.empty())
+                    {
+                        s->hidden = hidden;
+                        s->own_decorations = false;
+                        s->geoms = decorations;
+                    }
 #endif
                 simulation_time = d_->time;
                 particles = particles_.snapshot(m_, d_);
@@ -2664,12 +2717,13 @@ public:
             for (const auto& [name, frame] : frames)
                 _draw_reference_frame(name, frame);
             for (std::size_t i = 0; i < harnesses.size(); i++)
-                _draw_harness(harnesses[i].second, harness_points.data() + 3 * i);
+                if (!is_hidden(hidden, harnesses[i].second.body))
+                    _draw_harness(harnesses[i].second, harness_points.data() + 3 * i);
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
             for (FilamentRenderer::Shot* s : {shot.get(), view_shot.get()})
                 if (s)
                 {
-                    s->geoms.assign(scn_.geoms + model_geoms, scn_.geoms + scn_.ngeom);
+                    s->geoms.insert(s->geoms.end(), scn_.geoms + model_geoms, scn_.geoms + scn_.ngeom);
                     s->wireframe = view_mode_ == VIEW_MODE::WIREFRAME;
                     s->shadows = scn_.flags[mjRND_SHADOW] != 0;
                     s->reflections = scn_.flags[mjRND_REFLECTION] != 0;
@@ -2682,6 +2736,10 @@ public:
 #ifdef MUJOCO_STAGE_HAS_GUI
             if (view_shot && gui)
                 gui->selection(view_shot->selected_type, view_shot->selected_id);
+            if (view_shot && is_hidden(hidden, view_shot->selected_type == mjOBJ_BODY
+                                                   ? view_shot->selected_id
+                                                   : body_of_object(m_, view_shot->selected_type, view_shot->selected_id)))
+                view_shot->selected_id = -1;
 #endif
             const bool screenshot_of_window = !capture.screenshots.empty() && !capture.filament;
 #endif
@@ -2728,7 +2786,7 @@ public:
                                              _gui_trajectories(), _gui_effects(particles_.smokes()), _gui_effects(particles_.flames()),
                                              _gui_effects(particles_.lasers()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
                                              _gui_annotations(particles_.zones()), _gui_annotations(particles_.ghosts()),
-                                             _gui_annotations(particles_.clouds()), _is_recording(),
+                                             _gui_annotations(particles_.clouds()), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
@@ -2742,8 +2800,10 @@ public:
                     mjtNum point[3] = {0, 0, 0};
                     int geom_id = -1, flex_id = -1, skin_id = -1;
                     std::lock_guard<std::mutex> physics_lock(physics_mutex_);
-                    const int body = mjv_select(m_, d_, &view_options, pick.aspect_ratio, pick.relx, pick.rely,
-                                                &scn_, point, &geom_id, &flex_id, &skin_id);
+                    int body = mjv_select(seen, d_, &view_options, pick.aspect_ratio, pick.relx, pick.rely,
+                                          &scn_, point, &geom_id, &flex_id, &skin_id);
+                    if (is_hidden(hidden, body))  // a deformable object
+                        body = -1;
                     // The clicked point in the body frame: where a drag holds the body
                     mjtNum local_point[3] = {0, 0, 0};
                     if (body > 0)
@@ -2753,7 +2813,7 @@ public:
                         mju_mulMatTVec3(local_point, d_->xmat + 9 * body, offset);
                     }
                     // A site in front of it is selected instead
-                    const int site = MujocoGui::pick_site(m_, d_, opt_, scn_, pick, body >= 0 ? point : nullptr);
+                    const int site = MujocoGui::pick_site(seen, d_, opt_, scn_, pick, body >= 0 ? point : nullptr);
                     if (site >= 0)
                         gui->select_site(m_, site);
                     else
@@ -3655,6 +3715,142 @@ public:
         return trajectories;
     }
 
+    // The bodies in hidden layers, or nothing if there is none. What is in the world itself (e.g., the floor) is always shown. The caller
+    // must hold viewer_mutex_, or be the main thread.
+    HiddenBodies _hidden_bodies() const
+    {
+        const std::map<std::string, bool> layers = layers_.all();
+        if (!m_ || std::all_of(layers.begin(), layers.end(), [](const auto& layer) { return layer.second; }))
+            return {};
+        const std::vector<std::string> all = body_layers_.of_all(m_);
+        HiddenBodies hidden(all.size(), false);
+        bool any = false;
+        for (std::size_t b = 1; b < all.size(); b++)
+            if (const auto it = layers.find(all[b]); it != layers.end() && !it->second)
+                hidden[b] = any = true;
+        return any ? hidden : HiddenBodies();
+    }
+
+    // Removes those of some layers that have nothing. The locks are those of _layer_elements()
+    void _remove_unused_layers(std::set<std::string> layers)
+    {
+        layers.erase(Layers::DEFAULT);
+        if (layers.empty())
+            return;
+        for (const LayerElement& element : _layer_elements())
+            layers.erase(element.layer);
+        for (const std::string& layer : layers)
+            layers_.remove(layer);
+    }
+
+    /**
+     * @brief _load_body_layers takes the layers that the file of a new model has, instead of those of the bodies of the previous one.
+     */
+    void _load_body_layers(const LayerTexts& texts)
+    {
+        std::set<std::string> unused = {};  // the layers of the previous model
+        for (const auto& [body, layer] : body_layers_.given())
+            unused.insert(layer);
+        body_layers_.assign({});
+        _remove_unused_layers(std::move(unused));
+
+        SavedLayers saved = read_layers(texts);
+        std::set<std::string> layers = {Layers::DEFAULT};
+        for (auto it = saved.bodies.begin(); it != saved.bodies.end();)
+        {
+            if (mj_name2id(m_, mjOBJ_BODY, it->first.c_str()) > 0)
+            {
+                layers.insert(it->second);
+                ++it;
+                continue;
+            }
+            saved.ignored.push_back("the body \"" + it->first + "\", in the layer \"" + it->second + "\"");
+            it = saved.bodies.erase(it);
+        }
+        for (const std::string& layer : layers)
+        {
+            layers_.add(layer);
+            layers_.set_visible(layer, std::find(saved.hidden.begin(), saved.hidden.end(), layer) == saved.hidden.end());
+        }
+        body_layers_.assign(saved.bodies);
+        if (saved.ignored.empty())
+            return;
+        std::string list;
+        for (const std::string& name : saved.ignored)
+            list += (list.empty() ? "" : ", ") + name;
+        report_warning("Some of what the layers of the file have is not in the model, and is ignored: " + list + ".");
+    }
+
+    /**
+     * @brief _layer_texts returns what save_model() writes: the layers of the bodies, and those of them that are hidden. Main thread only.
+     */
+    LayerTexts _layer_texts() const
+    {
+        if (!m_)
+            return {};
+        SavedLayers saved;
+        saved.bodies = body_layers_.needed(m_);
+        std::set<std::string> layers;
+        const std::vector<std::string> all = body_layers_.of_all(m_);
+        for (std::size_t b = 1; b < all.size(); b++)
+            layers.insert(all[b]);
+        for (const std::string& layer : layers)
+            if (!layers_.is_visible(layer))
+                saved.hidden.push_back(layer);
+        return write_layers(saved);
+    }
+
+    // Everything that is in the layers. The caller must hold viewer_mutex_ or physics_mutex_, or be the main thread.
+    std::vector<LayerElement> _layer_elements()
+    {
+        std::vector<LayerElement> elements;
+        if (m_)
+        {
+            // Each parent is before its children
+            const std::vector<std::string> layers = body_layers_.of_all(m_);
+            const BodyLayers::Given given = body_layers_.given();
+            const std::vector<char> collide = bodies_that_collide(m_);
+            for (int b = 1; b < m_->nbody; b++)
+                if (const char* name = mj_id2name(m_, mjOBJ_BODY, b))
+                {
+                    LayerElement& element = elements.emplace_back(LayerElement{LAYER_ELEMENT::BODY, name, layers[b], true});
+                    element.collides = collide[b];
+                    element.listed = m_->body_parentid[b] == 0 || given.count(name) > 0;
+                }
+        }
+        for (LayerElement& element : _drawn_layer_elements())
+            elements.push_back(std::move(element));
+        return elements;
+    }
+
+    // Those that are only drawn. From any thread.
+    std::vector<LayerElement> _drawn_layer_elements()
+    {
+        std::vector<LayerElement> elements;
+        {
+            std::lock_guard<std::mutex> lock(reference_frames_mutex_);
+            for (const auto& [name, frame] : reference_frames_)
+                elements.push_back({LAYER_ELEMENT::REFERENCE_FRAME, name, frame.layer, true});
+        }
+        {
+            std::lock_guard<std::mutex> lock(trajectories_mutex_);
+            for (const auto& [name, t] : trajectories_)
+                elements.push_back({LAYER_ELEMENT::TRAJECTORY, name, t.layer, !t.hidden});
+        }
+        particles_.for_each_in_layers([&elements](const LAYER_ELEMENT& type, const std::string& name, const std::string& layer, bool shown) {
+            elements.push_back({type, name, layer, shown});
+        });
+        return elements;
+    }
+
+    // Of the Layers and Properties panels. The caller must hold viewer_mutex_.
+    MujocoGui::LayerList _gui_layers()
+    {
+        if (!gui_->panel(PANEL::LAYERS) && !(gui_->panel(PANEL::PROPERTIES) && gui_->selected_body() > 0))
+            return {};
+        return {layers_.all(), _layer_elements()};
+    }
+
     // The arrows, the texts, the zones, the ghosts or the point clouds
     template<typename T>
     static std::vector<MujocoGui::Effect> _gui_annotations(const std::map<std::string, T>& annotations)
@@ -4371,7 +4567,7 @@ public:
             check.model = check.spec ? mj_compile(check.spec, impl.vfs_.get()) : nullptr;
             if (!check.model)
                 throw std::runtime_error(std::string("Bad call in Simulator::edit_scene. Invalid scene: ")
-                                         + (check.spec ? mjs_getError(check.spec) : "failed to copy it"));
+                                         + mjs_getError(check.spec ? check.spec : impl.spec_));
 
             const SceneChange change(impl, check.model);
             impl.recompile(*scene.impl_, change.rebuild_gpu_context);
@@ -4413,7 +4609,7 @@ public:
         if (const auto recorder = _state_recorder())
             recorder->wait_for_model();
         const SceneBuilder::Impl::SavedScene scene =
-            SceneBuilder::Impl::save(spec_, memory_files_, model_folder_, folder);
+            SceneBuilder::Impl::save(spec_, memory_files_, model_folder_, folder, _layer_texts());
 
         auto write = [&](const fs::path& path, const void* content, const std::size_t& size) {
             std::ofstream stream(path, std::ios::binary);
@@ -4498,6 +4694,7 @@ public:
         };
         std::string name = edit.name;
         HistoryEntry entry;
+        entry.body_layers = body_layers_.given();
         entry.redo = entry.undo = edit;
         mjSpec* previous = nullptr;
         switch (edit.action)
@@ -4508,6 +4705,15 @@ public:
             entry.undo.integrator = _integrator();
             _set_integrator(edit.integrator, false);
             return entry;
+        case Action::CHANGE_LAYERS:
+        {
+            const LayerTexts before = _layer_texts();
+            entry.layers = std::make_shared<LayerChange>(edit.layers);
+            entry.label = entry.layers->label();
+            entry.layers->run(*interface_, _layer_elements());
+            entry.in_file = _layer_texts() != before;
+            return entry;
+        }
         case Action::SET_TIMESTEP:
             entry.label = "change the timestep";
             entry.undo.timestep = m_->opt.timestep;
@@ -4901,7 +5107,9 @@ public:
     {
         history_.resize(history_position_);
         entry.previous_revision = revision_;
-        entry.revision = revision_ = ++last_revision_;
+        if (entry.in_file)
+            revision_ = ++last_revision_;
+        entry.revision = revision_;
         history_.push_back(std::move(entry));
         // The oldest ones are forgotten when there are too many, or their copies of the scene are too large
         double size = 0;
@@ -4964,6 +5172,8 @@ public:
         HistoryEntry& entry = history_[undo ? history_position_ - 1 : history_position_];
         if (entry.is_value)
             _set_values(entry.value, undo);
+        else if (entry.layers)
+            undo ? entry.layers->undo(*interface_, _layer_elements()) : entry.layers->redo(*interface_, _layer_elements());
         else if (undo && entry.scene)
             _restore_scene(entry);
         else if (undo && entry.object)
@@ -4981,6 +5191,7 @@ public:
             {
                 entry.scene = std::move(done.scene);
                 entry.state = std::move(done.state);
+                entry.body_layers = std::move(done.body_layers);
             }
         }
         history_position_ += undo ? -1 : 1;
@@ -5045,10 +5256,22 @@ public:
         if (!model)
             throw std::runtime_error(std::string("Invalid scene: ") + mjs_getError(entry.scene.get()));
         {
+            // What comes back also has the layer that it had
+            std::vector<std::pair<std::string, std::string>> layers;
+            for (const auto& [body, layer] : entry.body_layers)
+                if (mj_name2id(m_, mjOBJ_BODY, body.c_str()) < 0)
+                    layers.emplace_back(body, layer);
             const SceneChange change(*this, model);
             const SceneBuilder::Impl scene(entry.scene.get(), model);
             recompile(scene, change.rebuild_gpu_context, model, entry.state);
             mj_deleteSpec(std::exchange(spec_, entry.scene.release()));
+            BodyLayers::Given given = body_layers_.given();
+            for (const auto& [body, layer] : layers)
+            {
+                layers_.add(layer);
+                given.emplace(body, layer);
+            }
+            body_layers_.assign(given);
         }
         // As if it was added
         MujocoGui::SceneEdit edit = entry.redo;
@@ -5949,6 +6172,58 @@ public:
         return true;
     }
 
+    /**
+     * @brief _change_layer calls a function with the layer of an element, which it can change.
+     * @throws std::runtime_error if the element does not exist.
+     */
+    template <typename Function>
+    void _change_layer(const LAYER_ELEMENT& type, const std::string& name, const std::string& function_name, Function&& change)
+    {
+        const char* kind = "";
+        switch (type)
+        {
+        case LAYER_ELEMENT::REFERENCE_FRAME:
+        {
+            kind = "reference frame";
+            std::lock_guard<std::mutex> lock(reference_frames_mutex_);
+            if (const auto it = reference_frames_.find(name); it != reference_frames_.end())
+                return change(it->second.layer);
+            break;
+        }
+        case LAYER_ELEMENT::TRAJECTORY:
+        {
+            std::lock_guard<std::mutex> lock(trajectories_mutex_);
+            return change(_trajectory(name, function_name).layer);
+        }
+        case LAYER_ELEMENT::ARROW:       kind = "arrow"; break;
+        case LAYER_ELEMENT::TEXT:        kind = "text"; break;
+        case LAYER_ELEMENT::ZONE:        kind = "zone"; break;
+        case LAYER_ELEMENT::GHOST:       kind = "ghost"; break;
+        case LAYER_ELEMENT::POINT_CLOUD: kind = "point cloud"; break;
+        case LAYER_ELEMENT::BODY:
+        {
+            const int body = m_ ? mj_name2id(m_, mjOBJ_BODY, name.c_str()) : -1;
+            if (body == 0)
+                throw std::invalid_argument(function_name + ". The world is not in a layer, only what is on it.");
+            if (body < 0)
+                throw std::runtime_error(function_name + ". The body \"" + name + "\" does not exist.");
+            const std::string before = body_layers_.of(m_, body);
+            std::string layer = before;
+            change(layer);
+            if (layer != before)
+                body_layers_.set(m_, body, layer);
+            return;
+        }
+        }
+        std::string layer;
+        if (!particles_.get_layer(type, name, layer))
+            throw std::runtime_error(function_name + ". The " + kind + " \"" + name + "\" does not exist.");
+        const std::string before = layer;
+        change(layer);
+        if (layer != before)
+            particles_.set_layer(type, name, layer);
+    }
+
     Particles::Laser _laser(const std::string& name, const std::string& function_name)
     {
         const auto lasers = particles_.lasers();
@@ -6381,6 +6656,8 @@ public:
         recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = recorded_vectors_ = recorded_words_ = recorded_looks_ = recorded_postures_
             = recorded_points_version_ = -1;
         recorded_points_.clear();
+        recorded_layers_version_.fill(-1);
+        recorded_layers_.clear();
         std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
         state_recorder_ = std::move(recorder);
         state_recording_error_.clear();
@@ -6516,6 +6793,7 @@ public:
      */
     void _record_drawings()
     {
+        _record_layers();
         const long smokes_version = particles_.version(), vectors_version = particles_.vectors_version(),
                    words_version = particles_.words_version(), looks_version = particles_.looks_version(),
                    postures_version = particles_.postures_version(), points_version = particles_.points_version();
@@ -6783,6 +7061,44 @@ public:
         }
     }
 
+    /**
+     * @brief _record_layers records all the layers and what they have, if something changed. The caller must hold physics_mutex_, and
+     *        there must be a recorder.
+     */
+    void _record_layers()
+    {
+        // What the program adds or removes can change them too
+        const std::array<long, 3> version = {layers_version_, particles_.version(), drawings_version_};
+        if (recorded_layers_version_ == version)
+            return;
+        recorded_layers_version_ = version;
+        ByteWriter w;
+        const std::map<std::string, bool> layers = layers_.all();
+        w.value(static_cast<std::uint64_t>(layers.size()));
+        for (const auto& [layer, visible] : layers)
+        {
+            w.text(layer);
+            w.value(static_cast<std::uint8_t>(visible));
+        }
+        std::vector<LayerElement> elements;
+        for (LayerElement& element : _drawn_layer_elements())
+            if (element.layer != Layers::DEFAULT && !(element.type == LAYER_ELEMENT::TRAJECTORY && is_gui_trail(element.name)))
+                elements.push_back(std::move(element));
+        for (const auto& [body, layer] : body_layers_.given())
+            elements.push_back({LAYER_ELEMENT::BODY, body, layer});
+        w.value(static_cast<std::uint64_t>(elements.size()));
+        for (const LayerElement& element : elements)
+        {
+            w.value(static_cast<std::int32_t>(element.type));
+            w.text(element.name);
+            w.text(element.layer);
+        }
+        if (w.bytes == recorded_layers_)
+            return;
+        recorded_layers_ = w.bytes;
+        state_recorder_->add_layers(std::move(w.bytes));
+    }
+
     // A value of the program, for the Plots panel and for the recording
     void _plot(const std::string& name, const double& time, const double* values, const std::size_t& n)
     {
@@ -6846,6 +7162,8 @@ public:
             }
         }
         replay_smokes_ = -2;  // none was applied yet
+        replay_layers_index_ = -1;
+        layers_.set_replay(true);
         replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;
         replay_ = std::move(recording);
         replay_layout_ = std::make_unique<RowLayout>(m_);
@@ -6872,6 +7190,10 @@ public:
         replay_data_ = nullptr;
         replay_step_ = replay_steps_ = 0;
         replay_drawings_ = replay_smokes_ = replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;
+        layers_.set_replay(false);
+        replay_layers_index_ = -1;
+        replay_layers_ = RecordedLayers();
+        replay_layers_before_.reset();
         replay_has_particles_ = false;
         std::lock_guard<std::mutex> lock(replay_names_mutex_);
         replay_names_ = ReplayNames();
@@ -6912,6 +7234,22 @@ public:
     }
 
     // Whether something that the program names is one of the recording, which replays it
+    static std::set<std::string> ReplayNames::* _replay_names(const LAYER_ELEMENT& type)
+    {
+        switch (type)
+        {
+        case LAYER_ELEMENT::REFERENCE_FRAME: return &ReplayNames::frames;
+        case LAYER_ELEMENT::TRAJECTORY:      return &ReplayNames::trajectories;
+        case LAYER_ELEMENT::ARROW:           return &ReplayNames::arrows;
+        case LAYER_ELEMENT::TEXT:            return &ReplayNames::texts;
+        case LAYER_ELEMENT::ZONE:            return &ReplayNames::zones;
+        case LAYER_ELEMENT::GHOST:           return &ReplayNames::ghosts;
+        case LAYER_ELEMENT::POINT_CLOUD:
+        case LAYER_ELEMENT::BODY:            break;
+        }
+        return &ReplayNames::clouds;
+    }
+
     bool _is_replayed(std::set<std::string> ReplayNames::* names, const std::string& name)
     {
         if (!replaying_)
@@ -6946,6 +7284,7 @@ public:
         mju_zero(d_->xfrc_applied, 6 * m_->nbody);  // they are of the step, as in _remove_wrenches()
         _finish_step();
         replay_step_++;
+        _apply_replay_layers(replay_step_);
         _apply_replay_drawings(replay_step_);
         _apply_replay_smokes(replay_step_);
         _apply_replay_vectors(replay_step_);
@@ -6953,6 +7292,7 @@ public:
         _apply_replay_looks(replay_step_);
         _apply_replay_postures(replay_step_);
         _apply_replay_points(replay_step_);
+        _finish_replay_layers();
         _apply_replay_events(replay_step_, true);
     }
 
@@ -6960,6 +7300,91 @@ public:
     double _replay_time(const long& step)
     {
         return step < replay_steps_ ? replay_->row(step)[0] : replay_->row(replay_steps_ - 1)[0] + replay_timestep_;
+    }
+
+    /**
+     * @brief _apply_replay_layers shows and hides the layers as they were after some steps. What the user shows or hides
+     *        during the replay stays like that, whatever the recording does with it. The elements that are added next are already in
+     *        their layers, and _finish_replay_layers() moves the others. The caller must hold physics_mutex_.
+     */
+    void _apply_replay_layers(const long& step)
+    {
+        const int index = replay_->layers_index(step);
+        if (index < 0 || index == replay_layers_index_)
+            return;
+        const bool is_first = replay_layers_index_ < 0;
+        replay_layers_index_ = index;
+        replay_layers_before_ = std::exchange(replay_layers_, RecordedLayers());
+        const std::vector<char> bytes = replay_->layers(index);
+        ByteReader r(bytes);
+        for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
+        {
+            const std::string layer = r.text();
+            replay_layers_.visible[layer] = r.value<std::uint8_t>() != 0;
+        }
+        for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
+        {
+            const LAYER_ELEMENT type = static_cast<LAYER_ELEMENT>(r.value<std::int32_t>());
+            const std::string name = r.text(), layer = r.text();
+            if (type == LAYER_ELEMENT::BODY)
+                replay_layers_.bodies[name] = layer;
+            else
+                replay_layers_.drawn[{type, name}] = layer;
+        }
+        for (const auto& [layer, visible] : replay_layers_.visible)
+            if (const auto before = replay_layers_before_->visible.find(layer);
+                before == replay_layers_before_->visible.end() || before->second != visible)
+                layers_.replay(layer, visible);
+        if (is_first)
+            body_layers_.assign(replay_layers_.bodies);  // instead of those that the bodies have now
+    }
+
+    /**
+     * @brief _finish_replay_layers moves what changed of layer in the last _apply_replay_layers(), and removes the layers that the
+     *        recording does not have any more. The caller must hold physics_mutex_.
+     */
+    void _finish_replay_layers()
+    {
+        if (!replay_layers_before_)
+            return;
+        const RecordedLayers before = std::move(*replay_layers_before_);
+        replay_layers_before_.reset();
+        for (const LayerElement& element : _drawn_layer_elements())
+            if (_is_replayed(_replay_names(element.type), element.name))
+                if (const std::string layer = _replay_layer(element.type, element.name); layer != element.layer)
+                    _change_layer(element.type, element.name, "", [&layer](std::string& current) { current = layer; });
+
+        BodyLayers::Given bodies = body_layers_.given();
+        for (const auto& [body, layer] : before.bodies)
+            if (!replay_layers_.bodies.count(body))
+                bodies.erase(body);
+        for (const auto& [body, layer] : replay_layers_.bodies)
+            if (const auto it = before.bodies.find(body); it == before.bodies.end() || it->second != layer)
+            {
+                bodies[body] = layer;
+                layers_.add(layer);
+            }
+        body_layers_.assign(bodies);
+
+        std::set<std::string> removed;
+        for (const auto& [layer, visible] : before.visible)
+            if (!replay_layers_.visible.count(layer))
+                removed.insert(layer);
+        _remove_unused_layers(std::move(removed));
+    }
+
+    // The layer that an element has in the recording
+    std::string _replay_layer(const LAYER_ELEMENT& type, const std::string& name)
+    {
+        const auto it = replay_layers_.drawn.find({type, name});
+        if (it == replay_layers_.drawn.end())
+            return Layers::DEFAULT;
+        if (!layers_.exists(it->second))  // the user removed it when it was empty
+        {
+            const auto visible = replay_layers_.visible.find(it->second);
+            layers_.replay(it->second, visible == replay_layers_.visible.end() || visible->second);
+        }
+        return it->second;
     }
 
     /**
@@ -6985,7 +7410,16 @@ public:
             cloud_names = replay_names_.clouds;
             flame_names = replay_names_.flames;
         }
-        const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames] = _read_smokes(*replay_, index);
+        auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames] = _read_smokes(*replay_, index);
+        auto set_layers = [this](const LAYER_ELEMENT& type, auto& elements) {
+            for (auto& [name, element] : elements)
+                element.layer = _replay_layer(type, name);
+        };
+        set_layers(LAYER_ELEMENT::ARROW, arrows);
+        set_layers(LAYER_ELEMENT::TEXT, texts);
+        set_layers(LAYER_ELEMENT::ZONE, zones);
+        set_layers(LAYER_ELEMENT::GHOST, ghosts);
+        set_layers(LAYER_ELEMENT::POINT_CLOUD, clouds);
         particles_.replace_smokes(smoke_names, smokes);
         particles_.replace_lasers(laser_names, lasers);
         particles_.replace_arrows(arrow_names, arrows);
@@ -7353,6 +7787,7 @@ public:
                 const std::string name = r.text();
                 now.frames.insert(name);
                 ReferenceFrame& frame = reference_frames_[name];
+                frame.layer = _replay_layer(LAYER_ELEMENT::REFERENCE_FRAME, name);
                 frame.axis_length = r.value<double>();
                 frame.axis_width = r.value<double>();
                 frame.opacity = r.value<float>();
@@ -7369,6 +7804,7 @@ public:
                 const std::string name = r.text();
                 now.trajectories.insert(name);
                 Trajectory t;
+                t.layer = _replay_layer(LAYER_ELEMENT::TRAJECTORY, name);
                 t.rgba = r.value<std::array<float, 4>>();
                 t.line_width = r.value<float>();
                 t.hidden = r.value<std::uint8_t>() != 0;
@@ -7423,6 +7859,7 @@ public:
     void _show_replay(const long& step, const bool& with_history)
     {
         const MessageScope scope(messages_, true);
+        _apply_replay_layers(step);
         _apply_replay_drawings(step);
         if (with_history)
             _replay_history(step);
@@ -7432,6 +7869,7 @@ public:
         _apply_replay_looks(step);
         _apply_replay_postures(step);
         _apply_replay_points(step);
+        _finish_replay_layers();
         _apply_replay_row(d_, replay_->row(std::max(0L, step - 1)));
         messages_.set_simulation_time(d_->time);
         if (step > 0)
@@ -8965,7 +9403,7 @@ void Simulator::fit_view(const std::string& name, const double& transition_time,
                 forward[k] = -impl_->d_->cam_xmat[9*fixed_camera + 3*k + 2];
     }
     FitTarget target;
-    if (!find_fit_target(m, *poses, found, id, geomgroup, target))
+    if (!find_fit_target(m, *poses, found, id, geomgroup, impl_->_hidden_bodies(), target))
     {
         // Only a floor: as the view starts
         mjvCamera start;
@@ -11394,6 +11832,146 @@ std::vector<std::string> Simulator::get_point_cloud_names() const
 }
 
 /**
+ * @brief Move an element to a layer, to show or hide everything in the layer at once with set_layer_visible()
+ * @param type What the element is: a zone and an arrow can have the same name.
+ * @param name Name of the element.
+ * @param layer Name of the layer, which is created if it does not exist.
+ *
+ * Each element is in one layer, so it leaves the one where it was. At first, it is in the layer "default". What moves with a robot,
+ * e.g., a zone, has its own layer.
+ *
+ * The bodies that hang from another one are in its layer, unless they have another one. So a robot moves whole, and a hand can have its
+ * own layer. A body that goes to the layer of its parent follows it again. What is in the world itself, such as a floor, is always
+ * shown.
+ *
+ * The layers only change the view: a hidden body is simulated, and collides. save_model() writes the layers of the bodies as custom
+ * texts of the model, which any program that uses MuJoCo ignores, and load_model() reads them.
+ *
+ * The recordings of start_state_recording() have the layers of everything, and their changes. In a replay, what the recording draws stays
+ * in its layers: this does nothing with it.
+ *
+ * Example usage:
+ * @code
+ * for (const std::string& name : {"table limit", "wall limit"})
+ *     sim.set_layer(Simulator::LAYER_ELEMENT::ZONE, name, "constraints");
+ * sim.set_layer_visible("constraints", false);
+ * sim.set_layer(Simulator::LAYER_ELEMENT::BODY, "shelf", "obstacles");
+ * @endcode
+ *
+ * @throws std::invalid_argument if the name of the layer is empty, or the body is the world.
+ * @throws std::runtime_error if the element does not exist.
+ */
+void Simulator::set_layer(const LAYER_ELEMENT& type, const std::string& name, const std::string& layer)
+{
+    const std::string function_name = error_msg_layout_ + "set_layer";
+    if (layer.empty())
+        throw std::invalid_argument(function_name + ". The name of the layer cannot be empty.");
+    if (type != LAYER_ELEMENT::BODY && impl_->_is_replayed(Impl::_replay_names(type), name))
+        return;
+    impl_->_change_layer(type, name, function_name, [&layer](std::string& current) { current = layer; });
+    impl_->layers_.add(layer);
+    impl_->layers_version_++;
+}
+
+/**
+ * @brief The layer of an element
+ * @throws std::runtime_error if the element does not exist.
+ */
+std::string Simulator::get_layer(const LAYER_ELEMENT& type, const std::string& name) const
+{
+    std::string layer;
+    impl_->_change_layer(type, name, error_msg_layout_ + "get_layer", [&layer](const std::string& current) { layer = current; });
+    return layer;
+}
+
+/**
+ * @brief Add an empty layer. It is not necessary before set_layer(), which creates it.
+ * @throws std::invalid_argument if the name is empty or already used.
+ */
+void Simulator::add_layer(const std::string& layer)
+{
+    const std::string function_name = error_msg_layout_ + "add_layer";
+    if (layer.empty())
+        throw std::invalid_argument(function_name + ". The name of the layer cannot be empty.");
+    if (!impl_->layers_.add(layer))
+        throw std::invalid_argument(function_name + ". The layer \"" + layer + "\" already exists.");
+    impl_->layers_version_++;
+}
+
+/**
+ * @brief Show or hide everything in a layer
+ *
+ * An element is seen if it is shown (e.g., see set_zone_visible()) and its layer too. So what was hidden on its own stays hidden
+ * when its layer is shown again. The elements of a hidden layer are not in the images of the cameras either, except its bodies: the
+ * cameras are part of the simulation, and see what is there.
+ *
+ * A recording has everything, also what was hidden, so this can show it in the replay (see load_state_recording()). What is shown or
+ * hidden during the replay stays like that until its end, although the layer was shown or hidden later in the simulation.
+ *
+ * @throws std::runtime_error if the layer does not exist.
+ */
+void Simulator::set_layer_visible(const std::string& layer, const bool& flag)
+{
+    if (!impl_->layers_.set_visible(layer, flag))
+        throw std::runtime_error(error_msg_layout_ + "set_layer_visible. The layer \"" + layer + "\" does not exist.");
+    impl_->layers_version_++;
+}
+
+/**
+ * @throws std::runtime_error if the layer does not exist.
+ */
+bool Simulator::is_layer_visible(const std::string& layer) const
+{
+    if (!impl_->layers_.exists(layer))
+        throw std::runtime_error(error_msg_layout_ + "is_layer_visible. The layer \"" + layer + "\" does not exist.");
+    return impl_->layers_.is_visible(layer);
+}
+
+/**
+ * @brief Remove a layer. Its elements are not removed: they go to the layer "default". In a replay, it does nothing if the layer has
+ *        something that the recording draws.
+ * @throws std::invalid_argument if it is the layer "default".
+ * @throws std::runtime_error if the layer does not exist.
+ */
+void Simulator::remove_layer(const std::string& layer)
+{
+    const std::string function_name = error_msg_layout_ + "remove_layer";
+    if (layer == Layers::DEFAULT)
+        throw std::invalid_argument(function_name + ". The layer \"" + layer + "\" cannot be removed.");
+    if (!impl_->layers_.exists(layer))
+        throw std::runtime_error(function_name + ". The layer \"" + layer + "\" does not exist.");
+    if (impl_->replaying_)
+        for (const LayerElement& element : impl_->_drawn_layer_elements())
+            if (element.layer == layer && impl_->_is_replayed(Impl::_replay_names(element.type), element.name))
+                return;
+    impl_->body_layers_.empty_layer(impl_->m_, layer);
+    impl_->particles_.empty_layer(layer);
+    {
+        std::lock_guard<std::mutex> lock(impl_->reference_frames_mutex_);
+        for (auto& [name, frame] : impl_->reference_frames_)
+            if (frame.layer == layer)
+                frame.layer = Layers::DEFAULT;
+    }
+    {
+        std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+        impl_->_for_each_trajectory([&layer](Impl::Trajectory& t) {
+            if (t.layer == layer)
+                t.layer = Layers::DEFAULT;
+        });
+    }
+    impl_->layers_.remove(layer);
+    impl_->layers_version_++;
+}
+
+/**
+ * @return The names of all the layers, in alphabetical order. There is always one: "default".
+ */
+std::vector<std::string> Simulator::get_layer_names() const
+{
+    return impl_->layers_.names();
+}
+
+/**
  * @brief Choose whether the images of the cameras have the arrows, the texts, the zones, the ghosts and the point clouds (the
  *        default)
  *
@@ -12082,7 +12660,7 @@ void Simulator::set_state(const SimulationState& state)
  *
  * The file has the model, with its meshes and textures, so it can be opened in another computer; the state and the commands
  * of each step; and what the program gives: the signals of plot(), the messages of log_message(), the reference frames, the
- * trajectories and the harnesses. For a video of the window, see start_recording().
+ * trajectories, the harnesses and the layers (see set_layer()). For a video of the window, see start_recording().
  *
  * It works in the two ways to run the simulation, also if it is already running. Each step only copies its values in memory,
  * and another thread writes them. In real time, if the disk cannot keep up for about 10 s, the steps that do not fit are not
@@ -13377,7 +13955,7 @@ void Simulator::show_assistant_message(const std::string& text, const MESSAGE& t
  * @brief Make Cappy, the assistant of the GUI, say something, with the capybara that the program chooses
  * @param text The message.
  * @param type INFO, WARNING or FAILURE: its color in the Messages panel, and the small cloud has a "!" if it is not INFO.
- * @param cappy The capybara, e.g., NEWTON for a message about physics.
+ * @param cappy The capybara, e.g., NEWTON for a message about physics, or CELEBRATING for good news.
  *
  * Example usage:
  * @code

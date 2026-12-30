@@ -491,6 +491,7 @@ void parse_file(const std::string& file, ScopedModel& parsed, const std::string&
     parsed.spec = mj_parseXML(file.c_str(), nullptr, error, sizeof(error));
     if (!parsed.spec)
         throw std::runtime_error(function_name + ". Failed to parse the file \"" + file + "\": " + error);
+    take_layer_texts(parsed.spec);  // they are of that scene
 }
 
 /**
@@ -936,6 +937,11 @@ void SceneBuilder::Impl::rename_body(const std::string& name, const std::string&
     }
     const auto old = renamed_bodies_.extract(name);
     renamed_bodies_[new_name] = old ? old.mapped() : name;
+    if (auto copied = copied_bodies_.extract(name))
+    {
+        copied.key() = new_name;
+        copied_bodies_.insert(std::move(copied));
+    }
     if (retyped_bodies_.erase(name))
         retyped_bodies_.insert(new_name);
 }
@@ -1130,14 +1136,33 @@ std::string SceneBuilder::Impl::duplicate(const mjtObj& type, const std::string&
     std::set<std::string> old_actuators;
     for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_ACTUATOR); e; e = mjs_nextElement(spec_, e))
         old_actuators.insert(mjs_getString(mjs_getName(e)));
-    std::set<std::string> old_keyframes;
-    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY); e; e = mjs_nextElement(spec_, e))
-        old_keyframes.insert(mjs_getString(mjs_getName(e)));
+    const std::set<mjsElement*> old_keyframes = elements_of(spec_, mjOBJ_KEY);
 
     mjsFrame* frame = mjs_addFrame(world(), nullptr);  // at the origin
+    // MuJoCo also copies what refers to other objects, if there are objects with those names and the suffix: e.g., after a copy
+    // of a robot, robot_2, the copy box_2 would add its actuators again. Those objects have another name meanwhile.
+    std::vector<std::pair<mjsElement*, std::string>> hidden;
+    for (const mjtObj& t : {mjOBJ_BODY, mjOBJ_GEOM, mjOBJ_JOINT, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_ACTUATOR, mjOBJ_SENSOR})
+        for (mjsElement* e : elements_of(spec_, t))
+        {
+            const std::string n = mjs_getString(mjs_getName(e));
+            if (n.size() > suffix.size() && n.compare(n.size() - suffix.size(), suffix.size(), suffix) == 0 && !names[t].count(n)
+                && exists(t, n.substr(0, n.size() - suffix.size())))
+                hidden.emplace_back(e, n);
+        }
+    // It copies the keyframes too, and their new names could be those of others, e.g., up_2 when there are up and up_2
+    for (mjsElement* e : old_keyframes)
+        hidden.emplace_back(e, mjs_getString(mjs_getName(e)));
+    for (std::size_t i = 0; i < hidden.size(); i++)
+        mjs_setName(hidden[i].first, ("mujoco_stage_hidden:" + std::to_string(i)).c_str());
     mjs_setDeepCopy(spec_, 1);
     mjsElement* copy = mjs_attach(frame->element, element, "", suffix.c_str());
     mjs_setDeepCopy(spec_, 0);
+    for (mjsElement* e : elements_of(spec_, mjOBJ_KEY))
+        if (!old_keyframes.count(e))
+            mjs_delete(spec_, e);
+    for (const auto& [e, n] : hidden)
+        mjs_setName(e, n.c_str());
     if (!copy)
         throw std::runtime_error(function_name + ". Failed to copy \"" + name + "\": " + mjs_getError(spec_));
     mjsBody* new_body = mjs_asBody(copy);
@@ -1158,14 +1183,20 @@ std::string SceneBuilder::Impl::duplicate(const mjtObj& type, const std::string&
             const double value = it->second;
             home_ctrl_[actuator + suffix] = value;
         }
-    // MuJoCo copies the keyframes too
-    for (const std::string& keyframe : old_keyframes)
-        if (!old_keyframes.count(keyframe + suffix))
-            dropped_keyframes_.push_back(keyframe + suffix);
     if (copy_name != name + suffix)
     {
         rename_body(name + suffix, copy_name);
         renamed_bodies_.erase(copy_name);  // it is new
+    }
+    for (const std::string& body : names[mjOBJ_BODY])
+    {
+        if (body.empty())
+            continue;
+        const auto copied = copied_bodies_.find(body);
+        const auto renamed = renamed_bodies_.find(body);
+        copied_bodies_[body == name ? copy_name : body + suffix] = copied != copied_bodies_.end()     ? copied->second
+                                                                   : renamed != renamed_bodies_.end() ? renamed->second
+                                                                                                      : body;
     }
     return copy_name;
 }
@@ -1766,6 +1797,7 @@ RobotDescription SceneBuilder::Impl::add_robot(const RobotDescription& robot,
     parsed.spec = mj_parseXML(file_name.c_str(), &vfs.vfs, error, sizeof(error));
     if (!parsed.spec)
         throw std::runtime_error(function_name + ". Failed to parse the model of the robot: " + error);
+    take_layer_texts(parsed.spec);  // they are of another scene
 
     // Compile the robot alone, to read its home keyframe by name
     parsed.model = mj_compile(parsed.spec, &vfs.vfs);
@@ -2229,9 +2261,6 @@ void SceneBuilder::Impl::read_home(const mjModel* model, const int& keyframe_id)
 
 void SceneBuilder::Impl::fix_keyframes(mjSpec* spec, const mjModel* model) const
 {
-    for (const auto& name : dropped_keyframes_)
-        if (mjsElement* key = mjs_findElement(spec, mjOBJ_KEY, name.c_str()))
-            mjs_delete(spec, key);
     if (mjsElement* key = mjs_findElement(spec, mjOBJ_KEY, home_keyframe_name_))
         mjs_delete(spec, key);
     add_home(spec, model);
@@ -2331,7 +2360,7 @@ std::string SceneBuilder::Impl::write_xml(const mjSpec* spec, const std::string&
 
 SceneBuilder::Impl::SavedScene SceneBuilder::Impl::save(const mjSpec* spec, const Files& memory_files,
                                                         const std::filesystem::path& model_folder,
-                                                        const std::filesystem::path& folder)
+                                                        const std::filesystem::path& folder, const LayerTexts& layers)
 {
     namespace fs = std::filesystem;
     const std::string function_name = "Bad call in Simulator::save_model";
@@ -2344,6 +2373,7 @@ SceneBuilder::Impl::SavedScene SceneBuilder::Impl::save(const mjSpec* spec, cons
         throw std::runtime_error(function_name + ". Failed to copy the scene.");
     copy.spec->compiler.saveinertial = 1;  // as in to_xml()
     remove_unused_materials(copy.spec);
+    add_layer_texts(copy.spec, layers);
 
     // MuJoCo does not write the folders of the attached models (their meshdir, texturedir and own folder), so
     // their files would be lost, or worse, replaced by others with the same name: all the paths are written again,

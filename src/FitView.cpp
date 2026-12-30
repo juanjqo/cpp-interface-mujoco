@@ -117,7 +117,7 @@ ScenePoses::ScenePoses(const mjModel* m, const mjData* d)
 }
 
 bool find_fit_target(const mjModel* m, const ScenePoses& poses, const mjtObj& type, const int& id, const mjtByte* geomgroup,
-                     FitTarget& target)
+                     const HiddenBodies& hidden, FitTarget& target)
 {
     target = FitTarget();
     const std::set<int> environments = find_environments(m);
@@ -157,10 +157,13 @@ bool find_fit_target(const mjModel* m, const ScenePoses& poses, const mjtObj& ty
     }
     if (target.points.empty())  // the whole scene, also for a floor
     {
-        add_bodies(m, poses, geomgroup, [&](const int& body) {
-            return std::none_of(environments.begin(), environments.end(),
-                                [&](const int& environment) { return hangs_from(m, body, environment); });
-        }, target);
+        for (const bool with_hidden : {false, true})
+            if (target.points.empty())
+                add_bodies(m, poses, geomgroup, [&](const int& body) {
+                    return (with_hidden || !is_hidden(hidden, body))
+                           && std::none_of(environments.begin(), environments.end(),
+                                           [&](const int& environment) { return hangs_from(m, body, environment); });
+                }, target);
         if (target.points.empty() && !environments.empty())
         {
             look_inside(m, poses, *environments.begin(), target);

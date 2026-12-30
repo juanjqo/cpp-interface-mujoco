@@ -35,6 +35,7 @@ ffmpeg (it is skipped without it).
 #include "Cursors.h"  // internal: those that move and rotate the camera
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
+#include "LayerEdit.h"  // internal: the changes of the Layers panel
 #include "FitView.h"  // internal: from where an object is seen whole
 #include "NearPlane.h"  // internal: from where the view draws the objects
 #include "Placement.h"  // internal: where an object is dropped
@@ -7061,6 +7062,838 @@ static void zones()
     }
 }
 
+using LAYER = Simulator::LAYER_ELEMENT;
+static const std::vector<LAYER> LAYER_ELEMENTS = {LAYER::REFERENCE_FRAME, LAYER::TRAJECTORY, LAYER::ARROW, LAYER::TEXT,
+                                                  LAYER::ZONE, LAYER::GHOST, LAYER::POINT_CLOUD};
+
+// One element of each type, all of them with the same name
+static void add_one_of_each(Simulator& mi, const std::string& name)
+{
+    mi.add_reference_frame(name, 0.3, 0.02);
+    mi.set_reference_frame_pose(name, 1 + 0.5*E_*(-0.4*i_ + 0.5*k_));
+    mi.add_trajectory(name, {-0.5*i_ + 0.9*k_, 0.5*i_ + 0.9*k_}, {1, 0, 1, 1}, 5);
+    mi.add_arrow(name, "top", TRAIL::SITE, 0.3*k_);
+    mi.add_text(name, "world", TRAIL::BODY, "layer", 0.4*i_ + 0.3*k_, 0.1);
+    mi.add_zone(name, "top", TRAIL::SITE, Simulator::ZONE::SPHERE, {0.2, 0, 0}, {0, 1, 0, 0.5});
+    mi.add_ghost(name, "ghosted");
+    mi.set_ghost_base_pose(name, 1 + 0.5*E_*(0.4*i_ + 0.6*k_));
+    Eigen::Matrix3Xd points(3, 2);
+    points << 0.3, 0.35,  0, 0,  0.2, 0.25;
+    mi.add_point_cloud(name, "world", TRAIL::BODY, points, 0.05);
+}
+
+static SceneBuilder scene_of_layers()
+{
+    SceneBuilder scene = smoking_scene();
+    scene.add_site("top", 1 + 0.5*E_*(0.45*k_));
+    scene.add_box("ghosted", 1 + 0.5*E_*(3.0*j_ + 0.1*k_), {0.1, 0.1, 0.1}, BODY::FREE);
+    return scene;
+}
+
+static void layers()
+{
+    using Names = std::vector<std::string>;
+    const TestDirectory folder("mujoco_stage_test_layers");
+    const std::string file = (folder.path / "a.mjrec").string();
+    Simulator mi(HEADLESS);
+    // There is always one, also without a model
+    CHECK(mi.get_layer_names() == Names{"default"} && mi.is_layer_visible("default"));
+    mi.load_model(scene_of_layers().build());
+    const std::string xml = (folder.path / "before.xml").string(), xml_after = (folder.path / "after.xml").string();
+    mi.save_model(xml);
+    for (const LAYER& type : LAYER_ELEMENTS)
+    {
+        CHECK_THROWS(std::runtime_error, mi.set_layer(type, "a", "new"));
+        CHECK_THROWS(std::runtime_error, mi.get_layer(type, "a"));
+    }
+    CHECK(mi.get_layer_names() == Names{"default"});  // a failed call does not create it
+    add_one_of_each(mi, "a");
+
+    // The same name, in different layers
+    for (std::size_t i = 0; i < LAYER_ELEMENTS.size(); i++)
+    {
+        CHECK(mi.get_layer(LAYER_ELEMENTS[i], "a") == "default");
+        mi.set_layer(LAYER_ELEMENTS[i], "a", "layer " + std::to_string(i));
+    }
+    for (std::size_t i = 0; i < LAYER_ELEMENTS.size(); i++)
+        CHECK(mi.get_layer(LAYER_ELEMENTS[i], "a") == "layer " + std::to_string(i));
+    CHECK(mi.get_layer_names().size() == 1 + LAYER_ELEMENTS.size());
+
+    CHECK_THROWS(std::invalid_argument, mi.set_layer(LAYER::ZONE, "a", ""));
+    CHECK_THROWS(std::runtime_error, mi.set_layer_visible("unknown", false));
+    CHECK_THROWS(std::runtime_error, mi.is_layer_visible("unknown"));
+    CHECK_THROWS(std::runtime_error, mi.remove_layer("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.remove_layer("default"));
+
+    // An empty one
+    CHECK_THROWS(std::invalid_argument, mi.add_layer(""));
+    CHECK_THROWS(std::invalid_argument, mi.add_layer("default"));
+    mi.add_layer("empty");
+    CHECK_THROWS(std::invalid_argument, mi.add_layer("empty"));
+    CHECK(mi.is_layer_visible("empty") && mi.get_layer_names().size() == 2 + LAYER_ELEMENTS.size());
+    mi.set_layer_visible("empty", false);
+    mi.set_layer(LAYER::ZONE, "a", "empty");
+    CHECK(!mi.is_layer_visible("empty"));  // it stays as it was
+    mi.set_layer(LAYER::ZONE, "a", "layer 4");
+    mi.remove_layer("empty");
+
+    // Without its layer, an element goes to the default one
+    for (std::size_t i = 0; i < LAYER_ELEMENTS.size(); i++)
+    {
+        mi.set_layer_visible("layer " + std::to_string(i), false);
+        CHECK(!mi.is_layer_visible("layer " + std::to_string(i)));
+        mi.remove_layer("layer " + std::to_string(i));
+        CHECK(mi.get_layer(LAYER_ELEMENTS[i], "a") == "default");
+    }
+    CHECK(mi.get_layer_names() == Names{"default"});
+    mi.set_layer(LAYER::ZONE, "a", "layer 4");
+    CHECK(mi.is_layer_visible("layer 4"));  // it is a new one
+
+    // An element that is added again does not remember its layer, and a layer stays without elements
+    mi.remove_zone("a");
+    mi.add_zone("a", "top", TRAIL::SITE, Simulator::ZONE::SPHERE, {0.2, 0, 0}, {0, 1, 0, 0.5});
+    CHECK(mi.get_layer(LAYER::ZONE, "a") == "default" && mi.get_layer_names().size() == 2);
+    mi.remove_layer("layer 4");
+
+    // They are kept when the scene is edited, and the model does not have them
+    mi.set_layer(LAYER::ZONE, "a", "hidden");
+    mi.set_layer_visible("hidden", false);
+    mi.edit_scene([](SceneBuilder& s) { s.rename("ghosted", "b"); });
+    CHECK(mi.get_layer(LAYER::ZONE, "a") == "hidden" && !mi.is_layer_visible("hidden"));
+    mi.edit_scene([](SceneBuilder& s) { s.rename("b", "ghosted"); });
+    mi.save_model(xml_after);
+    CHECK(read_binary(xml) == read_binary(xml_after));
+
+    // In the images of the cameras, which do not have the frames nor the trajectories
+    for (const LAYER& type : LAYER_ELEMENTS)
+        mi.set_layer(type, "a", "hidden");
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto clean = image();
+    mi.set_layer_visible("hidden", true);
+    const auto all = image();
+    CHECK(!same_colors(all, clean));
+    mi.set_layer_visible("default", false);  // it has nothing
+    CHECK(same_colors(image(), all));
+    mi.set_layer_visible("default", true);
+    for (const LAYER& type : {LAYER::ARROW, LAYER::TEXT, LAYER::ZONE, LAYER::GHOST, LAYER::POINT_CLOUD})
+    {
+        mi.set_layer_visible("hidden", false);
+        mi.set_layer(type, "a", "shown");
+        CHECK(!same_colors(image(), clean));
+        mi.set_layer_visible("shown", false);
+        CHECK(same_colors(image(), clean));
+        mi.set_layer_visible("shown", true);
+        mi.set_layer(type, "a", "hidden");
+        CHECK(same_colors(image(), clean));
+    }
+    // What was hidden on its own stays hidden
+    mi.set_layer_visible("hidden", true);
+    mi.set_zone_visible("a", false);
+    const auto without_zone = image();
+    CHECK(!same_colors(without_zone, all));
+    mi.set_layer_visible("hidden", false);
+    CHECK(!mi.is_zone_visible("a") && mi.is_arrow_visible("a"));  // the layer does not change them
+    mi.set_layer_visible("hidden", true);
+    CHECK(same_colors(image(), without_zone));
+    mi.set_zone_visible("a", true);
+    mi.stop_camera("cam");
+
+    // A recording has the layers of its elements, and the others keep their own
+    mi.set_layer_visible("hidden", false);
+    mi.start_state_recording(file);
+    for (int k = 0; k < 20; k++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    add_one_of_each(mi, "mine");
+    for (const LAYER& type : LAYER_ELEMENTS)
+        mi.set_layer(type, "mine", "hidden");
+    mi.load_state_recording(file);
+    mi.set_replay_time(0.01);
+    for (const LAYER& type : LAYER_ELEMENTS)
+    {
+        CHECK(mi.get_layer(type, "a") == "hidden" && mi.get_layer(type, "mine") == "hidden");
+        mi.set_layer(type, "a", "other");  // it does nothing: the recording has it
+        CHECK(mi.get_layer(type, "a") == "hidden");
+    }
+    CHECK((mi.get_layer_names() == Names{"default", "hidden", "shown"}));
+    {
+        // What was hidden while it was recorded can be seen
+        Simulator other(HEADLESS);
+        other.load_state_recording(file);
+        CHECK(!other.is_layer_visible("hidden"));
+        other.start_camera("cam", 200, true);
+        auto replayed = [&other]() { return wait_for_image(other, "cam", other.get_camera_image("cam").count + 2); };
+        CHECK(same_colors(replayed(), clean));
+        other.set_layer_visible("hidden", true);
+        CHECK(same_colors(replayed(), all));
+        other.set_replay_time(0.02);
+        CHECK(other.is_layer_visible("hidden") && same_colors(replayed(), all));
+    }
+    mi.end_replay();
+    for (const LAYER& type : LAYER_ELEMENTS)
+    {
+        mi.set_layer(type, "a", "other");
+        CHECK(mi.get_layer(type, "a") == "other");
+    }
+
+    // From another thread, while the simulation runs and a camera draws them
+    mi.start_camera("cam", 200);
+    mi.start_simulation();
+    std::thread other([&mi]() {
+        for (int k = 0; k < 300; k++)
+        {
+            mi.set_layer(LAYER_ELEMENTS[k % LAYER_ELEMENTS.size()], "a", "layer " + std::to_string(k % 5));
+            if (k % 7 == 0)
+                mi.remove_layer("layer " + std::to_string(k % 5));
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+    for (int k = 0; k < 300; k++)
+    {
+        mi.set_layer_visible("default", k % 2);
+        mi.get_layer_names();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    other.join();
+}
+
+// The changes of the Layers panel, which are undone and redone
+static void layer_changes()
+{
+    using Names = std::vector<std::string>;
+    using Action = LayerEdit::Action;
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_of_layers().build());
+    add_one_of_each(mi, "a");
+    mi.add_arrow("b", "top", TRAIL::SITE, 0.3*k_);
+    auto elements = [&mi]() {
+        LayerChange::Elements list;
+        for (const LAYER& type : LAYER_ELEMENTS)
+            list.push_back({type, "a", mi.get_layer(type, "a")});
+        for (const std::string& name : mi.get_arrow_names())
+            if (name != "a")
+                list.push_back({LAYER::ARROW, name, mi.get_layer(LAYER::ARROW, name)});
+        return list;
+    };
+    // What there is: the layers, whether they are shown, and what they have
+    auto state = [&]() {
+        std::string text;
+        for (const std::string& layer : mi.get_layer_names())
+            text += layer + (mi.is_layer_visible(layer) ? " shown\n" : " hidden\n");
+        for (const LayerElement& e : elements())
+            text += e.name + " " + e.layer + "\n";
+        return text;
+    };
+
+    // All the changes, undone and redone twice
+    const std::vector<LayerEdit> edits = {
+        {Action::ADD, "constraints"},
+        {Action::MOVE, "constraints", LAYER::ZONE, "a"},
+        {Action::MOVE, "constraints", LAYER::ARROW, "a"},
+        {Action::HIDE, "constraints"},
+        {Action::MOVE, "new", LAYER::ARROW, "a"},  // it creates the layer
+        {Action::MOVE, "new", LAYER::REFERENCE_FRAME, "a"},
+        {Action::REMOVE, "constraints"},           // it is hidden
+        {Action::REMOVE, "new"},
+        {Action::ADD, "empty"},
+        {Action::HIDE, "empty"},
+        {Action::REMOVE, "empty"},                 // without elements
+        {Action::HIDE, "default"},
+        {Action::SHOW, "default"}};
+    std::vector<LayerChange> changes;
+    std::vector<std::string> states = {state()};
+    for (const LayerEdit& edit : edits)
+    {
+        changes.emplace_back(edit).run(mi, elements());
+        states.push_back(state());
+        CHECK(states.back() != states[states.size() - 2]);
+    }
+    for (int repetition = 0; repetition < 2; repetition++)
+    {
+        for (std::size_t i = changes.size(); i-- > 0;)
+        {
+            changes[i].undo(mi, elements());
+            CHECK(state() == states[i]);
+        }
+        for (std::size_t i = 0; i < changes.size(); i++)
+        {
+            changes[i].redo(mi, elements());
+            CHECK(state() == states[i + 1]);
+        }
+    }
+    CHECK(changes[1].label() == "move a to the layer constraints" && changes[3].label() == "hide the layer constraints");
+    CHECK(LayerChange({Action::MOVE, "x", LAYER::TRAJECTORY, "gui:body:box", "box"}).label() == "move box to the layer x");
+
+    // What is not possible the first time
+    CHECK_THROWS(std::invalid_argument, LayerChange({Action::ADD, "default"}).run(mi, elements()));
+    CHECK_THROWS(std::runtime_error, LayerChange({Action::REMOVE, "unknown"}).run(mi, elements()));
+    CHECK_THROWS(std::runtime_error, LayerChange({Action::HIDE, "unknown"}).run(mi, elements()));
+    CHECK_THROWS(std::runtime_error, LayerChange({Action::MOVE, "x", LAYER::ZONE, "unknown"}).run(mi, elements()));
+    CHECK(mi.get_layer_names() == Names{"default"});
+
+    // The program removes or moves the elements and the layers meanwhile: nothing fails, and what it did stays
+    LayerChange move({Action::MOVE, "x", LAYER::ARROW, "b"});
+    move.run(mi, elements());
+    mi.set_layer(LAYER::ARROW, "b", "of the program");
+    mi.set_layer(LAYER::ZONE, "a", "x");
+    move.undo(mi, elements());
+    CHECK(mi.get_layer(LAYER::ARROW, "b") == "of the program" && mi.get_layer(LAYER::ZONE, "a") == "x");
+    move.redo(mi, elements());
+    CHECK(mi.get_layer(LAYER::ARROW, "b") == "x");
+    LayerChange remove({Action::REMOVE, "x"});
+    remove.run(mi, elements());
+    mi.remove_arrow("b");
+    remove.undo(mi, elements());
+    CHECK(mi.get_layer(LAYER::ZONE, "a") == "x");
+    move.undo(mi, elements());
+    move.redo(mi, elements());
+    CHECK(mi.get_layer(LAYER::ZONE, "a") == "x");
+    LayerChange hide({Action::HIDE, "x"});
+    hide.run(mi, elements());
+    mi.remove_layer("x");
+    hide.undo(mi, elements());
+    hide.redo(mi, elements());
+    remove.redo(mi, elements());
+    CHECK((mi.get_layer_names() == Names{"default", "of the program"}));
+}
+
+// A floor, two objects and a robot with an arm and a hand
+static SceneBuilder scene_with_bodies()
+{
+    RobotDescription robot;
+    robot.model.name = "robot.xml";
+    robot.model.xml = R"(<mujoco>
+      <worldbody>
+        <body name="base" pos="0 0 0.3">
+          <geom type="box" size="0.05 0.05 0.3"/>
+          <body name="arm" pos="0 0 0.3">
+            <joint name="shoulder" axis="0 1 0"/>
+            <geom type="capsule" size="0.03 0.1" pos="0 0 0.1"/>
+            <body pos="0 0 0.2">
+              <joint name="wrist" axis="0 1 0"/>
+              <geom type="capsule" size="0.02 0.05" pos="0 0 0.05"/>
+              <body name="hand" pos="0 0 0.1"><geom type="sphere" size="0.05"/><site name="tip" pos="0 0 0.05" size="0.02"/></body>
+            </body>
+          </body>
+        </body>
+      </worldbody>
+      <actuator><motor name="shoulder" joint="shoulder"/><motor name="wrist" joint="wrist"/></actuator>
+    </mujoco>)";
+    SceneBuilder scene("scene");
+    scene.add_floor();
+    scene.add_robot(robot, "r_", 1 + 0.5*E_*(-0.5*i_));
+    scene.add_box("box", 1 + 0.5*E_*(0.4*i_ + 0.5*k_), {0.1, 0.1, 0.1}, BODY::FREE);
+    scene.add_box("shelf", 1 + 0.5*E_*(0.4*i_ + 0.1*k_), {0.2, 0.2, 0.1});
+    scene.add_camera("cam", SceneBuilder::look_at(1.2*k_ - 2.5*j_, 0.4*k_), "", 50, 160, 120);
+    return scene;
+}
+
+// The layers of the bodies, which hang from others
+static void body_layers()
+{
+    using Names = std::vector<std::string>;
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.set_layer(LAYER::BODY, "box", "a"));  // no model
+    mi.load_model(scene_with_bodies().build());
+    auto layer = [&mi](const std::string& body) { return mi.get_layer(LAYER::BODY, body); };
+    CHECK(layer("box") == "default" && layer("r_hand") == "default");
+    CHECK_THROWS(std::invalid_argument, mi.set_layer(LAYER::BODY, "world", "a"));
+    CHECK_THROWS(std::invalid_argument, mi.get_layer(LAYER::BODY, "world"));
+    CHECK_THROWS(std::runtime_error, mi.set_layer(LAYER::BODY, "unknown", "a"));
+    CHECK_THROWS(std::invalid_argument, mi.set_layer(LAYER::BODY, "box", ""));
+    CHECK(mi.get_layer_names() == Names{"default"});
+
+    // A robot moves whole, except what has its own layer. There is a body without a name between the arm and the hand
+    mi.set_layer(LAYER::BODY, "r_base", "robots");
+    CHECK(layer("r_base") == "robots" && layer("r_arm") == "robots" && layer("r_hand") == "robots" && layer("box") == "default");
+    mi.set_layer(LAYER::BODY, "r_hand", "hands");
+    mi.set_layer(LAYER::BODY, "r_base", "others");
+    CHECK(layer("r_arm") == "others" && layer("r_hand") == "hands");
+    mi.set_layer(LAYER::BODY, "r_hand", "default");  // although it hangs from another layer
+    CHECK(layer("r_hand") == "default");
+    mi.set_layer(LAYER::BODY, "r_hand", "others");   // it follows the robot again
+    mi.set_layer(LAYER::BODY, "r_base", "robots");
+    CHECK(layer("r_hand") == "robots");
+    mi.set_layer(LAYER::BODY, "r_hand", "hands");
+    mi.remove_layer("robots");
+    CHECK(layer("r_arm") == "default" && layer("r_hand") == "hands");
+    mi.remove_layer("others");
+    mi.set_layer(LAYER::BODY, "r_base", "robots");
+    mi.remove_layer("hands");
+    CHECK(layer("r_hand") == "default");
+    mi.set_layer(LAYER::BODY, "r_hand", "hands");
+    mi.set_layer(LAYER::BODY, "r_hand", "default");
+    mi.remove_layer("robots");
+    mi.set_layer(LAYER::BODY, "r_base", "robots");
+    CHECK(layer("r_hand") == "robots");  // it follows the robot, since both were in the same layer
+    mi.remove_layer("robots");
+    mi.set_layer(LAYER::BODY, "r_hand", "hands");
+
+    // They follow the changes of the scene
+    mi.set_layer(LAYER::BODY, "box", "obstacles");
+    mi.set_layer(LAYER::BODY, "shelf", "furniture");
+    mi.set_layer_visible("obstacles", false);
+    mi.edit_scene([](SceneBuilder& s) {
+        s.rename("box", "crate");
+        s.rename("shelf", "box");
+    });
+    CHECK(layer("crate") == "obstacles" && layer("box") == "furniture" && layer("r_hand") == "hands");
+    std::string crate, robot, second;
+    mi.edit_scene([&](SceneBuilder& s) {
+        crate = s.duplicate("crate", 1 + 0.5*E_*(1.0*j_ + 0.5*k_));
+        second = s.duplicate(crate, 1 + 0.5*E_*(2.0*j_ + 0.5*k_));  // a copy of a copy
+        s.rename("crate", "old crate");
+    });
+    mi.edit_scene([&](SceneBuilder& s) { robot = s.duplicate("r_base", 1 + 0.5*E_*(1.0*j_ + 0.3*k_)); });
+    CHECK(layer(crate) == "obstacles" && layer(second) == "obstacles" && layer("old crate") == "obstacles");
+    CHECK(layer(robot) == "default" && layer("r_hand_2") == "hands");
+    CHECK(!mi.is_layer_visible("obstacles"));
+    mi.edit_scene([&](SceneBuilder& s) {
+        s.remove("old crate");
+        s.add_box("old crate", 1 + 0.5*E_*(3.0*j_ + 0.5*k_), {0.1, 0.1, 0.1});  // another one
+    });
+    CHECK(layer("old crate") == "default" && layer(crate) == "obstacles");
+    mi.edit_scene([](SceneBuilder& s) { s.set_body("box", BODY::FREE); });
+    CHECK(layer("box") == "furniture");
+
+    // Another model has its own ones: only the layers that have something else stay
+    mi.add_zone("z", "world", TRAIL::BODY, Simulator::ZONE::SPHERE, {0.2, 0, 0});
+    mi.set_layer(LAYER::ZONE, "z", "furniture");
+    mi.set_layer_visible("default", false);
+    mi.load_model(scene_with_bodies().build());
+    CHECK(layer("box") == "default" && layer("r_hand") == "default" && mi.is_layer_visible("default"));
+    const Names names = mi.get_layer_names();
+    CHECK(std::find(names.begin(), names.end(), "obstacles") == names.end());
+
+    // The physics is the same
+    auto fall = [&mi](const bool& flag) {
+        mi.reset_simulation();
+        mi.set_layer_visible("default", flag);
+        for (int k = 0; k < 300; k++)
+            mi.trigger_next_simulation_step();
+        return mi.get_body_pose("box");
+    };
+    CHECK((vec8(fall(true)) - vec8(fall(false))).norm() == 0);
+}
+
+// The layers in the file, which any program that uses MuJoCo can load
+static void body_layers_in_file()
+{
+    const TestDirectory folder("mujoco_stage_test_body_layers");
+    auto path = [&folder](const std::string& name) { return (folder.path / (name + ".xml")).string(); };
+    auto has_layers = [](const std::string& file) { return read_binary(file).find("mujoco_stage_") != std::string::npos; };
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_bodies().build());
+    mi.save_model(path("without"));
+    CHECK(!has_layers(path("without")));
+    // Those that no body has are not written
+    mi.add_layer("empty");
+    mi.set_layer_visible("empty", false);
+    mi.save_model(path("empty"));
+    CHECK(read_binary(path("empty")) == read_binary(path("without")));
+    mi.remove_layer("empty");
+
+    const std::string odd = " a;b %3B \"<&>'\" ñ: ";
+    mi.edit_scene([&](SceneBuilder& s) { s.add_box(odd, 1 + 0.5*E_*(1.0*j_ + 0.1*k_), {0.1, 0.1, 0.1}); });
+    mi.save_model(path("without"));
+    mi.set_layer(LAYER::BODY, "box", "obstacles");
+    mi.set_layer(LAYER::BODY, "shelf", "obstacles");
+    mi.set_layer(LAYER::BODY, odd, odd);
+    mi.set_layer(LAYER::BODY, "r_base", "robots");
+    mi.set_layer(LAYER::BODY, "r_hand", "default");
+    mi.set_layer_visible("obstacles", false);
+    mi.set_layer_visible(odd, false);
+    mi.save_model(path("with"));
+    CHECK(has_layers(path("with")));
+
+    auto check = [&](Simulator& sim) {
+        CHECK(sim.get_layer(LAYER::BODY, "box") == "obstacles" && sim.get_layer(LAYER::BODY, "shelf") == "obstacles");
+        CHECK(sim.get_layer(LAYER::BODY, "r_arm") == "robots" && sim.get_layer(LAYER::BODY, "r_hand") == "default");
+        CHECK(sim.get_layer(LAYER::BODY, odd) == odd);
+        CHECK(!sim.is_layer_visible("obstacles") && !sim.is_layer_visible(odd));
+        CHECK(sim.is_layer_visible("robots") && sim.is_layer_visible("default"));
+        CHECK(sim.get_layer_names().size() == 4);
+    };
+    {
+        Simulator other(HEADLESS);
+        other.load_model(path("with"));
+        check(other);
+        CHECK(other.get_messages().empty());
+        // Saved again, also after a change
+        other.save_model(path("again"));
+        CHECK(read_binary(path("again")) == read_binary(path("with")));
+        other.edit_scene([](SceneBuilder& s) { s.rename("box", "crate"); });
+        other.edit_scene([](SceneBuilder& s) { s.rename("crate", "box"); });
+        other.save_model(path("again"));
+        CHECK(read_binary(path("again")) == read_binary(path("with")));
+        // Without them, nothing is left in the file
+        for (const std::string& layer : {std::string("obstacles"), std::string("robots"), odd})
+            other.remove_layer(layer);
+        other.save_model(path("again"));
+        CHECK(!has_layers(path("again")));
+        other.set_layer_visible("default", false);
+        other.save_model(path("again"));
+        other.load_model(path("without"));
+        CHECK(other.is_layer_visible("default"));
+        other.load_model(path("again"));
+        CHECK(!other.is_layer_visible("default"));
+        // From memory
+        RobotDescription file;
+        file.model.name = "with.xml";
+        file.model.xml = read_binary(path("with"));
+        other.load_model(file.model);
+        check(other);
+    }
+
+    // MuJoCo alone: the same model and the same simulation
+    char error[1000] = "";
+    mjModel* models[2];
+    mjData* data[2];
+    for (int i = 0; i < 2; i++)
+    {
+        models[i] = mj_loadXML(path(i ? "with" : "without").c_str(), nullptr, error, sizeof(error));
+        CHECK(models[i] && !error[0]);
+        data[i] = mj_makeData(models[i]);
+        for (int k = 0; k < 300; k++)
+            mj_step(models[i], data[i]);
+    }
+    const mjModel *a = models[0], *b = models[1];
+    CHECK(a->ntext == 0 && b->ntext == 5);
+    CHECK(a->nbody == b->nbody && a->ngeom == b->ngeom && a->nq == b->nq && a->nu == b->nu && a->nmat == b->nmat);
+    CHECK(std::equal(a->geom_rgba, a->geom_rgba + 4*a->ngeom, b->geom_rgba));
+    CHECK(std::equal(data[0]->qpos, data[0]->qpos + a->nq, data[1]->qpos));
+    for (int i = 0; i < 2; i++)
+    {
+        mj_deleteData(data[i]);
+        mj_deleteModel(models[i]);
+    }
+
+    // What is not in the model is ignored, with a warning
+    std::string xml = read_binary(path("with"));
+    const std::string member = "body:box";
+    xml.replace(xml.find(member), member.size(), "body:gone; camera:cam");
+    std::ofstream(path("changed"), std::ios::binary) << xml;
+    Simulator changed(HEADLESS);
+    changed.load_model(path("changed"));
+    CHECK(changed.get_layer(LAYER::BODY, "box") == "default" && changed.get_layer(LAYER::BODY, "shelf") == "obstacles");
+    const auto messages = changed.get_messages();
+    CHECK(messages.size() == 1 && messages[0].text.find("gone") != std::string::npos
+          && messages[0].text.find("camera:cam") != std::string::npos);
+
+    // The layers of a file that is added to another scene stay there
+    RobotDescription robot;
+    robot.model.name = "robot.xml";
+    robot.model.xml = R"(<mujoco><custom><text name="mujoco_stage_layer:a" data="body:arm"/><text name="mine" data="b"/></custom>
+      <worldbody><body name="arm"><geom size="0.1"/></body></worldbody></mujoco>)";
+    SceneBuilder scene("scene");
+    scene.add_robot(robot, "r_");
+    changed.load_model(scene.build());
+    changed.save_model(path("added"));
+    CHECK(!has_layers(path("added")) && changed.get_layer(LAYER::BODY, "r_arm") == "default");
+
+    // A recording has them too
+    mi.start_state_recording((folder.path / "a.mjrec").string());
+    for (int k = 0; k < 10; k++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    mi.load_state_recording((folder.path / "a.mjrec").string());
+    check(mi);
+    changed.load_state_recording((folder.path / "a.mjrec").string());
+    check(changed);
+}
+
+// The changes of the Layers and Properties panels
+static void body_layer_changes()
+{
+    using Action = LayerEdit::Action;
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_bodies().build());
+    const std::vector<std::string> bodies = {"r_base", "r_arm", "r_hand", "box", "shelf"};  // the parents first
+    auto elements = [&]() {
+        LayerChange::Elements list;
+        for (const std::string& body : bodies)
+            list.push_back({LAYER::BODY, body, mi.get_layer(LAYER::BODY, body)});
+        return list;
+    };
+    auto state = [&]() {
+        std::string text;
+        for (const std::string& layer : mi.get_layer_names())
+            text += layer + (mi.is_layer_visible(layer) ? " shown\n" : " hidden\n");
+        for (const LayerElement& e : elements())
+            text += e.name + " " + e.layer + "\n";
+        return text;
+    };
+    const std::vector<LayerEdit> edits = {
+        {Action::MOVE, "robots", LAYER::BODY, "r_base"},
+        {Action::MOVE, "hands", LAYER::BODY, "r_hand"},
+        {Action::HIDE, "robots"},
+        {Action::MOVE, "robots", LAYER::BODY, "box"},
+        {Action::MOVE, "hands", LAYER::BODY, "r_base"},
+        {Action::MOVE, "default", LAYER::BODY, "r_hand"},
+        {Action::REMOVE, "hands"},
+        {Action::REMOVE, "robots"}};
+    std::vector<LayerChange> changes;
+    std::vector<std::string> states = {state()};
+    for (const LayerEdit& edit : edits)
+    {
+        changes.emplace_back(edit).run(mi, elements());
+        states.push_back(state());
+        CHECK(states.back() != states[states.size() - 2]);
+    }
+    for (int repetition = 0; repetition < 2; repetition++)
+    {
+        for (std::size_t i = changes.size(); i-- > 0;)
+        {
+            changes[i].undo(mi, elements());
+            CHECK(state() == states[i]);
+        }
+        for (std::size_t i = 0; i < changes.size(); i++)
+        {
+            changes[i].redo(mi, elements());
+            CHECK(state() == states[i + 1]);
+        }
+    }
+}
+
+// The cameras are part of the simulation: they see the hidden bodies
+static void body_layers_in_cameras()
+{
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_bodies().build());
+    mi.start_camera("cam", 200);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto all = image();
+    mi.set_layer(LAYER::BODY, "box", "hidden");
+    mi.set_layer(LAYER::BODY, "r_base", "hidden");
+    mi.set_layer_visible("hidden", false);
+    CHECK(same_colors(image(), all));
+}
+
+// The colors of an image in a file, which MuJoCo reads as a texture
+static std::vector<unsigned char> colors_of(const std::filesystem::path& file)
+{
+    mjSpec* spec = mj_makeSpec();
+    mjsTexture* texture = mjs_addTexture(spec, nullptr);
+    mjs_setName(texture->element, "image");
+    texture->type = mjTEXTURE_2D;
+    mjs_setString(texture->file, std::filesystem::absolute(file).string().c_str());
+    mjModel* m = mj_compile(spec, nullptr);
+    std::vector<unsigned char> colors;
+    if (m)
+        colors.assign(m->tex_data, m->tex_data + m->ntexdata);
+    mj_deleteModel(m);
+    mj_deleteSpec(spec);
+    CHECK(!colors.empty());
+    return colors;
+}
+
+static void body_layers_in_window()
+{
+    using MODE = Simulator::VIEW_MODE;
+    using OPTION = Simulator::VIEW_OPTION;
+    const std::filesystem::path folder = empty_folder("body_layers_in_window");
+    Simulator mi;
+    mi.set_gui_enabled(false);
+    // The scene without the robot, and with it. The size of the scene changes the images a bit, so it is the same
+    auto model = [](const bool& with_robot) {
+        SceneBuilder scene = scene_with_bodies();
+        if (!with_robot)
+            scene.remove("r_base");
+        Model m = scene.build();
+        m.xml.insert(m.xml.find('>', m.xml.find("<mujoco")) + 1, R"(<statistic center="0 0 0.5" extent="2" meansize="0.1" meanmass="1"/>)");
+        return m;
+    };
+    const Model with = model(true), without = model(false);
+    int count = 0;
+    auto shot = [&]() {
+        const std::filesystem::path file = folder / (std::to_string(count++) + ".png");
+        for (int i = 0; i < (mi.get_view_mode() == MODE::REALISTIC ? 2 : 1); i++)  // its shadows use the previous frame
+            mi.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
+        return colors_of(file);
+    };
+    // The realistic images have some noise, which changes from one to the next, and is in more pixels of a larger image (Retina)
+    auto same = [&mi](const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) {
+        if (mi.get_view_mode() != MODE::REALISTIC)
+            return a == b;
+        if (a.size() != b.size())
+            return false;
+        std::size_t others = 0;
+        for (std::size_t i = 0; i < a.size(); i++)
+            others += std::abs(a[i] - b[i]) > 8;
+        return others < a.size()/5000;
+    };
+    auto prepare = [&](const MODE& mode) {
+        mi.set_view_mode(mode);
+        Simulator::CameraView view;
+        view.target = 0.4*k_;
+        view.distance = 3;
+        view.azimuth = 220;  // the axes of the joints are seen
+        mi.set_camera_view(view);
+        shot();  // the first image of a scene can have other roundings
+    };
+    std::vector<MODE> modes = {MODE::NORMAL, MODE::DYNAMIC, MODE::COLLISION, MODE::WIREFRAME};
+    if (Simulator::is_renderer_available(RENDERER::FILAMENT))
+        modes.push_back(MODE::REALISTIC);
+    for (const MODE& mode : modes)
+    {
+        mi.load_model(without);
+        prepare(mode);
+        const auto clean = shot();
+        mi.load_model(with);
+        prepare(mode);
+        const auto all = shot();
+        CHECK(!same(all, clean));
+        mi.set_layer(LAYER::BODY, "r_base", "hidden");
+        CHECK(same(shot(), all));
+        mi.set_layer_visible("hidden", false);
+        CHECK(same(shot(), clean));
+        mi.set_layer_visible("hidden", true);
+        CHECK(same(shot(), all));
+        mi.set_layer(LAYER::BODY, "r_hand", "default");
+        mi.set_layer_visible("hidden", false);
+        const auto hand = shot();
+        CHECK(!same(hand, clean) && !same(hand, all));
+        mi.remove_layer("hidden");
+        CHECK(same(shot(), all));
+    }
+
+    // What is drawn on the bodies is hidden too. The size of the frames depends on the model: this one is always the same
+    prepare(MODE::NORMAL);
+    mi.set_layer(LAYER::BODY, "r_base", "hidden");
+    mi.set_layer_visible("hidden", false);
+    const auto clean = shot();
+    mi.add_harness("r_arm", -0.5*i_ + 1.5*k_, 0.1);
+    mi.add_center_of_mass("r_base", 0.05);
+    CHECK(same(shot(), clean));
+    mi.set_layer_visible("hidden", true);
+    CHECK(!same(shot(), clean));
+    mi.set_layer_visible("hidden", false);
+    for (const OPTION& option : {OPTION::JOINTS, OPTION::ACTUATORS})  // only the robot has them, and the free joint of the box
+    {
+        mi.set_layer(LAYER::BODY, "box", "hidden");
+        const auto none = shot();
+        mi.set_view_option(option, true);
+        CHECK(same(shot(), none));
+        mi.set_layer_visible("hidden", true);
+        const auto on = shot();
+        mi.set_view_option(option, false);
+        if (option == OPTION::JOINTS)
+            CHECK(!same(shot(), on));
+        mi.set_layer_visible("hidden", false);
+        CHECK(same(shot(), none));
+        mi.set_layer(LAYER::BODY, "box", "default");
+    }
+
+    // The view of the whole scene does not leave place for what is hidden
+    mi.set_layer_visible("hidden", true);
+    mi.fit_view("", 0);
+    const double distance = mi.get_camera_view().distance;
+    mi.set_layer_visible("hidden", false);
+    mi.fit_view("", 0);
+    CHECK(mi.get_camera_view().distance < 0.95*distance);
+
+    // Filament draws the window and the images of the cameras with the same scene, and the cameras see everything
+    if (modes.back() != MODE::REALISTIC)
+        return;
+    mi.set_image_renderer(RENDERER::FILAMENT);
+    mi.set_layer_visible("hidden", true);
+    mi.start_camera("cam", 30);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 3); };
+    // Without the noise
+    auto others = [](const Simulator::CameraImage& a, const Simulator::CameraImage& b) {
+        int count = 0;
+        for (std::size_t i = 0; i < a.rgb.size(); i++)
+            count += std::abs(a.rgb[i] - b.rgb[i]) > 8;
+        return count;
+    };
+    const auto seen = image();
+    mi.set_layer_visible("hidden", false);
+    for (const MODE& mode : {MODE::NORMAL, MODE::REALISTIC})
+    {
+        mi.set_view_mode(mode);
+        shot();
+        for (int i = 0; i < 5; i++)
+            CHECK(others(image(), seen) < 100);
+    }
+    mi.edit_scene([](SceneBuilder& s) { s.remove("r_base"); });
+    CHECK(others(image(), seen) > 500);
+}
+
+// The panel, while what it shows changes
+static void layers_panel_in_window()
+{
+    using PANEL = Simulator::PANEL;
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    Simulator mi;
+    mi.load_model(scene_of_layers().build());
+    CHECK(!mi.is_panel_visible(PANEL::LAYERS));
+    mi.set_panel_visible(PANEL::LAYERS, true);
+    CHECK(mi.is_panel_visible(PANEL::LAYERS));
+    show_for(mi, 0.1);  // nothing is drawn yet
+    add_one_of_each(mi, "a");
+    for (int i = 0; i < 1000; i++)
+        mi.add_arrow(std::to_string(i), "top", TRAIL::SITE, 0.001*i*k_);
+    mi.start_simulation();
+    for (int k = 0; k < 20; k++)
+    {
+        const std::string layer = "layer " + std::to_string(k % 3);
+        for (const LAYER& type : LAYER_ELEMENTS)
+            mi.set_layer(type, "a", layer);
+        mi.set_layer_visible(layer, k % 2);
+        show_for(mi, 0.02);
+        if (k % 5 == 4)
+            mi.remove_layer(layer);
+    }
+    CHECK(!mi.undo());  // only what the user changes can be undone
+    mi.set_panel_visible(PANEL::LAYERS, false);
+    show_for(mi, 0.05);
+    mi.set_panel_visible(PANEL::LAYERS, true);
+    mi.reset_panels();
+    CHECK(!mi.is_panel_visible(PANEL::LAYERS));
+    show_for(mi, 0.05);
+    CHECK(glfw_errors == 0);
+}
+
+// All the elements, also the frames and the trajectories, which the cameras do not have
+static void layers_in_window()
+{
+    const std::filesystem::path folder = empty_folder("layers_in_window");
+    Simulator mi;
+    mi.set_gui_enabled(false);
+    mi.load_model(scene_of_layers().build());
+    mi.fit_view("", 0);
+    int count = 0;
+    auto shot = [&]() {
+        const std::filesystem::path file = folder / (std::to_string(count++) + ".png");
+        mi.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
+        return read_binary(file);
+    };
+    shot();  // the first image of a scene can have other roundings
+    const std::string clean = shot();
+    add_one_of_each(mi, "a");
+    const std::string all = shot();
+    CHECK(all != clean);
+    for (const LAYER& type : LAYER_ELEMENTS)
+        mi.set_layer(type, "a", "hidden");
+    CHECK(shot() == all);
+    mi.set_layer_visible("hidden", false);
+    CHECK(shot() == clean);
+    for (const LAYER& type : LAYER_ELEMENTS)
+    {
+        mi.set_layer(type, "a", "shown");
+        CHECK(shot() != clean);
+        mi.set_layer_visible("shown", false);
+        CHECK(shot() == clean);
+        mi.set_layer_visible("shown", true);
+        mi.set_layer(type, "a", "hidden");
+    }
+    mi.remove_layer("hidden");
+    CHECK(shot() == all);
+}
+
 static void ghosts()
 {
     using Names = std::vector<std::string>;
@@ -8974,6 +9807,81 @@ static void change_objects()
     CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& s) { s.remove("ball", ELEMENT::CAMERA); }));
 }
 
+// Copies of several objects in the same edit. MuJoCo copies the keyframes of the scene with each one
+static void duplicate_several_objects()
+{
+    using Names = std::vector<std::string>;
+    const TestDirectory folder("mujoco_stage_test_duplicate_several_objects");
+    const std::string file = (folder.path / "scene.xml").string();
+    const Model model{"scene.xml", R"(<mujoco>
+      <worldbody>
+        <geom type="plane" size="5 5 0.1"/>
+        <body name="arm" pos="0 0 0.5"><geom size="0.05"/>
+          <body name="link" pos="0.1 0 0"><joint name="turn" axis="0 0 1"/><geom size="0.04"/></body></body>
+        <body name="ball" pos="1 0 0.5"><freejoint/><geom size="0.1"/></body>
+        <body name="wall" pos="2 0 0.5"><geom type="box" size="0.1 0.1 0.5"/></body>
+      </worldbody>
+      <actuator><position name="turn" joint="turn" kp="1"/><motor joint="turn"/></actuator>
+      <sensor><jointpos name="angle" joint="turn"/><actuatorfrc name="torque" actuator="turn"/></sensor>
+      <contact><exclude body1="arm" body2="link"/></contact>
+      <keyframe>
+        <key name="home" qpos="0.3 1 0 0.5 1 0 0 0" ctrl="0.3 0"/>
+        <key name="up" qpos="0.7 1 0 2 1 0 0 0" ctrl="0.7 0"/>
+        <key name="up_2" qpos="0.9 1 0 3 1 0 0 0" ctrl="0.9 0"/>
+      </keyframe>
+    </mujoco>)", {}};
+    auto place = [](const double& y) { return 1 + E_*0.5*(y*j_ + 0.5*k_); };
+    Simulator mi(HEADLESS);
+    mi.load_model(model);
+    mi.reset_simulation("up");
+    Names copies;
+    mi.edit_scene([&](SceneBuilder& s) {
+        double y = 1;
+        for (const std::string name : {"arm", "ball", "wall", "ball"})
+            copies.push_back(s.duplicate(name, place(y++)));
+    });
+    CHECK((copies == Names{"arm_2", "ball_2", "wall_2", "ball_3"}));
+    // And in the next one
+    mi.edit_scene([&](SceneBuilder& s) {
+        copies.push_back(s.duplicate("wall_2", place(5)));
+        copies.push_back(s.duplicate("arm", place(6)));
+    });
+    CHECK((copies == Names{"arm_2", "ball_2", "wall_2", "ball_3", "wall_3", "arm_3"}));
+    for (std::size_t i = 0; i < copies.size(); i++)
+        CHECK((mi.get_body_pose(copies[i]).translation() - (static_cast<double>(i + 1)*j_ + 0.5*k_)).q.norm() < 1e-9);
+    // The others keep their state
+    CHECK_NEAR(mi.get_base_pose("ball").translation().q(3), 2.0);
+    CHECK_NEAR(mi.get_joint_positions({"turn"})(0), 0.7);
+
+    // The keyframes of the scene are the same, without those of the copies
+    for (const auto& [name, position, height] : {std::tuple("home", 0.3, 0.5), std::tuple("up", 0.7, 2.0), std::tuple("up_2", 0.9, 3.0)})
+    {
+        mi.reset_simulation(name);
+        CHECK_NEAR(mi.get_joint_positions({"turn"})(0), position);
+        CHECK_NEAR(mi.get_base_pose("ball").translation().q(3), height);
+    }
+    mi.save_model(file);
+    char error[1000] = "";
+    mjModel* m = mj_loadXML(file.c_str(), nullptr, error, sizeof(error));
+    CHECK(m);
+    const int bodies = static_cast<int>(m->nbody), keyframes = static_cast<int>(m->nkey);
+    // Each arm has its own, once: the copies of the other objects do not add them again
+    const int actuators = static_cast<int>(m->nu), sensors = static_cast<int>(m->nsensor), excludes = static_cast<int>(m->nexclude);
+    const bool own = m->actuator_trnid[2*mj_name2id(m, mjOBJ_ACTUATOR, "turn_2")] == mj_name2id(m, mjOBJ_JOINT, "turn_2");
+    mj_deleteModel(m);
+    CHECK(bodies == 5 + 8 && keyframes == 3);
+    CHECK(actuators == 3*2 && sensors == 3*2 && excludes == 3);
+    CHECK(own);
+
+    // In the builder
+    SceneBuilder scene("scene");
+    scene.add_box("a", place(0), {0.1, 0.1, 0.1}, BODY::FREE);
+    scene.add_box("b", place(1), {0.1, 0.1, 0.1});
+    CHECK(scene.duplicate("a", place(2)) == "a_2" && scene.duplicate("b", place(3)) == "b_2");
+    mi.load_model(scene.build());
+    CHECK((mi.get_body_pose("b_2").translation() - (3*j_ + 0.5*k_)).q.norm() < 1e-9);
+}
+
 // MuJoCo leaves out, without an error, what does not fit in the scene of the window: it grows with the model
 static void large_scene_in_window()
 {
@@ -9387,6 +10295,158 @@ static void recordings_of_the_program()
     const std::string file = (folder.path / "a.mjrec").string();
     write_recording(file);
     check_recording(file);
+}
+
+// The layers of a recording, which change while it is recorded
+static void layers_in_recordings()
+{
+    using Names = std::vector<std::string>;
+    const TestDirectory folder("mujoco_stage_test_layers_in_recordings");
+    const std::string file = (folder.path / "a.mjrec").string(), plain = (folder.path / "plain.mjrec").string();
+    auto check = [](Simulator& sim, const int& k) {
+        CHECK(sim.get_layer(LAYER::BODY, "box") == "obstacles" && sim.get_layer(LAYER::BODY, "r_arm") == "robots");
+        CHECK(sim.get_layer(LAYER::BODY, "r_hand") == (k >= 40 ? "robots" : "hands"));
+        CHECK(sim.is_layer_visible("obstacles") == (k >= 20 && k < 60) && sim.is_layer_visible("default"));
+        CHECK(sim.get_layer(LAYER::ZONE, "limit") == (k >= 40 ? "default" : "constraints"));
+        CHECK(sim.get_layer(LAYER::TRAJECTORY, "path") == "constraints");
+        CHECK(sim.get_layer(LAYER::REFERENCE_FRAME, "x_d") == (k >= 20 ? "constraints" : "default"));
+        Names zones = {"limit"}, layers = {"constraints", "default", "empty", "obstacles", "robots"};
+        if (k >= 30)
+        {
+            zones = {"late", "limit"};
+            CHECK(sim.get_layer(LAYER::ZONE, "late") == "late ones" && !sim.is_layer_visible("late ones"));
+            layers.insert(layers.begin() + 3, "late ones");
+        }
+        if (k < 40)
+            layers.insert(layers.begin() + 3, "hands");
+        CHECK(sim.get_zone_names() == zones);
+        CHECK(sim.get_layer_names() == layers);
+    };
+
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_bodies().build());
+    mi.start_state_recording(plain);  // without layers
+    for (int k = 0; k < 10; k++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    mi.add_zone("limit", "box", TRAIL::BODY, Simulator::ZONE::SPHERE, {0.2, 0, 0});
+    mi.add_trajectory("path", {DQ(0), 1*i_, 1*j_});
+    mi.add_reference_frame("x_d");
+    mi.set_layer(LAYER::ZONE, "limit", "constraints");
+    mi.set_layer(LAYER::TRAJECTORY, "path", "constraints");
+    mi.set_layer(LAYER::BODY, "box", "obstacles");
+    mi.set_layer(LAYER::BODY, "r_base", "robots");
+    mi.set_layer(LAYER::BODY, "r_hand", "hands");
+    mi.set_layer_visible("obstacles", false);
+    mi.add_layer("empty");
+    mi.start_state_recording(file);
+    for (int k = 0; k < 80; k++)
+    {
+        if (k == 20)
+        {
+            mi.set_layer_visible("obstacles", true);
+            mi.set_layer(LAYER::REFERENCE_FRAME, "x_d", "constraints");
+        }
+        if (k == 30)
+        {
+            mi.add_zone("late", "box", TRAIL::BODY, Simulator::ZONE::SPHERE, {0.1, 0, 0});
+            mi.set_layer(LAYER::ZONE, "late", "late ones");
+            mi.set_layer_visible("late ones", false);
+        }
+        if (k == 40)
+        {
+            mi.remove_layer("hands");
+            mi.set_layer(LAYER::BODY, "r_hand", "robots");
+            mi.set_layer(LAYER::ZONE, "limit", "default");
+        }
+        if (k == 60)
+            mi.set_layer_visible("obstacles", false);
+        check(mi, k);
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+
+    const double timestep = 0.002;
+    auto replay = [&](Simulator& sim) {
+        sim.load_state_recording(file);
+        check(sim, 0);
+        for (int k = 1; k <= 79; k++)
+        {
+            sim.trigger_next_simulation_step();
+            check(sim, k);
+        }
+        for (const int k : {50, 10, 79, 0, 35, 25, 45, 5})
+        {
+            sim.set_replay_time(k*timestep);
+            check(sim, k);
+        }
+    };
+    {
+        Simulator other(HEADLESS);  // another program
+        replay(other);
+
+        // What was hidden in the simulation can be shown, and the other way around: it stays like that in the whole recording
+        other.set_replay_time(5*timestep);
+        CHECK(!other.is_layer_visible("obstacles"));
+        other.set_layer_visible("obstacles", true);
+        for (const int k : {6, 25, 65, 79, 0})
+        {
+            other.set_replay_time(k*timestep);
+            CHECK(other.is_layer_visible("obstacles"));
+        }
+        for (int k = 0; k < 79; k++)
+        {
+            other.trigger_next_simulation_step();
+            CHECK(other.is_layer_visible("obstacles"));
+            if (k == 32)
+                other.set_layer_visible("late ones", true);
+        }
+        other.set_replay_time(0);  // this one does not exist yet
+        CHECK(other.get_zone_names() == Names{"limit"});
+        other.set_replay_time(35*timestep);
+        CHECK(other.get_zone_names().size() == 2 && other.is_layer_visible("late ones"));
+        other.set_replay_time(25*timestep);
+        other.set_layer_visible("obstacles", false);
+        other.set_layer_visible("robots", false);
+        other.set_layer(LAYER::BODY, "shelf", "mine");
+        other.set_replay_time(45*timestep);
+        CHECK(!other.is_layer_visible("obstacles") && !other.is_layer_visible("robots"));
+        CHECK(other.get_layer(LAYER::BODY, "shelf") == "mine" && other.get_layer(LAYER::ZONE, "limit") == "default");
+        other.set_replay_time(0);
+        other.set_replay_time(25*timestep);
+        CHECK(!other.is_layer_visible("obstacles") && !other.is_layer_visible("robots"));
+
+        // The recording has something in this layer, so it stays, but not in the empty one
+        other.remove_layer("constraints");
+        CHECK(other.get_layer(LAYER::ZONE, "limit") == "constraints");
+        LayerChange change({LayerEdit::Action::REMOVE, "constraints"});
+        CHECK_THROWS(std::runtime_error, change.run(other, {}));
+        other.remove_layer("empty");
+        CHECK((other.get_layer_names() == Names{"constraints", "default", "hands", "mine", "obstacles", "robots"}));
+
+        // From this instant on, everything can be changed
+        other.end_replay();
+        CHECK(other.get_layer(LAYER::BODY, "r_hand") == "hands");
+        other.set_layer(LAYER::ZONE, "limit", "mine");
+        CHECK(other.get_layer(LAYER::ZONE, "limit") == "mine");
+        other.load_state_recording(file);
+        CHECK(other.get_layer(LAYER::BODY, "shelf") == "default" && other.get_layer(LAYER::ZONE, "limit") == "constraints");
+        CHECK(other.is_layer_visible("robots") && !other.is_layer_visible("obstacles"));
+
+        // Of one without layers
+        other.load_state_recording(plain);
+        CHECK(other.get_layer(LAYER::BODY, "box") == "default" && other.get_layer(LAYER::BODY, "r_hand") == "default");
+        CHECK(other.is_layer_visible("default"));
+    }
+    mi.set_layer(LAYER::BODY, "r_hand", "after");  // the same program, after other changes
+    mi.set_layer(LAYER::BODY, "r_hand", "robots");
+    mi.remove_layer("after");
+    mi.remove_layer("late ones");
+    replay(mi);
+
+    // The model of the recording does not have them: only one place
+    const std::string content = read_binary(file);
+    CHECK(content.find("LAYR") != std::string::npos && content.find("mujoco_stage_layer") == std::string::npos);
 }
 
 // The files of tests/recordings, written by other versions of the library: they must still work (see its README.md)
@@ -10494,6 +11554,32 @@ static void assistant_tips()
     shrunk.update(empty);
     CHECK(shrunk.tip().text.empty() && !shrunk.is_shrunk());
 
+    // It sleeps when nobody uses the window, and then it gives no tips. An error wakes it up, until it shrinks
+    Assistant sleepy;
+    Assistant::Situation alone;
+    alone.bodies = 1;
+    auto wait = [&](const double& seconds) {
+        for (const double end = alone.now + seconds; alone.now < end; alone.now += 0.1, alone.idle += 0.1)
+            sleepy.update(alone);
+    };
+    wait(Assistant::SLEEP - 1);
+    CHECK(!sleepy.is_asleep());
+    wait(2);
+    CHECK(sleepy.is_asleep());
+    alone.bodies = 0;
+    wait(60);
+    CHECK(sleepy.is_asleep() && sleepy.tip().text.empty() && sleepy.seen().empty());
+    sleepy.explain(unstable);
+    CHECK(!sleepy.is_asleep() && sleepy.tip().id == "unstable");
+    wait(11);
+    CHECK(sleepy.is_asleep() && sleepy.is_shrunk() && sleepy.tip().id == "unstable");
+    alone.idle = 0;  // the mouse moves
+    wait(0.1);
+    CHECK(!sleepy.is_asleep() && sleepy.is_shrunk());
+    sleepy.close();
+    wait(Assistant::WAIT + 1);
+    CHECK(!sleepy.is_asleep() && sleepy.tip().id == "empty_scene");
+
     // Those that the user asks for: first, about what they are doing. They are closed on their own too, and none is repeated before the others
     assistant.close();
     assistant.next();
@@ -10696,14 +11782,14 @@ static void assistant_in_window()
         CHECK(count("100% close to the wall") == 21);
         // The program can choose the capybara, and it changes with the same text
         for (const auto cappy : {Simulator::CAPPY::COFFEE, Simulator::CAPPY::TIPS, Simulator::CAPPY::NOTES, Simulator::CAPPY::WARNING,
-                                 Simulator::CAPPY::NEWTON})
+                                 Simulator::CAPPY::NEWTON, Simulator::CAPPY::CELEBRATING})
         {
             mi.show_assistant_message("The energy is conserved", Simulator::MESSAGE::INFO, cappy);
             show_for(mi, 0.1);
             CHECK(mi.get_assistant_tip() == "The energy is conserved");
             mi.close_assistant_tip();
         }
-        CHECK(count("The energy is conserved") == 5);
+        CHECK(count("The energy is conserved") == 6);
         CHECK(mi.get_messages().back().type == Simulator::MESSAGE::INFO);
         CHECK_THROWS(std::invalid_argument, mi.show_assistant_message("", Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON));
         // Those of the panel are not for it
@@ -10749,21 +11835,27 @@ static void assistant_in_window()
         Simulator mi;
         mi.set_editor_enabled(true);
         mi.load_model(model);
-        auto recommends = [&mi](const std::string& name) {
-            show_for(mi, 0.1);
-            bool found = false;
-            for (int i = 0; i < 25; i++)
+        // It knows the folders after the next frame, and the first one can be slow
+        auto recommends = [&mi](const std::string& name, const bool& wanted = true) {
+            for (int attempt = 0; attempt < 100; attempt++)
             {
-                mi.show_assistant_tip();
-                found = found || mi.get_assistant_tip().find(name) != std::string::npos;
+                show_for(mi, 0.1);
+                bool found = false;
+                for (int i = 0; i < 25; i++)
+                {
+                    mi.show_assistant_tip();
+                    found = found || mi.get_assistant_tip().find(name) != std::string::npos;
+                }
+                if (found == wanted)
+                    return true;
             }
-            return found;
+            return false;
         };
         CHECK(recommends("MuJoCo Menagerie") && recommends("mujoco_stage_assets") && recommends("documentation"));
         const std::string menagerie = (folder.path / "mujoco_menagerie").string();
         std::filesystem::create_directories(menagerie);
         mi.add_library_folder(menagerie);
-        CHECK(!recommends("MuJoCo Menagerie") && recommends("mujoco_stage_assets"));
+        CHECK(recommends("MuJoCo Menagerie", false) && recommends("mujoco_stage_assets"));
         mi.remove_library_folder(menagerie);
         CHECK(recommends("MuJoCo Menagerie"));
     }
@@ -11196,6 +12288,15 @@ int main(int argc, char** argv)
         {"arrows", arrows},
         {"texts", texts},
         {"zones", zones},
+        {"layers", layers},
+        {"layer_changes", layer_changes},
+        {"layers_in_window", layers_in_window},
+        {"body_layers", body_layers},
+        {"body_layers_in_file", body_layers_in_file},
+        {"body_layer_changes", body_layer_changes},
+        {"body_layers_in_cameras", body_layers_in_cameras},
+        {"body_layers_in_window", body_layers_in_window},
+        {"layers_panel_in_window", layers_panel_in_window},
         {"ghosts", ghosts},
         {"point_clouds", point_clouds},
         {"orthographic_camera_depth", orthographic_camera_depth},
@@ -11332,6 +12433,7 @@ int main(int argc, char** argv)
         {"record_and_replay", record_and_replay},
         {"recordings_of_files", recordings_of_files},
         {"recordings_of_the_program", recordings_of_the_program},
+        {"layers_in_recordings", layers_in_recordings},
         {"recordings_of_other_versions", recordings_of_other_versions},
         {"recordings_say_their_version", recordings_say_their_version},
         {"replay_in_real_time", replay_in_real_time},
@@ -11354,6 +12456,7 @@ int main(int argc, char** argv)
         {"timesteps", timesteps},
         {"messages", messages},
         {"change_objects", change_objects},
+        {"duplicate_several_objects", duplicate_several_objects},
         {"large_scene_in_window", large_scene_in_window},
         {"window_functions_without_window", window_functions_without_window},
         {"gui_functions_in_window", gui_functions_in_window},

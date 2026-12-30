@@ -42,7 +42,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(mujoco_stage
-        VERSION 2.9.0
+        VERSION 2.11.0
         DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
         HOMEPAGE_URL "https://github.com/juanjqo/mujoco_stage"
         LANGUAGES CXX)
@@ -83,6 +83,7 @@ include(GNUInstallDirs)
 #---------------------------------------------------------------------------------------------------
 add_library(${PROJECT_NAME}
     src/Assistant.cpp
+    src/BodyLayers.cpp
     src/Simulator.cpp
     src/SceneBuilder.cpp
     src/Cameras.cpp

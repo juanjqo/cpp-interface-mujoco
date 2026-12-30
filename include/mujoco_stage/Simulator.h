@@ -222,6 +222,21 @@ public:
     };
 
     /**
+     * @brief What can be in a layer (see set_layer()): the bodies of the model, and the elements that are only drawn.
+     */
+    enum class LAYER_ELEMENT
+    {
+        REFERENCE_FRAME,
+        TRAJECTORY,  ///< also the trails
+        ARROW,
+        TEXT,
+        ZONE,
+        GHOST,
+        POINT_CLOUD,
+        BODY         ///< an object or a robot: the body and what hangs from it
+    };
+
+    /**
      * @brief The point of view of the window (see set_camera_view()): it looks at a point from a distance.
      */
     struct CameraView
@@ -249,7 +264,8 @@ public:
         LIBRARY,  ///< the objects of SceneBuilder::add_asset() the models of add_library_folder() and the robots of
                   ///< add_library_robot(), with an image. Only an editor shows it at first
         PHYSICS,  ///< the integrator and the timestep of the model. Only an editor has it (see set_editor_enabled())
-        ASSISTANT  ///< Cappy, a capybara over the 3D view that gives tips and explains errors. Only an editor shows it at first
+        ASSISTANT,  ///< Cappy, a capybara over the 3D view that gives tips and explains errors. Only an editor shows it at first
+        LAYERS  ///< the layers of set_layer(), to show and hide them. It is not shown at first
     };
 
     /**
@@ -271,7 +287,8 @@ public:
         TIPS,     ///< with a sign that says TIPS
         NOTES,    ///< with a notebook
         WARNING,  ///< with a warning sign
-        NEWTON    ///< dressed as Isaac Newton: about physics
+        NEWTON,   ///< dressed as Isaac Newton: about physics
+        CELEBRATING  ///< with its arms up, and confetti: for good news
     };
 
     /**
@@ -929,6 +946,16 @@ public:
     bool is_point_cloud_visible(const std::string& name) const;
     void remove_point_cloud(const std::string& name);
     std::vector<std::string> get_point_cloud_names() const;
+    // Layers: to show or hide many elements at once, e.g., all the zones that show the constraints, or all the obstacles. Each
+    // element is in one layer: "default", until set_layer() moves it to another one, which is created if it does not exist. They only
+    // change the view: a hidden body still collides. save_model() writes those of the bodies
+    void set_layer(const LAYER_ELEMENT& type, const std::string& name, const std::string& layer);
+    std::string get_layer(const LAYER_ELEMENT& type, const std::string& name) const;
+    void add_layer(const std::string& layer);  // an empty one: it is not necessary before set_layer()
+    void set_layer_visible(const std::string& layer, const bool& flag);
+    bool is_layer_visible(const std::string& layer) const;
+    void remove_layer(const std::string& layer);  // what it has goes to "default"
+    std::vector<std::string> get_layer_names() const;
     // Whether the images of the cameras have the arrows, the texts, the zones, the ghosts and the point clouds (the default). The
     // depth never does
     void set_annotations_in_cameras(const bool& flag);
