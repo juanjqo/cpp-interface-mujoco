@@ -242,6 +242,9 @@ it can be selected in the Scene panel.
 All these changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies are saved with the scene. The changes that the
 program makes cannot be undone.
 
+In a [replay](simulation.md#record-and-replay-a-simulation), the eye also shows what was hidden during the simulation. What the recording
+draws stays in its layers.
+
 From the code, after `load_model()`:
 
 ```cpp

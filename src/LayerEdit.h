@@ -87,6 +87,8 @@ public:
         case Action::REMOVE:
             was_visible_ = sim.is_layer_visible(layer);
             sim.remove_layer(layer);
+            if (_exists(sim, layer))
+                throw std::runtime_error("The layer \"" + layer + "\" has elements of the recording that is replayed.");
             before_ = elements;
             break;
         case Action::SHOW:
@@ -100,7 +102,7 @@ public:
             before_ = elements;
             sim.set_layer(edit_.type, edit_.name, layer);
             if (sim.get_layer(edit_.type, edit_.name) != layer)
-                throw std::runtime_error("\"" + edit_.name + "\" is of the recording that is replayed, which does not have layers.");
+                throw std::runtime_error("\"" + edit_.name + "\" is of the recording that is replayed, which has its layer.");
             break;
         }
     }

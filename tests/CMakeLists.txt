@@ -219,6 +219,7 @@ set(TESTS
     record_and_replay
     recordings_of_files
     recordings_of_the_program
+    layers_in_recordings
     recordings_of_other_versions
     recordings_say_their_version
     replay_in_real_time

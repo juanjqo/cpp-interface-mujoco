@@ -482,6 +482,9 @@ public:
     std::atomic<long> drawings_version_{0}, frame_poses_version_{0};
     long recorded_drawings_ = -1, recorded_frame_poses_ = -1, recorded_smokes_ = -1, recorded_vectors_ = -1, recorded_words_ = -1,
          recorded_looks_ = -1, recorded_postures_ = -1, recorded_points_version_ = -1;  // their versions
+    std::atomic<long> layers_version_{0};  // the layers, or what they have, changed
+    std::array<long, 3> recorded_layers_version_{-1, -1, -1};  // with those of what can be added to them
+    std::vector<char> recorded_layers_;
     std::map<std::string, long> recorded_points_;  // the id of those of each cloud that were recorded last
 
     // The recording that is replayed instead of simulating (load_state_recording()). The main thread changes the pointer,
@@ -496,6 +499,16 @@ public:
     int replay_words_ = -1;            // and with what the texts say
     int replay_looks_ = -1;            // and with the sizes and the colors of the zones
     int replay_postures_ = -1;         // and with the joints, the poses and the colors of the ghosts
+    // The layers of the recording at the step that is shown, and before it. The view can have others, that the user changed.
+    struct RecordedLayers
+    {
+        std::map<std::string, bool> visible;                               // all of them
+        std::map<std::pair<LAYER_ELEMENT, std::string>, std::string> drawn;  // those that are not in the default one
+        BodyLayers::Given bodies;
+    };
+    int replay_layers_index_ = -1;     // the ones shown
+    RecordedLayers replay_layers_;
+    std::optional<RecordedLayers> replay_layers_before_;  // until _finish_replay_layers()
     std::vector<std::string> replay_arrows_, replay_texts_, replay_zones_, replay_ghosts_;  // those of replay_smokes_, in the order of what changes
     std::atomic<bool> replay_has_particles_{false};
     steady_clock::time_point last_replay_history_;
@@ -3718,6 +3731,18 @@ public:
         return any ? hidden : HiddenBodies();
     }
 
+    // Removes those of some layers that have nothing. The locks are those of _layer_elements()
+    void _remove_unused_layers(std::set<std::string> layers)
+    {
+        layers.erase(Layers::DEFAULT);
+        if (layers.empty())
+            return;
+        for (const LayerElement& element : _layer_elements())
+            layers.erase(element.layer);
+        for (const std::string& layer : layers)
+            layers_.remove(layer);
+    }
+
     /**
      * @brief _load_body_layers takes the layers that the file of a new model has, instead of those of the bodies of the previous one.
      */
@@ -3727,11 +3752,7 @@ public:
         for (const auto& [body, layer] : body_layers_.given())
             unused.insert(layer);
         body_layers_.assign({});
-        for (const LayerElement& element : _layer_elements())
-            unused.erase(element.layer);
-        unused.erase(Layers::DEFAULT);
-        for (const std::string& layer : unused)
-            layers_.remove(layer);
+        _remove_unused_layers(std::move(unused));
 
         SavedLayers saved = read_layers(texts);
         std::set<std::string> layers = {Layers::DEFAULT};
@@ -3779,7 +3800,7 @@ public:
         return write_layers(saved);
     }
 
-    // Everything that is in the layers. The caller must hold viewer_mutex_, or be the main thread.
+    // Everything that is in the layers. The caller must hold viewer_mutex_ or physics_mutex_, or be the main thread.
     std::vector<LayerElement> _layer_elements()
     {
         std::vector<LayerElement> elements;
@@ -3797,6 +3818,15 @@ public:
                     element.listed = m_->body_parentid[b] == 0 || given.count(name) > 0;
                 }
         }
+        for (LayerElement& element : _drawn_layer_elements())
+            elements.push_back(std::move(element));
+        return elements;
+    }
+
+    // Those that are only drawn. From any thread.
+    std::vector<LayerElement> _drawn_layer_elements()
+    {
+        std::vector<LayerElement> elements;
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             for (const auto& [name, frame] : reference_frames_)
@@ -6626,6 +6656,8 @@ public:
         recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = recorded_vectors_ = recorded_words_ = recorded_looks_ = recorded_postures_
             = recorded_points_version_ = -1;
         recorded_points_.clear();
+        recorded_layers_version_.fill(-1);
+        recorded_layers_.clear();
         std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
         state_recorder_ = std::move(recorder);
         state_recording_error_.clear();
@@ -6761,6 +6793,7 @@ public:
      */
     void _record_drawings()
     {
+        _record_layers();
         const long smokes_version = particles_.version(), vectors_version = particles_.vectors_version(),
                    words_version = particles_.words_version(), looks_version = particles_.looks_version(),
                    postures_version = particles_.postures_version(), points_version = particles_.points_version();
@@ -7028,6 +7061,44 @@ public:
         }
     }
 
+    /**
+     * @brief _record_layers records all the layers and what they have, if something changed. The caller must hold physics_mutex_, and
+     *        there must be a recorder.
+     */
+    void _record_layers()
+    {
+        // What the program adds or removes can change them too
+        const std::array<long, 3> version = {layers_version_, particles_.version(), drawings_version_};
+        if (recorded_layers_version_ == version)
+            return;
+        recorded_layers_version_ = version;
+        ByteWriter w;
+        const std::map<std::string, bool> layers = layers_.all();
+        w.value(static_cast<std::uint64_t>(layers.size()));
+        for (const auto& [layer, visible] : layers)
+        {
+            w.text(layer);
+            w.value(static_cast<std::uint8_t>(visible));
+        }
+        std::vector<LayerElement> elements;
+        for (LayerElement& element : _drawn_layer_elements())
+            if (element.layer != Layers::DEFAULT && !(element.type == LAYER_ELEMENT::TRAJECTORY && is_gui_trail(element.name)))
+                elements.push_back(std::move(element));
+        for (const auto& [body, layer] : body_layers_.given())
+            elements.push_back({LAYER_ELEMENT::BODY, body, layer});
+        w.value(static_cast<std::uint64_t>(elements.size()));
+        for (const LayerElement& element : elements)
+        {
+            w.value(static_cast<std::int32_t>(element.type));
+            w.text(element.name);
+            w.text(element.layer);
+        }
+        if (w.bytes == recorded_layers_)
+            return;
+        recorded_layers_ = w.bytes;
+        state_recorder_->add_layers(std::move(w.bytes));
+    }
+
     // A value of the program, for the Plots panel and for the recording
     void _plot(const std::string& name, const double& time, const double* values, const std::size_t& n)
     {
@@ -7091,6 +7162,8 @@ public:
             }
         }
         replay_smokes_ = -2;  // none was applied yet
+        replay_layers_index_ = -1;
+        layers_.set_replay(true);
         replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;
         replay_ = std::move(recording);
         replay_layout_ = std::make_unique<RowLayout>(m_);
@@ -7117,6 +7190,10 @@ public:
         replay_data_ = nullptr;
         replay_step_ = replay_steps_ = 0;
         replay_drawings_ = replay_smokes_ = replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;
+        layers_.set_replay(false);
+        replay_layers_index_ = -1;
+        replay_layers_ = RecordedLayers();
+        replay_layers_before_.reset();
         replay_has_particles_ = false;
         std::lock_guard<std::mutex> lock(replay_names_mutex_);
         replay_names_ = ReplayNames();
@@ -7207,6 +7284,7 @@ public:
         mju_zero(d_->xfrc_applied, 6 * m_->nbody);  // they are of the step, as in _remove_wrenches()
         _finish_step();
         replay_step_++;
+        _apply_replay_layers(replay_step_);
         _apply_replay_drawings(replay_step_);
         _apply_replay_smokes(replay_step_);
         _apply_replay_vectors(replay_step_);
@@ -7214,6 +7292,7 @@ public:
         _apply_replay_looks(replay_step_);
         _apply_replay_postures(replay_step_);
         _apply_replay_points(replay_step_);
+        _finish_replay_layers();
         _apply_replay_events(replay_step_, true);
     }
 
@@ -7221,6 +7300,91 @@ public:
     double _replay_time(const long& step)
     {
         return step < replay_steps_ ? replay_->row(step)[0] : replay_->row(replay_steps_ - 1)[0] + replay_timestep_;
+    }
+
+    /**
+     * @brief _apply_replay_layers shows and hides the layers as they were after some steps. What the user shows or hides
+     *        during the replay stays like that, whatever the recording does with it. The elements that are added next are already in
+     *        their layers, and _finish_replay_layers() moves the others. The caller must hold physics_mutex_.
+     */
+    void _apply_replay_layers(const long& step)
+    {
+        const int index = replay_->layers_index(step);
+        if (index < 0 || index == replay_layers_index_)
+            return;
+        const bool is_first = replay_layers_index_ < 0;
+        replay_layers_index_ = index;
+        replay_layers_before_ = std::exchange(replay_layers_, RecordedLayers());
+        const std::vector<char> bytes = replay_->layers(index);
+        ByteReader r(bytes);
+        for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
+        {
+            const std::string layer = r.text();
+            replay_layers_.visible[layer] = r.value<std::uint8_t>() != 0;
+        }
+        for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
+        {
+            const LAYER_ELEMENT type = static_cast<LAYER_ELEMENT>(r.value<std::int32_t>());
+            const std::string name = r.text(), layer = r.text();
+            if (type == LAYER_ELEMENT::BODY)
+                replay_layers_.bodies[name] = layer;
+            else
+                replay_layers_.drawn[{type, name}] = layer;
+        }
+        for (const auto& [layer, visible] : replay_layers_.visible)
+            if (const auto before = replay_layers_before_->visible.find(layer);
+                before == replay_layers_before_->visible.end() || before->second != visible)
+                layers_.replay(layer, visible);
+        if (is_first)
+            body_layers_.assign(replay_layers_.bodies);  // instead of those that the bodies have now
+    }
+
+    /**
+     * @brief _finish_replay_layers moves what changed of layer in the last _apply_replay_layers(), and removes the layers that the
+     *        recording does not have any more. The caller must hold physics_mutex_.
+     */
+    void _finish_replay_layers()
+    {
+        if (!replay_layers_before_)
+            return;
+        const RecordedLayers before = std::move(*replay_layers_before_);
+        replay_layers_before_.reset();
+        for (const LayerElement& element : _drawn_layer_elements())
+            if (_is_replayed(_replay_names(element.type), element.name))
+                if (const std::string layer = _replay_layer(element.type, element.name); layer != element.layer)
+                    _change_layer(element.type, element.name, "", [&layer](std::string& current) { current = layer; });
+
+        BodyLayers::Given bodies = body_layers_.given();
+        for (const auto& [body, layer] : before.bodies)
+            if (!replay_layers_.bodies.count(body))
+                bodies.erase(body);
+        for (const auto& [body, layer] : replay_layers_.bodies)
+            if (const auto it = before.bodies.find(body); it == before.bodies.end() || it->second != layer)
+            {
+                bodies[body] = layer;
+                layers_.add(layer);
+            }
+        body_layers_.assign(bodies);
+
+        std::set<std::string> removed;
+        for (const auto& [layer, visible] : before.visible)
+            if (!replay_layers_.visible.count(layer))
+                removed.insert(layer);
+        _remove_unused_layers(std::move(removed));
+    }
+
+    // The layer that an element has in the recording
+    std::string _replay_layer(const LAYER_ELEMENT& type, const std::string& name)
+    {
+        const auto it = replay_layers_.drawn.find({type, name});
+        if (it == replay_layers_.drawn.end())
+            return Layers::DEFAULT;
+        if (!layers_.exists(it->second))  // the user removed it when it was empty
+        {
+            const auto visible = replay_layers_.visible.find(it->second);
+            layers_.replay(it->second, visible == replay_layers_.visible.end() || visible->second);
+        }
+        return it->second;
     }
 
     /**
@@ -7246,7 +7410,16 @@ public:
             cloud_names = replay_names_.clouds;
             flame_names = replay_names_.flames;
         }
-        const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames] = _read_smokes(*replay_, index);
+        auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames] = _read_smokes(*replay_, index);
+        auto set_layers = [this](const LAYER_ELEMENT& type, auto& elements) {
+            for (auto& [name, element] : elements)
+                element.layer = _replay_layer(type, name);
+        };
+        set_layers(LAYER_ELEMENT::ARROW, arrows);
+        set_layers(LAYER_ELEMENT::TEXT, texts);
+        set_layers(LAYER_ELEMENT::ZONE, zones);
+        set_layers(LAYER_ELEMENT::GHOST, ghosts);
+        set_layers(LAYER_ELEMENT::POINT_CLOUD, clouds);
         particles_.replace_smokes(smoke_names, smokes);
         particles_.replace_lasers(laser_names, lasers);
         particles_.replace_arrows(arrow_names, arrows);
@@ -7614,8 +7787,7 @@ public:
                 const std::string name = r.text();
                 now.frames.insert(name);
                 ReferenceFrame& frame = reference_frames_[name];
-                if (!before.frames.count(name))
-                    frame.layer = Layers::DEFAULT;  // as everything else of the recording
+                frame.layer = _replay_layer(LAYER_ELEMENT::REFERENCE_FRAME, name);
                 frame.axis_length = r.value<double>();
                 frame.axis_width = r.value<double>();
                 frame.opacity = r.value<float>();
@@ -7632,6 +7804,7 @@ public:
                 const std::string name = r.text();
                 now.trajectories.insert(name);
                 Trajectory t;
+                t.layer = _replay_layer(LAYER_ELEMENT::TRAJECTORY, name);
                 t.rgba = r.value<std::array<float, 4>>();
                 t.line_width = r.value<float>();
                 t.hidden = r.value<std::uint8_t>() != 0;
@@ -7686,6 +7859,7 @@ public:
     void _show_replay(const long& step, const bool& with_history)
     {
         const MessageScope scope(messages_, true);
+        _apply_replay_layers(step);
         _apply_replay_drawings(step);
         if (with_history)
             _replay_history(step);
@@ -7695,6 +7869,7 @@ public:
         _apply_replay_looks(step);
         _apply_replay_postures(step);
         _apply_replay_points(step);
+        _finish_replay_layers();
         _apply_replay_row(d_, replay_->row(std::max(0L, step - 1)));
         messages_.set_simulation_time(d_->time);
         if (step > 0)
@@ -11670,7 +11845,10 @@ std::vector<std::string> Simulator::get_point_cloud_names() const
  * shown.
  *
  * The layers only change the view: a hidden body is simulated, and collides. save_model() writes the layers of the bodies as custom
- * texts of the model, which any program that uses MuJoCo ignores, and load_model() reads them. The recordings do not have the layers.
+ * texts of the model, which any program that uses MuJoCo ignores, and load_model() reads them.
+ *
+ * The recordings of start_state_recording() have the layers of everything, and their changes. In a replay, what the recording draws stays
+ * in its layers: this does nothing with it.
  *
  * Example usage:
  * @code
@@ -11692,6 +11870,7 @@ void Simulator::set_layer(const LAYER_ELEMENT& type, const std::string& name, co
         return;
     impl_->_change_layer(type, name, function_name, [&layer](std::string& current) { current = layer; });
     impl_->layers_.add(layer);
+    impl_->layers_version_++;
 }
 
 /**
@@ -11716,6 +11895,7 @@ void Simulator::add_layer(const std::string& layer)
         throw std::invalid_argument(function_name + ". The name of the layer cannot be empty.");
     if (!impl_->layers_.add(layer))
         throw std::invalid_argument(function_name + ". The layer \"" + layer + "\" already exists.");
+    impl_->layers_version_++;
 }
 
 /**
@@ -11725,12 +11905,16 @@ void Simulator::add_layer(const std::string& layer)
  * when its layer is shown again. The elements of a hidden layer are not in the images of the cameras either, except its bodies: the
  * cameras are part of the simulation, and see what is there.
  *
+ * A recording has everything, also what was hidden, so this can show it in the replay (see load_state_recording()). What is shown or
+ * hidden during the replay stays like that until its end, although the layer was shown or hidden later in the simulation.
+ *
  * @throws std::runtime_error if the layer does not exist.
  */
 void Simulator::set_layer_visible(const std::string& layer, const bool& flag)
 {
     if (!impl_->layers_.set_visible(layer, flag))
         throw std::runtime_error(error_msg_layout_ + "set_layer_visible. The layer \"" + layer + "\" does not exist.");
+    impl_->layers_version_++;
 }
 
 /**
@@ -11744,7 +11928,8 @@ bool Simulator::is_layer_visible(const std::string& layer) const
 }
 
 /**
- * @brief Remove a layer. Its elements are not removed: they go to the layer "default".
+ * @brief Remove a layer. Its elements are not removed: they go to the layer "default". In a replay, it does nothing if the layer has
+ *        something that the recording draws.
  * @throws std::invalid_argument if it is the layer "default".
  * @throws std::runtime_error if the layer does not exist.
  */
@@ -11755,6 +11940,10 @@ void Simulator::remove_layer(const std::string& layer)
         throw std::invalid_argument(function_name + ". The layer \"" + layer + "\" cannot be removed.");
     if (!impl_->layers_.exists(layer))
         throw std::runtime_error(function_name + ". The layer \"" + layer + "\" does not exist.");
+    if (impl_->replaying_)
+        for (const LayerElement& element : impl_->_drawn_layer_elements())
+            if (element.layer == layer && impl_->_is_replayed(Impl::_replay_names(element.type), element.name))
+                return;
     impl_->body_layers_.empty_layer(impl_->m_, layer);
     impl_->particles_.empty_layer(layer);
     {
@@ -11771,6 +11960,7 @@ void Simulator::remove_layer(const std::string& layer)
         });
     }
     impl_->layers_.remove(layer);
+    impl_->layers_version_++;
 }
 
 /**
@@ -12470,7 +12660,7 @@ void Simulator::set_state(const SimulationState& state)
  *
  * The file has the model, with its meshes and textures, so it can be opened in another computer; the state and the commands
  * of each step; and what the program gives: the signals of plot(), the messages of log_message(), the reference frames, the
- * trajectories and the harnesses. For a video of the window, see start_recording().
+ * trajectories, the harnesses and the layers (see set_layer()). For a video of the window, see start_recording().
  *
  * It works in the two ways to run the simulation, also if it is already running. Each step only copies its values in memory,
  * and another thread writes them. In real time, if the disk cannot keep up for about 10 s, the steps that do not fit are not

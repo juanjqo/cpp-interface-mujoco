@@ -7199,7 +7199,8 @@ static void layers()
     mi.set_zone_visible("a", true);
     mi.stop_camera("cam");
 
-    // A recording does not have the layers: its elements are in the default one, and the others keep their own
+    // A recording has the layers of its elements, and the others keep their own
+    mi.set_layer_visible("hidden", false);
     mi.start_state_recording(file);
     for (int k = 0; k < 20; k++)
         mi.trigger_next_simulation_step();
@@ -7211,11 +7212,24 @@ static void layers()
     mi.set_replay_time(0.01);
     for (const LAYER& type : LAYER_ELEMENTS)
     {
-        CHECK(mi.get_layer(type, "a") == "default" && mi.get_layer(type, "mine") == "hidden");
+        CHECK(mi.get_layer(type, "a") == "hidden" && mi.get_layer(type, "mine") == "hidden");
         mi.set_layer(type, "a", "other");  // it does nothing: the recording has it
-        CHECK(mi.get_layer(type, "a") == "default");
+        CHECK(mi.get_layer(type, "a") == "hidden");
     }
     CHECK((mi.get_layer_names() == Names{"default", "hidden", "shown"}));
+    {
+        // What was hidden while it was recorded can be seen
+        Simulator other(HEADLESS);
+        other.load_state_recording(file);
+        CHECK(!other.is_layer_visible("hidden"));
+        other.start_camera("cam", 200, true);
+        auto replayed = [&other]() { return wait_for_image(other, "cam", other.get_camera_image("cam").count + 2); };
+        CHECK(same_colors(replayed(), clean));
+        other.set_layer_visible("hidden", true);
+        CHECK(same_colors(replayed(), all));
+        other.set_replay_time(0.02);
+        CHECK(other.is_layer_visible("hidden") && same_colors(replayed(), all));
+    }
     mi.end_replay();
     for (const LAYER& type : LAYER_ELEMENTS)
     {
@@ -7578,15 +7592,15 @@ static void body_layers_in_file()
     changed.save_model(path("added"));
     CHECK(!has_layers(path("added")) && changed.get_layer(LAYER::BODY, "r_arm") == "default");
 
-    // Neither those of a recording, for now
+    // A recording has them too
     mi.start_state_recording((folder.path / "a.mjrec").string());
     for (int k = 0; k < 10; k++)
         mi.trigger_next_simulation_step();
     mi.stop_state_recording();
     mi.load_state_recording((folder.path / "a.mjrec").string());
-    check(mi);  // the same model: what is seen stays
+    check(mi);
     changed.load_state_recording((folder.path / "a.mjrec").string());
-    CHECK(changed.get_layer(LAYER::BODY, "box") == "default" && changed.is_layer_visible("default"));
+    check(changed);
 }
 
 // The changes of the Layers and Properties panels
@@ -10281,6 +10295,158 @@ static void recordings_of_the_program()
     check_recording(file);
 }
 
+// The layers of a recording, which change while it is recorded
+static void layers_in_recordings()
+{
+    using Names = std::vector<std::string>;
+    const TestDirectory folder("mujoco_stage_test_layers_in_recordings");
+    const std::string file = (folder.path / "a.mjrec").string(), plain = (folder.path / "plain.mjrec").string();
+    auto check = [](Simulator& sim, const int& k) {
+        CHECK(sim.get_layer(LAYER::BODY, "box") == "obstacles" && sim.get_layer(LAYER::BODY, "r_arm") == "robots");
+        CHECK(sim.get_layer(LAYER::BODY, "r_hand") == (k >= 40 ? "robots" : "hands"));
+        CHECK(sim.is_layer_visible("obstacles") == (k >= 20 && k < 60) && sim.is_layer_visible("default"));
+        CHECK(sim.get_layer(LAYER::ZONE, "limit") == (k >= 40 ? "default" : "constraints"));
+        CHECK(sim.get_layer(LAYER::TRAJECTORY, "path") == "constraints");
+        CHECK(sim.get_layer(LAYER::REFERENCE_FRAME, "x_d") == (k >= 20 ? "constraints" : "default"));
+        Names zones = {"limit"}, layers = {"constraints", "default", "empty", "obstacles", "robots"};
+        if (k >= 30)
+        {
+            zones = {"late", "limit"};
+            CHECK(sim.get_layer(LAYER::ZONE, "late") == "late ones" && !sim.is_layer_visible("late ones"));
+            layers.insert(layers.begin() + 3, "late ones");
+        }
+        if (k < 40)
+            layers.insert(layers.begin() + 3, "hands");
+        CHECK(sim.get_zone_names() == zones);
+        CHECK(sim.get_layer_names() == layers);
+    };
+
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_bodies().build());
+    mi.start_state_recording(plain);  // without layers
+    for (int k = 0; k < 10; k++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    mi.add_zone("limit", "box", TRAIL::BODY, Simulator::ZONE::SPHERE, {0.2, 0, 0});
+    mi.add_trajectory("path", {DQ(0), 1*i_, 1*j_});
+    mi.add_reference_frame("x_d");
+    mi.set_layer(LAYER::ZONE, "limit", "constraints");
+    mi.set_layer(LAYER::TRAJECTORY, "path", "constraints");
+    mi.set_layer(LAYER::BODY, "box", "obstacles");
+    mi.set_layer(LAYER::BODY, "r_base", "robots");
+    mi.set_layer(LAYER::BODY, "r_hand", "hands");
+    mi.set_layer_visible("obstacles", false);
+    mi.add_layer("empty");
+    mi.start_state_recording(file);
+    for (int k = 0; k < 80; k++)
+    {
+        if (k == 20)
+        {
+            mi.set_layer_visible("obstacles", true);
+            mi.set_layer(LAYER::REFERENCE_FRAME, "x_d", "constraints");
+        }
+        if (k == 30)
+        {
+            mi.add_zone("late", "box", TRAIL::BODY, Simulator::ZONE::SPHERE, {0.1, 0, 0});
+            mi.set_layer(LAYER::ZONE, "late", "late ones");
+            mi.set_layer_visible("late ones", false);
+        }
+        if (k == 40)
+        {
+            mi.remove_layer("hands");
+            mi.set_layer(LAYER::BODY, "r_hand", "robots");
+            mi.set_layer(LAYER::ZONE, "limit", "default");
+        }
+        if (k == 60)
+            mi.set_layer_visible("obstacles", false);
+        check(mi, k);
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+
+    const double timestep = 0.002;
+    auto replay = [&](Simulator& sim) {
+        sim.load_state_recording(file);
+        check(sim, 0);
+        for (int k = 1; k <= 79; k++)
+        {
+            sim.trigger_next_simulation_step();
+            check(sim, k);
+        }
+        for (const int k : {50, 10, 79, 0, 35, 25, 45, 5})
+        {
+            sim.set_replay_time(k*timestep);
+            check(sim, k);
+        }
+    };
+    {
+        Simulator other(HEADLESS);  // another program
+        replay(other);
+
+        // What was hidden in the simulation can be shown, and the other way around: it stays like that in the whole recording
+        other.set_replay_time(5*timestep);
+        CHECK(!other.is_layer_visible("obstacles"));
+        other.set_layer_visible("obstacles", true);
+        for (const int k : {6, 25, 65, 79, 0})
+        {
+            other.set_replay_time(k*timestep);
+            CHECK(other.is_layer_visible("obstacles"));
+        }
+        for (int k = 0; k < 79; k++)
+        {
+            other.trigger_next_simulation_step();
+            CHECK(other.is_layer_visible("obstacles"));
+            if (k == 32)
+                other.set_layer_visible("late ones", true);
+        }
+        other.set_replay_time(0);  // this one does not exist yet
+        CHECK(other.get_zone_names() == Names{"limit"});
+        other.set_replay_time(35*timestep);
+        CHECK(other.get_zone_names().size() == 2 && other.is_layer_visible("late ones"));
+        other.set_replay_time(25*timestep);
+        other.set_layer_visible("obstacles", false);
+        other.set_layer_visible("robots", false);
+        other.set_layer(LAYER::BODY, "shelf", "mine");
+        other.set_replay_time(45*timestep);
+        CHECK(!other.is_layer_visible("obstacles") && !other.is_layer_visible("robots"));
+        CHECK(other.get_layer(LAYER::BODY, "shelf") == "mine" && other.get_layer(LAYER::ZONE, "limit") == "default");
+        other.set_replay_time(0);
+        other.set_replay_time(25*timestep);
+        CHECK(!other.is_layer_visible("obstacles") && !other.is_layer_visible("robots"));
+
+        // The recording has something in this layer, so it stays, but not in the empty one
+        other.remove_layer("constraints");
+        CHECK(other.get_layer(LAYER::ZONE, "limit") == "constraints");
+        LayerChange change({LayerEdit::Action::REMOVE, "constraints"});
+        CHECK_THROWS(std::runtime_error, change.run(other, {}));
+        other.remove_layer("empty");
+        CHECK((other.get_layer_names() == Names{"constraints", "default", "hands", "mine", "obstacles", "robots"}));
+
+        // From this instant on, everything can be changed
+        other.end_replay();
+        CHECK(other.get_layer(LAYER::BODY, "r_hand") == "hands");
+        other.set_layer(LAYER::ZONE, "limit", "mine");
+        CHECK(other.get_layer(LAYER::ZONE, "limit") == "mine");
+        other.load_state_recording(file);
+        CHECK(other.get_layer(LAYER::BODY, "shelf") == "default" && other.get_layer(LAYER::ZONE, "limit") == "constraints");
+        CHECK(other.is_layer_visible("robots") && !other.is_layer_visible("obstacles"));
+
+        // Of one without layers
+        other.load_state_recording(plain);
+        CHECK(other.get_layer(LAYER::BODY, "box") == "default" && other.get_layer(LAYER::BODY, "r_hand") == "default");
+        CHECK(other.is_layer_visible("default"));
+    }
+    mi.set_layer(LAYER::BODY, "r_hand", "after");  // the same program, after other changes
+    mi.set_layer(LAYER::BODY, "r_hand", "robots");
+    mi.remove_layer("after");
+    mi.remove_layer("late ones");
+    replay(mi);
+
+    // The model of the recording does not have them: only one place
+    const std::string content = read_binary(file);
+    CHECK(content.find("LAYR") != std::string::npos && content.find("mujoco_stage_layer") == std::string::npos);
+}
+
 // The files of tests/recordings, written by other versions of the library: they must still work (see its README.md)
 static void recordings_of_other_versions()
 {
@@ -12265,6 +12431,7 @@ int main(int argc, char** argv)
         {"record_and_replay", record_and_replay},
         {"recordings_of_files", recordings_of_files},
         {"recordings_of_the_program", recordings_of_the_program},
+        {"layers_in_recordings", layers_in_recordings},
         {"recordings_of_other_versions", recordings_of_other_versions},
         {"recordings_say_their_version", recordings_say_their_version},
         {"replay_in_real_time", replay_in_real_time},

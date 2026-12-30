@@ -42,6 +42,8 @@ public:
         if (it == visible_.end())
             return false;
         it->second = flag;
+        if (is_replay_)
+            chosen_[layer] = flag;
         return true;
     }
     bool is_visible(const std::string& layer) const  // also if it does not exist
@@ -53,7 +55,22 @@ public:
     void remove(const std::string& layer)
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        visible_.erase(layer);
+        visible_.erase(layer);  // not from chosen_: before an instant of a recording, it may not exist yet
+    }
+
+    // In the replay of a recording, which hides and shows the layers as they were. What is chosen meanwhile with set_visible() has
+    // priority until its end, e.g., to see what was hidden in the simulation
+    void set_replay(const bool& flag)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        is_replay_ = flag;
+        chosen_.clear();
+    }
+    void replay(const std::string& layer, const bool& flag)  // adds it if it does not exist
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = chosen_.find(layer);
+        visible_[layer] = it == chosen_.end() ? flag : it->second;
     }
     std::vector<std::string> names() const
     {
@@ -73,6 +90,8 @@ public:
 private:
     mutable std::mutex mutex_;
     std::map<std::string, bool> visible_{{DEFAULT, true}};
+    bool is_replay_ = false;
+    std::map<std::string, bool> chosen_;
 };
 
 }  // namespace mujoco_stage

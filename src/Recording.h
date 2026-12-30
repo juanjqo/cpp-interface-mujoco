@@ -229,6 +229,8 @@ public:
     void add_zones(std::vector<char> bytes);
     /// And with the joints, the poses and the colors of the ghosts
     void add_ghosts(std::vector<char> bytes);
+    /// And with all the layers, and what each one has, when something of them changes
+    void add_layers(std::vector<char> bytes);
     /// And with the points of a cloud, which are written in the thread of the file
     void add_points(const std::string& name, const PointDataPtr& points);
 
@@ -264,7 +266,7 @@ private:
     std::condition_variable wake_up_;
     std::vector<RecordedEvent> events_;
     std::size_t events_size_ = 0;
-    std::vector<Drawings> drawings_, smokes_, vectors_, texts_, zones_, ghosts_;
+    std::vector<Drawings> drawings_, smokes_, vectors_, texts_, zones_, ghosts_, layers_;
     struct Points { long step; std::string name; PointDataPtr points; };
     std::vector<Points> points_;
     bool has_smokes_ = false;  // something was added to smokes_
@@ -322,6 +324,9 @@ public:
     std::vector<char> zones(const int& index) const;
     /// And with the joints, the poses and the colors of the ghosts
     int ghosts_index(const long& step) const;
+    /// And with the layers (-1 in the files of the versions that did not record them)
+    int layers_index(const long& step) const;
+    std::vector<char> layers(const int& index) const;
     /// The points of a cloud at a step: the index, or -1, and the points
     int points_index(const std::string& name, const long& step) const;
     PointDataPtr points(const std::string& name, const int& index) const;
@@ -352,7 +357,7 @@ private:
     int row_size_ = 0;
     long steps_ = 0;
     std::vector<Block> blocks_;
-    std::vector<DrawingsBlock> drawings_, smokes_, vectors_, texts_, zones_, ghosts_;
+    std::vector<DrawingsBlock> drawings_, smokes_, vectors_, texts_, zones_, ghosts_, layers_;
     std::map<std::string, std::vector<DrawingsBlock>> points_;
     static int _index_of(const std::vector<DrawingsBlock>& blocks, const long& step);
     std::vector<std::string> plots_;

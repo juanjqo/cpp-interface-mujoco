@@ -461,8 +461,8 @@ In the window, **View > Layers** opens a [panel](gui.md#layers) to do it with th
   of a hidden layer, which are only drawn, are not in the images of the cameras.
 - `save_model()` writes the layers of the bodies, and whether they are hidden, and `load_model()` reads them. The other elements are not
   part of the model, so neither are their layers.
-- The layers are not in the [recordings](simulation.md#record-and-replay-a-simulation): when one is replayed, its elements are in the
-  layer `default`.
+- The [recordings](simulation.md#record-and-replay-a-simulation) have the layers of everything, and what was hidden too. So a layer that
+  was hidden during the simulation can be shown in the replay.
 
 In the file, the layers are custom texts, which MuJoCo ignores, so its `simulate` and any other program open the same model:
 
