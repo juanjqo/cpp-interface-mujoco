@@ -78,8 +78,7 @@ Clone and install
 ```shell
 git clone https://github.com/juanjqo/mujoco_stage.git
 cd mujoco_stage
-./build.sh   # downloads MuJoCo: the first build takes a few minutes
-sudo cmake --install build && sudo ldconfig
+./install.sh   # downloads MuJoCo: the first build takes a few minutes
 ```
 
 Then run an [example](docs/examples.md):

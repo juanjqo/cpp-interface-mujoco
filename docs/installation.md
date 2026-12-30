@@ -53,7 +53,7 @@ cmake --build build --config Release --parallel
 cmake --install build --config Release
 ```
 
-If you install it in another folder, give it to `build.sh`, in the next step, with `-DCMAKE_PREFIX_PATH=<folder>`.
+If you install it in another folder, give it to `install.sh`, in the next step, with `-DCMAKE_PREFIX_PATH=<folder>`.
 
 <!-- /tabs -->
 
@@ -61,8 +61,8 @@ CMake downloads the others: see [what each dependency is for](#what-each-depende
 
 ## Build and install the library
 
-The first time takes a few minutes, since it downloads and compiles MuJoCo. After updating the library (e.g., `git pull`), build and
-install it again.
+`install.sh` builds the library and installs it. The first time takes a few minutes, since it downloads and compiles MuJoCo. It asks for your
+password at the end, only to install: do not run it with `sudo`. After updating the library (e.g., `git pull`), run it again.
 
 <!-- tabs -->
 
@@ -72,8 +72,7 @@ install it again.
 mkdir -p ~/git && cd ~/git
 git clone https://github.com/juanjqo/mujoco_stage.git
 cd mujoco_stage
-./build.sh
-sudo cmake --install build && sudo ldconfig
+./install.sh
 ```
 
 ### macOS
@@ -82,8 +81,7 @@ sudo cmake --install build && sudo ldconfig
 mkdir -p ~/git && cd ~/git
 git clone https://github.com/juanjqo/mujoco_stage.git
 cd mujoco_stage
-./build.sh
-sudo cmake --install build
+./install.sh
 ```
 
 ### Windows
@@ -92,8 +90,7 @@ sudo cmake --install build
 mkdir -p ~/git && cd ~/git
 git clone https://github.com/juanjqo/mujoco_stage.git
 cd mujoco_stage
-./build.sh
-cmake --install build --config Release --prefix <folder>
+./install.sh -DCMAKE_INSTALL_PREFIX=<folder>
 ```
 
 The programs that use the library need the DLL files of `<folder>/bin` and `dqrobotics.dll` next to them, or their folders in the
@@ -138,11 +135,12 @@ There are [more examples](examples.md). The rest of this page is optional.
 
 ## Options of the build
 
-`build.sh` configures and builds everything in the folder `build`: the library, the editor, the examples and the tests. Its other
-options are those of CMake, which are kept for the next time:
+`install.sh` uses `build.sh`, which only configures and builds everything in the folder `build`: the library, the editor, the examples and the
+tests. Both have the same options. Except `--test`, they are those of CMake, which are kept for the next time:
 
 ```shell
 ./build.sh --test    # also run the tests
+./install.sh --test  # also run the tests, and install only if all of them pass
 ./build.sh -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DMUJOCO_STAGE_BUILD_TESTS=OFF   # without the examples and the tests
 ```
 
@@ -160,12 +158,13 @@ With `--test`, it ends with the time of the build and of the tests, to compare c
 | `-DMUJOCO_STAGE_BUILD_FILAMENT=OFF` | The [realistic images](#realistic-images-filament) (Filament) |
 | `-DCMAKE_INSTALL_PREFIX=<folder>` | Nothing: it is where to install the library. The default is that of the system (`/usr/local` on Linux) |
 
-`build.sh` runs these commands, which can also be used without it:
+The scripts run these commands, which can also be used without them:
 
 ```shell
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure   # with --test
+sudo cmake --install build && sudo ldconfig  # only install.sh. Without ldconfig on macOS
 ```
 
 ## Installation without sudo
@@ -173,8 +172,7 @@ ctest --test-dir build --output-on-failure   # with --test
 Install the library in a folder of your own, e.g., `~/opt`, instead of a folder of the system:
 
 ```shell
-./build.sh -DCMAKE_INSTALL_PREFIX=$HOME/opt
-cmake --install build
+./install.sh -DCMAKE_INSTALL_PREFIX=$HOME/opt
 ```
 
 If you cannot install the dependencies either, install them in the same folder. See

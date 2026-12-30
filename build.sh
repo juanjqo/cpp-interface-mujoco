@@ -5,9 +5,11 @@
 #   ./build.sh --test     # and run the tests. At the end, it shows how long everything took, to compare computers
 #   ./build.sh --help
 #
+# To install it too, use install.sh, which has the same options.
+#
 # The other options are for CMake, which keeps them for the next time:
 #
-#   ./build.sh -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$HOME/opt"
+#   ./build.sh -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF
 #
 # It works on Linux and macOS, and on Windows in Git Bash (see docs/installation.md#windows).
 set -eu

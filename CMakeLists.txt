@@ -1,5 +1,5 @@
 #---------------------------------------------------------------------------------------------------
-# Build and install (run from the repository root)
+# Build and install (run from the repository root): ./install.sh, or its steps
 #
 #   1. Configure (Release is the default; /usr/local is the default install prefix)
 #        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
@@ -42,7 +42,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(mujoco_stage
-        VERSION 2.12.0
+        VERSION 2.13.0
         DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
         HOMEPAGE_URL "https://github.com/juanjqo/mujoco_stage"
         LANGUAGES CXX)
