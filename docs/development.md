@@ -9,7 +9,9 @@ ctest --test-dir build --output-on-failure
 
 Most tests run in headless mode. The ones that check the window need a display; on a headless machine, run
 `xvfb-run -a -s "-screen 0 1280x1024x24" ctest --test-dir build --output-on-failure`, as the
-[CI workflow](../.github/workflows/ci.yml) does. If Valgrind is installed, an extra test checks the destructor for reads
+[CI workflow](../.github/workflows/ci.yml) does. To finish sooner, run several at the same time with
+`-LE "window|real_time" --parallel 4`, and then the others, which open a window or need real time, one by one with
+`-L "window|real_time"`. If Valgrind is installed, an extra test checks the destructor for reads
 of uninitialized memory. The videos are only tested if ffmpeg is installed.
 
 Without a display or OpenGL, add `-LE window` to leave out the tests that open a window. The CI workflow does it on macOS

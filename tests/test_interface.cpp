@@ -9166,7 +9166,7 @@ static void body_layers_in_window()
     using MODE = Simulator::VIEW_MODE;
     using OPTION = Simulator::VIEW_OPTION;
     const std::filesystem::path folder = empty_folder("body_layers_in_window");
-    Simulator mi;
+    Simulator mi(Simulator::DISPLAY::WINDOW, "test", 640, 480);  // small: this test saves many images
     mi.set_gui_enabled(false);
     // The scene without the robot, and with it. The size of the scene changes the images a bit, so it is the same
     auto model = [](const bool& with_robot) {
