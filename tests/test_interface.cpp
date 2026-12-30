@@ -3742,6 +3742,7 @@ static void edit_scene_sensors_while_running()
                                    "dog_" + leg + "_calf");
     });
     simulate_for(mi, 0.5);
+    mi.stop_simulation();  // otherwise, there can be a step between two readings
     // The IMU of the model and the new one measure the same; the feet hold the weight of the robot
     CHECK(error_of(mi.get_imu_linear_acceleration("trunk_imu") - mi.get_imu_linear_acceleration(dog.imu_site)) < 1e-6);
     double total = 0;
@@ -3750,7 +3751,6 @@ static void edit_scene_sensors_while_running()
         CHECK(mi.get_touch(leg + "_touch") > 0);
         total += mi.get_touch(leg + "_touch");
     }
-    mi.stop_simulation();
     CHECK(std::abs(total - 8.875*9.81) < 5);  // the weight of the robot (8.875 kg), in N
 }
 
