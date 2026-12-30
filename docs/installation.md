@@ -146,6 +146,9 @@ options are those of CMake, which are kept for the next time:
 ./build.sh -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DMUJOCO_STAGE_BUILD_TESTS=OFF   # without the examples and the tests
 ```
 
+With `--test`, it ends with the time of the build and of the tests, to compare computers. To measure a whole build, delete the folder
+`build` first: otherwise, only what changed is built.
+
 | Option | What it leaves out |
 |---|---|
 | `-DMUJOCO_STAGE_BUILD_EXAMPLES=OFF` | The examples |
