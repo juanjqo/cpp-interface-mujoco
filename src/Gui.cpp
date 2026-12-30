@@ -2862,7 +2862,7 @@ void MujocoGui::_file_windows(const Frame& frame)
 
 namespace
 {
-enum class FileIcon { FOLDER, MODEL, RECORDING, IMAGE, RECENT, HOME, PROGRAM, FAVORITE, PLUGIN };
+enum class FileIcon { FOLDER, MODEL, RECORDING, IMAGE, RECENT, HOME, PROGRAM, FAVORITE, PLUGIN, OTHER };
 
 /**
  * @brief draw_file_icon draws an icon in a square, as those of the Scene panel (the font has no icons).
@@ -2923,6 +2923,11 @@ void draw_file_icon(const FileIcon& icon, const ImVec2& corner, const float& siz
         draw->AddRectFilled(at(-0.32f, -0.14f), at(0.32f, 0.16f), gray, 0.1f * size);
         draw->AddLine(at(0, 0.14f), at(0, 0.44f), gray, 1.5f * line);
         break;
+    case FileIcon::OTHER:  // a sheet with lines
+        draw->AddRect(at(-0.32f, -0.42f), at(0.32f, 0.42f), gray, 0.08f * size, line);
+        for (const float y : {-0.18f, 0.0f, 0.18f})
+            draw->AddLine(at(-0.16f, y), at(0.16f, y), gray, line);
+        break;
     case FileIcon::FAVORITE:
         draw_star(c, 0.46f * size, ImGui::GetColorU32(color(SELECTION)), true);
         break;
@@ -2932,7 +2937,8 @@ void draw_file_icon(const FileIcon& icon, const ImVec2& corner, const float& siz
 FileIcon icon_of(const std::string& file)
 {
     const std::filesystem::path path(file);
-    return is_plugin_file(path) ? FileIcon::PLUGIN : is_image(path) ? FileIcon::IMAGE : is_model(path) || is_mesh(path) ? FileIcon::MODEL : FileIcon::RECORDING;
+    return is_plugin_file(path) ? FileIcon::PLUGIN : is_image(path) ? FileIcon::IMAGE : is_model(path) || is_mesh(path) ? FileIcon::MODEL
+           : can_open(path) ? FileIcon::RECORDING : FileIcon::OTHER;
 }
 
 std::string size_text(const std::uintmax_t& size)
@@ -2999,7 +3005,7 @@ void MujocoGui::_open_file_dialog(const FileRequest::Action& action, const std::
 
     std::error_code error;
     const std::filesystem::path program = std::filesystem::current_path(error);
-    if (!saving && action != FileRequest::Action::LIBRARY_FOLDER)
+    if (!saving && action != FileRequest::Action::LIBRARY_FOLDER && action != FileRequest::Action::SETTING)
         dialog.places.push_back({"Recent", "", static_cast<int>(FileIcon::RECENT)});
     if (!home_folder().empty())
         dialog.places.push_back({"Home", home_folder(), static_cast<int>(FileIcon::HOME)});
@@ -3016,6 +3022,17 @@ void MujocoGui::_open_file_dialog(const FileRequest::Action& action, const std::
             return;
     if (saving || !_read_recent())
         _read_folder(program.string());
+}
+
+/// Whether the dialog shows a file
+bool MujocoGui::_is_in_dialog(const std::filesystem::path& file) const
+{
+    if (file_dialog_.action != FileRequest::Action::SETTING)
+        return is_shown(file_dialog_.action, file);
+    const std::string extension = lower_case(file.extension().string());
+    return setting_extensions_.empty()
+           || std::any_of(setting_extensions_.begin(), setting_extensions_.end(),
+                          [&extension](const std::string& e) { return lower_case(e) == extension; });
 }
 
 /**
@@ -3035,7 +3052,7 @@ bool MujocoGui::_read_folder(const std::string& folder)
         std::error_code ignored;
         const std::string name = it->path().filename().string();
         const bool is_folder = it->is_directory(ignored);
-        if (name.empty() || name[0] == '.' || (!is_folder && !is_shown(dialog.action, it->path())))
+        if (name.empty() || name[0] == '.' || (!is_folder && !_is_in_dialog(it->path())))
             continue;
         const std::uintmax_t size = is_folder ? 0 : it->file_size(ignored);
         entries.push_back({name, it->path().string(), is_folder, modification_time(it->path()), ignored ? 0 : size});
@@ -3066,7 +3083,7 @@ bool MujocoGui::_read_recent()
         std::error_code error;
         const fs::path path(file);
         const std::uintmax_t size = fs::file_size(path, error);
-        if (!error && is_shown(dialog.action, path))
+        if (!error && _is_in_dialog(path))
             entries.push_back({path.filename().string(), file, false, modification_time(path), size});
     }
     if (entries.empty())
@@ -3385,7 +3402,8 @@ const MujocoGui::FileDialog::Entry* MujocoGui::_file_table(const float& height)
         ImGui::TableNextColumn();
         ImGui::TextDisabled("%s", dialog.search[0] ? "Nothing has that name"
                                   : dialog.action == FileRequest::Action::LIBRARY_FOLDER ? "No folders"
-                                  : dialog.action == FileRequest::Action::PLUGIN ? "No folders nor plugins" : "No folders nor models");
+                                  : dialog.action == FileRequest::Action::PLUGIN ? "No folders nor plugins"
+                                  : dialog.action == FileRequest::Action::SETTING ? "No folders nor files of this type" : "No folders nor models");
     }
     ImGui::EndTable();
     return opened;
@@ -3469,8 +3487,10 @@ void MujocoGui::_file_dialog()
     const bool choosing_image = dialog.action == Action::TEXTURE;
     const bool choosing_folder = dialog.action == Action::LIBRARY_FOLDER;
     const bool choosing_plugin = dialog.action == Action::PLUGIN;
+    const bool choosing_setting = dialog.action == Action::SETTING;
     const char* title = saving ? "Save the model" : adding_mesh ? "Add a mesh" : adding ? "Add a robot or a model"
                         : choosing_image ? "Choose an image" : choosing_folder ? "Add a folder to the library" : choosing_plugin ? "Load a plugin"
+                        : choosing_setting ? "Choose a file"
                         : "Open a model or a recording";
     if (std::exchange(dialog.open_popup, false))
         ImGui::OpenPopup(title);
@@ -3576,6 +3596,13 @@ void MujocoGui::_file_dialog()
     else if (choosing_folder)
         ImGui::TextDisabled("The models (.xml) of %s and its folders",
                             short_folder(selected != dialog.entries.end() ? selected->path : dialog.folder).c_str());
+    else if (choosing_setting && selected == dialog.entries.end())
+    {
+        std::string extensions;
+        for (const std::string& extension : setting_extensions_)
+            extensions += (extensions.empty() ? "" : ", ") + extension;
+        ImGui::TextDisabled("%s", extensions.empty() ? "All the files" : ("Files (" + extensions + ")").c_str());
+    }
     else
         ImGui::TextDisabled("%s", selected != dialog.entries.end() ? short_folder(selected->path).c_str()
                                                                    : adding_mesh ? "Meshes (.stl, .obj, .msh)"
@@ -3712,7 +3739,7 @@ void MujocoGui::_file_dialog()
         }
         else
         {
-            if (path.extension().empty() && !choosing_plugin)
+            if (path.extension().empty() && !choosing_plugin && !choosing_setting)
                 path += choosing_image ? ".png" : ".xml";
             const bool exists = fs::exists(path, error);
             if (!saving && !exists)
@@ -3730,6 +3757,11 @@ void MujocoGui::_file_dialog()
                 {
                     texture_edit_.file = path.string();
                     _request_edit(texture_edit_);
+                }
+                else if (choosing_setting)
+                {
+                    setting_edit_.value = path.string();
+                    _request_edit(setting_edit_);
                 }
                 else if (choosing_plugin)
                     _load_plugin(path.string());
@@ -7670,6 +7702,8 @@ void MujocoGui::_setting_row(const std::string& plugin, const PluginSetting& set
         add_help("From " + text_of(setting.min) + " to " + text_of(setting.max));
     if (is_number)
         add_help(has_range ? "Drag it, or Ctrl+click to type it" : "Drag it, or double-click to type it");
+    if (setting.is_file && !setting.value.as_text().empty())
+        add_help(setting.value.as_text());  // it is often too long for the panel
 
     const float left = ImGui::GetCursorPosX();
     ImGui::AlignTextToFramePadding();
@@ -7677,7 +7711,8 @@ void MujocoGui::_setting_row(const std::string& plugin, const PluginSetting& set
     if (!help.empty())
         ImGui::SetItemTooltip("%s", help.c_str());
     ImGui::SameLine(left + label_width);
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    const float button_width = ImGui::GetFrameHeight();
+    ImGui::SetNextItemWidth(setting.is_file ? -(button_width + ImGui::GetStyle().ItemInnerSpacing.x) : -FLT_MIN);
 
     bool changed = false;
     if (type == TYPE::BOOLEAN)
@@ -7760,15 +7795,27 @@ void MujocoGui::_setting_row(const std::string& plugin, const PluginSetting& set
     }
     if (!help.empty() && !ImGui::IsItemActive())
         ImGui::SetItemTooltip("%s", help.c_str());
-    if (changed && value != setting.value)
+    SceneEdit edit;
+    edit.action = SceneEdit::Action::SET_PLUGIN_SETTING;
+    edit.plugin = plugin;
+    edit.setting = setting.name;
+    edit.value = value;
+    if (setting.is_file)
     {
-        SceneEdit edit;
-        edit.action = SceneEdit::Action::SET_PLUGIN_SETTING;
-        edit.plugin = plugin;
-        edit.setting = setting.name;
-        edit.value = value;
-        _request_edit(edit);
+        ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+        const bool choose = ImGui::Button("##choose", ImVec2(button_width, button_width));
+        const float size = ImGui::GetFontSize();
+        draw_file_icon(FileIcon::FOLDER, ImGui::GetItemRectMin() + ImVec2(1, 1) * (0.5f * (button_width - size)), size);
+        ImGui::SetItemTooltip("Choose the file");
+        if (choose)
+        {
+            setting_edit_ = edit;
+            setting_extensions_ = setting.extensions;
+            _open_file_dialog(FileRequest::Action::SETTING, std::filesystem::path(setting.value.as_text()).parent_path().string(), "");
+        }
     }
+    if (changed && value != setting.value)
+        _request_edit(edit);
     ImGui::PopID();
 }
 

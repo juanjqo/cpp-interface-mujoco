@@ -40,6 +40,9 @@ its official package, and draw the scene with [three.js](https://threejs.org) (M
 their licenses are [published with it](https://github.com/juanjqo/mujoco_stage/blob/main/docs/live/licenses.txt). They are not part of
 the library.
 
+The API reference of the web page has the theme [Doxygen Awesome](https://github.com/jothepro/doxygen-awesome-css) 2.5.0 (MIT, see
+[its license](https://github.com/juanjqo/mujoco_stage/blob/main/docs/doxygen/doxygen-awesome-css/LICENSE)). It is not part of the library.
+
 The installation includes the licenses, in `share/doc/mujoco_stage`: those of this library, and those
 of MuJoCo and of the libraries built into it (`third_party/`: libccd, LodePNG, MarchingCubeCpp, miniz, Qhull,
 tinyobjloader and TinyXML-2), of the libraries and the font of the GUI, and of the G1 model.

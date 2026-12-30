@@ -25,7 +25,8 @@ parts:
 
 - **The guides**, made with [Sphinx](https://www.sphinx-doc.org) from the Markdown files of `docs`, which are also read on GitHub. The
   pages that are only in the web page, such as the main one and the gallery of examples, are the `.rst` files.
-- **The API reference**, made with [Doxygen](https://www.doxygen.nl) from the comments in the code.
+- **The API reference**, made with [Doxygen](https://www.doxygen.nl) from the comments in the code, and the theme
+  [Doxygen Awesome](https://github.com/jothepro/doxygen-awesome-css), which is in `docs/doxygen/doxygen-awesome-css`.
 
 - **The live examples**, in `docs/live`: pages that simulate or replay a scene in the browser, with the
   [official package of MuJoCo](https://www.npmjs.com/package/@mujoco/mujoco) for it, and draw it with [three.js](https://threejs.org).

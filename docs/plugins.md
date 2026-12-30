@@ -66,6 +66,7 @@ public:
         add_number_setting("gain", 50.0, 0, 500, "Of the position error (Nm/rad)");
         add_choice_setting("mode", "position", {"position", "torque"});
         add_setting("address", "192.168.1.10");
+        add_file_setting("trajectory", "", {".csv"});
     }
     bool has_before_step() const override { return true; }
     void before_step(mujoco_stage::Simulator& sim) override
@@ -84,6 +85,8 @@ const double gain = sim.get_plugin_setting("controller", "gain").as_double();
 ```
 
 - **In the panel**, a value that is dragged or written changes when you finish, and Ctrl+Z undoes it.
+- **`add_file_setting()`** is for the path of a file, which is a text. The panel has a button to choose it, among those with the extensions that you give
+  (all, if there are none). The path can also be written, or come from a scene of another computer, so the file may not exist.
 - **`setting_changed(sim, name)`** is for what must be done then, e.g., connecting to another address. It is never called at the same time as
   `before_step()`. If it throws an exception, the setting goes back to its previous value, and the window shows the message.
 - **`save_model()` and File > Save write them** in the XML file, as custom texts, which MuJoCo ignores. So its `simulate` and any other program
@@ -91,7 +94,7 @@ const double gain = sim.get_plugin_setting("controller", "gain").as_double();
 
   ```xml
   <custom>
-    <text name="mujoco_stage_plugin:controller" data="address=192.168.1.10; enabled=true; gain=80; mode=position"/>
+    <text name="mujoco_stage_plugin:controller" data="address=192.168.1.10; enabled=true; gain=80; mode=position; trajectory=walk.csv"/>
   </custom>
   ```
 

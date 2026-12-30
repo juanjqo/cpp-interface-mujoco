@@ -21,6 +21,17 @@ docs/live/get_packages.sh build/site/live/vendor
 PROJECT_VERSION="$(sed -nE 's/^ *VERSION ([0-9.]+)$/\1/p' CMakeLists.txt)"
 [ -n "$PROJECT_VERSION" ] || { echo "The version was not found in CMakeLists.txt" >&2; exit 1; }
 export PROJECT_VERSION
-( cat Doxyfile; echo "WARN_AS_ERROR = FAIL_ON_WARNINGS" ) | "${DOXYGEN:-doxygen}" -
+
+# The header of the pages is that of this version of Doxygen, with the scripts of the theme
+HEADER=build/doxygen_header.html
+"${DOXYGEN:-doxygen}" -w html "$HEADER" build/doxygen_footer.html build/doxygen_style.css
+SCRIPTS=""
+for script in doxygen-awesome-darkmode-toggle doxygen-awesome-fragment-copy-button doxygen-awesome-paragraph-link custom; do
+    SCRIPTS+="<script src=\"\$relpath^$script.js\"></script>"
+done
+sed -i "s|</head>|$SCRIPTS</head>|" "$HEADER"
+grep -q "custom.js" "$HEADER" || { echo "The scripts were not added to $HEADER" >&2; exit 1; }
+
+( cat Doxyfile; echo "HTML_HEADER = $HEADER"; echo "WARN_AS_ERROR = FAIL_ON_WARNINGS" ) | "${DOXYGEN:-doxygen}" -
 
 echo "Open build/site/index.html"

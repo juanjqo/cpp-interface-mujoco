@@ -2798,6 +2798,7 @@ public:
         add_number_setting("gain", 50.0, 0, 500, "Of the error");
         add_number_setting("port", 7400, 1, 65535);
         add_setting("address", "127.0.0.1");
+        add_file_setting("file", "", {".csv", ".txt"}, "The trajectory");
     }
     void start(Simulator&) override
     {
@@ -2814,6 +2815,7 @@ public:
     PluginValue value(const std::string& name) const { return get_setting(name); }
     void add(const std::string& name, const PluginValue& value) { add_setting(name, value); }
     void add_number(const PluginValue& value, const double& min, const double& max) { add_number_setting("number", value, min, max); }
+    void add_file(const std::vector<std::string>& extensions) { add_file_setting("other file", "a.csv", extensions); }
     void add_choice(const std::string& value, const std::vector<std::string>& choices) { add_choice_setting("choice", value, choices); }
 };
 
@@ -2827,6 +2829,8 @@ static void plugin_settings()
     CHECK_THROWS(std::invalid_argument, plugin->add_number("text", 0, 5));
     CHECK_THROWS(std::invalid_argument, plugin->add_choice("a", {}));
     CHECK_THROWS(std::invalid_argument, plugin->add_choice("a", {"b"}));
+    for (const std::string bad : {"", ".", "csv"})
+        CHECK_THROWS(std::invalid_argument, plugin->add_file({".txt", bad}));
     CHECK_THROWS(std::runtime_error, plugin->value("none"));
 
     Simulator mi(HEADLESS);
@@ -2834,10 +2838,12 @@ static void plugin_settings()
     CHECK_THROWS(std::invalid_argument, mi.get_plugin_settings("tuned"));
     mi.add_plugin("tuned", plugin);
     const std::vector<PluginSetting> settings = mi.get_plugin_settings("tuned");
-    CHECK(settings.size() == 5);
+    CHECK(settings.size() == 6);
     CHECK(settings[1].name == "gain" && settings[1].value == 50.0 && settings[1].min == 0 && settings[1].max == 500
           && settings[1].description == "Of the error");
-    CHECK(settings[4].name == "robot" && settings[4].choices == plugin->robots);
+    CHECK(settings[4].name == "file" && settings[4].is_file && settings[4].value == "" && settings[4].description == "The trajectory");
+    CHECK((settings[4].extensions == std::vector<std::string>{".csv", ".txt"}) && !settings[3].is_file);
+    CHECK(settings[5].name == "robot" && settings[5].choices == plugin->robots);
     CHECK(plugin->changes.empty());
 
     mi.set_plugin_setting("tuned", "gain", 80.5);
@@ -2888,7 +2894,7 @@ static void plugin_settings()
     mi.remove_plugin("tuned");
     CHECK_THROWS(std::invalid_argument, mi.set_plugin_setting("tuned", "gain", 2.0));
     mi.add_plugin("tuned", plugin);
-    CHECK(mi.get_plugin_settings("tuned").size() == 5);
+    CHECK(mi.get_plugin_settings("tuned").size() == 6);
     CHECK(plugin->robot_at_start == "right");
     mi.remove_plugin("tuned");
     const auto other = std::make_shared<TunedPlugin>();

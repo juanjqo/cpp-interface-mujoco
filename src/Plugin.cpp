@@ -50,6 +50,21 @@ void Plugin::add_choice_setting(const std::string& name, const std::string& valu
     _add_setting(std::move(setting));
 }
 
+void Plugin::add_file_setting(const std::string& name, const std::string& value, const std::vector<std::string>& extensions,
+                              const std::string& description)
+{
+    PluginSetting setting;
+    setting.name = name;
+    setting.value = value;
+    setting.description = description;
+    setting.is_file = true;
+    setting.extensions = extensions;
+    for (const std::string& extension : extensions)
+        if (extension.size() < 2 || extension[0] != '.')
+            throw std::invalid_argument("Bad call in Plugin::add_file_setting. \"" + extension + "\" is not an extension, e.g., \".csv\".");
+    _add_setting(std::move(setting));
+}
+
 PluginValue Plugin::get_setting(const std::string& name) const
 {
     const std::lock_guard<std::mutex> lock(settings_mutex_);

@@ -110,6 +110,7 @@ protected:
      *     add_setting("enabled", true);
      *     add_number_setting("gain", 50.0, 0, 500, "Of the position error (Nm/rad)");
      *     add_choice_setting("mode", "position", {"position", "torque"});
+     *     add_file_setting("trajectory", "", {".csv"});
      * }
      * @endcode
      * @throws std::invalid_argument If the name is empty or already used, or the value is not valid
@@ -123,6 +124,18 @@ protected:
     /// As add_setting(), for a text that must be one of the choices
     void add_choice_setting(const std::string& name, const std::string& value, const std::vector<std::string>& choices,
                             const std::string& description = "");
+
+    /**
+     * @brief As add_setting(), for the path of a file. The Plugins panel has a button to choose it
+     * @param name To tell it from the others of this plugin. The user sees it.
+     * @param value The path at first, or an empty text
+     * @param extensions Of the files that the user can choose, e.g., {".csv", ".txt"}. Empty: all of them
+     * @param description What it is for, for the user
+     *
+     * The user can also write the path, and a program or a scene can give any other: open it as one that may be wrong.
+     */
+    void add_file_setting(const std::string& name, const std::string& value, const std::vector<std::string>& extensions = {},
+                          const std::string& description = "");
 
     /// The value of a setting now. It can be called from any thread. @throws std::runtime_error if it does not exist
     PluginValue get_setting(const std::string& name) const;
