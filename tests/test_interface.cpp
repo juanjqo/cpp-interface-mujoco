@@ -8404,6 +8404,10 @@ static void zones()
     CHECK(mi.get_zone_color("2") == Vector4d(1, 0, 0, 0.25));
     mi.set_zone_visible("2", false);
     CHECK(!mi.is_zone_visible("2") && mi.is_zone_visible("1"));
+    CHECK(mi.is_zone_listed("1") && mi.is_zone_listed("2"));
+    mi.set_zone_listed("1", false);
+    CHECK(!mi.is_zone_listed("1") && mi.is_zone_visible("1") && mi.is_zone_listed("2") && !mi.is_zone_visible("2"));
+    CHECK((mi.get_zone_names() == Names{"1", "2", "3", "4"}));
 
     CHECK_THROWS(std::invalid_argument, mi.add_zone("1", "a", TRAIL::BODY, ZONE::SPHERE, {1, 0, 0}));  // already exists
     CHECK_THROWS(std::invalid_argument, mi.add_zone("", "a", TRAIL::BODY, ZONE::SPHERE, {1, 0, 0}));
@@ -8426,6 +8430,8 @@ static void zones()
     CHECK_THROWS(std::runtime_error, mi.get_zone_color("5"));
     CHECK_THROWS(std::runtime_error, mi.set_zone_visible("5", true));
     CHECK_THROWS(std::runtime_error, mi.is_zone_visible("5"));
+    CHECK_THROWS(std::runtime_error, mi.set_zone_listed("5", true));
+    CHECK_THROWS(std::runtime_error, mi.is_zone_listed("5"));
     CHECK_THROWS(std::runtime_error, mi.remove_zone("5"));
 
     // They follow a source that is renamed, and are removed with it
@@ -8496,6 +8502,8 @@ static void zones()
             mi.remove_zone("a");
         if (k == 350)
             mi.set_zone_visible("b", false);
+        if (k == 150 || k == 400)
+            mi.set_zone_listed("b", k == 400);
         mi.set_zone_size("b", size(k));
         mi.set_zone_color("b", color(k));
         mi.trigger_next_simulation_step();
@@ -8508,7 +8516,7 @@ static void zones()
         CHECK((mi.get_zone_names() == (k >= 100 && k < 300 ? Names{"a", "b", "mine"} : Names{"b", "mine"})));
         CHECK((mi.get_zone_size("b") - size(k)).norm() < 1e-9 && mi.get_zone_color("b") == color(k));
         CHECK(mi.get_zone_size("mine") == Vector3d(5, 0, 0));
-        CHECK(mi.is_zone_visible("b") == (k < 350));
+        CHECK(mi.is_zone_visible("b") == (k < 350) && mi.is_zone_listed("b") == (k < 150 || k >= 400));
         if (k >= 100 && k < 300)
             CHECK(mi.get_zone_size("a") == Vector3d(1, 2, 3));
     };
@@ -8518,6 +8526,7 @@ static void zones()
         check(k);
         mi.set_zone_size("a", {9, 9, 9});  // they do nothing, also when the recording does not have it yet
         mi.set_zone_color("b", {1, 1, 1, 1});
+        mi.set_zone_listed("b", !mi.is_zone_listed("b"));
         check(k);
     }
     mi.set_replay_time(0);

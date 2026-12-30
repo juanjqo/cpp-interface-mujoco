@@ -84,6 +84,7 @@ The documentation of each class and method, with all its details, is at
 | `set_zone_size(name, size)` / `get_zone_size(name)` / `get_zone_names()` | The size of a zone, which depends on its shape / the names of all |
 | `set_zone_color(name, rgba)` / `get_zone_color(name)` | The color and the opacity of a zone |
 | `set_zone_visible(name, flag)` / `is_zone_visible(name)` | Show or hide a zone / whether it is shown |
+| `set_zone_listed(name, flag)` / `is_zone_listed(name)` | Whether the panels list a zone (the default). It is drawn anyway |
 | `add_ghost(name, bodyname, rgba)` / `remove_ghost(name)` | A [ghost](visualization.md#ghosts): a transparent copy of a robot with other joint positions, e.g., the desired ones, only drawn / remove it |
 | `set_ghost_joint_positions(name, jointnames, positions)` / `get_ghost_joint_positions(name, jointnames)` | The positions of its joints: those that were not set are those of the robot |
 | `set_ghost_base_pose(name, pose)` / `get_ghost_body_pose(name, bodyname)` | Set where the base of a ghost is, e.g., of a humanoid / where one of its bodies is |

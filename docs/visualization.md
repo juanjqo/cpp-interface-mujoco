@@ -361,6 +361,8 @@ sim.add_zone("workspace", "world", TRAIL_SOURCE::BODY, ZONE::BOX, {0.5, 0.4, 0.3
 - It is drawn where the [arrows](#arrows) and the [texts](#texts) are: in the window, in the images of the cameras (unless
   `set_annotations_in_cameras(false)`) and in the [recordings](simulation.md#record-and-replay-a-simulation), with its size and its
   color at each step, but not in the depth nor in the images rendered with Filament.
+- The panels **Visualization** and **Layers** list it. With `set_zone_listed(name, false)` they do not, and it is drawn as before, e.g., for a program or a
+  [plugin](plugins.md) that adds and removes many small ones all the time.
 
 In the example [`free_flying_robot`](examples.md), a zone shows the safe distance of each sphere, and turns red while its constraint is
 active.

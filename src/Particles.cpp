@@ -809,6 +809,18 @@ bool Particles::set_zone_visible(const std::string& name, const bool& flag)
     return true;
 }
 
+bool Particles::set_zone_listed(const std::string& name, const bool& flag)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = zones_.find(name);
+    if (it == zones_.end())
+        return false;
+    if (it->second.listed != flag)
+        version_++;
+    it->second.listed = flag;
+    return true;
+}
+
 bool Particles::remove_zone(const std::string& name)
 {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -1030,12 +1042,17 @@ void Particles::empty_layer(const std::string& layer)
     empty(clouds_);
 }
 
-void Particles::for_each_in_layers(const std::function<void(const Simulator::LAYER_ELEMENT&, const std::string&, const std::string&, bool)>& function)
+void Particles::for_each_in_layers(const std::function<void(const Simulator::LAYER_ELEMENT&, const std::string&, const std::string&, bool, bool)>& function)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     auto all = [&function](const Simulator::LAYER_ELEMENT& type, const auto& elements) {
         for (const auto& [name, element] : elements)
-            function(type, name, element.layer, element.enabled);
+        {
+            bool listed = true;
+            if constexpr (requires { element.listed; })  // only the zones have it
+                listed = element.listed;
+            function(type, name, element.layer, element.enabled, listed);
+        }
     };
     all(Simulator::LAYER_ELEMENT::ARROW, arrows_);
     all(Simulator::LAYER_ELEMENT::TEXT, texts_);
