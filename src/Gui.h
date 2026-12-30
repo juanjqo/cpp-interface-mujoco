@@ -12,6 +12,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <cstdint>
 #include <ctime>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <list>
@@ -283,9 +284,9 @@ public:
      */
     struct FileRequest
     {
-        // The last five: only of the dialog, for what is added to the scene, the image of an object, a folder of the library, and
-        // a plugin
-        enum class Action { NONE, NEW, OPEN, SAVE, QUIT, ADD, ADD_MESH, TEXTURE, LIBRARY_FOLDER, PLUGIN };
+        // The last six: only of the dialog, for what is added to the scene, the image of an object, a folder of the library, a
+        // plugin, and a setting of a plugin
+        enum class Action { NONE, NEW, OPEN, SAVE, QUIT, ADD, ADD_MESH, TEXTURE, LIBRARY_FOLDER, PLUGIN, SETTING };
         Action action = Action::NONE;
         std::string file;  // OPEN, SAVE
     };
@@ -678,6 +679,8 @@ private:
     };
     FileDialog file_dialog_;
     SceneEdit texture_edit_;  // the one that waits for the image chosen in the dialog
+    SceneEdit setting_edit_;  // the same, for the file of a setting of a plugin
+    std::vector<std::string> setting_extensions_;  // of those files (empty: all)
     // The window to add a model or a mesh to the scene (Add > Robot or model, Add > Mesh, or a file dropped on the editor)
     struct ModelToAdd
     {
@@ -971,6 +974,7 @@ private:
     void _load_plugin(const std::string& file);
     std::vector<std::string> recent_plugins_;  // of the menu: those that exist
     void _file_dialog();
+    bool _is_in_dialog(const std::filesystem::path& file) const;
     void _new_folder(const bool& open, std::optional<std::string>& go_to);
     std::string _folder_bar(const float& width);
     void _type_folder();

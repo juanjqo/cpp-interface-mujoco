@@ -58,6 +58,8 @@ struct PluginSetting
     double min = -std::numeric_limits<double>::infinity();  ///< of an integer or a number
     double max = std::numeric_limits<double>::infinity();
     std::vector<std::string> choices;  ///< the texts that it can have (empty: any)
+    bool is_file = false;              ///< a text that is the path of a file. It may not exist
+    std::vector<std::string> extensions;  ///< of the files that the window shows to choose one, e.g., ".csv" (empty: all)
 };
 
 }

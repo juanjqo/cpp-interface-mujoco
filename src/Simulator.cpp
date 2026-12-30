@@ -3536,6 +3536,7 @@ public:
             case Action::TEXTURE:
             case Action::LIBRARY_FOLDER:
             case Action::PLUGIN:
+            case Action::SETTING:
             case Action::NONE:
                 break;
             }
