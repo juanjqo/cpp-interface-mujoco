@@ -114,11 +114,13 @@ endif()
 
 if(APPLE)
     find_package(Eigen3 REQUIRED)  # Find it here after MuJoCo
-    include_directories(
+    # SYSTEM: they are searched after the folders of this project. Otherwise, the headers of the version of this library that is
+    # installed would be used instead of those of this one. The MuJoCo of the build is the first one for the same reason.
+    include_directories(SYSTEM
+        ${mujoco_SOURCE_DIR}/include
         /usr/local/include/
         /opt/homebrew/include
         /opt/homebrew/include/GLFW
-        ${mujoco_SOURCE_DIR}/include
         ${EIGEN3_INCLUDE_DIRS}
     )
     add_compile_options(-Werror=return-type -Wall -Wextra -Wmissing-declarations -Wredundant-decls -Woverloaded-virtual)
