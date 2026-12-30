@@ -1,4 +1,4 @@
-# DQ Robotics does not install a CMake package. On Linux and macOS its library is where the linker finds it. On Windows, this file
+# DQ Robotics does not install a CMake package. On Linux its library is where the linker finds it. On Windows, this file
 # makes the target dqrobotics, with its library, its DLL and its headers, and the same one with the name that sas_cpp uses,
 # dqrobotics::dqrobotics. The package of mujoco_stage includes it too.
 

@@ -127,6 +127,9 @@ target_include_directories(${PROJECT_NAME} PUBLIC
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
+# For the programs that use the library, since some compilers use an older C++ by default, e.g., that of macOS
+target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
+
 # The public header only exposes DQ Robotics (and Eigen through it).
 # MuJoCo, sas, GLFW and OpenGL are implementation details.
 target_link_libraries(${PROJECT_NAME}
@@ -378,6 +381,7 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake
     cmake/MujocoStageEmbedModel.cmake
+    cmake/DQRoboticsMacOS.cmake
     cmake/DQRoboticsWindows.cmake
     DESTINATION ${CONFIG_INSTALL_DIR}
 )

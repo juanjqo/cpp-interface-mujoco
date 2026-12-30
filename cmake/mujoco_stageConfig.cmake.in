@@ -5,6 +5,8 @@ find_dependency(Eigen3)
 find_dependency(mujoco)
 if(WIN32)
     include("${CMAKE_CURRENT_LIST_DIR}/DQRoboticsWindows.cmake")
+elseif(APPLE)
+    include("${CMAKE_CURRENT_LIST_DIR}/DQRoboticsMacOS.cmake")
 endif()
 find_dependency(marinholab_sas_core)
 
