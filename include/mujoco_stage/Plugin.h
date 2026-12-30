@@ -127,8 +127,10 @@ protected:
 
     /**
      * @brief As add_setting(), for the path of a file. The Plugins panel has a button to choose it
+     * @param name To tell it from the others of this plugin. The user sees it.
      * @param value The path at first, or an empty text
      * @param extensions Of the files that the user can choose, e.g., {".csv", ".txt"}. Empty: all of them
+     * @param description What it is for, for the user
      *
      * The user can also write the path, and a program or a scene can give any other: open it as one that may be wrong.
      */
