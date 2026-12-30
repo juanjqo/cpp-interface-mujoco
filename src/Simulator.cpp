@@ -11475,7 +11475,7 @@ std::vector<std::string> Simulator::get_text_names() const
  *        of a PLANE.
  *
  * Nothing collides with a zone, and the simulator does not check what is inside: the program can do it, and change its color. The
- * objects in front hide it. It is removed with its source, as the arrows.
+ * objects in front hide it, and with an opacity of 1, it hides what is behind it. It is removed with its source, as the arrows.
  *
  * Example usage:
  * @code

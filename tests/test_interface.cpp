@@ -8467,6 +8467,24 @@ static void zones()
     mi.set_zone_visible("z", false);
     CHECK(same_colors(image(), clean));
     mi.remove_zone("z");
+
+    // An opaque sheet hides a ball that is behind it, also if the middle of the ball is nearer to the camera than that of the sheet
+    const DQ tilt = std::cos(M_PI/6) + std::sin(M_PI/6)*k_;
+    const DQ sheet = tilt + 0.5*E_*(0.75*k_)*tilt;
+    for (const double& side : {-1.0, 1.0})
+    {
+        mi.add_zone("z", "world", TRAIL::BODY, ZONE::BOX, {0.4, 0.002, 0.3}, {0, 0, 1, 1}, sheet);
+        const auto alone = image();
+        CHECK(!same_colors(alone, clean) && alone.depth == clean.depth);
+        for (const double& x : {-0.25, 0.25})
+        {
+            mi.add_zone("ball", "world", TRAIL::BODY, ZONE::SPHERE, {0.03, 0, 0}, {1, 0, 0, 1}, sheet*(1 + 0.5*E_*(x*i_ + 0.05*side*j_)));
+            const bool is_hidden = same_colors(image(), alone);
+            CHECK(is_hidden == (side > 0));
+            mi.remove_zone("ball");
+        }
+        mi.remove_zone("z");
+    }
     mi.stop_camera("cam");
 
     // In a recording
