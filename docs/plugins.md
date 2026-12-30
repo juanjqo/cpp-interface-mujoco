@@ -231,6 +231,77 @@ for the `before_step()` that is running.
 
 An exception in the thread of a plugin ends the program, as in any other thread: catch those of your driver there.
 
+## Plugins with threads of sas_cpp
+
+The `ThreadManager` of [sas_cpp](https://github.com/MarinhoLab/sas_cpp) calls a function with a fixed period, and mujoco_stage already
+uses it for its own threads. The same plugin is shorter with it: `stop()` waits until the function ends, and `start()` can be called again,
+so the plugin does not need a mutex, a flag nor a sleep:
+
+```cpp
+#include <iostream>
+#include <memory>
+#include <mujoco_stage/Plugin.h>
+#include <mujoco_stage/Simulator.h>
+#include <marinholab/sas/core/sas_thread_manager.hpp>
+
+using marinholab::sas::core::ThreadManager;
+
+class RobotConnection : public mujoco_stage::Plugin
+{
+public:
+    void start(mujoco_stage::Simulator& sim) override
+    {
+        joints_ = sim.get_joint_names(true);
+        thread_ = std::make_unique<ThreadManager>("robot", 0.002, [this, &sim]() { send(sim); });  // every 2 ms
+        thread_->start();
+    }
+    void before_model_change(mujoco_stage::Simulator&) override { thread_->stop(); }
+    void model_changed(mujoco_stage::Simulator& sim) override
+    {
+        joints_ = sim.get_joint_names(true);
+        thread_->start();
+    }
+    void stop(mujoco_stage::Simulator&) override { thread_->stop(); }
+
+private:
+    void send(mujoco_stage::Simulator& sim)
+    {
+        try
+        {
+            driver_.send(sim.get_joint_positions(joints_));
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "robot: " << e.what() << std::endl;
+        }
+    }
+
+    Driver driver_;  // that of your robot
+    std::vector<std::string> joints_;
+    std::unique_ptr<ThreadManager> thread_;  // the last one: it ends before the others are destroyed
+};
+```
+
+mujoco_stage does not give sas_cpp to the programs and the plugins that use it, so link it too. `find_package(mujoco_stage)` already finds it:
+
+```cmake
+find_package(mujoco_stage REQUIRED)
+add_library(robot_connection MODULE robot_connection.cpp)
+target_link_libraries(robot_connection PRIVATE mujoco_stage::mujoco_stage marinholab::sas::core)
+```
+
+- **Do not call `start()` nor `stop()` of the thread in its own function:** it would wait for itself forever.
+- **The period is of the real time**, not of the simulated one. For something in each step of the simulation, use
+  [`before_step()`](#controllers-before-each-step).
+- **On Linux, it can also have a priority and a core of the CPU**, which are the last two arguments:
+
+  ```cpp
+  ThreadManager("robot", 0.002, function, ThreadManager::PRIORITY::REALTIME, 2);
+  ```
+
+  The priorities `HIGH`, `REALTIME` and `CRITICAL` need permissions of the system. Without them, the thread shows a warning and runs with the
+  normal one.
+
 ## The plugins of MuJoCo
 
 MuJoCo has its own [engine plugins](https://mujoco.readthedocs.io/en/stable/programming/extension.html#engine-plugins), which are part of the

@@ -41,10 +41,8 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "SupportPolygon.h"
 #include "ViewMode.h"
 #include "Logo.h"
-#ifdef MUJOCO_STAGE_HAS_GUI
 #include "Gui.h"
 #include "Thumbnails.h"
-#endif
 #include <set>
 #include <unordered_map>
 #include <mutex>
@@ -239,7 +237,6 @@ public:
         }
     }
 
-#ifdef MUJOCO_STAGE_HAS_GUI
     static void key_callback(GLFWwindow* window, int key, [[maybe_unused]] int scancode, int action, int mods) {
         Impl* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
         if (self && self->_gui_active())
@@ -264,11 +261,9 @@ public:
         if (self && self->_gui_active() && self->editor_enabled_ && count > 0)
             self->gui_->on_drop({paths, paths + count});
     }
-#endif
 
     // Mouse button handler
-    void mouse_button(GLFWwindow* window, [[maybe_unused]] int button, [[maybe_unused]] int action, [[maybe_unused]] int mods) {
-#ifdef MUJOCO_STAGE_HAS_GUI
+    void mouse_button(GLFWwindow* window, int button, int action, int mods) {
         if (action == GLFW_PRESS)  // also on a button of the GUI that moves the camera: see _view_button()
             glfwGetCursorPos(window, &lastx_, &lasty_);
         if (_gui_active())
@@ -279,7 +274,6 @@ public:
             if (action == GLFW_PRESS && (gui_->wants_mouse() || ((mods & GLFW_MOD_CONTROL) && gui_->has_selection())))
                 return;
         }
-#endif
         button_left_ = (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS);
         button_middle_ = (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS);
         button_right_ = (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS);
@@ -327,11 +321,9 @@ public:
     }
 
     // The button over the 3D view that is held, if there is one. Main thread
-    VIEW_BUTTON _view_button([[maybe_unused]] GLFWwindow* window) {
-#ifdef MUJOCO_STAGE_HAS_GUI
+    VIEW_BUTTON _view_button(GLFWwindow* window) {
         if (_gui_active() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS)
             return gui_->held_view_button();
-#endif
         return VIEW_BUTTON::NONE;
     }
 
@@ -350,10 +342,8 @@ public:
 
     // Mouse move handler
     void mouse_move(GLFWwindow* window, double xpos, double ypos) {
-#ifdef MUJOCO_STAGE_HAS_GUI
         if (_gui_active())
             gui_->on_mouse_move(xpos, ypos);
-#endif
         const VIEW_BUTTON view_button = _view_button(window);
         if (!button_left_ && !button_middle_ && !button_right_ && view_button == VIEW_BUTTON::NONE)
             return;
@@ -383,10 +373,8 @@ public:
             if (is_wrap_jump(dx, width) || is_wrap_jump(dy, height))
                 return;
         }
-#ifdef MUJOCO_STAGE_HAS_GUI
         if (_gui_active())
             gui_->on_view_drag(drag.action);
-#endif
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         view_transition_.reset();
         mjv_moveCamera(m_, drag.action, dx / height, drag.dy_sign * dy / height, &cam_);
@@ -394,14 +382,12 @@ public:
 
     // Scroll handler
     void scroll([[maybe_unused]] GLFWwindow* window, double yoffset) {
-#ifdef MUJOCO_STAGE_HAS_GUI
         if (_gui_active())
         {
             gui_->on_scroll(0, yoffset);
             if (gui_->wants_mouse())
                 return;  // scrolls a panel
         }
-#endif
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         view_transition_.reset();
         mjv_moveCamera(m_, mjMOUSE_ZOOM, 0, 0.05 * yoffset, &cam_);
@@ -588,10 +574,8 @@ public:
 
     // The samples of the signals that the Plots panel of the GUI shows
     SignalBuffer signals_;
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::vector<MujocoGui::PlotSource> plot_sources_;  // sampled at each step, protected by physics_mutex_
     SignalBuffer::Samples signal_samples_;  // only used by the viewer thread
-#endif
 
     // Screenshots and videos of the window (save_screenshot(), start_recording()). The viewer thread reads the
     // pixels of the frames that it draws, for the screenshots that wait for one and for the recorder.
@@ -608,25 +592,21 @@ public:
     CAPTURE_AREA recording_area_ = CAPTURE_AREA::WINDOW;
     bool closing_ = false;
     std::mutex recording_mutex_;  // one start_recording() or stop_recording() at a time
-#ifdef MUJOCO_STAGE_HAS_GUI
     // Those asked in the GUI run in this thread, one at a time, so that the main loop of the program does not wait
     std::thread capture_thread_;
     std::atomic<bool> capture_busy_{false};
     std::string capture_name_;  // of the files, set before the thread starts
     int gui_frames_ = 0;  // drawn, only used by the viewer thread
-#endif
 
     // GUI of the viewer (set_gui_enabled()). gui_ is created by the main thread, under viewer_mutex_,
     // and drawn by the viewer thread. Its requests (play, pause, step, reset) are run by the main
     // thread in poll_events(), like calls of the user.
-    std::atomic<bool> gui_enabled_{Simulator::is_gui_available()};
-#ifdef MUJOCO_STAGE_HAS_GUI
+    std::atomic<bool> gui_enabled_{true};
     std::unique_ptr<MujocoGui> gui_;
     std::unique_ptr<ThumbnailRenderer> thumbnails_;  // of the Library panel. Changed with viewer_mutex_
     bool thumbnails_failed_ = false;
     MujocoGui::State gui_state_;  // only used by the viewer thread
     MujocoGui::StepTimes step_times_;  // of the steps since the last frame, protected by physics_mutex_
-#endif
     // Perturbation of a body with the mouse (Ctrl + drag in the GUI), protected by physics_mutex_:
     // set by the viewer thread, applied before each step
     mjvPerturb pert_;
@@ -638,7 +618,6 @@ public:
     std::map<std::pair<mjtObj, std::string>, bool> changed_elements_;
     // The state of the elements by name, to keep it when they get other ids
     using NamedState = std::map<std::string, std::vector<mjtNum>>;
-#ifdef MUJOCO_STAGE_HAS_GUI
     // The body dragged with the gizmo (GUI), held at its pose before each step. Protected by physics_mutex_.
     struct GizmoHold
     {
@@ -700,7 +679,6 @@ public:
         mjtNum value = 0;
     };
     JointHold joint_hold_;
-#endif
 
     // The images rendered with Filament (set_image_renderer()): screenshots, videos and cameras. It is started while a
     // model is loaded and it is the chosen renderer. The viewer and camera threads only take shots from it
@@ -925,10 +903,8 @@ public:
         opt_.frame = mjFRAME_SITE;
         mjr_defaultContext(&con_);
         mjv_defaultPerturb(&pert_);
-#ifdef MUJOCO_STAGE_HAS_GUI
         if (display == DISPLAY::WINDOW)
             MujocoGui::StepTimes::install_clock();
-#endif
     };
 
     /**
@@ -945,10 +921,8 @@ public:
 
         // free visualization storage while the window (and its OpenGL context) still exists
         _free_visualization();
-#ifdef MUJOCO_STAGE_HAS_GUI
         gui_.reset();  // the OpenGL context is current in this thread (_free_visualization())
         thumbnails_.reset();
-#endif
 
         // close the window, and GLFW if this is the last simulator using it
         if (window_)
@@ -1226,7 +1200,6 @@ public:
         perturb_force_applied_ = false;
         moved_bodies_.clear();
         changed_elements_.clear();
-#ifdef MUJOCO_STAGE_HAS_GUI
         gizmo_hold_ = GizmoHold();
         document_title_.clear();
         value_changes_.clear();
@@ -1246,7 +1219,6 @@ public:
             gui_->clear_saved_state();
             gui_->close_camera_windows();
         }
-#endif
         spec_ = std::exchange(compiled.spec, nullptr);
         vfs_ = std::move(compiled.vfs);
         document_file_.clear();
@@ -1548,12 +1520,10 @@ public:
             glfwSetMouseButtonCallback(window_, &Impl::mouse_button_callback);
             glfwSetCursorPosCallback(window_, &Impl::mouse_move_callback);
             glfwSetScrollCallback(window_, &Impl::scroll_callback);
-#ifdef MUJOCO_STAGE_HAS_GUI
             glfwSetKeyCallback(window_, &Impl::key_callback);
             glfwSetCharCallback(window_, &Impl::char_callback);
             glfwSetWindowFocusCallback(window_, &Impl::focus_callback);
             glfwSetDropCallback(window_, &Impl::drop_callback);
-#endif
         }
         else
             glfwSetWindowTitle(window_, title.c_str());  // the title can have the name of the model
@@ -1588,10 +1558,8 @@ public:
         glfwGetWindowSize(window_, &screen_width, &screen_height);
         screen_width_ = screen_width;
         screen_height_ = screen_height;
-#ifdef MUJOCO_STAGE_HAS_GUI
         if (gui_enabled_)
             _create_gui();
-#endif
 
         last_time_ = std::chrono::high_resolution_clock::now();
         _start_viewer();
@@ -1860,13 +1828,11 @@ public:
         mjv_defaultPerturb(&pert_);
         mju_zero(d_->xfrc_applied, 6 * m_->nbody);
         perturb_force_applied_ = false;
-#ifdef MUJOCO_STAGE_HAS_GUI
         gizmo_hold_ = GizmoHold();
         joint_hold_ = JointHold();
         plot_sources_.clear();
         if (gui_)
             plot_sources_ = gui_->update_plots(m_);
-#endif
 
         // The sizes of the model changed
         {
@@ -2104,12 +2070,10 @@ public:
                 if (cam_.fixedcamid < 0)
                     cam_.type = mjCAMERA_FREE;
             }
-#ifdef MUJOCO_STAGE_HAS_GUI
             if (gui_)
                 gui_->update_body_ids([&](const int& body) {
                     return new_id(mjOBJ_BODY, m_->nbody, old_body_names, body);
                 });
-#endif
         }
     }
 
@@ -2731,13 +2695,11 @@ public:
 
         {
             std::lock_guard<std::mutex> viewer_lock(viewer_mutex_);
-#ifdef MUJOCO_STAGE_HAS_GUI
             MujocoGui* gui = gui_enabled_ ? gui_.get() : nullptr;
-#endif
             _move_view();
             const mjvOption view_options = view_mode_options(view_mode_, opt_);
             double simulation_time;
-            [[maybe_unused]] int model_geoms = 0;  // of the scene: those after them are drawn by this class
+            int model_geoms = 0;  // of the scene: those after them are drawn by this class
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
             std::unique_ptr<FilamentRenderer::Shot> shot;       // for the screenshots and the video
             std::unique_ptr<FilamentRenderer::Shot> view_shot;  // for the window (REALISTIC)
@@ -2796,14 +2758,12 @@ public:
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
                         _harness_point(harnesses[i].second, harness_points.data() + 3 * i);
-#ifdef MUJOCO_STAGE_HAS_GUI
                 if (gui)
                 {
                     gui_state_.copy(m_, d_);  // the panels are drawn without the physics lock
                     gui_state_.step_times = step_times_;
                     step_times_ = MujocoGui::StepTimes();
                 }
-#endif
             }
             {
                 std::vector<Polyline> axes = _get_world_axes();  // below the trajectories
@@ -2828,20 +2788,16 @@ public:
             if (shot)
                 for (const Polyline& polyline : polylines)
                     shot->lines.push_back({polyline.points, polyline.rgba, polyline.line_width});
-#ifdef MUJOCO_STAGE_HAS_GUI
             if (view_shot && gui)
                 gui->selection(view_shot->selected_type, view_shot->selected_id);
             if (view_shot && is_hidden(hidden, view_shot->selected_type == mjOBJ_BODY
                                                    ? view_shot->selected_id
                                                    : body_of_object(m_, view_shot->selected_type, view_shot->selected_id)))
                 view_shot->selected_id = -1;
-#endif
             const bool screenshot_of_window = !capture.screenshots.empty() && !capture.filament;
 #endif
-#ifdef MUJOCO_STAGE_HAS_GUI
             if (gui)
                 gui->highlight_selection(m_, scn_);
-#endif
 
             // The 3D view, without the GUI
             auto draw_view = [&](const mjrRect& rect) {
@@ -2863,7 +2819,6 @@ public:
             const mjrRect window_rect = {0, 0, framebuffer_width_.load(), framebuffer_height_.load()};
             mjrRect viewport = window_rect;
             bool gui_drawn = false;
-#ifdef MUJOCO_STAGE_HAS_GUI
             if (gui)
             {
                 // The GUI fills the window and leaves the 3D view in the middle. The statistics
@@ -2955,7 +2910,6 @@ public:
                 gui_frames_++;
             }
             else
-#endif
             {
                 draw_view(viewport);
             }
@@ -3093,11 +3047,9 @@ public:
     {
         FrameCapture capture;
         std::lock_guard<std::mutex> lock(capture_mutex_);
-#ifdef MUJOCO_STAGE_HAS_GUI
         // The panels need a few frames to take their places
         if (gui_enabled_ && gui_frames_ < 5)
             return capture;
-#endif
         const bool filament = image_renderer_ == RENDERER::FILAMENT;
         capture.screenshots.swap(screenshots_);
         if (recorder_ && recorder_->wants_frame() && !(filament && filament_frame_pending_))
@@ -3280,10 +3232,8 @@ public:
             closing_ = true;
         }
         capture_condition_.notify_all();
-#ifdef MUJOCO_STAGE_HAS_GUI
         if (capture_thread_.joinable())
             capture_thread_.join();
-#endif
         try
         {
             _stop_recording();
@@ -3294,7 +3244,6 @@ public:
         }
     }
 
-#ifdef MUJOCO_STAGE_HAS_GUI
     /**
      * @brief _capture_file returns the file of a screenshot, a video or the plots of the GUI: in the folder captures
      *        of the working directory, with the name of the model and the time.
@@ -3420,7 +3369,6 @@ public:
             capture_busy_ = false;
         });
     }
-#endif
 
     /**
      * @brief _start_viewer moves the OpenGL context to a new viewer thread. Main thread only.
@@ -3480,17 +3428,14 @@ public:
         glfwGetWindowSize(window_, &width, &height);
         screen_width_ = width;
         screen_height_ = height;
-#ifdef MUJOCO_STAGE_HAS_GUI
         if (gui_)
         {
             _run_gui_requests();
             _keep_changes();
             _update_document();
         }
-#endif
     }
 
-#ifdef MUJOCO_STAGE_HAS_GUI
     // The scene of File > New
     static Model _new_scene()
     {
@@ -3593,9 +3538,7 @@ public:
         document_title_ = title;
     }
     std::string document_title_;
-#endif
 
-#ifdef MUJOCO_STAGE_HAS_GUI
     /**
      * @brief _perturb drives MuJoCo's perturbation of the selected body with the mouse (Ctrl + drag
      *        in the GUI). While the simulation steps, _step() pulls the body towards the mouse with
@@ -4069,7 +4012,6 @@ public:
         }
     }
 
-#endif
 
     //----------------------------------------------------------------------------------------------
     // Changes of the model without recompiling it, of the program or of the GUI
@@ -4105,21 +4047,17 @@ public:
      * @param of_program False: the user made it in the window, and the caller adds it to the history.
      */
     template <typename F>
-    void _change_model(F&& change, [[maybe_unused]] const bool& of_program = true)
+    void _change_model(F&& change, const bool& of_program = true)
     {
-#ifdef MUJOCO_STAGE_HAS_GUI
         if (of_program)
             _keep_changes();  // those of the GUI until now
-#endif
         {
             std::lock_guard<std::mutex> viewer_lock(viewer_mutex_);
             std::lock_guard<std::mutex> lock(physics_mutex_);
             change();
         }
-#ifdef MUJOCO_STAGE_HAS_GUI
         if (of_program)
             _forget_history();  // undoing what was changed in the window before could undo this too
-#endif
     }
 
     /**
@@ -4337,14 +4275,10 @@ public:
         std::vector<Change> changes;
         bool new_keyframes = false;  // the bodies start at other poses
         std::vector<double> key_qpos, key_mpos, key_mquat;
-#ifdef MUJOCO_STAGE_HAS_GUI
         std::vector<ValueChange> value_changes;
-#endif
         {
             std::lock_guard<std::mutex> lock(physics_mutex_);
-#ifdef MUJOCO_STAGE_HAS_GUI
             value_changes.swap(value_changes_);
-#endif
             for (const int& body : moved_bodies_)
             {
                 Change& change = changes.emplace_back();
@@ -4394,10 +4328,8 @@ public:
             moved_bodies_.clear();
             changed_elements_.clear();
         }
-#ifdef MUJOCO_STAGE_HAS_GUI
         for (ValueChange& change : value_changes)
             _remember_values(change);
-#endif
         int key = 0;
         for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY); new_keyframes && e; e = mjs_nextElement(spec_, e), key++)
         {
@@ -4583,10 +4515,8 @@ public:
                     report_warning(std::string("The cameras could not be updated: ") + e.what());
                 }
             }
-#ifdef MUJOCO_STAGE_HAS_GUI
             if (impl.gui_)  // a camera removed and added again is shown again
                 impl.gui_->request_camera_windows();
-#endif
             if (rebuild_gpu_context)
                 impl._start_viewer();
             if (restart_physics)
@@ -4763,7 +4693,6 @@ public:
         file_history_.add_recent((folder / file.filename()).string());
     }
 
-#ifdef MUJOCO_STAGE_HAS_GUI
     /**
      * @brief _run_scene_edits adds, removes, renames or moves to another body what was asked in the GUI. Main thread only.
      */
@@ -5708,21 +5637,15 @@ public:
         return pose_from_mujoco(local_pos, local_quat);
     }
 
-#endif
 
     /**
      * @brief _gui_active whether the GUI is drawn (it exists and is enabled).
      */
     bool _gui_active() const
     {
-#ifdef MUJOCO_STAGE_HAS_GUI
         return gui_ && gui_enabled_;
-#else
-        return false;
-#endif
     }
 
-#ifdef MUJOCO_STAGE_HAS_GUI
     /**
      * @brief _create_gui creates the GUI, if it does not exist yet and there is a window. Main
      *        thread only (it asks GLFW for the content scale of the window).
@@ -5818,7 +5741,6 @@ public:
             report_warning(std::string("The action of the GUI failed: ") + e.what());
         }
     }
-#endif
 
     //----------------------------------------------------------------------------------------------
     // Physics thread
@@ -6212,14 +6134,12 @@ public:
             mju_zero(d_->xfrc_applied, 6 * m_->nbody);
             perturb_force_applied_ = false;
         }
-#ifdef MUJOCO_STAGE_HAS_GUI
         // The body dragged with the gizmo stays where the gizmo is, and the joint dragged with its
         // slider where the slider is
         if (gizmo_hold_.active)
             _apply_gizmo_hold();
         if (joint_hold_.active)
             _apply_joint_hold();
-#endif
         _apply_motor_commands();
         _apply_wrenches();
         _record_step();
@@ -6233,22 +6153,16 @@ public:
      */
     void _compute_step()
     {
-#ifdef MUJOCO_STAGE_HAS_GUI
         std::array<mjTimerStat, mjNTIMER> timers;
         std::copy(d_->timer, d_->timer + mjNTIMER, timers.begin());
-#endif
         const double time_before = d_->time;
         messages_.set_simulation_time(time_before);
         const MessageScope scope(messages_);  // the program can step in its thread
         const auto start = std::chrono::high_resolution_clock::now();
         mj_step(m_, d_);
         const auto end = std::chrono::high_resolution_clock::now();
-#ifdef MUJOCO_STAGE_HAS_GUI
         step_times_.add(std::chrono::duration<double, std::micro>(end - start).count(), timers.data(), d_->timer);
         _sample_signals(d_, time_before);
-#else
-        (void)time_before;
-#endif
         computation_time_ = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
         const double& N = computation_time_samples_;
         avg_computation_time_microseconds_ = (1.0/N)*computation_time_ + ((N-1.0)/N)*avg_computation_time_microseconds_;
@@ -6542,7 +6456,6 @@ public:
         messages_.set_simulation_time(d_->time);
     }
 
-#ifdef MUJOCO_STAGE_HAS_GUI
     /**
      * @brief _sample_signals gives the viewer the values of the signals of the Plots panel after a step. The caller
      *        must hold physics_mutex_.
@@ -6611,7 +6524,6 @@ public:
         const double feedback = gear * (is_position ? bias[1] : (bias[1] == 0 ? bias[2] : 0));
         return feedback != 0 ? -(force + bias[0]) / feedback : none;
     }
-#endif
 
     /**
      * @brief _physics_tick runs in the physics thread, every timestep. It steps until the
@@ -6802,9 +6714,7 @@ public:
             throw std::runtime_error(function_name + ". A recording is being replayed (see end_replay()).");
         if (_state_recorder())
             throw std::runtime_error(function_name + ". The simulation is already being recorded.");
-#ifdef MUJOCO_STAGE_HAS_GUI
         _keep_changes();
-#endif
 
         // The model is written by the thread of the recorder, from a copy, as save_model() does. All its files are included.
         std::string name = fs::path(xml_model_).filename().string();
@@ -8086,9 +7996,7 @@ public:
             std::lock_guard<std::mutex> lock(trajectories_mutex_);
             _for_each_trajectory([&](const Trajectory& t) { sampled = sampled || t.is_trail; });
         }
-#ifdef MUJOCO_STAGE_HAS_GUI
         sampled = sampled || (signals_.is_enabled() && !plot_sources_.empty());
-#endif
         if (!sampled && (!signals_.is_enabled() || replay_->plots().empty()))
             return;
         const double samples = std::clamp(MAX_TIME_US / std::max(1.0, avg_computation_time_microseconds_.load()), 20.0, 300.0);
@@ -8108,9 +8016,7 @@ public:
             _apply_replay_row(replay_data_, replay_->row(k));
             mj_forward(m_, replay_data_);
             _step_particles(replay_data_, SECONDS);
-#ifdef MUJOCO_STAGE_HAS_GUI
             _sample_signals(replay_data_, replay_data_->time);
-#endif
             std::lock_guard<std::mutex> lock(trajectories_mutex_);
             for (auto& [name, t] : trajectories_)
             {
@@ -9330,10 +9236,8 @@ void Simulator::close_window()
     if (!impl_->window_)
         return;
     glfwSetWindowShouldClose(impl_->window_, GLFW_TRUE);
-#ifdef MUJOCO_STAGE_HAS_GUI
     if (impl_->gui_)
         impl_->_update_document();
-#endif
 }
 
 /**
@@ -10544,7 +10448,6 @@ void Simulator::set_camera_window(const std::string& cameraname, const bool& fla
     if (mj_name2id(impl_->m_, mjOBJ_CAMERA, cameraname.c_str()) < 0)
         throw std::invalid_argument(error_msg_layout_ + "set_camera_window. There is no camera \"" + cameraname
                                     + "\" in the model.");
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
     {
@@ -10552,10 +10455,6 @@ void Simulator::set_camera_window(const std::string& cameraname, const bool& fla
         if (flag)
             impl_->gui_->show_camera_depth(cameraname, show_depth);
     }
-#else
-    static_cast<void>(flag);
-    static_cast<void>(show_depth);
-#endif
 }
 
 /**
@@ -13693,16 +13592,12 @@ void Simulator::plot_joint(const std::string& jointname, const JOINT_SIGNAL& sig
     if (impl_->m_->jnt_type[joint] != mjJNT_HINGE && impl_->m_->jnt_type[joint] != mjJNT_SLIDE)
         throw std::invalid_argument(error_msg_layout_ + "plot_joint. The joint \"" + jointname + "\" has more than one "
                                     "degree of freedom.");
-#ifdef MUJOCO_STAGE_HAS_GUI
     using Kind = MujocoGui::PlotSource::Kind;
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         impl_->gui_->add_plot(impl_->m_, signal == JOINT_SIGNAL::POSITION   ? Kind::JOINT_POSITION
                                          : signal == JOINT_SIGNAL::VELOCITY ? Kind::JOINT_VELOCITY
                                                                             : Kind::JOINT_FORCE, joint);
-#else
-    static_cast<void>(signal);
-#endif
 }
 
 /**
@@ -13716,11 +13611,9 @@ void Simulator::plot_sensor(const std::string& sensorname)
     const int sensor = mj_name2id(impl_->m_, mjOBJ_SENSOR, sensorname.c_str());
     if (sensor < 0)
         throw std::runtime_error(error_msg_layout_ + "plot_sensor. There is no sensor \"" + sensorname + "\" in the model.");
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         impl_->gui_->add_plot(impl_->m_, MujocoGui::PlotSource::Kind::SENSOR, sensor);
-#endif
 }
 
 /**
@@ -13728,13 +13621,11 @@ void Simulator::plot_sensor(const std::string& sensorname)
  *
  * A signal of the program is only hidden: the user can show it again.
  */
-void Simulator::remove_plot([[maybe_unused]] const std::string& name)
+void Simulator::remove_plot( const std::string& name)
 {
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         impl_->gui_->remove_plot(name);
-#endif
 }
 
 /**
@@ -13742,11 +13633,9 @@ void Simulator::remove_plot([[maybe_unused]] const std::string& name)
  */
 void Simulator::remove_plots()
 {
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         impl_->gui_->remove_plots();
-#endif
 }
 
 /**
@@ -13758,23 +13647,19 @@ void Simulator::set_plot_time(const int& seconds)
 {
     if (seconds < 1 || seconds > 60)
         throw std::invalid_argument(error_msg_layout_ + "set_plot_time. The time must be between 1 and 60 seconds.");
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         impl_->gui_->set_plot_time(seconds);
-#endif
 }
 
 /**
  * @brief Freeze the plots, to look at them while the simulation goes on, or show the last values again
  */
-void Simulator::set_plots_frozen([[maybe_unused]] const bool& flag)
+void Simulator::set_plots_frozen( const bool& flag)
 {
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         impl_->gui_->set_plots_frozen(flag);
-#endif
 }
 
 /**
@@ -13790,13 +13675,11 @@ void Simulator::save_plots(const std::string& file)
     const std::string function_name = error_msg_layout_ + "save_plots";
     check_capture_file(file, {".csv"});
     std::function<void(const std::string&)> save;
-#ifdef MUJOCO_STAGE_HAS_GUI
     {
         std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
         if (impl_->gui_)
             save = impl_->gui_->plots_to_save();
     }
-#endif
     if (!save)
         throw std::runtime_error(function_name + ". There are no plots with values to save.");
     save(file);
@@ -13925,16 +13808,12 @@ std::string Simulator::get_version()
 }
 
 /**
- * @brief Whether this build of the library has the GUI of the viewer (see set_gui_enabled())
- * @return false if the library was built with MUJOCO_STAGE_BUILD_GUI=OFF.
+ * @brief Whether the library has the GUI of the viewer (see set_gui_enabled())
+ * @return true. It is kept for the programs that call it: until 2.16.0, the library could be built without the GUI.
  */
 bool Simulator::is_gui_available()
 {
-#ifdef MUJOCO_STAGE_HAS_GUI
     return true;
-#else
-    return false;
-#endif
 }
 
 /**
@@ -13942,19 +13821,16 @@ bool Simulator::is_gui_available()
  *        and joints, read the sensors, and control the simulation (see docs/gui.md)
  * @param flag true to show the GUI, false to show only the 3D view.
  *
- * The GUI is shown by default, if the library has it (see is_gui_available()): this method is only needed to hide it.
+ * The GUI is shown by default: this method is only needed to hide it.
  * Call it from the main thread, before or after load_model(). In HEADLESS mode it has no effect.
  * The simulation controls of the GUI run in the main thread, in should_close_window(). Play and step
  * are disabled in a program that steps the simulation with trigger_next_simulation_step().
  *
  * For the Profiler panel, the first simulator in WINDOW mode gives MuJoCo a clock (mjcb_time), unless the
  * program has set its own.
- *
- * @throws std::runtime_error If flag is true and the library has no GUI (see is_gui_available())
  */
 void Simulator::set_gui_enabled(const bool& flag)
 {
-#ifdef MUJOCO_STAGE_HAS_GUI
     impl_->gui_enabled_ = flag;
     if (flag)
         impl_->_create_gui();
@@ -13964,11 +13840,6 @@ void Simulator::set_gui_enabled(const bool& flag)
         impl_->gui_->request_camera_windows();
     else if (!flag && impl_->cameras_)
         impl_->cameras_->show_in_windows({}, CAMERA_QUALITY::FULL);
-#else
-    if (flag)
-        throw std::runtime_error(error_msg_layout_ + "set_gui_enabled. This build of the library has no GUI "
-                                 "(it was built with MUJOCO_STAGE_BUILD_GUI=OFF).");
-#endif
 }
 
 /**
@@ -13995,8 +13866,6 @@ bool Simulator::is_gui_enabled() const
  * without it.
  *
  * An editor also shows the Library panel at first, and has the Physics panel (see PANEL).
- *
- * @throws std::runtime_error If flag is true and the library has no GUI (see is_gui_available())
  */
 void Simulator::set_editor_enabled(const bool& flag)
 {
@@ -14008,10 +13877,8 @@ void Simulator::set_editor_enabled(const bool& flag)
         impl_->preview_view_ = flag;
     if (!impl_->world_axes_chosen_)
         impl_->world_axes_ = flag;
-#ifdef MUJOCO_STAGE_HAS_GUI
     if (impl_->gui_)
         impl_->gui_->set_editor(flag);
-#endif
 }
 
 /**
@@ -14076,11 +13943,9 @@ void Simulator::add_library_folder(const std::string& folder)
     if (folder.empty() || !std::filesystem::is_directory(folder, error))
         throw std::invalid_argument("Bad call in Simulator::add_library_folder. There is no folder \"" + folder + "\".");
     impl_->file_history_.set_library_folder(folder, true);
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         impl_->gui_->read_library_folder(FileHistory::absolute_path(folder));
-#endif
 }
 
 /**
@@ -14172,16 +14037,14 @@ void Simulator::set_file_history(const std::string& file)
  * with the same file of set_file_history().
  * @throws std::runtime_error If no model is loaded
  */
-void Simulator::set_panel_visible([[maybe_unused]] const PANEL& panel, [[maybe_unused]] const bool& flag)
+void Simulator::set_panel_visible(const PANEL& panel, const bool& flag)
 {
     _check_model();
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_ && (panel != PANEL::PHYSICS || impl_->editor_enabled_))
         impl_->gui_->panel(panel) = flag;
     if (impl_->gui_ && panel == PANEL::ASSISTANT && impl_->editor_enabled_)
         impl_->file_history_.set_assistant(flag);
-#endif
 }
 
 /**
@@ -14245,13 +14108,11 @@ void Simulator::show_assistant_message(const std::string& text, const MESSAGE& t
  */
 void Simulator::open_file(const std::string& file)
 {
-#ifdef MUJOCO_STAGE_HAS_GUI
     if (impl_->editor_enabled_ && impl_->gui_)
         impl_->_update_document();  // the window must know the last changes, to ask about them
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->editor_enabled_ && impl_->gui_)
         return impl_->gui_->open_file(FileHistory::absolute_path(file));
-#endif
     throw std::runtime_error("Bad call in Simulator::open_file. The window of an editor is needed: see set_editor_enabled() and load_model().");
 }
 
@@ -14271,11 +14132,9 @@ void Simulator::open_file(const std::string& file)
  */
 void Simulator::show_assistant_tip()
 {
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         impl_->gui_->next_tip();
-#endif
 }
 
 /**
@@ -14283,11 +14142,9 @@ void Simulator::show_assistant_tip()
  */
 void Simulator::close_assistant_tip()
 {
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         impl_->gui_->close_tip();
-#endif
 }
 
 /**
@@ -14295,24 +14152,20 @@ void Simulator::close_assistant_tip()
  */
 std::string Simulator::get_assistant_tip() const
 {
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         return impl_->gui_->tip();
-#endif
     return "";
 }
 
 /**
  * @brief Whether a panel of the GUI is shown. Always false without the GUI.
  */
-bool Simulator::is_panel_visible([[maybe_unused]] const PANEL& panel) const
+bool Simulator::is_panel_visible(const PANEL& panel) const
 {
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         return impl_->gui_->panel(panel);
-#endif
     return false;
 }
 
@@ -14369,11 +14222,9 @@ void Simulator::clear_messages()
  */
 void Simulator::reset_panels()
 {
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_)
         impl_->gui_->reset_panels();
-#endif
 }
 
 /**
@@ -14394,7 +14245,6 @@ void Simulator::select(const std::string& name, const SceneBuilder::ELEMENT& typ
             found = SceneBuilder::Impl::to_mujoco(t);
     if (found == mjOBJ_UNKNOWN && !name.empty())
         throw std::invalid_argument(error_msg_layout_ + "select. There is no \"" + name + "\" in the scene.");
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (!impl_->gui_)
         return;
@@ -14402,7 +14252,6 @@ void Simulator::select(const std::string& name, const SceneBuilder::ELEMENT& typ
         impl_->gui_->deselect();
     else
         impl_->gui_->select_object(impl_->m_, found, mj_name2id(impl_->m_, found, name.c_str()));
-#endif
 }
 
 /**
@@ -14412,11 +14261,9 @@ std::string Simulator::get_selected_body() const
 {
     _check_model();
     const char* name = nullptr;
-#ifdef MUJOCO_STAGE_HAS_GUI
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->gui_ && impl_->gui_->selected_body() > 0)
         name = mj_id2name(impl_->m_, mjOBJ_BODY, impl_->gui_->selected_body());
-#endif
     return name ? name : "";
 }
 
@@ -14460,9 +14307,7 @@ void Simulator::edit_scene(const std::function<void(SceneBuilder&)>& edit)
     _check_model();
     impl_->plugins_.check_model_can_change("edit_scene");
     impl_->_edit_scene(edit);
-#ifdef MUJOCO_STAGE_HAS_GUI
     impl_->_forget_history();  // undoing what was changed in the window before would undo this too
-#endif
 }
 
 /**
@@ -14477,11 +14322,7 @@ bool Simulator::undo()
 {
     _check_model();
     impl_->plugins_.check_model_can_change("undo");
-#ifdef MUJOCO_STAGE_HAS_GUI
     return impl_->_step_history(true);
-#else
-    return false;
-#endif
 }
 
 /**
@@ -14493,11 +14334,7 @@ bool Simulator::redo()
 {
     _check_model();
     impl_->plugins_.check_model_can_change("redo");
-#ifdef MUJOCO_STAGE_HAS_GUI
     return impl_->_step_history(false);
-#else
-    return false;
-#endif
 }
 
 /**

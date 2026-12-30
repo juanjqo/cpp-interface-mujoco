@@ -38,10 +38,8 @@ set(ROBOT_EXAMPLES
     candles
     laser_cutting
     realistic_images
+    gui
 )
-if(MUJOCO_STAGE_BUILD_GUI)
-    list(APPEND ROBOT_EXAMPLES gui)
-endif()
 if(MUJOCO_STAGE_BUILD_ROBOTS)
     list(APPEND EXAMPLES ${ROBOT_EXAMPLES})
 endif()

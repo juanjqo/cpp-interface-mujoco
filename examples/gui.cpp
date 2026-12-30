@@ -85,12 +85,6 @@ int main()
 {
     std::signal(SIGINT, sig_int_handler);
 
-    if (!Simulator::is_gui_available())
-    {
-        std::cerr << "This build of the library has no GUI (MUJOCO_STAGE_BUILD_GUI=OFF)." << std::endl;
-        return 1;
-    }
-
     //--------------------------------------------------------------------------------------------
     // Build the scene
     //--------------------------------------------------------------------------------------------
