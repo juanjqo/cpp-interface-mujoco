@@ -121,6 +121,12 @@ set(TESTS
     plugins_update
     plugins_in_window
     plugin_with_a_thread
+    plugin_before_step
+    plugin_before_step_in_real_time
+    plugin_before_step_in_window
+    plugin_before_step_refuses_the_main_thread
+    plugin_before_step_that_fails
+    plugin_before_step_with_changes
     edit_scene_of_a_model_file
     edit_scene_with_window
     kinematic_body
@@ -338,6 +344,7 @@ set_tests_properties(
     large_scene_in_window
     gui_functions_in_window
     plugins_in_window
+    plugin_before_step_in_window
     library_panel_in_window
     assistant_in_window
     open_file_in_window

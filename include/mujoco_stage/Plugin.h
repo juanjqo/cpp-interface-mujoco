@@ -13,7 +13,8 @@ namespace mujoco_stage
 
 /**
  * @brief The base class of the plugins, which add something to a Simulator, e.g., a connection to a robot driver or to
- *        a network. All the methods are optional, and are called from the main thread (see Simulator::add_plugin()).
+ *        a network. All the methods are optional. They are called from the main thread, except before_step() (see
+ *        Simulator::add_plugin()).
  *
  * A plugin can have its own threads, which call the methods of Simulator that can be called from any thread. When the
  * model changes (an edit of the scene, an undo or a redo, another model or a recording), its joints and other
@@ -61,6 +62,21 @@ public:
 
     /// In each call to Simulator::should_close_window(), also in HEADLESS mode. The scene can be edited here.
     virtual void update(Simulator&) {}
+
+    /// Whether before_step() is called. It is asked once, after start().
+    virtual bool has_before_step() const { return false; }
+
+    /**
+     * @brief Before each step of the simulation, e.g., to compute the torques of a controller with the current state: the
+     *        commands given here are used in that step. It needs has_before_step(). It is not called in a replay.
+     *
+     * It is called from the thread that steps the simulation: that of start_simulation(), or the one that calls
+     * trigger_next_simulation_step(). Call here only the methods of Simulator that can be called from any thread. The
+     * simulation waits for it, so it must be faster than the timestep to keep real time.
+     *
+     * It is never called between before_model_change() and model_changed(): the simulated time stops meanwhile.
+     */
+    virtual void before_step(Simulator&) {}
 };
 
 }

@@ -422,10 +422,12 @@ public:
     //   real time. Getters read a snapshot of the state published after each step, and the actuator
     //   commands go to a buffer applied before each step, so the user never waits for mj_step().
     //
-    // Locks, always taken in this order: model_lock_ -> viewer_mutex_ -> physics_mutex_ -> {state_mutex_,
-    // command_mutex_}. The first one is for the threads of the program: see ModelLock and use_model(). The threads of
-    // this object do not take it, since the main thread waits for them while it holds it. reference_frames_mutex_, trajectories_mutex_, centers_of_mass_mutex_,
-    // support_polygons_mutex_, lookup_mutex_, state_recorder_mutex_, replay_names_mutex_ and that of messages_ are leaves: no other lock is taken while holding them.
+    // Locks, always taken in this order: that of the steps of plugins_ -> model_lock_ -> viewer_mutex_ -> physics_mutex_
+    // -> {state_mutex_, command_mutex_}. model_lock_ is for the threads of the program: see ModelLock and use_model(). The
+    // viewer and the cameras do not take it, since the main thread waits for them while it holds it. The physics thread
+    // only takes it in Plugin::before_step(), without other locks of this object. reference_frames_mutex_,
+    // trajectories_mutex_, centers_of_mass_mutex_, support_polygons_mutex_, lookup_mutex_, state_recorder_mutex_,
+    // replay_names_mutex_ and that of messages_ are leaves: no other lock is taken while holding them.
     //----------------------------------------------------------------------------------------------
     using ThreadManager = marinholab::sas::core::ThreadManager;
     using steady_clock = std::chrono::steady_clock;
@@ -434,7 +436,7 @@ public:
     FileHistory file_history_;
     RobotLibrary library_robots_;  // of the Library panel
 
-    PluginList plugins_;        // main thread only
+    PluginList plugins_;
     ModelLock model_lock_;      // held by the methods for any thread, and by the changes of the model
     std::mutex physics_mutex_;  // protects d_ and the mutable parts of m_ (site poses)
     std::mutex viewer_mutex_;   // protects cam_, opt_, scn_
@@ -6572,12 +6574,32 @@ public:
         int steps = 0;
         if (replaying_)
             _replay_tick(now);
+        // The caller must hold physics_mutex_
+        auto is_ahead = [&]() {
+            return d_->time >= anchor_simulation_time_ + std::chrono::duration<double>(now - anchor_wall_time_).count();
+        };
         while (!replaying_ && steps < max_steps_per_tick_)
         {
+            std::unique_lock<std::mutex> plugins_lock;  // until the end of the step
+            if (plugins_.has_before_step())
+            {
+                {
+                    std::lock_guard<std::mutex> lock(physics_mutex_);
+                    if (is_ahead())
+                        break;
+                }
+                plugins_lock = plugins_.lock_step(false);
+                if (!plugins_lock)
+                {
+                    // The model is changing: the time waits for it, since no step is done without its before_step()
+                    std::lock_guard<std::mutex> lock(physics_mutex_);
+                    _anchor_real_time();
+                    break;
+                }
+                plugins_.before_step(*interface_);
+            }
             std::lock_guard<std::mutex> lock(physics_mutex_);
-            const double target = anchor_simulation_time_
-                                  + std::chrono::duration<double>(now - anchor_wall_time_).count();
-            if (d_->time >= target)
+            if (!plugins_lock && is_ahead())
                 break;
             _apply_commands();
             _step();
@@ -8266,6 +8288,13 @@ public:
             throw std::runtime_error("The simulation is running in real time (start_simulation()). "
                                      "Call stop_simulation() before stepping it with "
                                      "trigger_next_simulation_step().");
+        std::unique_lock<std::mutex> plugins_lock;  // until the end of the step
+        if (plugins_.has_before_step() && !replaying_)
+        {
+            plugins_lock = plugins_.lock_step(true);
+            const MessageScope scope(messages_);
+            plugins_.before_step(*interface_);
+        }
         std::lock_guard<std::mutex> lock(physics_mutex_);
         if (!replaying_)
             _step();
@@ -9057,6 +9086,7 @@ void Simulator::load_model(const Model& model)
 void Simulator::trigger_next_simulation_step()
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("trigger_next_simulation_step");
     impl_->step_simulation();
     impl_->stepped_by_program_ = true;
 }
@@ -9091,6 +9121,7 @@ double Simulator::get_simulation_time() const
 void Simulator::set_integrator(const SceneBuilder::INTEGRATOR& integrator)
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("set_integrator");
     impl_->_set_integrator(integrator);
 }
 
@@ -9125,6 +9156,7 @@ SceneBuilder::INTEGRATOR Simulator::get_integrator() const
 void Simulator::set_timestep(const double& timestep)
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("set_timestep");
     if (!std::isfinite(timestep) || timestep <= 0)
         throw std::invalid_argument(error_msg_layout_ + "set_timestep. The timestep must be positive.");
     impl_->_set_timestep(timestep);
@@ -9173,6 +9205,7 @@ double Simulator::get_timestep() const
 void Simulator::start_simulation()
 {
     _check_model();
+    impl_->plugins_.check_not_in_before_step("start_simulation");
     impl_->_start_simulation();
     impl_->stepped_by_program_ = false;  // the GUI can pause and play it again
 }
@@ -9186,6 +9219,7 @@ void Simulator::start_simulation()
  */
 void Simulator::stop_simulation()
 {
+    impl_->plugins_.check_not_in_before_step("stop_simulation");
     impl_->_stop_simulation();
 }
 
@@ -9221,7 +9255,7 @@ bool Simulator::should_close_window() const
 {
     _check_model();
     // A plugin that calls it only asks: what the window does could change the model again
-    if (!impl_->plugins_.is_updating() && !impl_->plugins_.is_notifying())
+    if (!impl_->plugins_.is_in_a_call())
     {
         impl_->poll_events();
         const MessageScope scope(impl_->messages_);
@@ -14326,8 +14360,9 @@ std::string Simulator::get_selected_body() const
  * The edits are checked before they are applied: if they make the scene invalid (e.g., a name
  * that is already used), or edit throws, the scene is left as it was and the exception is
  * rethrown. A real-time simulation keeps running: it waits while the model is recompiled and then
- * catches up. Call it from the main thread (the one that loaded the model). Other threads can read and command
- * the robots meanwhile: their calls wait for the new model.
+ * catches up (or continues from the same time, if a plugin has Plugin::before_step()). Call it from the main
+ * thread (the one that loaded the model). Other threads can read and command the robots meanwhile: their calls
+ * wait for the new model.
  *
  * @note Recommendation: build the scene before starting the control loop, and do not edit it while
  *       the loop runs. Each edit recompiles the whole scene, which stalls the simulation: about 10 ms
@@ -14417,8 +14452,8 @@ void Simulator::save_model(const std::string& file)
  * @param plugin The simulator keeps it until it is removed. Do not add it to another simulator meanwhile.
  *
  * The plugin is told when the model changes (load_model(), edit_scene(), the changes made in the window, undo(), redo() and
- * load_state_recording()), and it is updated in each should_close_window(). Call it from the main thread, after
- * load_model(). The plugins stay when another model is loaded, and they are stopped before the simulator is destroyed, the
+ * load_state_recording()), and it is updated in each should_close_window(). It can also command the robots before each step,
+ * with Plugin::before_step(). Call it from the main thread, after load_model(). The plugins stay when another model is loaded, and they are stopped before the simulator is destroyed, the
  * last one first.
  *
  * @code
@@ -14438,13 +14473,14 @@ void Simulator::add_plugin(const std::string& name, const std::shared_ptr<Plugin
     const std::string function_name = "Bad call in Simulator::add_plugin";
     _check_model();
     impl_->plugins_.check_model_can_change("add_plugin");
+    const MessageScope scope(impl_->messages_);
+    impl_->plugins_.remove_failed(*this);
     if (name.empty())
         throw std::invalid_argument(function_name + ". The name cannot be empty.");
     if (!plugin)
         throw std::invalid_argument(function_name + ". There is no plugin.");
     if (impl_->plugins_.has(name))
         throw std::invalid_argument(function_name + ". The plugin \"" + name + "\" already exists.");
-    const MessageScope scope(impl_->messages_);
     impl_->plugins_.add(name, plugin, *this);
 }
 
@@ -14456,9 +14492,10 @@ void Simulator::add_plugin(const std::string& name, const std::shared_ptr<Plugin
 void Simulator::remove_plugin(const std::string& name)
 {
     impl_->plugins_.check_model_can_change("remove_plugin");
+    const MessageScope scope(impl_->messages_);
+    impl_->plugins_.remove_failed(*this);
     if (!impl_->plugins_.has(name))
         throw std::runtime_error("Bad call in Simulator::remove_plugin. The plugin \"" + name + "\" does not exist.");
-    const MessageScope scope(impl_->messages_);
     impl_->plugins_.remove(name, *this);
 }
 

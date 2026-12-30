@@ -2221,12 +2221,14 @@ class FunctionPlugin : public Plugin
 {
 public:
     using Function = std::function<void(Simulator&)>;
-    Function on_start, on_stop, on_before_change, on_change, on_update;
+    Function on_start, on_stop, on_before_change, on_change, on_update, on_step;
     void start(Simulator& sim) override { _call(on_start, sim); }
     void stop(Simulator& sim) override { _call(on_stop, sim); }
     void before_model_change(Simulator& sim) override { _call(on_before_change, sim); }
     void model_changed(Simulator& sim) override { _call(on_change, sim); }
     void update(Simulator& sim) override { _call(on_update, sim); }
+    bool has_before_step() const override { return static_cast<bool>(on_step); }
+    void before_step(Simulator& sim) override { _call(on_step, sim); }
 private:
     static void _call(const Function& function, Simulator& sim)
     {
@@ -2532,7 +2534,7 @@ public:
         joints_ = sim.get_joint_names(true);
         pause_.unlock();
     }
-private:
+protected:
     std::vector<std::string> joints_;
     std::mutex pause_;
     std::atomic<bool> stop_{false};
@@ -2570,6 +2572,311 @@ static void plugin_with_a_thread()
     CHECK(server->loops > 20);
     CHECK(changes > 20);
     mi.remove_plugin("server");
+}
+
+static void plugin_before_step()
+{
+    const std::vector<std::string> joints = {"arm_joint1", "arm_joint2", "arm_joint3", "arm_joint4", "arm_joint5", "arm_joint6"};
+    const Model model = scene_with_an_arm().build();
+    auto control = [&](Simulator& sim) {
+        const VectorXd wave = VectorXd::Constant(6, 0.3*std::sin(5*sim.get_simulation_time()));
+        sim.set_joint_target_positions(joints, wave - 0.1*sim.get_joint_velocities(joints));
+    };
+    // As if the program gave the commands before each step
+    Simulator by_program(HEADLESS);
+    by_program.load_model(model);
+    Simulator mi(HEADLESS);
+    mi.load_model(model);
+    const double timestep = mi.get_timestep();
+    const auto controller = std::make_shared<FunctionPlugin>();
+    int calls = 0, wrong_times = 0;
+    std::string order;
+    controller->on_step = [&](Simulator& sim) {
+        wrong_times += std::abs(sim.get_simulation_time() - calls*timestep) > 1e-9;
+        calls++;
+        order += "a";
+        control(sim);
+    };
+    const auto second = std::make_shared<FunctionPlugin>();
+    second->on_step = [&](Simulator&) { order += "b"; };
+    const auto without = std::make_shared<FunctionPlugin>();
+    int updates = 0;
+    without->on_update = [&](Simulator&) { updates++; };
+    mi.add_plugin("controller", controller);
+    mi.add_plugin("second", second);
+    mi.add_plugin("without", without);
+    for (int i = 0; i < 500; i++)
+    {
+        control(by_program);
+        by_program.trigger_next_simulation_step();
+        mi.trigger_next_simulation_step();
+    }
+    CHECK(calls == 500);
+    CHECK(wrong_times == 0);
+    CHECK(updates == 0);
+    CHECK(order.substr(0, 6) == "ababab");
+    CHECK(mi.get_joint_positions(joints) == by_program.get_joint_positions(joints));
+    CHECK(mi.get_joint_positions(joints).norm() > 0.05);
+
+    mi.remove_plugin("controller");
+    mi.trigger_next_simulation_step();
+    CHECK(calls == 500);
+    CHECK(order.back() == 'b');
+
+    // Not in a replay
+    const std::string file = "plugin_before_step.mjrec";
+    mi.start_state_recording(file);
+    for (int i = 0; i < 10; i++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    mi.load_state_recording(file);
+    order.clear();
+    mi.trigger_next_simulation_step();
+    mi.start_simulation();
+    sleep_for(0.1);
+    mi.stop_simulation();
+    CHECK(order.empty());
+    mi.end_replay();
+    mi.trigger_next_simulation_step();
+    CHECK(order == "b");
+}
+
+// Each step has its before_step(), also while the scene is edited and other models are loaded
+static void check_before_step_in_real_time(Simulator& mi)
+{
+    const Model model = scene_with_an_arm().build();
+    mi.load_model(model);
+    const double timestep = mi.get_timestep();
+    const auto plugin = std::make_shared<FunctionPlugin>();
+    std::atomic<long> calls{0}, wrong{0};
+    std::atomic<bool> model_is_changing{false};
+    double next_time = 0;
+    std::vector<std::string> joints = mi.get_joint_names(true);
+    plugin->on_step = [&](Simulator& sim) {
+        calls++;
+        wrong += model_is_changing;
+        const double time = sim.get_simulation_time();
+        wrong += std::abs(time - next_time) > 1e-6;
+        next_time = time + timestep;
+        sim.set_joint_target_positions(joints, sim.get_joint_positions(joints));
+        sim.get_mass_matrix(joints);
+    };
+    plugin->on_before_change = [&](Simulator&) { model_is_changing = true; };
+    plugin->on_change = [&](Simulator& sim) {
+        joints = sim.get_joint_names(true);
+        next_time = sim.get_simulation_time();
+        model_is_changing = false;
+    };
+    mi.add_plugin("plugin", plugin);
+    mi.start_simulation();
+    int changes = 0;
+    long steps = 0;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    for (; std::chrono::steady_clock::now() < end; changes++)
+    {
+        if (changes % 10 == 9)
+        {
+            mi.stop_simulation();
+            steps += std::lround(mi.get_simulation_time()/timestep);
+            mi.load_model(model);
+            mi.start_simulation();
+        }
+        else if (changes % 2 == 0)
+            mi.edit_scene([](SceneBuilder& s) { s.add_robot(GenericManipulatorRobot::description(), "other_", 1 + 0.5*E_*i_); });
+        else
+            mi.edit_scene([](SceneBuilder& s) { s.remove("other_base"); });
+        mi.should_close_window();
+        sleep_for(0.01);
+    }
+    mi.stop_simulation();
+    steps += std::lround(mi.get_simulation_time()/timestep);
+    CHECK(mi.get_plugin_names().size() == 1);
+    CHECK(wrong == 0);
+    CHECK(changes > 10);
+    CHECK(steps > 50);
+    CHECK(calls == steps);
+    mi.remove_plugin("plugin");
+}
+
+static void plugin_before_step_in_real_time()
+{
+    Simulator mi(HEADLESS);
+    check_before_step_in_real_time(mi);
+}
+
+static void plugin_before_step_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    Simulator mi;
+    check_before_step_in_real_time(mi);
+    CHECK(glfw_errors == 0);
+}
+
+// What would wait for its own thread, or change the model
+static void plugin_before_step_refuses_the_main_thread()
+{
+    Simulator mi(HEADLESS);
+    const Model model = scene_with_balls(1);
+    mi.load_model(model);
+    const std::string file = "refused.mjrec";
+    mi.start_state_recording(file);
+    mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    const std::vector<std::function<void()>> calls = {
+        [&]() { mi.edit_scene([](SceneBuilder& s) { s.remove("ball0"); }); },
+        [&]() { mi.load_model(model); },
+        [&]() { mi.load_model("test_scene.xml"); },
+        [&]() { mi.load_state_recording(file); },
+        [&]() { mi.undo(); },
+        [&]() { mi.redo(); },
+        [&]() { mi.add_plugin("other", std::make_shared<Plugin>()); },
+        [&]() { mi.remove_plugin("plugin"); },
+        [&]() { mi.start_simulation(); },
+        [&]() { mi.stop_simulation(); },
+        [&]() { mi.trigger_next_simulation_step(); },
+        [&]() { mi.set_timestep(0.001); },
+        [&]() { mi.set_integrator(SceneBuilder::INTEGRATOR::RK4); }};
+    std::atomic<std::size_t> refused{0};
+    std::atomic<int> steps{0};
+    const auto plugin = std::make_shared<FunctionPlugin>();
+    plugin->on_step = [&](Simulator& sim) {
+        if (steps == 0)
+        {
+            for (const auto& call : calls)
+            {
+                try
+                {
+                    call();
+                }
+                catch (const std::runtime_error& e)
+                {
+                    refused += std::string(e.what()).find("before_step()") != std::string::npos;
+                }
+            }
+            CHECK(!sim.should_close_window());
+            sim.reset_simulation();
+        }
+        steps++;
+    };
+    mi.add_plugin("plugin", plugin);
+    mi.trigger_next_simulation_step();
+    CHECK(refused == calls.size());
+    CHECK(steps == 1);
+    refused = 0;
+    steps = 0;
+    mi.start_simulation();
+    for (int i = 0; i < 500 && steps < 10; i++)
+        sleep_for(0.01);
+    mi.stop_simulation();
+    CHECK(refused == calls.size());
+    CHECK(steps > 5);
+    CHECK(mi.get_plugin_names() == std::vector<std::string>{"plugin"});
+}
+
+static void plugin_before_step_that_fails()
+{
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_balls(1));
+    const std::thread::id main_thread = std::this_thread::get_id();
+    for (const bool running : {false, true})
+    {
+        std::atomic<int> calls{0}, stops{0}, good_calls{0};
+        const auto bad = std::make_shared<FunctionPlugin>();
+        bad->on_step = [&](Simulator&) {
+            if (++calls == 3)
+                throw std::runtime_error("no solution");
+        };
+        bad->on_stop = [&](Simulator&) { stops += std::this_thread::get_id() == main_thread; };
+        const auto good = std::make_shared<FunctionPlugin>();
+        good->on_step = [&](Simulator&) { good_calls++; };
+        mi.add_plugin("bad", bad);
+        mi.add_plugin("good", good);
+        mi.clear_messages();
+        if (running)
+        {
+            mi.start_simulation();
+            for (int i = 0; i < 500 && good_calls < 10; i++)
+                sleep_for(0.01);
+        }
+        else
+            for (int i = 0; i < 10; i++)
+                mi.trigger_next_simulation_step();
+        CHECK(calls == 3);
+        CHECK(stops == 0);  // it waits for the main thread
+        CHECK(good_calls > 5);
+        CHECK(mi.get_plugin_names() == std::vector<std::string>{"good"});
+        const auto messages = mi.get_messages();
+        CHECK(messages.size() == 1);
+        CHECK(messages[0].text.find("\"bad\"") != std::string::npos);
+        CHECK(messages[0].text.find("no solution") != std::string::npos);
+        // Any of them stops it
+        if (running)
+            mi.edit_scene([](SceneBuilder& s) { s.add_sphere("other", 1 + 0.5*E_*(3*k_), 0.1); });
+        else
+            mi.should_close_window();
+        CHECK(stops == 1);
+        CHECK_THROWS(std::runtime_error, mi.remove_plugin("bad"));
+        mi.stop_simulation();
+        // The name can be used again
+        calls = 2;
+        mi.add_plugin("bad", bad);
+        mi.trigger_next_simulation_step();
+        mi.add_plugin("bad", std::make_shared<Plugin>());
+        CHECK(stops == 2);
+        mi.remove_plugin("bad");
+        mi.remove_plugin("good");
+        CHECK(mi.get_plugin_names().empty());
+    }
+}
+
+// The main thread never waits forever: neither for a plugin that uses a mutex everywhere, nor for one that is too slow
+static void plugin_before_step_with_changes()
+{
+    class Server : public ServerPlugin
+    {
+    public:
+        std::atomic<long> steps{0};
+        bool has_before_step() const override { return true; }
+        void before_step(Simulator& sim) override
+        {
+            const std::lock_guard<std::mutex> lock(pause_);
+            sim.get_joint_velocities(joints_);
+            steps++;
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));  // more than the timestep
+        }
+    };
+    Simulator mi(HEADLESS);
+    const Model model = scene_with_an_arm().build();
+    mi.load_model(model);
+    auto server = std::make_shared<Server>();
+    mi.add_plugin("server", server);
+    mi.start_simulation();
+    int changes = 0;
+    long steps = 0;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    for (; std::chrono::steady_clock::now() < end; changes++)
+    {
+        switch (changes % 6)
+        {
+        case 0: mi.edit_scene([](SceneBuilder& s) { s.add_robot(GenericManipulatorRobot::description(), "other_", 1 + 0.5*E_*i_); }); break;
+        case 1: mi.set_timestep(changes % 4 == 1 ? 0.001 : 0.002); break;
+        case 2: mi.edit_scene([](SceneBuilder& s) { s.remove("other_base"); }); break;
+        case 3:
+            CHECK(server->errors == 0);
+            steps += server->steps;
+            mi.remove_plugin("server");
+            server = std::make_shared<Server>();
+            mi.add_plugin("server", server);
+            break;
+        case 4: mi.load_model(model); break;
+        default: mi.start_simulation(); sleep_for(0.02); break;
+        }
+        mi.should_close_window();
+    }
+    CHECK(mi.get_plugin_names().size() == 1);
+    CHECK(server->errors == 0);
+    CHECK(changes > 20);
+    CHECK(steps > 10);
 }
 
 static void edit_scene_of_a_model_file()
@@ -13054,6 +13361,12 @@ int main(int argc, char** argv)
         {"plugins_update", plugins_update},
         {"plugins_in_window", plugins_in_window},
         {"plugin_with_a_thread", plugin_with_a_thread},
+        {"plugin_before_step", plugin_before_step},
+        {"plugin_before_step_in_real_time", plugin_before_step_in_real_time},
+        {"plugin_before_step_in_window", plugin_before_step_in_window},
+        {"plugin_before_step_refuses_the_main_thread", plugin_before_step_refuses_the_main_thread},
+        {"plugin_before_step_that_fails", plugin_before_step_that_fails},
+        {"plugin_before_step_with_changes", plugin_before_step_with_changes},
         {"edit_scene_of_a_model_file", edit_scene_of_a_model_file},
         {"edit_scene_with_window", edit_scene_with_window},
         {"kinematic_body", kinematic_body},
