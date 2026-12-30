@@ -118,7 +118,8 @@ ViewFlag view_flag(const Simulator::VIEW_OPTION& option)
     case VIEW_OPTION::CENTERS_OF_MASS:     return {false, mjVIS_COM};
     case VIEW_OPTION::GROUND_PROJECTIONS:
     case VIEW_OPTION::SUPPORT_POLYGONS:
-    case VIEW_OPTION::PREVIEW_ENVIRONMENT: break;
+    case VIEW_OPTION::PREVIEW_ENVIRONMENT:
+    case VIEW_OPTION::WORLD_AXES:          break;
     }
     return {};
 }

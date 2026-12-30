@@ -33,6 +33,7 @@ ffmpeg (it is skipped without it).
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
 #include "Assistant.h"  // internal: when the assistant of the GUI speaks
 #include "Cursors.h"  // internal: those that move and rotate the camera
+#include "WorldAxes.h"  // internal: the lines of the axes of the world
 #include "ViewDrag.h"  // internal: how the mouse moves it
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
@@ -5360,14 +5361,18 @@ static void gui_api()
         CHECK(mi.is_editor_enabled() && mi.is_gui_enabled());
         mi.set_editor_enabled(false);
         CHECK(!mi.is_editor_enabled() && mi.is_gui_enabled());
-        // It shows the preview environment, unless the program chooses
+        // It shows the preview environment and the axes of the world, unless the program chooses
         using OPTION = Simulator::VIEW_OPTION;
-        CHECK(!mi.get_view_option(OPTION::PREVIEW_ENVIRONMENT));
-        mi.set_editor_enabled(true);
-        CHECK(mi.get_view_option(OPTION::PREVIEW_ENVIRONMENT));
-        mi.set_view_option(OPTION::PREVIEW_ENVIRONMENT, false);
-        mi.set_editor_enabled(true);
-        CHECK(!mi.get_view_option(OPTION::PREVIEW_ENVIRONMENT));
+        for (const OPTION option : {OPTION::PREVIEW_ENVIRONMENT, OPTION::WORLD_AXES})
+        {
+            mi.set_editor_enabled(false);
+            CHECK(!mi.get_view_option(option));
+            mi.set_editor_enabled(true);
+            CHECK(mi.get_view_option(option));
+            mi.set_view_option(option, false);
+            mi.set_editor_enabled(true);
+            CHECK(!mi.get_view_option(option));
+        }
     }
     else
     {
@@ -8814,6 +8819,122 @@ static void preview_environment()
     check("<geom type='box' size='.1 .1 .1' euler='45 0 0'/>", true, -0.1 * std::sqrt(2.0), 1);
 }
 
+// The axes of the world are seen where they are, and in front of the camera
+static void world_axes()
+{
+    mjvGLCamera camera{};
+    camera.up[2] = 1;
+    camera.frustum_near = 0.1f;
+    camera.frustum_far = 100;
+    auto look = [&](const double& x, const double& y, const double& z, const double& fx, const double& fy, const double& fz) {
+        const double norm = std::hypot(fx, fy, fz);
+        const double pos[3] = {x, y, z}, forward[3] = {fx/norm, fy/norm, fz/norm};
+        for (int k = 0; k < 3; k++)
+        {
+            camera.pos[k] = static_cast<float>(pos[k]);
+            camera.forward[k] = static_cast<float>(forward[k]);
+        }
+    };
+    constexpr double DISTANCE = 30;
+    auto check = [&](const int& axis) {
+        const std::vector<AxisSegment> segments = world_axis(camera, axis, DISTANCE);
+        CHECK(!segments.empty());
+        bool with_origin = false;
+        double last = 0;  // the point of the axis where the segment before ends
+        for (std::size_t i = 0; i < segments.size(); i++)
+        {
+            double s[2];
+            for (int end = 0; end < 2; end++)
+            {
+                const float* p = segments[i].points.data() + 3*end;
+                double depth = 0;
+                for (int k = 0; k < 3; k++)
+                    depth += camera.forward[k]*(static_cast<double>(p[k]) - camera.pos[k]);
+                CHECK(depth > 0);
+                CHECK(p[2] > 0);  // above the floor, as the camera
+                // The ray that passes through it arrives at the axis, a bit farther
+                double q[3], to_floor = camera.pos[2]/(camera.pos[2] - static_cast<double>(p[2]));
+                CHECK(camera.orthographic || to_floor > 1);
+                for (int k = 0; k < 3; k++)
+                    q[k] = camera.orthographic ? p[k] - p[2]/camera.forward[2]*camera.forward[k]
+                                               : camera.pos[k] + to_floor*(p[k] - camera.pos[k]);
+                CHECK(std::abs(q[1 - axis]) < 1e-3*(1 + std::abs(q[axis])));
+                s[end] = q[axis];
+                if (!camera.orthographic)
+                    CHECK(std::hypot(p[0] - camera.pos[0], p[1] - camera.pos[1]) < 1.001*DISTANCE);
+            }
+            CHECK(s[1] > s[0]);
+            CHECK(i == 0 || std::abs(s[0] - last) < 1e-2*(1 + std::abs(last)));  // without gaps
+            last = s[1];
+            with_origin = with_origin || (s[0] < 0 && s[1] > 0);
+            CHECK(segments[i].opacity > 0 && segments[i].opacity <= 1.0001f);
+        }
+        CHECK(with_origin);
+    };
+    for (const int orthographic : {0, 1})
+    {
+        camera.orthographic = orthographic;
+        look(1, -3, 2, -1, 3, -2);
+        check(0);
+        check(1);
+        look(0, 0, 5, 0, 0, -1);  // from above: both are at the same depth along them
+        check(0);
+        check(1);
+    }
+    camera.orthographic = 0;
+    look(-60, -60, 20, 3, 3, -1);  // the origin is behind the haze
+    check(0);
+    check(1);
+    // It vanishes far from the camera
+    look(0, -3, 2, 0, 1, 0);
+    const std::vector<AxisSegment> segments = world_axis(camera, 1, DISTANCE);
+    CHECK(segments.front().opacity == 1 && segments.back().opacity < 0.1);
+    for (std::size_t i = 1; i < segments.size(); i++)
+        CHECK(segments[i].opacity <= segments[i - 1].opacity);
+
+    look(0, -3, 1, 0, -1, 0);  // the X axis is behind, and half of the Y axis is not
+    CHECK(world_axis(camera, 0, DISTANCE).empty());
+    CHECK(!world_axis(camera, 1, DISTANCE).empty());
+    for (const AxisSegment& segment : world_axis(camera, 1, DISTANCE))
+        CHECK(segment.points[1] < -3 && segment.points[4] < -3);
+    look(0, 0, 5, 0, 0, 1);
+    CHECK(world_axis(camera, 0, DISTANCE).empty() && world_axis(camera, 1, DISTANCE).empty());
+    CHECK(haze_distance(camera, 0.3) > 0 && haze_distance(camera, 0.3) < camera.frustum_far);
+}
+
+// They are only in the window
+static void world_axes_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    const std::filesystem::path folder = empty_folder("world_axes_in_window");
+    SceneBuilder scene("axes");
+    scene.add_floor("floor");
+    scene.add_box("box", 1 + 0.5*E_*(0.5*i_ + 0.5*j_ + 0.2*k_), {0.2, 0.2, 0.2});
+    Simulator mi;
+    mi.set_gui_enabled(false);
+    mi.load_model(scene.build());
+    auto image = [&]() {
+        const std::string file = (folder / "image.png").string();
+        mi.save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+        return read_binary(file);
+    };
+    image();  // some colors of the first image of a window can differ by 1/255
+    const std::string clean = image();
+    auto saved = [&]() {
+        const std::string file = (folder / "scene.xml").string();
+        mi.save_model(file);
+        return read_binary(file);
+    };
+    const std::string model = saved();
+    mi.set_view_option(Simulator::VIEW_OPTION::WORLD_AXES, true);
+    const std::string axes = image();
+    CHECK(axes != clean);
+    CHECK(image() == axes);
+    CHECK(saved() == model);
+    mi.set_view_option(Simulator::VIEW_OPTION::WORLD_AXES, false);
+    CHECK(image() == clean);
+}
+
 // What the Visualization panel of the GUI changes
 static void view_options()
 {
@@ -8827,14 +8948,17 @@ static void view_options()
     CHECK(!mi.get_view_option(OPTION::FOG));
     mi.set_view_option(OPTION::FOG, true);  // before load_model(), and kept
     mi.set_view_option(OPTION::SKYBOX, false);
+    CHECK(!mi.get_view_option(OPTION::WORLD_AXES));
+    mi.set_view_option(OPTION::WORLD_AXES, true);
     CHECK_THROWS(std::runtime_error, mi.set_view_option(OPTION::JOINTS, true));
     CHECK_THROWS(std::runtime_error, mi.set_view_frames(FRAMES::BODIES));
     mi.load_model("test_scene.xml");
     CHECK(mi.get_view_option(OPTION::FOG));
     CHECK(!mi.get_view_option(OPTION::SKYBOX));
+    CHECK(mi.get_view_option(OPTION::WORLD_AXES));
 
     // Each one changes only itself
-    const int count = static_cast<int>(OPTION::PREVIEW_ENVIRONMENT) + 1;
+    const int count = static_cast<int>(OPTION::WORLD_AXES) + 1;
     auto all = [&]() {
         std::vector<bool> values;
         for (int i = 0; i < count; i++)
@@ -12483,6 +12607,8 @@ int main(int argc, char** argv)
         {"view_modes_in_window", view_modes_in_window},
         {"view_options", view_options},
         {"preview_environment", preview_environment},
+        {"world_axes", world_axes},
+        {"world_axes_in_window", world_axes_in_window},
         {"camera_view", camera_view},
         {"trajectory_styles", trajectory_styles},
         {"harness_values", harness_values},

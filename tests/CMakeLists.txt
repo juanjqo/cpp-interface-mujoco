@@ -67,6 +67,7 @@ set(TESTS
     trajectories_in_window
     smoke_and_sparks
     smoke_and_sparks_in_window
+    world_axes_in_window
     smoke_and_sparks_in_cameras
     smoke_and_sparks_in_recordings
     confetti
@@ -208,6 +209,7 @@ set(TESTS
     view_modes_in_window
     view_options
     preview_environment
+    world_axes
     camera_view
     trajectory_styles
     harness_values
@@ -299,6 +301,7 @@ set_tests_properties(
     reference_frames_more_than_scene_capacity
     trajectories_in_window
     smoke_and_sparks_in_window
+    world_axes_in_window
     flames_in_window
     layers_in_window
     layers_panel_in_window

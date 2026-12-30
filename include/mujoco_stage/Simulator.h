@@ -142,6 +142,8 @@ public:
      * - SUPPORT_POLYGONS: that of each robot with a floating base (see set_support_polygon_view()).
      * - PREVIEW_ENVIRONMENT: a light, a floor and a background, each one only if the model does not have it, as most files
      *   of robots. They are only drawn: they are not saved in the model, and nothing collides with that floor.
+     * - WORLD_AXES: the X axis (red) and the Y axis (green) of the world, which cross at its origin, as in Blender. They are only
+     *   drawn too.
      */
     enum class VIEW_OPTION
     {
@@ -169,7 +171,8 @@ public:
         CENTERS_OF_MASS,
         GROUND_PROJECTIONS,
         SUPPORT_POLYGONS,
-        PREVIEW_ENVIRONMENT
+        PREVIEW_ENVIRONMENT,
+        WORLD_AXES
     };
 
     /**

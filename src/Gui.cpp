@@ -6945,6 +6945,8 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         _effects_section("Point clouds", frame.clouds, "Show or hide the point cloud", &Simulator::set_point_cloud_visible, nullptr);
 
         ImGui::SeparatorText("Show");
+        checkbox("World axes", frame.world_axes, VIEW_OPTION::WORLD_AXES);
+        ImGui::SetItemTooltip("The X axis (red) and the Y axis (green) of the world, which cross at its origin. They are only drawn.");
         const bool centers_of_mass = opt.flags[mjVIS_COM] != 0;
         checkbox("Center of Mass", centers_of_mass, VIEW_OPTION::CENTERS_OF_MASS);
         ImGui::Indent();

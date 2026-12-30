@@ -217,6 +217,7 @@ public:
         Simulator::VIEW_MODE view_mode;
         bool preview_environment;  // the light, floor and background that are only drawn
         bool preview_floor;        // the model has no floor, so one of those is drawn
+        bool world_axes;
         Replay replay;
         bool filament;  // the images are rendered with Filament (set_image_renderer())
         ThumbnailRenderer* thumbnails;  // the images of the Library panel (nullptr: see wants_thumbnails())

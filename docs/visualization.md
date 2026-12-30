@@ -55,7 +55,7 @@ sim.set_view_group(Simulator::VIEW_GROUP::GEOMETRIES, 3, true);   // usually, th
 sim.set_camera_view({0.5*k_, 2.0, 135, -20});                     // 2 m away from (0, 0, 0.5)
 ```
 
-The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`) and `PREVIEW_ENVIRONMENT` are kept when another
+The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`), `PREVIEW_ENVIRONMENT` and `WORLD_AXES` are kept when another
 model is loaded. The others start again with each model.
 
 ### Lights
@@ -76,6 +76,18 @@ The intensity is the largest component of the diffuse color. Changing it keeps t
 colors too. Unlike the view options, the lights are part of the model: they are kept by `edit_scene()` and `save_model()`, and
 the images of the cameras have them. The window draws up to 8 lights, with the headlight. The attribute `intensity` of the
 lights in the XML file has no effect on it.
+
+### The axes of the world
+
+`WORLD_AXES` draws the X axis (red) and the Y axis (green) of the world, which cross at its origin, as in Blender:
+
+```cpp
+sim.set_view_option(VIEW_OPTION::WORLD_AXES, true);   // also before load_model(). On by default in the editor.
+```
+
+They are at z = 0, they have the same width near and far, and they vanish towards the horizon. They are only drawn, in the window and in its
+screenshots and videos: they are not in the model, in the file that `save_model()` writes or in the images of the cameras of the model, and
+they cannot be selected. In the GUI, use **Visualization > World axes**.
 
 ### Models without a light or a floor
 

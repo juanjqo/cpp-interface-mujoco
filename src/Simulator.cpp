@@ -23,6 +23,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "Signals.h"
 #include "Cursors.h"
 #include "ViewDrag.h"
+#include "WorldAxes.h"
 #include "FileHistory.h"
 #include "FitView.h"
 #include "LibraryFolder.h"
@@ -567,6 +568,7 @@ public:
     std::atomic<bool> viewer_release_requested_{false};
     std::atomic<bool> viewer_released_{false};
     bool viewer_has_context_{false};  // only used by the viewer thread
+    std::atomic<float> pixel_scale_{1};  // of the lines, on high-DPI displays
     std::atomic<int> framebuffer_width_{0};
     std::atomic<int> framebuffer_height_{0};
     std::atomic<int> screen_width_{0};   // size of the window in screen coordinates (for the GUI)
@@ -876,6 +878,8 @@ public:
     PreviewEnvironment preview_;
     bool preview_view_{false};
     bool preview_view_chosen_{false};  // with set_view_option(). Otherwise, it is shown in the editor.
+    bool world_axes_{false};  // of VIEW_OPTION::WORLD_AXES, the same
+    bool world_axes_chosen_{false};
 
     Layers layers_;  // before the particles, which read them
     BodyLayers body_layers_;
@@ -1561,6 +1565,7 @@ public:
         glfwGetFramebufferSize(window_, &framebuffer_width, &framebuffer_height);
         framebuffer_width_ = framebuffer_width;
         framebuffer_height_ = framebuffer_height;
+        _read_pixel_scale();
         int screen_width, screen_height;
         glfwGetWindowSize(window_, &screen_width, &screen_height);
         screen_width_ = screen_width;
@@ -2452,6 +2457,31 @@ public:
         return polylines;
     }
 
+    // Main thread
+    void _read_pixel_scale()
+    {
+        float scale_x = 1, scale_y = 1;
+        glfwGetWindowContentScale(window_, &scale_x, &scale_y);
+        pixel_scale_ = std::max(1.0f, scale_x);
+    }
+
+    /**
+     * @brief _get_world_axes returns the lines of VIEW_OPTION::WORLD_AXES, for the camera of scn_. The caller must hold viewer_mutex_.
+     */
+    std::vector<Polyline> _get_world_axes() const
+    {
+        std::vector<Polyline> lines;
+        if (!world_axes_)
+            return lines;
+        const float colors[2][3] = {{0.85f, 0.25f, 0.25f}, {0.35f, 0.70f, 0.20f}};
+        const mjvGLCamera camera = mjv_averageCamera(scn_.camera, scn_.camera + 1);
+        for (int axis = 0; axis < 2; axis++)
+            for (const AxisSegment& segment : world_axis(camera, axis, haze_distance(camera, m_->vis.map.haze)))
+                lines.push_back({{segment.points.begin(), segment.points.end()},
+                                 {colors[axis][0], colors[axis][1], colors[axis][2], 0.9f*segment.opacity}, 1.5f*pixel_scale_});
+        return lines;
+    }
+
     /**
      * @brief _draw_polylines draws the trajectories on the scene that mjr_render() just drew.
      *
@@ -2670,7 +2700,7 @@ public:
                 if (layers_.is_visible(frame.layer))
                     frames.emplace_back(name, frame);
         }
-        const std::vector<Polyline> polylines = _get_polylines();
+        std::vector<Polyline> polylines = _get_polylines();
         // And the harnesses
         std::vector<std::pair<std::string, Harness>> harnesses;
         {
@@ -2754,6 +2784,10 @@ public:
                 }
 #endif
             }
+            {
+                std::vector<Polyline> axes = _get_world_axes();  // below the trajectories
+                polylines.insert(polylines.begin(), std::make_move_iterator(axes.begin()), std::make_move_iterator(axes.end()));
+            }
             for (const auto& [name, frame] : frames)
                 _draw_reference_frame(name, frame);
             for (std::size_t i = 0; i < harnesses.size(); i++)
@@ -2828,7 +2862,7 @@ public:
                                              _gui_annotations(particles_.zones()), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
-                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
+                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
                                              thumbnails_.get()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
@@ -3421,6 +3455,7 @@ public:
         glfwGetFramebufferSize(window_, &width, &height);
         framebuffer_width_ = width;
         framebuffer_height_ = height;
+        _read_pixel_scale();
         glfwGetWindowSize(window_, &width, &height);
         screen_width_ = width;
         screen_height_ = height;
@@ -9210,27 +9245,34 @@ Simulator::VIEW_MODE Simulator::get_view_mode() const
  * sim.set_view_option(Simulator::VIEW_OPTION::FOG, false);
  * @endcode
  *
- * It only changes the drawing. The effects of the rendering (SHADOWS, REFLECTIONS, SKYBOX, HAZE and FOG) and
- * PREVIEW_ENVIRONMENT can be set before load_model(), and are kept when another model is loaded. The others start again with
+ * It only changes the drawing. The effects of the rendering (SHADOWS, REFLECTIONS, SKYBOX, HAZE and FOG),
+ * PREVIEW_ENVIRONMENT and WORLD_AXES can be set before load_model(), and are kept when another model is loaded. The others start again with
  * each model. All of them are kept when the scene is edited.
  *
- * PREVIEW_ENVIRONMENT is off by default, except in an editor (see set_editor_enabled()). Its floor is at z = 0, or at the
- * lowest point of the model if a good part of it is below. It is in the screenshots and videos of the window, and not in
- * the images of the cameras of the model.
+ * PREVIEW_ENVIRONMENT and WORLD_AXES are off by default, except in an editor (see set_editor_enabled()). The floor of the first one
+ * is at z = 0, or at the lowest point of the model if a good part of it is below. Both are in the screenshots and videos of the
+ * window, and not in the images of the cameras of the model.
  *
- * @throws std::runtime_error If no model is loaded (except the effects of the rendering and PREVIEW_ENVIRONMENT)
+ * @throws std::runtime_error If no model is loaded (except the effects of the rendering, PREVIEW_ENVIRONMENT and WORLD_AXES)
  */
 void Simulator::set_view_option(const VIEW_OPTION& option, const bool& flag)
 {
     const ViewFlag place = view_flag(option);
     const bool is_preview = option == VIEW_OPTION::PREVIEW_ENVIRONMENT;
-    if (!place.is_effect && !is_preview)
+    const bool is_axes = option == VIEW_OPTION::WORLD_AXES;
+    if (!place.is_effect && !is_preview && !is_axes)
         _check_model();
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (is_preview)
     {
         impl_->preview_view_ = flag;
         impl_->preview_view_chosen_ = true;
+        return;
+    }
+    if (is_axes)
+    {
+        impl_->world_axes_ = flag;
+        impl_->world_axes_chosen_ = true;
         return;
     }
     const mjtByte value = flag ? 1 : 0;
@@ -9260,6 +9302,8 @@ bool Simulator::get_view_option(const VIEW_OPTION& option) const
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (option == VIEW_OPTION::PREVIEW_ENVIRONMENT)
         return impl_->preview_view_;
+    if (option == VIEW_OPTION::WORLD_AXES)
+        return impl_->world_axes_;
     if (place.index >= 0)
         return (place.is_effect ? impl_->effects_[place.index] : impl_->opt_.flags[place.index]) != 0;
     return option == VIEW_OPTION::GROUND_PROJECTIONS ? impl_->center_of_mass_projection_ : impl_->support_polygon_view_;
@@ -13767,7 +13811,8 @@ bool Simulator::is_gui_enabled() const
  * them to the scene) and make new ones, and everything that can be added in the window can be renamed, deleted or moved
  * to another body, also what the model had. The title of the window shows the file, and the window asks before it loses
  * changes that are not saved.
- * A model without a light or a floor is shown with some that are only drawn (see VIEW_OPTION::PREVIEW_ENVIRONMENT).
+ * A model without a light or a floor is shown with some that are only drawn (see VIEW_OPTION::PREVIEW_ENVIRONMENT), and the axes of
+ * the world are drawn too (see VIEW_OPTION::WORLD_AXES).
  *
  * Enable it only in programs that do not depend on what the model has: the user can change it, or open another one, in
  * should_close_window(). A program that controls a robot can save its scene with File > Save, or with save_model(),
@@ -13785,6 +13830,8 @@ void Simulator::set_editor_enabled(const bool& flag)
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (!impl_->preview_view_chosen_)
         impl_->preview_view_ = flag;
+    if (!impl_->world_axes_chosen_)
+        impl_->world_axes_ = flag;
 #ifdef MUJOCO_STAGE_HAS_GUI
     if (impl_->gui_)
         impl_->gui_->set_editor(flag);
