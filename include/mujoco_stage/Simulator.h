@@ -1030,6 +1030,8 @@ public:
     void add_plugin(const std::string& name, const std::shared_ptr<Plugin>& plugin);
     void load_plugin(const std::string& name, const std::string& file);  // from its library. It runs its code
     void remove_plugin(const std::string& name);
+    // The plugins of MuJoCo are others: actuators, sensors, shapes and forces that the models use
+    std::vector<std::string> load_mujoco_plugins(const std::string& path);
     std::vector<std::string> get_plugin_names() const;
     // Their settings (see Plugin::add_setting()), which are saved with the scene
     void set_plugin_setting(const std::string& plugin, const std::string& setting, const PluginValue& value);

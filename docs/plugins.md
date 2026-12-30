@@ -1,5 +1,8 @@
 # Plugins
 
+These are the plugins of this library. MuJoCo has others, which add actuators, sensors and shapes to its physics: see
+[The plugins of MuJoCo](#the-plugins-of-mujoco).
+
 A plugin is an object that adds something to a simulator, e.g., the connection of a robot of the scene to its driver, or to a
 network. The library does not know what it does nor what it needs: that stays in your code, which you can use in any program.
 
@@ -220,3 +223,36 @@ The same mutex can protect what `before_step()` uses. But do not hold it in `upd
 for the `before_step()` that is running.
 
 An exception in the thread of a plugin ends the program, as in any other thread: catch those of your driver there.
+
+## The plugins of MuJoCo
+
+MuJoCo has its own [engine plugins](https://mujoco.readthedocs.io/en/stable/programming/extension.html#engine-plugins), which are part of the
+physics: actuators, sensors, shapes and forces. They are in the `<extension>` of a model, so other programs need them too to open it.
+
+**Those that come with MuJoCo are ready to use.** Load the model as any other, also in the editor:
+
+| Plugin | What it is |
+|---|---|
+| `mujoco.pid` | An actuator with a PID controller, with limits for its integral and its speed. Command it with `set_joint_target_positions()` |
+| `mujoco.sensor.touch_grid` | A touch sensor with many cells. Read them with `get_sensor_data()`. The window draws them, except with Filament |
+| `mujoco.sdf.bolt`, `bowl`, `gear`, `nut`, `torus` | Shapes given by a signed distance function, which collide as they are, and not as their convex hull |
+
+For others, load their library before the model:
+
+```cpp
+sim.load_mujoco_plugins("plugins/libmy_actuator.so");  // or a folder with some
+sim.load_model("robot_with_my_actuator.xml");
+```
+
+In the editor, **Plugins > Load plugin...** also opens these libraries.
+
+- They stay until the program ends, and all its simulators can use them.
+- They run their code in your program: load only those that you trust.
+- If a library has a plugin with a name that is already used, it is not loaded, since MuJoCo would end the program. The previous one stays.
+- Build them for the same version of MuJoCo as this library.
+
+| | Plugins of mujoco_stage | Plugins of MuJoCo |
+|---|---|---|
+| What they add | Drivers, controllers, tools | Parts of the physics |
+| Where they are defined | `Plugin.h`, in C++ | `mjplugin.h` of MuJoCo, in C |
+| Needed to open the scene | No | Yes, in any program |

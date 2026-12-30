@@ -2475,6 +2475,14 @@ void MujocoGui::_load_plugin(const std::string& file)
 {
     _call([this, file](Simulator& sim) {
         const std::string name = plugin_name(file);
+        if (!is_stage_plugin(file))
+        {
+            std::string names;
+            for (const std::string& loaded : sim.load_mujoco_plugins(file))
+                names += (names.empty() ? "" : ", ") + loaded;
+            show_message("The models can use " + names, file, false);
+            return;
+        }
         sim.load_plugin(name, file);
         show_message("Loaded the plugin " + name, file, false);
     }, "The plugin was not loaded");
@@ -2502,12 +2510,20 @@ void MujocoGui::_plugins_menu()
     const std::vector<LoadedPlugin> loaded = _document().plugins;
     for (const LoadedPlugin& plugin : loaded)
     {
-        ImGui::PushID(plugin.name.c_str());
+        ImGui::PushID((plugin.name + plugin.file).c_str());
         const std::string where = plugin.file.empty() ? "Of this program"
                                                       : short_folder(std::filesystem::path(plugin.file).parent_path().string());
-        if (ImGui::MenuItem(plugin.name.c_str(), where.c_str(), true, !plugin.file.empty()))
+        const bool of_mujoco = !plugin.mujoco_names.empty();
+        if (ImGui::MenuItem(plugin.name.c_str(), where.c_str(), true, !plugin.file.empty() && !of_mujoco))
             _call([name = plugin.name](Simulator& sim) { sim.remove_plugin(name); }, "The plugin was not removed");
-        if (!plugin.file.empty())
+        if (of_mujoco && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        {
+            std::string names;
+            for (const std::string& name : plugin.mujoco_names)
+                names += "\n" + name;
+            ImGui::SetTooltip("%s\nThe models can use these plugins of MuJoCo, until the program ends:%s", plugin.file.c_str(), names.c_str());
+        }
+        else if (!plugin.file.empty())
             ImGui::SetItemTooltip("%s\nClick to stop it and remove it", plugin.file.c_str());
         ImGui::PopID();
     }
@@ -7956,7 +7972,7 @@ bool plot_limits(const mjModel* m, const MujocoGui::PlotSource& source, double l
     if (m->actuator_forcelimited[a])
         return set(m->actuator_forcerange + 2 * a, gear);
     // A motor, by the limits of its control
-    if (m->actuator_ctrllimited[a] && m->actuator_biastype[a] == mjBIAS_NONE && m->actuator_gaintype[a] == mjGAIN_FIXED)
+    if (m->actuator_ctrllimited[a] && m->actuator_plugin[a] < 0 && m->actuator_biastype[a] == mjBIAS_NONE && m->actuator_gaintype[a] == mjGAIN_FIXED)
         return set(m->actuator_ctrlrange + 2 * a, gear * m->actuator_gainprm[mjNGAIN * a]);
     return false;
 }

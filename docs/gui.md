@@ -314,7 +314,7 @@ window does the same as the function in each frame.
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |
 | Plugins panel | `set_plugin_setting()` |
-| Plugins menu (editor) | `load_plugin()`, `remove_plugin()`, `get_recent_plugins()`, `clear_recent_plugins()` |
+| Plugins menu (editor) | `load_plugin()`, `load_mujoco_plugins()`, `remove_plugin()`, `get_recent_plugins()`, `clear_recent_plugins()` |
 | View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |
 | Messages | `log_message()`, `get_messages()`, `clear_messages()` |

@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "SceneBuilderImpl.h"
+#include "MujocoPlugins.h"
 #include <algorithm>
 #include <cctype>
 #include <memory>
@@ -488,7 +489,7 @@ void parse_file(const std::string& file, ScopedModel& parsed, const std::string&
     if (extension == ".urdf" || extension == ".URDF")
         throw std::invalid_argument(function_name + ". The file \"" + file + "\" is a URDF. Convert it to MJCF first.");
     char error[1000] = "";
-    parsed.spec = mj_parseXML(file.c_str(), nullptr, error, sizeof(error));
+    parsed.spec = parse_xml(file.c_str(), nullptr, error, sizeof(error));
     if (!parsed.spec)
         throw std::runtime_error(function_name + ". Failed to parse the file \"" + file + "\": " + error);
     take_scene_texts(parsed.spec);  // they are of that scene
@@ -1794,7 +1795,7 @@ RobotDescription SceneBuilder::Impl::add_robot(const RobotDescription& robot,
         if (!vfs.add(name, content.data(), content.size()))
             throw std::runtime_error(function_name + ". Failed to read the file \"" + name + "\" of the robot.");
     char error[1000] = "";
-    parsed.spec = mj_parseXML(file_name.c_str(), &vfs.vfs, error, sizeof(error));
+    parsed.spec = parse_xml(file_name.c_str(), &vfs.vfs, error, sizeof(error));
     if (!parsed.spec)
         throw std::runtime_error(function_name + ". Failed to parse the model of the robot: " + error);
     take_scene_texts(parsed.spec);  // they are of another scene

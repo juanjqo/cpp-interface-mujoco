@@ -40,6 +40,19 @@ if(BUILD_SHARED_LIBS)
     endforeach()
 endif()
 
+# A library with a plugin of MuJoCo, and that of MuJoCo itself, for the tests of load_mujoco_plugins()
+add_library(push_plugin MODULE plugins/push_plugin.cpp)
+target_link_libraries(push_plugin PRIVATE mujoco::mujoco)
+add_dependencies(test_interface push_plugin)
+target_compile_definitions(test_interface PRIVATE PUSH_PLUGIN="$<TARGET_FILE:push_plugin>")
+if(NOT MSVC)
+    set_target_properties(push_plugin PROPERTIES COMPILE_OPTIONS "-w")  # the macro of MuJoCo
+endif()
+if(TARGET actuator)
+    add_dependencies(test_interface actuator)
+    target_compile_definitions(test_interface PRIVATE ACTUATOR_PLUGIN="$<TARGET_FILE:actuator>")
+endif()
+
 # Embeds tests/models/embedded, to test mujoco_stage_embed_model (MUJOCO_STAGE_BUILD_ROBOTS includes it)
 mujoco_stage_embed_model(test_interface
     FUNCTION  embedded_test_scene
@@ -134,6 +147,9 @@ set(TESTS
     plugins_in_window
     load_plugins
     recent_plugins
+    mujoco_plugins
+    mujoco_plugins_in_a_library
+    mujoco_plugins_of_the_program
     plugin_values
     plugin_settings
     plugin_settings_in_the_scene

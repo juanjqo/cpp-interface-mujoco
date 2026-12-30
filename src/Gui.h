@@ -265,6 +265,7 @@ public:
         std::string name;
         std::string file;  // empty: the program added it
         std::vector<PluginSetting> settings;
+        std::vector<std::string> mujoco_names;  // if it is a library with plugins of MuJoCo (see Simulator::load_mujoco_plugins())
     };
     struct Document
     {

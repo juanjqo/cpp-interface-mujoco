@@ -32,6 +32,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "NearPlane.h"
 #include "Particles.h"
 #include "Placement.h"
+#include "MujocoPlugins.h"
 #include "PluginFile.h"
 #include "PluginList.h"
 #include "Preview.h"
@@ -439,6 +440,7 @@ public:
 
     PluginList plugins_;
     std::map<std::string, std::string> plugin_files_;  // of those of load_plugin(), by name. Main thread only
+    std::map<std::string, std::vector<std::string>> mujoco_plugin_files_;  // of load_mujoco_plugins(), and what they have. The same
     ModelLock model_lock_;      // held by the methods for any thread, and by the changes of the model
     std::mutex physics_mutex_;  // protects d_ and the mutable parts of m_ (site poses)
     std::mutex viewer_mutex_;   // protects cam_, opt_, scn_
@@ -1131,7 +1133,7 @@ public:
             throw std::invalid_argument("xml model path cannot be empty");
         // parse and compile the model, and check for errors
         char error[1000] = "";
-        mjSpec* spec = mj_parseXML(xml_model.c_str(), nullptr, error, sizeof(error));
+        mjSpec* spec = parse_xml(xml_model.c_str(), nullptr, error, sizeof(error));
         if (!spec)
             throw std::runtime_error("Failed to load the xml model \"" + xml_model + "\": " + error);
         CompiledModel compiled;
@@ -3557,8 +3559,10 @@ public:
         for (const std::string& name : plugins_.names())
         {
             const auto file = plugin_files_.find(name);
-            plugins.push_back({name, file != plugin_files_.end() ? file->second : "", plugins_.settings(name)});
+            plugins.push_back({name, file != plugin_files_.end() ? file->second : "", plugins_.settings(name), {}});
         }
+        for (const auto& [file, names] : mujoco_plugin_files_)
+            plugins.push_back({plugin_name(file), file, {}, names});
         return plugins;
     }
 
@@ -5455,10 +5459,10 @@ public:
     static Box _box_of(const std::string& file)
     {
         char error[1000] = "";
-        const std::unique_ptr<mjModel, void (*)(mjModel*)> model(mj_loadXML(file.c_str(), nullptr, error, sizeof(error)),
-                                                                 mj_deleteModel);
+        const SpecPtr spec(parse_xml(file.c_str(), nullptr, error, sizeof(error)));
+        const std::unique_ptr<mjModel, void (*)(mjModel*)> model(spec ? mj_compile(spec.get(), nullptr) : nullptr, mj_deleteModel);
         if (!model)
-            throw std::runtime_error("Failed to load the file \"" + file + "\": " + error);
+            throw std::runtime_error("Failed to load the file \"" + file + "\": " + (spec ? mjs_getError(spec.get()) : error));
         return _box_of(model.get());
     }
 
@@ -6583,6 +6587,13 @@ public:
                 const MotorCommand& c = motor_commands_[actuator];
                 return is_position ? (c.kp > 0 ? c.position : none) : (c.kd > 0 ? c.velocity : none);
             }
+        }
+        if (const int plugin = m_->actuator_plugin[actuator]; plugin >= 0)
+        {
+            const mjpPlugin* type = mjp_getPluginAtSlot(m_->plugin[plugin]);
+            const double pid_gear = m_->actuator_gear[6 * actuator];
+            const bool is_pid = type && std::string(type->name) == "mujoco.pid" && pid_gear != 0;
+            return is_pid && is_position ? d->ctrl[actuator] / pid_gear : none;
         }
         if (m_->actuator_biastype[actuator] != mjBIAS_AFFINE || m_->actuator_gaintype[actuator] != mjGAIN_FIXED)
             return none;
@@ -8950,7 +8961,7 @@ public:
     {
         _get_single_dof_joint_handle(jointname);
         const int actuator_id = get_actuator_handle_from_joint(jointname);
-        if (m_->actuator_biastype[actuator_id] != mjBIAS_NONE)
+        if (m_->actuator_biastype[actuator_id] != mjBIAS_NONE || m_->actuator_plugin[actuator_id] >= 0)
             throw std::invalid_argument("The actuator of the joint \"" + jointname + "\" is not a motor. "
                                         "The motor commands need a <motor> actuator.");
         this->motor_command(actuator_id, motor_command);
@@ -14564,6 +14575,47 @@ void Simulator::load_plugin(const std::string& name, const std::string& file)
     add_plugin(name, plugin);
     impl_->plugin_files_[name] = FileHistory::absolute_path(file);
     impl_->file_history_.add_recent_plugin(file);
+}
+
+/**
+ * @brief Load plugins of MuJoCo from a library, or from all those of a folder, for the models that need them
+ * @param path The library (.so on Linux; .so or .dylib on macOS; .dll on Windows), or the folder.
+ * @return The names of the plugins, as in the attribute plugin of the XML files.
+ *
+ * They are not those of add_plugin(): MuJoCo defines them (see its documentation of engine plugins), and they are part of its
+ * physics, e.g., an actuator or a sensor. Those that come with MuJoCo (mujoco.pid, mujoco.sensor.touch_grid and mujoco.sdf.*)
+ * do not need this function: the models can always use them.
+ *
+ * Call it from the main thread, before loading the model. All the simulators of the program can use them, and they stay until it ends.
+ * A library is not loaded if it has a plugin with a name that is already used.
+ *
+ * @code
+ * sim.load_mujoco_plugins("plugins/libmy_actuator.so");
+ * sim.load_model("robot_with_my_actuator.xml");
+ * @endcode
+ * @warning It runs the code of the library, with all the permissions of this program: load only those that you trust.
+ * @throws std::runtime_error If there are no plugins of MuJoCo there, or the library cannot be loaded. If it is one of a folder, there
+ *         is a warning instead.
+ */
+std::vector<std::string> Simulator::load_mujoco_plugins(const std::string& path)
+{
+    impl_->plugins_.check_not_in_before_step("load_mujoco_plugins");
+    const MessageScope scope(impl_->messages_);
+    std::vector<std::string> names;
+    try
+    {
+        names = load_mujoco_plugin_files(path);
+    }
+    catch (const std::runtime_error& e)
+    {
+        throw std::runtime_error(std::string("Bad call in Simulator::load_mujoco_plugins. ") + e.what());
+    }
+    std::error_code error;
+    if (std::filesystem::is_directory(path, error))
+        return names;
+    impl_->file_history_.add_recent_plugin(path);
+    impl_->mujoco_plugin_files_[FileHistory::absolute_path(path)] = names;
+    return names;
 }
 
 /**

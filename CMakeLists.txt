@@ -96,6 +96,7 @@ add_library(${PROJECT_NAME}
     src/FileHistory.cpp
     src/LibraryFolder.cpp
     src/Messages.cpp
+    src/MujocoPlugins.cpp
     src/FitView.cpp
     src/Particles.cpp
     src/Placement.cpp
@@ -137,6 +138,17 @@ target_link_libraries(${PROJECT_NAME}
     marinholab::sas::core
     ${TOOL_LIBS}
 )
+
+# The plugins that come with MuJoCo, which its library does not have. Built into this one, they do not have to be found nor loaded
+set(MUJOCO_PLUGIN_SOURCES)
+foreach(plugin IN ITEMS actuator/pid sensor/touch_grid sdf/sdf sdf/bolt sdf/bowl sdf/gear sdf/nut sdf/torus)
+    list(APPEND MUJOCO_PLUGIN_SOURCES ${mujoco_SOURCE_DIR}/plugin/${plugin}.cc)
+endforeach()
+target_sources(${PROJECT_NAME} PRIVATE ${MUJOCO_PLUGIN_SOURCES})
+set_source_files_properties(src/MujocoPlugins.cpp PROPERTIES INCLUDE_DIRECTORIES ${mujoco_SOURCE_DIR})
+if(NOT MSVC)
+    set_source_files_properties(${MUJOCO_PLUGIN_SOURCES} PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden;-w")
+endif()
 
 # get_version(), the title of the window and the About window of the GUI
 # Also of the plugins (Plugin.h), which must be built with the same version that loads them

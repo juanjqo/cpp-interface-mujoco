@@ -2618,6 +2618,140 @@ static void recent_plugins()
 #endif
 }
 
+// A slider with the PID of MuJoCo, which moves it against its weight
+static Model pid_model()
+{
+    return {"pid.xml", R"(<mujoco><extension><plugin plugin="mujoco.pid"><instance name="pid">
+        <config key="kp" value="100"/><config key="ki" value="200"/><config key="kd" value="20"/></instance></plugin></extension>
+        <worldbody><body name="slider"><joint name="slide" type="slide" axis="0 0 1"/><geom size="0.1" mass="1"/></body></worldbody>
+        <actuator><plugin name="slide" joint="slide" plugin="mujoco.pid" instance="pid" actdim="1"/></actuator></mujoco>)", {}};
+}
+
+// The plugins that come with MuJoCo: a model can use them without loading anything
+static void mujoco_plugins()
+{
+    const TestDirectory folder("mujoco_stage_test_mujoco_plugins");
+    const std::string file = (folder.path / "pid.xml").string(), recording = (folder.path / "pid.mjrec").string();
+    Simulator mi(HEADLESS);
+    mi.load_model(pid_model());
+    auto steps = [&](const int& n) {
+        for (int i = 0; i < n; i++)
+            mi.trigger_next_simulation_step();
+    };
+    mi.set_joint_target_positions({"slide"}, VectorXd::Constant(1, 0.3));
+    steps(3000);
+    const double position = mi.get_joint_positions({"slide"})(0);
+    CHECK(std::abs(position - 0.3) < 1e-3);
+    CHECK_THROWS(std::invalid_argument, mi.set_joint_motor_commands({"slide"}, VectorXd::Zero(1), VectorXd::Zero(1), VectorXd::Zero(1),
+                                                                    VectorXd::Zero(1), VectorXd::Zero(1)));  // it is not a motor
+
+    // Its integral compensates the weight, and is still there after an edit
+    mi.edit_scene([](SceneBuilder& s) { s.add_sphere("other", 1 + 0.5*E_*(3*i_), 0.1); });
+    steps(200);
+    CHECK(std::abs(mi.get_joint_positions({"slide"})(0) - 0.3) < 1e-3);
+    mi.start_state_recording(recording);
+    mi.set_joint_target_positions({"slide"}, VectorXd::Constant(1, 0.1));
+    steps(100);
+    mi.stop_state_recording();
+    const double end = mi.get_joint_positions({"slide"})(0);
+    mi.save_model(file);
+
+    Simulator other(HEADLESS);
+    other.load_state_recording(recording);
+    other.set_replay_time(other.get_replay_duration());
+    CHECK(std::abs(other.get_joint_positions({"slide"})(0) - end) < 1e-12);
+    other.load_model(file);
+    CHECK(other.get_joint_names() == mi.get_joint_names());
+    // Twice in another scene, each with its own
+    other.load_model(scene_with_balls(1));
+    other.edit_scene([&](SceneBuilder& s) {
+        s.add_model_from_file(file, "a_");
+        s.add_model_from_file(file, "b_", 1 + 0.5*E_*(1*j_));  // apart, so that they do not collide
+    });
+    other.set_joint_target_positions({"a_slide", "b_slide"}, (VectorXd(2) << 0.1, 0.2).finished());
+    for (int i = 0; i < 3000; i++)
+        other.trigger_next_simulation_step();
+    CHECK((other.get_joint_positions({"a_slide", "b_slide"}) - (VectorXd(2) << 0.1, 0.2).finished()).norm() < 1e-3);
+
+    // A shape, and a sensor
+    mi.load_model(Model{"torus.xml", R"(<mujoco><extension><plugin plugin="mujoco.sdf.torus"><instance name="torus">
+        <config key="radius1" value="0.35"/><config key="radius2" value="0.15"/></instance></plugin>
+        <plugin plugin="mujoco.sensor.touch_grid"/></extension>
+        <asset><mesh name="torus"><plugin instance="torus"/></mesh></asset>
+        <worldbody><geom name="floor" type="plane" size="5 5 0.1"/><body name="ring" pos="0 0 0.3"><joint name="ring" type="slide" axis="0 0 1"/>
+        <geom type="sdf" mesh="torus"><plugin instance="torus"/></geom><site name="touch" pos="0 0 0.1" euler="180 0 0"/></body></worldbody>
+        <sensor><plugin name="touch" plugin="mujoco.sensor.touch_grid" objtype="site" objname="touch"><config key="size" value="4 3"/>
+        <config key="fov" value="90 60"/><config key="gamma" value="0"/><config key="nchannel" value="1"/></plugin></sensor></mujoco>)", {}});
+    steps(1000);
+    CHECK(std::abs(mi.get_joint_positions({"ring"})(0) + 0.15) < 0.02);  // it is on the floor
+    CHECK(mi.get_sensor_data("touch").size() == 12);
+
+    // One that nobody has
+    const std::string message = message_of([&]() {
+        mi.load_model(Model{"none.xml", "<mujoco><extension><plugin plugin='some.plugin'/></extension></mujoco>", {}});
+    });
+    CHECK(message.find("some.plugin") != std::string::npos && message.find("load_mujoco_plugins()") != std::string::npos);
+}
+
+static void mujoco_plugins_in_a_library()
+{
+    using Names = std::vector<std::string>;
+    const TestDirectory folder("mujoco_stage_test_mujoco_libraries");
+    const Model model{"push.xml", "<mujoco><option gravity='0 0 0'/><extension><plugin plugin='test.push'/></extension><worldbody><body name='b'>"
+                                  "<plugin plugin='test.push'/><joint name='x' type='slide' axis='1 0 0'/><geom size='0.1' mass='1'/></body>"
+                                  "</worldbody></mujoco>", {}};
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.load_model(model));
+    CHECK_THROWS(std::runtime_error, mi.load_mujoco_plugins("nothing.so"));
+    CHECK_THROWS(std::runtime_error, mi.load_mujoco_plugins(folder.path.string()));  // it is empty
+    CHECK(mi.get_recent_plugins().empty());
+    CHECK(!is_stage_plugin(PUSH_PLUGIN));
+    CHECK(mi.load_mujoco_plugins(PUSH_PLUGIN) == Names{"test.push"});  // before any model
+    CHECK(mi.load_mujoco_plugins(PUSH_PLUGIN) == Names{"test.push"});  // again
+    CHECK(mi.get_recent_plugins().size() == 1);
+    CHECK(mi.get_plugin_names().empty());
+    mi.load_model(model);
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_simulation_time() - 1) < 1e-9);
+    CHECK(std::abs(mi.get_joint_velocities({"x"})(0) - 1) < 1e-6);
+    CHECK_THROWS(std::runtime_error, mi.load_plugin("push", PUSH_PLUGIN));  // it is not one of this library
+#ifdef GOOD_PLUGIN
+    CHECK(is_stage_plugin(GOOD_PLUGIN));
+    CHECK_THROWS(std::runtime_error, mi.load_mujoco_plugins(GOOD_PLUGIN));
+#endif
+
+    // Copies of plugins that there already are: MuJoCo would end the program
+    const std::string extension = std::filesystem::path(PUSH_PLUGIN).extension().string();
+    std::filesystem::copy_file(PUSH_PLUGIN, folder.path / ("a" + extension));
+    CHECK(mi.load_mujoco_plugins((folder.path / ("a" + extension)).string()) == Names{"test.push"});
+#ifdef ACTUATOR_PLUGIN
+    CHECK(mi.load_mujoco_plugins(ACTUATOR_PLUGIN) == Names{"mujoco.pid"});
+    std::filesystem::copy_file(ACTUATOR_PLUGIN, folder.path / ("b" + extension));
+    std::ofstream(folder.path / ("c" + extension)) << "This is not a library";
+    std::ofstream(folder.path / "readme.txt") << "Nor this";
+    CHECK((mi.load_mujoco_plugins(folder.path.string()) == Names{"test.push", "mujoco.pid"}));
+    CHECK(mi.get_messages().back().text.find("cannot be loaded") != std::string::npos);
+#endif
+    mi.load_model(pid_model());
+}
+
+// The program can also load the plugins of MuJoCo on its own, before
+static void mujoco_plugins_of_the_program()
+{
+#ifdef ACTUATOR_PLUGIN
+    mj_loadPluginLibrary(ACTUATOR_PLUGIN);
+#endif
+    const int before = mjp_pluginCount();
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_balls(1));
+    CHECK(mjp_pluginCount() == before);  // those of this library are only for the models that need them
+    mi.load_model(pid_model());
+    mi.trigger_next_simulation_step();
+    mi.load_model(Model{"touch.xml", "<mujoco><extension><plugin plugin='mujoco.sensor.touch_grid'/></extension></mujoco>", {}});
+    CHECK(mjp_getPlugin("mujoco.sensor.touch_grid", nullptr) && mjp_getPlugin("mujoco.pid", nullptr));
+}
+
 static void plugin_values()
 {
     using TYPE = PluginValue::TYPE;
@@ -13844,6 +13978,9 @@ int main(int argc, char** argv)
         {"plugins_in_window", plugins_in_window},
         {"load_plugins", load_plugins},
         {"recent_plugins", recent_plugins},
+        {"mujoco_plugins", mujoco_plugins},
+        {"mujoco_plugins_in_a_library", mujoco_plugins_in_a_library},
+        {"mujoco_plugins_of_the_program", mujoco_plugins_of_the_program},
         {"plugin_values", plugin_values},
         {"plugin_settings", plugin_settings},
         {"plugin_settings_in_the_scene", plugin_settings_in_the_scene},
