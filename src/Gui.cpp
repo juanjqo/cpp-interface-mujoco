@@ -3791,6 +3791,177 @@ void MujocoGui::_file_dialog()
 // Bars
 //--------------------------------------------------------------------------------------------------
 
+namespace
+{
+ImU32 object_color(const int& type);
+void draw_object_icon(ImDrawList* draw, const mjModel* m, const int& type, const int& id, const ImVec2& corner, const float& size);
+
+enum class AddIcon { LIBRARY, SITE, SENSOR, LIGHT, ASSET, ENVIRONMENT, FLOOR, ROBOT, MESH,
+                     BOX, SPHERE, CAPSULE, CYLINDER, ELLIPSOID, PLANE,
+                     IMU, FORCE_TORQUE, TOUCH, RANGEFINDER, CAMERA, SPOT, SUN };
+
+/**
+ * @brief draw_add_icon draws an icon of the Add menu in a square. What the menu creates has the color of its type in the
+ *        Scene panel (the shapes, that of the type that they are for), and what comes from a file is gray.
+ */
+void draw_add_icon(ImDrawList* draw, const AddIcon& icon, const mjtObj& type, const ImVec2& corner, const float& size)
+{
+    const ImVec2 c = corner + ImVec2(0.5f, 0.5f) * size;
+    auto at = [&](const float& x, const float& y) { return c + ImVec2(x, y) * size; };
+    const float line = std::max(1.0f, 0.09f * size);
+    const ImU32 gray = ImGui::GetColorU32(ImGuiCol_Text, 0.8f);
+    const ImU32 col = type == mjOBJ_UNKNOWN ? gray : object_color(type);
+    auto stroke = [&](const std::initializer_list<ImVec2>& points, const bool& closed = false) {
+        for (const ImVec2& point : points)
+            draw->PathLineTo(at(point.x, point.y));
+        draw->PathStroke(col, line, closed ? ImDrawFlags_Closed : ImDrawFlags_None);
+    };
+    // The part of an ellipse between two angles, clockwise from the right
+    auto arc = [&](const float& y, const float& rx, const float& ry, const float& from = 0, const float& to = IM_PI) {
+        draw->PathEllipticalArcTo(at(0, y), ImVec2(rx, ry) * size, 0, from, to);
+        draw->PathStroke(col, line);
+    };
+    // The point of an arrow, in a direction of length 1
+    auto tip = [&](const float& x, const float& y, const float& dx, const float& dy, const float& length = 0.22f) {
+        const float half = 0.6f * length;
+        draw->AddTriangleFilled(at(x, y), at(x - length * dx - half * dy, y - length * dy + half * dx),
+                                at(x - length * dx + half * dy, y - length * dy - half * dx), col);
+    };
+    switch (icon)
+    {
+    case AddIcon::LIBRARY:  // books
+        draw->AddRectFilled(at(-0.42f, -0.36f), at(-0.24f, 0.4f), col, 0.04f * size);
+        draw->AddRectFilled(at(-0.17f, -0.24f), at(0.01f, 0.4f), col, 0.04f * size);
+        draw->AddQuadFilled(at(0.06f, -0.3f), at(0.23f, -0.36f), at(0.46f, 0.33f), at(0.29f, 0.39f), col);
+        break;
+    case AddIcon::ASSET:  // a chair, from its side
+        draw->AddRectFilled(at(-0.3f, -0.44f), at(-0.18f, 0.44f), col);
+        draw->AddRectFilled(at(-0.3f, -0.02f), at(0.3f, 0.11f), col);
+        draw->AddRectFilled(at(0.18f, -0.02f), at(0.3f, 0.44f), col);
+        break;
+    case AddIcon::ENVIRONMENT:  // a warehouse
+        stroke({{-0.42f, 0.38f}, {-0.42f, -0.12f}, {0, -0.4f}, {0.42f, -0.12f}, {0.42f, 0.38f}}, true);
+        draw->AddRectFilled(at(-0.2f, 0.04f), at(0.2f, 0.38f), col);
+        break;
+    case AddIcon::FLOOR:  // its tiles
+        stroke({{-0.22f, -0.26f}, {0.22f, -0.26f}, {0.46f, 0.28f}, {-0.46f, 0.28f}}, true);
+        stroke({{0, -0.26f}, {0, 0.28f}});
+        stroke({{-0.32f, -0.04f}, {0.32f, -0.04f}});
+        break;
+    case AddIcon::ROBOT:  // a head with an antenna
+        draw->AddRect(at(-0.38f, -0.16f), at(0.38f, 0.38f), col, 0.12f * size, line);
+        stroke({{0, -0.16f}, {0, -0.34f}});
+        for (const ImVec2& point : {ImVec2(0, -0.36f), ImVec2(-0.16f, 0.1f), ImVec2(0.16f, 0.1f)})
+            draw->AddCircleFilled(at(point.x, point.y), 0.09f * size, col);
+        break;
+    case AddIcon::MESH:  // of triangles
+        stroke({{-0.04f, -0.42f}, {-0.44f, 0.2f}, {0.08f, 0.4f}, {0.44f, 0.1f}}, true);
+        stroke({{-0.04f, -0.42f}, {0.08f, 0.4f}});
+        break;
+    case AddIcon::BOX:
+        stroke({{0, -0.42f}, {0.37f, -0.21f}, {0.37f, 0.21f}, {0, 0.42f}, {-0.37f, 0.21f}, {-0.37f, -0.21f}}, true);
+        for (const ImVec2& point : {ImVec2(0.37f, -0.21f), ImVec2(0, 0.42f), ImVec2(-0.37f, -0.21f)})
+            stroke({{0, 0}, point});
+        break;
+    case AddIcon::SPHERE:
+        draw->AddCircle(c, 0.4f * size, col, 0, line);
+        arc(0, 0.4f, 0.14f);
+        break;
+    case AddIcon::CAPSULE:
+        draw->AddRect(at(-0.22f, -0.45f), at(0.22f, 0.45f), col, 0.22f * size, line);
+        arc(-0.2f, 0.22f, 0.08f);
+        arc(0.16f, 0.22f, 0.08f);
+        break;
+    case AddIcon::CYLINDER:
+        arc(-0.28f, 0.3f, 0.13f, 0, 2 * IM_PI);
+        arc(0.28f, 0.3f, 0.13f);
+        stroke({{-0.3f, -0.28f}, {-0.3f, 0.28f}});
+        stroke({{0.3f, -0.28f}, {0.3f, 0.28f}});
+        break;
+    case AddIcon::ELLIPSOID:
+        arc(0, 0.45f, 0.27f, 0, 2 * IM_PI);
+        arc(0, 0.45f, 0.1f);
+        break;
+    case AddIcon::PLANE:
+        stroke({{-0.18f, -0.2f}, {0.46f, -0.2f}, {0.18f, 0.2f}, {-0.46f, 0.2f}}, true);
+        break;
+    case AddIcon::IMU:  // its axes
+        stroke({{-0.14f, 0.14f}, {-0.14f, -0.3f}});
+        stroke({{-0.14f, 0.14f}, {0.3f, 0.14f}});
+        stroke({{-0.14f, 0.14f}, {-0.34f, 0.34f}});
+        tip(-0.14f, -0.46f, 0, -1);
+        tip(0.46f, 0.14f, 1, 0);
+        tip(-0.45f, 0.45f, -0.7071f, 0.7071f);
+        break;
+    case AddIcon::FORCE_TORQUE:  // an arrow and a turn
+        stroke({{-0.32f, 0.44f}, {-0.32f, -0.24f}});
+        tip(-0.32f, -0.46f, 0, -1, 0.26f);
+        draw->PathArcTo(at(0.18f, 0.06f), 0.26f * size, -0.3f * IM_PI, 1.15f * IM_PI);
+        draw->PathStroke(col, line);
+        tip(0.12f, -0.24f, -0.94f, -0.34f, 0.26f);
+        break;
+    case AddIcon::TOUCH:  // a ball on a surface, and the marks of its contact
+        draw->AddCircleFilled(at(0, -0.02f), 0.24f * size, col);
+        draw->AddRectFilled(at(-0.42f, 0.28f), at(0.42f, 0.4f), col, 0.04f * size);
+        for (const float& side : {-1.0f, 1.0f})
+            stroke({{0.3f * side, 0.14f}, {0.44f * side, 0.0f}});
+        break;
+    case AddIcon::RANGEFINDER:  // a ray to a wall
+        draw->AddRectFilled(at(-0.46f, -0.16f), at(-0.24f, 0.16f), col, 0.04f * size);
+        for (const float& x : {-0.15f, 0.06f, 0.27f})
+            stroke({{x, 0}, {x + 0.11f, 0}});
+        draw->AddRectFilled(at(0.38f, -0.38f), at(0.47f, 0.38f), col);
+        break;
+    case AddIcon::SPOT:  // a lamp with its cone
+        draw->AddQuadFilled(at(-0.1f, -0.44f), at(0.1f, -0.44f), at(0.22f, -0.14f), at(-0.22f, -0.14f), col);
+        stroke({{-0.2f, 0.0f}, {-0.38f, 0.42f}});
+        stroke({{0, 0.0f}, {0, 0.42f}});
+        stroke({{0.2f, 0.0f}, {0.38f, 0.42f}});
+        break;
+    case AddIcon::SITE:
+    case AddIcon::SENSOR:
+    case AddIcon::CAMERA:
+    case AddIcon::LIGHT:
+    case AddIcon::SUN:  // those of the Scene panel
+        draw_object_icon(draw, nullptr, type, -1, corner, size);
+        break;
+    }
+}
+
+/**
+ * @brief with_icon calls a function that adds an item to a menu, with the text that leaves the place of its icon, and draws
+ *        it (the font has no icons).
+ */
+template<typename Item>
+bool with_icon(const AddIcon& icon, const mjtObj& type, const bool& enabled, const Item& item)
+{
+    // An open menu changes the current window: the icon is in that of the item
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    const float size = ImGui::GetFontSize();
+    const ImVec2 corner = window->DC.CursorPos;
+    const std::string place(static_cast<std::size_t>(std::ceil(size / ImGui::CalcTextSize(" ").x)), ' ');
+    const bool result = item(place.c_str());
+    if (!window->SkipItems)
+    {
+        const float alpha = ImGui::GetStyle().Alpha;
+        ImGui::GetStyle().Alpha *= enabled ? 1.0f : ImGui::GetStyle().DisabledAlpha;
+        draw_add_icon(window->DrawList, icon, type, corner, size);
+        ImGui::GetStyle().Alpha = alpha;
+    }
+    return result;
+}
+
+bool add_item(const AddIcon& icon, const mjtObj& type, const char* label, const bool& enabled = true)
+{
+    return with_icon(icon, type, enabled, [&](const char* place) { return ImGui::MenuItemEx(label, place, nullptr, false, enabled); });
+}
+
+bool begin_add_menu(const AddIcon& icon, const mjtObj& type, const char* label)
+{
+    return with_icon(icon, type, true, [&](const char* place) { return ImGui::BeginMenuEx(label, place); });
+}
+}  // namespace
+
 void MujocoGui::_menu_bar(const Frame& frame)
 {
     const mjModel* m = frame.m;
@@ -3869,50 +4040,48 @@ void MujocoGui::_menu_bar(const Frame& frame)
     {
         // On the selected body, or that of the selected object
         const int body = std::max(0, object_.id >= 0 ? object_body(m, object_.type, object_.id) : selected_body_);
-        if (ImGui::MenuItem("From the library..."))
+        if (add_item(AddIcon::LIBRARY, mjOBJ_UNKNOWN, "From the library..."))
         {
             show_library_ = true;
             library_in_front_ = false;
         }
         ImGui::SetItemTooltip("The assets and the environments, with an image");
-        if (ImGui::BeginMenu("Site (no physics)"))
-        {
-            _add_site_menu(m, frame.cam, body);
-            ImGui::EndMenu();
-        }
-        if (ImGui::BeginMenu("Sensor"))
-        {
-            _add_sensor_menu(frame, body);
-            ImGui::EndMenu();
-        }
-        if (ImGui::BeginMenu("Light"))
-        {
-            _add_light_menu(frame, body);
-            ImGui::EndMenu();
-        }
-        if (ImGui::BeginMenu("Object (with physics)"))
+        ImGui::Separator();
+        if (begin_add_menu(AddIcon::BOX, mjOBJ_GEOM, "Object (with physics)"))
         {
             _add_object_menu(frame.cam);
             ImGui::EndMenu();
         }
-        if (ImGui::BeginMenu("Asset"))
+        if (begin_add_menu(AddIcon::SITE, mjOBJ_SITE, "Site (no physics)"))
+        {
+            _add_site_menu(m, frame.cam, body);
+            ImGui::EndMenu();
+        }
+        if (begin_add_menu(AddIcon::SENSOR, mjOBJ_SENSOR, "Sensor"))
+        {
+            _add_sensor_menu(frame, body);
+            ImGui::EndMenu();
+        }
+        if (begin_add_menu(AddIcon::LIGHT, mjOBJ_LIGHT, "Light"))
+        {
+            _add_light_menu(frame, body);
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
+        if (begin_add_menu(AddIcon::ASSET, mjOBJ_UNKNOWN, "Asset"))
         {
             _add_asset_menu(frame.cam);
             ImGui::EndMenu();
         }
-        if (ImGui::BeginMenu("Environment"))
+        if (begin_add_menu(AddIcon::ENVIRONMENT, mjOBJ_UNKNOWN, "Environment"))
         {
             _add_asset_menu(frame.cam, true);
             ImGui::EndMenu();
         }
-        if (ImGui::MenuItem("Robot or model..."))
-            _open_file_dialog(FileRequest::Action::ADD, "", "");
-        if (ImGui::MenuItem("Mesh..."))
-            _open_file_dialog(FileRequest::Action::ADD_MESH, "", "");
         bool has_floor = false;
         for (int g = 0; g < m->ngeom; g++)  // also that of an environment, which is in its body
             has_floor |= m->geom_type[g] == mjGEOM_PLANE && m->body_weldid[m->geom_bodyid[g]] == 0;
-        if (ImGui::MenuItem("Floor", nullptr, false, !has_floor))
+        if (add_item(AddIcon::FLOOR, mjOBJ_UNKNOWN, "Floor", !has_floor))
         {
             SceneEdit edit;
             edit.type = mjOBJ_GEOM;
@@ -3921,6 +4090,11 @@ void MujocoGui::_menu_bar(const Frame& frame)
         }
         if (has_floor && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("The scene already has one");
+        ImGui::Separator();
+        if (add_item(AddIcon::ROBOT, mjOBJ_UNKNOWN, "Robot or model..."))
+            _open_file_dialog(FileRequest::Action::ADD, "", "");
+        if (add_item(AddIcon::MESH, mjOBJ_UNKNOWN, "Mesh..."))
+            _open_file_dialog(FileRequest::Action::ADD_MESH, "", "");
         ImGui::EndMenu();
     }
 
@@ -4414,9 +4588,8 @@ ImU32 object_color(const int& type)
 /**
  * @brief draw_object_icon draws the icon of an object in a square (the font has no icons).
  */
-void draw_object_icon(const mjModel* m, const int& type, const int& id, const ImVec2& corner, const float& size)
+void draw_object_icon(ImDrawList* draw, const mjModel* m, const int& type, const int& id, const ImVec2& corner, const float& size)
 {
-    ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImU32 col = object_color(type);
     const float line = std::max(1.0f, 0.1f * size);
     const ImVec2 c = corner + ImVec2(0.5f, 0.5f) * size;
@@ -4565,15 +4738,15 @@ void MujocoGui::_add_site_menu(const mjModel* m, const mjvCamera& cam, const int
         return;
     }
     const double r = 0.05;
-    const struct { const char *label, *name; mjtGeom shape; double size[3]; } shapes[] = {
-        {"Sphere", "sphere", mjGEOM_SPHERE, {r, 0, 0}},
-        {"Capsule", "capsule", mjGEOM_CAPSULE, {r, 2 * r, 0}},
-        {"Cylinder", "cylinder", mjGEOM_CYLINDER, {r, 2 * r, 0}},
-        {"Ellipsoid", "ellipsoid", mjGEOM_ELLIPSOID, {r, r, 2 * r}},
-        {"Box", "box", mjGEOM_BOX, {r, r, r}},
-        {"Plane", "plane", mjGEOM_BOX, {4 * r, 4 * r, 0.001}}};  // the sites have no planes: a thin box
+    const struct { AddIcon icon; const char *label, *name; mjtGeom shape; double size[3]; } shapes[] = {
+        {AddIcon::SPHERE, "Sphere", "sphere", mjGEOM_SPHERE, {r, 0, 0}},
+        {AddIcon::CAPSULE, "Capsule", "capsule", mjGEOM_CAPSULE, {r, 2 * r, 0}},
+        {AddIcon::CYLINDER, "Cylinder", "cylinder", mjGEOM_CYLINDER, {r, 2 * r, 0}},
+        {AddIcon::ELLIPSOID, "Ellipsoid", "ellipsoid", mjGEOM_ELLIPSOID, {r, r, 2 * r}},
+        {AddIcon::BOX, "Box", "box", mjGEOM_BOX, {r, r, r}},
+        {AddIcon::PLANE, "Plane", "plane", mjGEOM_BOX, {4 * r, 4 * r, 0.001}}};  // the sites have no planes: a thin box
     for (const auto& s : shapes)
-        if (ImGui::MenuItem(s.label))
+        if (add_item(s.icon, mjOBJ_SITE, s.label))
         {
             SceneEdit edit;
             edit.name = s.name;
@@ -4602,15 +4775,15 @@ void MujocoGui::_add_sensor_menu(const Frame& frame, const int& body)
         ImGui::TextDisabled("(the body has no name in the model)");
         return;
     }
-    const struct { const char *label, *name, *help; Sensor sensor; } sensors[] = {
-        {"IMU", "imu", "Orientation, angular velocity and linear acceleration of the body", Sensor::IMU},
-        {"Force/torque", "wrench", "Force and torque that the parent of the body exerts on it", Sensor::FORCE_TORQUE},
-        {"Touch", "touch", "Normal force of the contacts of the body inside a box", Sensor::TOUCH},
-        {"Rangefinder", "range", "Distance to the first object along its z axis", Sensor::RANGEFINDER}};
+    const struct { AddIcon icon; const char *label, *name, *help; Sensor sensor; } sensors[] = {
+        {AddIcon::IMU, "IMU", "imu", "Orientation, angular velocity and linear acceleration of the body", Sensor::IMU},
+        {AddIcon::FORCE_TORQUE, "Force/torque", "wrench", "Force and torque that the parent of the body exerts on it", Sensor::FORCE_TORQUE},
+        {AddIcon::TOUCH, "Touch", "touch", "Normal force of the contacts of the body inside a box", Sensor::TOUCH},
+        {AddIcon::RANGEFINDER, "Rangefinder", "range", "Distance to the first object along its z axis", Sensor::RANGEFINDER}};
     for (const auto& s : sensors)
     {
         const bool valid = s.sensor != Sensor::FORCE_TORQUE || body > 0;
-        if (ImGui::MenuItem(s.label, nullptr, false, valid))
+        if (add_item(s.icon, mjOBJ_SENSOR, s.label, valid))
         {
             SceneEdit edit;
             edit.sensor = s.sensor;
@@ -4624,7 +4797,7 @@ void MujocoGui::_add_sensor_menu(const Frame& frame, const int& body)
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("%s", valid ? s.help : "It measures between a body and its parent: the world has none");
     }
-    if (ImGui::MenuItem("Camera"))
+    if (add_item(AddIcon::CAMERA, mjOBJ_CAMERA, "Camera"))
     {
         SceneEdit edit;
         edit.type = mjOBJ_CAMERA;
@@ -4657,12 +4830,12 @@ void MujocoGui::_add_light_menu(const Frame& frame, const int& body)
         ImGui::TextDisabled("(the body has no name in the model)");
         return;
     }
-    const struct { const char *label, *name, *help; bool directional; double height; } lights[] = {
-        {"Spot", "spot", "A cone of light from a point, as a lamp", false, 2},
-        {"Directional", "sun", "Light from far away in one direction, as the sun", true, 3}};
+    const struct { AddIcon icon; const char *label, *name, *help; bool directional; double height; } lights[] = {
+        {AddIcon::SPOT, "Spot", "spot", "A cone of light from a point, as a lamp", false, 2},
+        {AddIcon::SUN, "Sun", "sun", "A directional light: it comes from far away, always in the same direction", true, 3}};
     for (const auto& l : lights)
     {
-        if (ImGui::MenuItem(l.label))
+        if (add_item(l.icon, mjOBJ_LIGHT, l.label))
         {
             SceneEdit edit;
             edit.type = mjOBJ_LIGHT;
@@ -4692,13 +4865,13 @@ void MujocoGui::_add_light_menu(const Frame& frame, const int& body)
 void MujocoGui::_add_object_menu(const mjvCamera& cam)
 {
     const double r = 0.05;
-    const struct { const char *label, *name; mjtGeom shape; double size[3]; } shapes[] = {
-        {"Box", "box", mjGEOM_BOX, {r, r, r}},
-        {"Sphere", "sphere", mjGEOM_SPHERE, {r, 0, 0}},
-        {"Cylinder", "cylinder", mjGEOM_CYLINDER, {r, r, 0}},
-        {"Capsule", "capsule", mjGEOM_CAPSULE, {r, r, 0}}};
+    const struct { AddIcon icon; const char *label, *name; mjtGeom shape; double size[3]; } shapes[] = {
+        {AddIcon::BOX, "Box", "box", mjGEOM_BOX, {r, r, r}},
+        {AddIcon::SPHERE, "Sphere", "sphere", mjGEOM_SPHERE, {r, 0, 0}},
+        {AddIcon::CYLINDER, "Cylinder", "cylinder", mjGEOM_CYLINDER, {r, r, 0}},
+        {AddIcon::CAPSULE, "Capsule", "capsule", mjGEOM_CAPSULE, {r, r, 0}}};
     for (const auto& s : shapes)
-        if (ImGui::MenuItem(s.label))
+        if (add_item(s.icon, mjOBJ_GEOM, s.label))
         {
             SceneEdit edit;
             edit.type = mjOBJ_BODY;
@@ -4896,7 +5069,7 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
         kind[0] = static_cast<char>(std::toupper(kind[0]));
         ImGui::SetTooltip("%s", kind.c_str());
     }
-    draw_object_icon(m, type, id, corner + ImVec2(ImGui::GetTreeNodeToLabelSpacing(),
+    draw_object_icon(ImGui::GetWindowDrawList(), m, type, id, corner + ImVec2(ImGui::GetTreeNodeToLabelSpacing(),
                                                   0.5f * (ImGui::GetTextLineHeight() - icon)), icon);
     // A site, a camera or a light added in the GUI can be dropped on a body, or on the joint that moves it
     const bool added = _was_added(m, type, id);
@@ -4928,17 +5101,17 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     const char* camera = type == mjOBJ_CAMERA ? mj_id2name(m, mjOBJ_CAMERA, id) : nullptr;
     if ((body_name || plots || camera || added) && ImGui::BeginPopupContextItem("##menu"))
     {
-        if (body_name && ImGui::BeginMenu("Add a site"))
+        if (body_name && begin_add_menu(AddIcon::SITE, mjOBJ_SITE, "Add a site"))
         {
             _add_site_menu(m, frame.cam, body);
             ImGui::EndMenu();
         }
-        if (body_name && ImGui::BeginMenu("Add a sensor"))
+        if (body_name && begin_add_menu(AddIcon::SENSOR, mjOBJ_SENSOR, "Add a sensor"))
         {
             _add_sensor_menu(frame, body);
             ImGui::EndMenu();
         }
-        if (body_name && ImGui::BeginMenu("Add a light"))
+        if (body_name && begin_add_menu(AddIcon::LIGHT, mjOBJ_LIGHT, "Add a light"))
         {
             _add_light_menu(frame, body);
             ImGui::EndMenu();
@@ -6188,7 +6361,11 @@ void MujocoGui::_light_properties(const mjModel* m, const int& i)
     label("Type");
     static_assert(mjLIGHT_SPOT == 0 && mjLIGHT_DIRECTIONAL == 1);
     if (light_type <= mjLIGHT_DIRECTIONAL)
-        changed |= ImGui::Combo("##type", &light_type, "Spot\0Directional\0");
+    {
+        changed |= ImGui::Combo("##type", &light_type, "Spot\0Sun\0");
+        ImGui::SetItemTooltip("Spot: a cone of light from a point, as a lamp.\n"
+                              "Sun: a directional light, which comes from far away, always in the same direction.");
+    }
     else
         ImGui::TextUnformatted(light_type == mjLIGHT_POINT ? "point (MuJoCo does not draw it)"
                                                            : "image (MuJoCo does not draw it)");

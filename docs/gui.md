@@ -144,7 +144,7 @@ what a sensor measures (right click: plot it). A camera added in the world sees 
 view** does the same later, and its field of view can be changed. The program reads them by their names, e.g., with
 `get_wrench()` or `start_camera()`.
 
-**Add > Light** adds a spot light (a cone, as a lamp) or a directional one (as the sun). In the world, it shines down on what
+**Add > Light** adds a **spot** light (a cone, as a lamp) or a **sun** (a directional light, from far away). In the world, it shines down on what
 the 3D view looks at; on a body, along its x axis and without shadows, since the body would cover it. Place it as the
 others, with its direction instead of a rotation, or with **Align with the view**. The Properties panel also turns it on and
 off, and changes its type, its color, the angle of its cone and whether it casts shadows. A light of the model without a name
