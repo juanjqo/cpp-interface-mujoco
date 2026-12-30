@@ -7712,14 +7712,16 @@ static void body_layers_in_window()
             mi.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
         return colors_of(file);
     };
-    // The realistic images have some noise, which changes from one to the next
+    // The realistic images have some noise, which changes from one to the next, and is in more pixels of a larger image (Retina)
     auto same = [&mi](const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) {
         if (mi.get_view_mode() != MODE::REALISTIC)
             return a == b;
-        int others = 0;
+        if (a.size() != b.size())
+            return false;
+        std::size_t others = 0;
         for (std::size_t i = 0; i < a.size(); i++)
             others += std::abs(a[i] - b[i]) > 8;
-        return a.size() == b.size() && others < 600;
+        return others < a.size()/5000;
     };
     auto prepare = [&](const MODE& mode) {
         mi.set_view_mode(mode);
