@@ -9791,6 +9791,81 @@ static void change_objects()
     CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& s) { s.remove("ball", ELEMENT::CAMERA); }));
 }
 
+// Copies of several objects in the same edit. MuJoCo copies the keyframes of the scene with each one
+static void duplicate_several_objects()
+{
+    using Names = std::vector<std::string>;
+    const TestDirectory folder("mujoco_stage_test_duplicate_several_objects");
+    const std::string file = (folder.path / "scene.xml").string();
+    const Model model{"scene.xml", R"(<mujoco>
+      <worldbody>
+        <geom type="plane" size="5 5 0.1"/>
+        <body name="arm" pos="0 0 0.5"><geom size="0.05"/>
+          <body name="link" pos="0.1 0 0"><joint name="turn" axis="0 0 1"/><geom size="0.04"/></body></body>
+        <body name="ball" pos="1 0 0.5"><freejoint/><geom size="0.1"/></body>
+        <body name="wall" pos="2 0 0.5"><geom type="box" size="0.1 0.1 0.5"/></body>
+      </worldbody>
+      <actuator><position name="turn" joint="turn" kp="1"/><motor joint="turn"/></actuator>
+      <sensor><jointpos name="angle" joint="turn"/><actuatorfrc name="torque" actuator="turn"/></sensor>
+      <contact><exclude body1="arm" body2="link"/></contact>
+      <keyframe>
+        <key name="home" qpos="0.3 1 0 0.5 1 0 0 0" ctrl="0.3 0"/>
+        <key name="up" qpos="0.7 1 0 2 1 0 0 0" ctrl="0.7 0"/>
+        <key name="up_2" qpos="0.9 1 0 3 1 0 0 0" ctrl="0.9 0"/>
+      </keyframe>
+    </mujoco>)", {}};
+    auto place = [](const double& y) { return 1 + E_*0.5*(y*j_ + 0.5*k_); };
+    Simulator mi(HEADLESS);
+    mi.load_model(model);
+    mi.reset_simulation("up");
+    Names copies;
+    mi.edit_scene([&](SceneBuilder& s) {
+        double y = 1;
+        for (const std::string name : {"arm", "ball", "wall", "ball"})
+            copies.push_back(s.duplicate(name, place(y++)));
+    });
+    CHECK((copies == Names{"arm_2", "ball_2", "wall_2", "ball_3"}));
+    // And in the next one
+    mi.edit_scene([&](SceneBuilder& s) {
+        copies.push_back(s.duplicate("wall_2", place(5)));
+        copies.push_back(s.duplicate("arm", place(6)));
+    });
+    CHECK((copies == Names{"arm_2", "ball_2", "wall_2", "ball_3", "wall_3", "arm_3"}));
+    for (std::size_t i = 0; i < copies.size(); i++)
+        CHECK((mi.get_body_pose(copies[i]).translation() - (static_cast<double>(i + 1)*j_ + 0.5*k_)).q.norm() < 1e-9);
+    // The others keep their state
+    CHECK_NEAR(mi.get_base_pose("ball").translation().q(3), 2.0);
+    CHECK_NEAR(mi.get_joint_positions({"turn"})(0), 0.7);
+
+    // The keyframes of the scene are the same, without those of the copies
+    for (const auto& [name, position, height] : {std::tuple("home", 0.3, 0.5), std::tuple("up", 0.7, 2.0), std::tuple("up_2", 0.9, 3.0)})
+    {
+        mi.reset_simulation(name);
+        CHECK_NEAR(mi.get_joint_positions({"turn"})(0), position);
+        CHECK_NEAR(mi.get_base_pose("ball").translation().q(3), height);
+    }
+    mi.save_model(file);
+    char error[1000] = "";
+    mjModel* m = mj_loadXML(file.c_str(), nullptr, error, sizeof(error));
+    CHECK(m);
+    const int bodies = static_cast<int>(m->nbody), keyframes = static_cast<int>(m->nkey);
+    // Each arm has its own, once: the copies of the other objects do not add them again
+    const int actuators = static_cast<int>(m->nu), sensors = static_cast<int>(m->nsensor), excludes = static_cast<int>(m->nexclude);
+    const bool own = m->actuator_trnid[2*mj_name2id(m, mjOBJ_ACTUATOR, "turn_2")] == mj_name2id(m, mjOBJ_JOINT, "turn_2");
+    mj_deleteModel(m);
+    CHECK(bodies == 5 + 8 && keyframes == 3);
+    CHECK(actuators == 3*2 && sensors == 3*2 && excludes == 3);
+    CHECK(own);
+
+    // In the builder
+    SceneBuilder scene("scene");
+    scene.add_box("a", place(0), {0.1, 0.1, 0.1}, BODY::FREE);
+    scene.add_box("b", place(1), {0.1, 0.1, 0.1});
+    CHECK(scene.duplicate("a", place(2)) == "a_2" && scene.duplicate("b", place(3)) == "b_2");
+    mi.load_model(scene.build());
+    CHECK((mi.get_body_pose("b_2").translation() - (3*j_ + 0.5*k_)).q.norm() < 1e-9);
+}
+
 // MuJoCo leaves out, without an error, what does not fit in the scene of the window: it grows with the model
 static void large_scene_in_window()
 {
@@ -12212,6 +12287,7 @@ int main(int argc, char** argv)
         {"timesteps", timesteps},
         {"messages", messages},
         {"change_objects", change_objects},
+        {"duplicate_several_objects", duplicate_several_objects},
         {"large_scene_in_window", large_scene_in_window},
         {"window_functions_without_window", window_functions_without_window},
         {"gui_functions_in_window", gui_functions_in_window},

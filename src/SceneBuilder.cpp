@@ -1136,14 +1136,33 @@ std::string SceneBuilder::Impl::duplicate(const mjtObj& type, const std::string&
     std::set<std::string> old_actuators;
     for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_ACTUATOR); e; e = mjs_nextElement(spec_, e))
         old_actuators.insert(mjs_getString(mjs_getName(e)));
-    std::set<std::string> old_keyframes;
-    for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY); e; e = mjs_nextElement(spec_, e))
-        old_keyframes.insert(mjs_getString(mjs_getName(e)));
+    const std::set<mjsElement*> old_keyframes = elements_of(spec_, mjOBJ_KEY);
 
     mjsFrame* frame = mjs_addFrame(world(), nullptr);  // at the origin
+    // MuJoCo also copies what refers to other objects, if there are objects with those names and the suffix: e.g., after a copy
+    // of a robot, robot_2, the copy box_2 would add its actuators again. Those objects have another name meanwhile.
+    std::vector<std::pair<mjsElement*, std::string>> hidden;
+    for (const mjtObj& t : {mjOBJ_BODY, mjOBJ_GEOM, mjOBJ_JOINT, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_ACTUATOR, mjOBJ_SENSOR})
+        for (mjsElement* e : elements_of(spec_, t))
+        {
+            const std::string n = mjs_getString(mjs_getName(e));
+            if (n.size() > suffix.size() && n.compare(n.size() - suffix.size(), suffix.size(), suffix) == 0 && !names[t].count(n)
+                && exists(t, n.substr(0, n.size() - suffix.size())))
+                hidden.emplace_back(e, n);
+        }
+    // It copies the keyframes too, and their new names could be those of others, e.g., up_2 when there are up and up_2
+    for (mjsElement* e : old_keyframes)
+        hidden.emplace_back(e, mjs_getString(mjs_getName(e)));
+    for (std::size_t i = 0; i < hidden.size(); i++)
+        mjs_setName(hidden[i].first, ("mujoco_stage_hidden:" + std::to_string(i)).c_str());
     mjs_setDeepCopy(spec_, 1);
     mjsElement* copy = mjs_attach(frame->element, element, "", suffix.c_str());
     mjs_setDeepCopy(spec_, 0);
+    for (mjsElement* e : elements_of(spec_, mjOBJ_KEY))
+        if (!old_keyframes.count(e))
+            mjs_delete(spec_, e);
+    for (const auto& [e, n] : hidden)
+        mjs_setName(e, n.c_str());
     if (!copy)
         throw std::runtime_error(function_name + ". Failed to copy \"" + name + "\": " + mjs_getError(spec_));
     mjsBody* new_body = mjs_asBody(copy);
@@ -1164,10 +1183,6 @@ std::string SceneBuilder::Impl::duplicate(const mjtObj& type, const std::string&
             const double value = it->second;
             home_ctrl_[actuator + suffix] = value;
         }
-    // MuJoCo copies the keyframes too
-    for (const std::string& keyframe : old_keyframes)
-        if (!old_keyframes.count(keyframe + suffix))
-            dropped_keyframes_.push_back(keyframe + suffix);
     if (copy_name != name + suffix)
     {
         rename_body(name + suffix, copy_name);
@@ -2246,9 +2261,6 @@ void SceneBuilder::Impl::read_home(const mjModel* model, const int& keyframe_id)
 
 void SceneBuilder::Impl::fix_keyframes(mjSpec* spec, const mjModel* model) const
 {
-    for (const auto& name : dropped_keyframes_)
-        if (mjsElement* key = mjs_findElement(spec, mjOBJ_KEY, name.c_str()))
-            mjs_delete(spec, key);
     if (mjsElement* key = mjs_findElement(spec, mjOBJ_KEY, home_keyframe_name_))
         mjs_delete(spec, key);
     add_home(spec, model);

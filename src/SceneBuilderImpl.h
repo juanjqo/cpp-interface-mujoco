@@ -52,11 +52,6 @@ public:
     std::map<std::string, std::vector<double>> home_free_pose_;
     std::map<std::string, double> home_ctrl_;
 
-    // Keyframes of the added robots (with their prefixes), replaced by the "home" keyframe. They
-    // can only be deleted after a compilation: MuJoCo keeps the keyframes of attached models (and
-    // all keyframes, when a body is deleted) pending until the next compilation.
-    std::vector<std::string> dropped_keyframes_;
-
     // The files (meshes, textures, ...) of the robots and meshes added by this builder, by their path in the
     // scene: robot_assets/<name>_<hash of the content>.<extension>, so that the same file is
     // stored once, and different files never share a path (or a file name, which MuJoCo's virtual

@@ -4537,7 +4537,7 @@ public:
             check.model = check.spec ? mj_compile(check.spec, impl.vfs_.get()) : nullptr;
             if (!check.model)
                 throw std::runtime_error(std::string("Bad call in Simulator::edit_scene. Invalid scene: ")
-                                         + (check.spec ? mjs_getError(check.spec) : "failed to copy it"));
+                                         + mjs_getError(check.spec ? check.spec : impl.spec_));
 
             const SceneChange change(impl, check.model);
             impl.recompile(*scene.impl_, change.rebuild_gpu_context);
