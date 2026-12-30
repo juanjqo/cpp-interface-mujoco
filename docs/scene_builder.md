@@ -292,7 +292,8 @@ sim.edit_scene([](SceneBuilder& scene) { scene.remove("arm2_base"); });  // a ro
   catches up. The commands, the site poses set with `set_site_pose()`, the camera and the reference frames are kept.
 - Something that was removed can be added again with the same name or prefix, also in the same edit. It is new: it starts
   at its home configuration, without the commands and harnesses of the old one.
-- Call it from the main thread.
+- Call it from the main thread. A controller in another thread can go on: its calls wait for the new model
+  (see [Threads of your program](simulation.md#threads-of-your-program)).
 
 > **Recommendation:** build the scene before starting the control loop, and do not edit it while the loop runs.
 > Editing on the go is possible, but each edit stalls the simulation while the model is recompiled (longer with

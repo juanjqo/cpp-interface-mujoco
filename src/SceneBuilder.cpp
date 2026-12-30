@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "SceneBuilderImpl.h"
+#include "MujocoPlugins.h"
 #include <algorithm>
 #include <cctype>
 #include <memory>
@@ -488,10 +489,10 @@ void parse_file(const std::string& file, ScopedModel& parsed, const std::string&
     if (extension == ".urdf" || extension == ".URDF")
         throw std::invalid_argument(function_name + ". The file \"" + file + "\" is a URDF. Convert it to MJCF first.");
     char error[1000] = "";
-    parsed.spec = mj_parseXML(file.c_str(), nullptr, error, sizeof(error));
+    parsed.spec = parse_xml(file.c_str(), nullptr, error, sizeof(error));
     if (!parsed.spec)
         throw std::runtime_error(function_name + ". Failed to parse the file \"" + file + "\": " + error);
-    take_layer_texts(parsed.spec);  // they are of that scene
+    take_scene_texts(parsed.spec);  // they are of that scene
 }
 
 /**
@@ -1794,10 +1795,10 @@ RobotDescription SceneBuilder::Impl::add_robot(const RobotDescription& robot,
         if (!vfs.add(name, content.data(), content.size()))
             throw std::runtime_error(function_name + ". Failed to read the file \"" + name + "\" of the robot.");
     char error[1000] = "";
-    parsed.spec = mj_parseXML(file_name.c_str(), &vfs.vfs, error, sizeof(error));
+    parsed.spec = parse_xml(file_name.c_str(), &vfs.vfs, error, sizeof(error));
     if (!parsed.spec)
         throw std::runtime_error(function_name + ". Failed to parse the model of the robot: " + error);
-    take_layer_texts(parsed.spec);  // they are of another scene
+    take_scene_texts(parsed.spec);  // they are of another scene
 
     // Compile the robot alone, to read its home keyframe by name
     parsed.model = mj_compile(parsed.spec, &vfs.vfs);
@@ -2360,7 +2361,7 @@ std::string SceneBuilder::Impl::write_xml(const mjSpec* spec, const std::string&
 
 SceneBuilder::Impl::SavedScene SceneBuilder::Impl::save(const mjSpec* spec, const Files& memory_files,
                                                         const std::filesystem::path& model_folder,
-                                                        const std::filesystem::path& folder, const LayerTexts& layers)
+                                                        const std::filesystem::path& folder, const SceneTexts& texts)
 {
     namespace fs = std::filesystem;
     const std::string function_name = "Bad call in Simulator::save_model";
@@ -2373,7 +2374,7 @@ SceneBuilder::Impl::SavedScene SceneBuilder::Impl::save(const mjSpec* spec, cons
         throw std::runtime_error(function_name + ". Failed to copy the scene.");
     copy.spec->compiler.saveinertial = 1;  // as in to_xml()
     remove_unused_materials(copy.spec);
-    add_layer_texts(copy.spec, layers);
+    add_scene_texts(copy.spec, texts);
 
     // MuJoCo does not write the folders of the attached models (their meshdir, texturedir and own folder), so
     // their files would be lost, or worse, replaced by others with the same name: all the paths are written again,

@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "Recording.h"
+#include "MujocoPlugins.h"
 #include "mujoco_stage_commit.h"
 #include "mujoco/mjxmacro.h"
 
@@ -172,10 +173,10 @@ void compile_model(const Model& source, CompiledModel& compiled)
         add_buffer(name, content.data(), content.size());
 
     char error[1000] = "";
-    compiled.spec = mj_parseXML(source.name.c_str(), vfs, error, sizeof(error));
+    compiled.spec = parse_xml(source.name.c_str(), vfs, error, sizeof(error));
     if (!compiled.spec)
         throw std::runtime_error("Failed to load the model \"" + source.name + "\": " + error);
-    compiled.layer_texts = take_layer_texts(compiled.spec);
+    compiled.texts = take_scene_texts(compiled.spec);
     compiled.model = mj_compile(compiled.spec, vfs);
     if (!compiled.model)
         throw std::runtime_error("Failed to load the model \"" + source.name + "\": " + mjs_getError(compiled.spec));

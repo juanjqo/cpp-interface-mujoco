@@ -28,6 +28,31 @@ target_include_directories(test_interface PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}"
                            RECORDINGS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/recordings")
 
+# The plugins of the tests of load_plugin(), which needs the shared library
+if(BUILD_SHARED_LIBS)
+    foreach(plugin IN ITEMS good_plugin old_plugin not_a_plugin)
+        add_library(${plugin} MODULE plugins/${plugin}.cpp)
+        set_target_properties(${plugin} PROPERTIES CXX_STANDARD 17)
+        target_link_libraries(${plugin} PRIVATE mujoco_stage::mujoco_stage)
+        add_dependencies(test_interface ${plugin})
+        string(TOUPPER ${plugin} PLUGIN_FILE)
+        target_compile_definitions(test_interface PRIVATE ${PLUGIN_FILE}="$<TARGET_FILE:${plugin}>")
+    endforeach()
+endif()
+
+# A library with a plugin of MuJoCo, and that of MuJoCo itself, for the tests of load_mujoco_plugins()
+add_library(push_plugin MODULE plugins/push_plugin.cpp)
+target_link_libraries(push_plugin PRIVATE mujoco::mujoco)
+add_dependencies(test_interface push_plugin)
+target_compile_definitions(test_interface PRIVATE PUSH_PLUGIN="$<TARGET_FILE:push_plugin>")
+if(NOT MSVC)
+    set_target_properties(push_plugin PROPERTIES COMPILE_OPTIONS "-w")  # the macro of MuJoCo
+endif()
+if(TARGET actuator)
+    add_dependencies(test_interface actuator)
+    target_compile_definitions(test_interface PRIVATE ACTUATOR_PLUGIN="$<TARGET_FILE:actuator>")
+endif()
+
 # Embeds tests/models/embedded, to test mujoco_stage_embed_model (MUJOCO_STAGE_BUILD_ROBOTS includes it)
 mujoco_stage_embed_model(test_interface
     FUNCTION  embedded_test_scene
@@ -113,6 +138,30 @@ set(TESTS
     scene_builder_exact_numbers
     scene_builder_options_and_errors
     edit_scene_while_running
+    robot_used_in_threads_while_editing
+    robot_used_in_threads_while_loading
+    plugins_start_and_stop
+    plugins_know_that_the_model_changes
+    plugins_that_fail
+    plugins_update
+    plugins_in_window
+    load_plugins
+    recent_plugins
+    mujoco_plugins
+    mujoco_plugins_in_a_library
+    mujoco_plugins_of_the_program
+    plugin_values
+    plugin_settings
+    plugin_settings_in_the_scene
+    plugin_settings_and_steps
+    plugins_panel_in_window
+    plugin_with_a_thread
+    plugin_before_step
+    plugin_before_step_in_real_time
+    plugin_before_step_in_window
+    plugin_before_step_refuses_the_main_thread
+    plugin_before_step_that_fails
+    plugin_before_step_with_changes
     edit_scene_of_a_model_file
     edit_scene_with_window
     kinematic_body
@@ -329,6 +378,9 @@ set_tests_properties(
     replay_in_window
     large_scene_in_window
     gui_functions_in_window
+    plugins_panel_in_window
+    plugins_in_window
+    plugin_before_step_in_window
     library_panel_in_window
     assistant_in_window
     open_file_in_window

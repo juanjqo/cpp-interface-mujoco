@@ -9,6 +9,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #pragma once
 #include <dqrobotics/DQ.h>
 #include <mujoco_stage/Model.h>
+#include <mujoco_stage/PluginSetting.h>
 #include <mujoco_stage/SceneBuilder.h>
 #include <cstdint>
 #include <functional>
@@ -18,6 +19,8 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 namespace mujoco_stage
 {
+
+class Plugin;
 
 /**
  * @brief Loads a MuJoCo model, simulates it (in real time or step by step) and draws it in a window,
@@ -268,7 +271,8 @@ public:
                   ///< add_library_robot(), with an image. Only an editor shows it at first
         PHYSICS,  ///< the integrator and the timestep of the model. Only an editor has it (see set_editor_enabled())
         ASSISTANT,  ///< Cappy, a capybara over the 3D view that gives tips and explains errors. Only an editor shows it at first
-        LAYERS  ///< the layers of set_layer(), to show and hide them. It is not shown at first
+        LAYERS,  ///< the layers of set_layer(), to show and hide them. It is not shown at first
+        PLUGINS  ///< the settings of the plugins. It is only there while a plugin has some
     };
 
     /**
@@ -1021,6 +1025,20 @@ public:
     std::vector<std::string> get_weld_names() const;
     void set_weld_enabled(const std::string& weldname, const bool& flag);
     bool is_weld_enabled(const std::string& weldname) const;
+
+    // Plugins (see Plugin.h): objects that add something to this simulator, e.g., a connection to a robot driver
+    void add_plugin(const std::string& name, const std::shared_ptr<Plugin>& plugin);
+    void load_plugin(const std::string& name, const std::string& file);  // from its library. It runs its code
+    void remove_plugin(const std::string& name);
+    // The plugins of MuJoCo are others: actuators, sensors, shapes and forces that the models use
+    std::vector<std::string> load_mujoco_plugins(const std::string& path);
+    std::vector<std::string> get_plugin_names() const;
+    // Their settings (see Plugin::add_setting()), which are saved with the scene
+    void set_plugin_setting(const std::string& plugin, const std::string& setting, const PluginValue& value);
+    PluginValue get_plugin_setting(const std::string& plugin, const std::string& setting) const;
+    std::vector<PluginSetting> get_plugin_settings(const std::string& plugin) const;
+    std::vector<std::string> get_recent_plugins() const;  // the files loaded last
+    void clear_recent_plugins();
 
 
     virtual ~Simulator();

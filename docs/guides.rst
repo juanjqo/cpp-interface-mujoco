@@ -47,6 +47,12 @@ How to do each thing, with the code. The :doc:`API summary <api>` has all the me
 
       Reference frames, trails, smoke, flames, confetti, lasers, arrows, texts, zones, ghosts, point clouds, center of mass, contacts, distances, support polygon.
 
+   .. grid-item-card:: Plugins
+      :link: plugins
+      :link-type: doc
+
+      Adding your own parts to a simulator, e.g., the connection to a robot driver.
+
 .. toctree::
    :hidden:
    :caption: Guides
@@ -57,6 +63,7 @@ How to do each thing, with the code. The :doc:`API summary <api>` has all the me
    robots
    gui
    visualization
+   plugins
 
 .. toctree::
    :hidden:

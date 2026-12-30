@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "Thumbnails.h"
+#include "MujocoPlugins.h"
 #include "ContextUse.h"
 #include "LibraryFolder.h"
 #include "Messages.h"
@@ -128,7 +129,7 @@ std::unique_ptr<mjData, decltype(&mj_deleteData)> load(const std::string& file, 
     else
     {
         char error[1000] = "";
-        compiled.spec = mj_parseXML(file.c_str(), nullptr, error, sizeof(error));
+        compiled.spec = parse_xml(file.c_str(), nullptr, error, sizeof(error));
         if (!compiled.spec)
             throw std::runtime_error(error);
         compiled.model = mj_compile(compiled.spec, nullptr);

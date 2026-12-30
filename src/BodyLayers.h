@@ -10,7 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 #pragma once
 #include "mujoco/mujoco.h"
-#include "mujoco/mjspec.h"
+#include "SceneTexts.h"
 
 #include <map>
 #include <mutex>
@@ -24,31 +24,15 @@ namespace mujoco_stage
 // The file
 //--------------------------------------------------------------------------------------------------
 
-/**
- * The layers are custom texts of the model, which MuJoCo reads and ignores, so any program can load the file:
- *
- *     <custom>
- *       <text name="mujoco_stage_layer:obstacles" data="body:box; body:shelf"/>
- *       <text name="mujoco_stage_hidden_layers" data="obstacles"/>
- *     </custom>
- *
- * The names in data have %3B instead of ";" and %25 instead of "%".
- */
-using LayerTexts = std::map<std::string, std::string>;  // the data of each one, by its name
-
-/// Removes them from a specification, and returns them
-LayerTexts take_layer_texts(mjSpec* spec);
-void add_layer_texts(mjSpec* spec, const LayerTexts& texts);
-
-/// What the texts say
+/// What the texts of the file say (see SceneTexts.h)
 struct SavedLayers
 {
     std::map<std::string, std::string> bodies;  // the layer of each one
     std::vector<std::string> hidden;
     std::vector<std::string> ignored;           // what cannot be used, to warn about it
 };
-LayerTexts write_layers(const SavedLayers& layers);
-SavedLayers read_layers(const LayerTexts& texts);
+SceneTexts write_layers(const SavedLayers& layers);
+SavedLayers read_layers(const SceneTexts& texts);
 
 //--------------------------------------------------------------------------------------------------
 // The layers of the bodies

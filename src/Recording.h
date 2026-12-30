@@ -48,7 +48,7 @@ struct CompiledModel
     VFSPtr vfs;
     mjSpec* spec = nullptr;
     mjModel* model = nullptr;
-    LayerTexts layer_texts;  // that its file had: they are not in the model
+    SceneTexts texts;  // that its file had: they are not in the model
 
     CompiledModel() = default;
     CompiledModel(const CompiledModel&) = delete;

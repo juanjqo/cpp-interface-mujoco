@@ -28,9 +28,13 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "FitView.h"
 #include "LibraryFolder.h"
 #include "Messages.h"
+#include "ModelLock.h"
 #include "NearPlane.h"
 #include "Particles.h"
 #include "Placement.h"
+#include "MujocoPlugins.h"
+#include "PluginFile.h"
+#include "PluginList.h"
 #include "Preview.h"
 #include "Recording.h"
 #include "RobotLibrary.h"
@@ -420,9 +424,12 @@ public:
     //   real time. Getters read a snapshot of the state published after each step, and the actuator
     //   commands go to a buffer applied before each step, so the user never waits for mj_step().
     //
-    // Locks, always taken in this order: viewer_mutex_ -> physics_mutex_ -> {state_mutex_,
-    // command_mutex_}. reference_frames_mutex_, trajectories_mutex_, centers_of_mass_mutex_,
-    // support_polygons_mutex_, lookup_mutex_, state_recorder_mutex_, replay_names_mutex_ and that of messages_ are leaves: no other lock is taken while holding them.
+    // Locks, always taken in this order: that of the steps of plugins_ -> model_lock_ -> viewer_mutex_ -> physics_mutex_
+    // -> {state_mutex_, command_mutex_}. model_lock_ is for the threads of the program: see ModelLock and use_model(). The
+    // viewer and the cameras do not take it, since the main thread waits for them while it holds it. The physics thread
+    // only takes it in Plugin::before_step(), without other locks of this object. reference_frames_mutex_,
+    // trajectories_mutex_, centers_of_mass_mutex_, support_polygons_mutex_, lookup_mutex_, state_recorder_mutex_,
+    // replay_names_mutex_ and that of messages_ are leaves: no other lock is taken while holding them.
     //----------------------------------------------------------------------------------------------
     using ThreadManager = marinholab::sas::core::ThreadManager;
     using steady_clock = std::chrono::steady_clock;
@@ -431,6 +438,10 @@ public:
     FileHistory file_history_;
     RobotLibrary library_robots_;  // of the Library panel
 
+    PluginList plugins_;
+    std::map<std::string, std::string> plugin_files_;  // of those of load_plugin(), by name. Main thread only
+    std::map<std::string, std::vector<std::string>> mujoco_plugin_files_;  // of load_mujoco_plugins(), and what they have. The same
+    ModelLock model_lock_;      // held by the methods for any thread, and by the changes of the model
     std::mutex physics_mutex_;  // protects d_ and the mutable parts of m_ (site poses)
     std::mutex viewer_mutex_;   // protects cam_, opt_, scn_
 
@@ -1122,11 +1133,11 @@ public:
             throw std::invalid_argument("xml model path cannot be empty");
         // parse and compile the model, and check for errors
         char error[1000] = "";
-        mjSpec* spec = mj_parseXML(xml_model.c_str(), nullptr, error, sizeof(error));
+        mjSpec* spec = parse_xml(xml_model.c_str(), nullptr, error, sizeof(error));
         if (!spec)
             throw std::runtime_error("Failed to load the xml model \"" + xml_model + "\": " + error);
         CompiledModel compiled;
-        compiled.layer_texts = take_layer_texts(spec);
+        compiled.texts = take_scene_texts(spec);
         mjModel* m = mj_compile(spec, nullptr);
         if (!m)
         {
@@ -1136,7 +1147,10 @@ public:
         }
         compiled.spec = spec;
         compiled.model = m;
+        PluginList::Change plugin_change(plugins_, *interface_);
+        const PluginSettings settings = read_plugin_settings(compiled.texts);
         _set_model(compiled, xml_model);
+        plugin_change.set_settings(settings);
         memory_files_.clear();
         model_folder_ = std::filesystem::absolute(xml_model).parent_path();
         document_file_ = std::filesystem::absolute(xml_model).lexically_normal().string();
@@ -1157,7 +1171,10 @@ public:
         // The virtual file system is kept with the model: edit_scene() compiles it again
         CompiledModel compiled;
         compile_model(model, compiled);
+        PluginList::Change plugin_change(plugins_, *interface_);
+        const PluginSettings settings = read_plugin_settings(compiled.texts);
         _set_model(compiled, model.name);
+        plugin_change.set_settings(settings);
         memory_files_ = model.assets;
         model_folder_.clear();
     }
@@ -1184,6 +1201,7 @@ public:
         _end_state_recording("another model was loaded");
         _stop_simulation();
         physics_thread_.reset();  // its period depends on the timestep of the model
+        const ModelLock::Change model_change(model_lock_);  // the threads of the program wait for the new model
         _delete_camera_renderer();
         _stop_filament();
         model_loaded_ = false;
@@ -1241,7 +1259,7 @@ public:
         harnesses_.clear();
         external_wrenches_.clear();
         if (!same_model)
-            _load_body_layers(compiled.layer_texts);
+            _load_body_layers(compiled.texts);
         {
             std::lock_guard<std::mutex> lock(centers_of_mass_mutex_);
             centers_of_mass_.clear();
@@ -1715,8 +1733,8 @@ public:
      *        (mj_recompile()). Elements that did not exist before start at their "home"
      *        configuration, and the site poses set with set_site_pose() and the commands are kept.
      *
-     * The threads can keep running: the physics thread and the viewer wait for the locks (a few
-     * milliseconds), and the getters read the snapshot until the new one is published.
+     * The threads can keep running: the physics thread and the viewer wait for the locks, and those of the program that
+     * call the methods with use_model(), for the new model (a few milliseconds, or more with large meshes).
      * @param rebuild_gpu_context True if the edit added or removed GPU resources (textures,
      *        meshes, ...): the viewer must be stopped, since the context is rebuilt in this thread.
      * @param restored To go back to a previous specification: the model compiled from it, which replaces the current
@@ -1726,6 +1744,9 @@ public:
     void recompile(const SceneBuilder::Impl& scene, const bool& rebuild_gpu_context,
                    mjModel* restored = nullptr, const std::map<std::string, std::vector<mjtNum>>& restored_state = {})
     {
+        // The threads of the program wait for the new model. From here, so that what they change is not lost (e.g., the
+        // poses of the sites, which are kept below)
+        const ModelLock::Change model_change(model_lock_);
         auto names_of = [this](const mjtObj& type, const int& count) {
             std::set<std::string> names;
             for (int i = 0; i < count; i++)
@@ -3514,6 +3535,7 @@ public:
             case Action::ADD_MESH:
             case Action::TEXTURE:
             case Action::LIBRARY_FOLDER:
+            case Action::PLUGIN:
             case Action::NONE:
                 break;
             }
@@ -3531,6 +3553,19 @@ public:
         }
     }
 
+    std::vector<MujocoGui::LoadedPlugin> _plugins_of_menu() const
+    {
+        std::vector<MujocoGui::LoadedPlugin> plugins;
+        for (const std::string& name : plugins_.names())
+        {
+            const auto file = plugin_files_.find(name);
+            plugins.push_back({name, file != plugin_files_.end() ? file->second : "", plugins_.settings(name), {}});
+        }
+        for (const auto& [file, names] : mujoco_plugin_files_)
+            plugins.push_back({plugin_name(file), file, {}, names});
+        return plugins;
+    }
+
     /**
      * @brief _update_document tells the GUI what is the file of the model, and whether it has changes. In the editor, the
      *        title of the window shows them, and the window asks before it is closed with changes. Main thread only.
@@ -3541,7 +3576,7 @@ public:
         gui_->set_document({document_file_, document_saved_, modified, editor_enabled_,
                             history_position_ > 0 ? history_[history_position_ - 1].label : "",
                             history_position_ < history_.size() ? history_[history_position_].label : "",
-                            last_state_recording_});
+                            last_state_recording_, _plugins_of_menu()});
         if (!editor_enabled_)
             return;
         if (modified && glfwWindowShouldClose(window_))
@@ -3821,7 +3856,7 @@ public:
     /**
      * @brief _load_body_layers takes the layers that the file of a new model has, instead of those of the bodies of the previous one.
      */
-    void _load_body_layers(const LayerTexts& texts)
+    void _load_body_layers(const SceneTexts& texts)
     {
         std::set<std::string> unused = {};  // the layers of the previous model
         for (const auto& [body, layer] : body_layers_.given())
@@ -3859,7 +3894,7 @@ public:
     /**
      * @brief _layer_texts returns what save_model() writes: the layers of the bodies, and those of them that are hidden. Main thread only.
      */
-    LayerTexts _layer_texts() const
+    SceneTexts _layer_texts() const
     {
         if (!m_)
             return {};
@@ -4559,6 +4594,8 @@ public:
     {
         Impl& impl = *this;
         _check_not_replaying("edit_scene");
+        const MessageScope plugin_scope(messages_);
+        std::optional<PluginList::Change> plugin_change;  // it ends when the scene is complete, or as it was
         _end_state_recording("the scene was edited");
         const MessageScope scope(messages_, true);  // it compiles again what was already loaded
         _keep_changes();  // what was moved in the GUI, or with set_initial_pose(), etc., stays where it is
@@ -4644,6 +4681,7 @@ public:
                 throw std::runtime_error(std::string("Bad call in Simulator::edit_scene. Invalid scene: ")
                                          + mjs_getError(check.spec ? check.spec : impl.spec_));
 
+            plugin_change.emplace(plugins_, *interface_);
             const SceneChange change(impl, check.model);
             impl.recompile(*scene.impl_, change.rebuild_gpu_context);
             if (scene.impl_->new_body_types_)
@@ -4683,8 +4721,10 @@ public:
         // Saving changes for a moment the attached models, which the copy that is being recorded also has
         if (const auto recorder = _state_recorder())
             recorder->wait_for_model();
+        SceneTexts texts = _layer_texts();
+        texts.merge(write_plugin_settings(plugins_.all_settings()));
         const SceneBuilder::Impl::SavedScene scene =
-            SceneBuilder::Impl::save(spec_, memory_files_, model_folder_, folder, _layer_texts());
+            SceneBuilder::Impl::save(spec_, memory_files_, model_folder_, folder, texts);
 
         auto write = [&](const fs::path& path, const void* content, const std::size_t& size) {
             std::ofstream stream(path, std::ios::binary);
@@ -4732,7 +4772,8 @@ public:
             catch (const std::exception& e)
             {
                 std::cerr << "mujoco_stage: " << e.what() << std::endl;
-                gui_->show_message("The scene was not changed", e.what(), true);
+                const bool is_setting = edit.action == MujocoGui::SceneEdit::Action::SET_PLUGIN_SETTING;
+                gui_->show_message(is_setting ? "The setting was not changed" : "The scene was not changed", e.what(), true);
                 std::lock_guard<std::mutex> lock(viewer_mutex_);
                 gui_->scene_edit_failed();
             }
@@ -4782,11 +4823,23 @@ public:
             return entry;
         case Action::CHANGE_LAYERS:
         {
-            const LayerTexts before = _layer_texts();
+            const SceneTexts before = _layer_texts();
             entry.layers = std::make_shared<LayerChange>(edit.layers);
             entry.label = entry.layers->label();
             entry.layers->run(*interface_, _layer_elements());
             entry.in_file = _layer_texts() != before;
+            return entry;
+        }
+        case Action::SET_PLUGIN_SETTING:
+        {
+            // To undo it, the plugin can have been removed
+            const std::vector<PluginSetting> settings = plugins_.settings(edit.plugin);
+            const auto setting = std::find_if(settings.begin(), settings.end(), [&](const auto& s) { return s.name == edit.setting; });
+            if (setting != settings.end())
+                entry.undo.value = setting->value;
+            entry.label = "change " + edit.setting + " of the plugin " + edit.plugin;
+            const MessageScope scope(messages_);
+            plugins_.restore_setting(edit.plugin, edit.setting, edit.value, *interface_);
             return entry;
         }
         case Action::SET_TIMESTEP:
@@ -5330,6 +5383,8 @@ public:
         mjModel* model = mj_compile(entry.scene.get(), vfs_.get());
         if (!model)
             throw std::runtime_error(std::string("Invalid scene: ") + mjs_getError(entry.scene.get()));
+        const MessageScope scope(messages_);
+        const PluginList::Change plugin_change(plugins_, *interface_);
         {
             // What comes back also has the layer that it had
             std::vector<std::pair<std::string, std::string>> layers;
@@ -5404,10 +5459,10 @@ public:
     static Box _box_of(const std::string& file)
     {
         char error[1000] = "";
-        const std::unique_ptr<mjModel, void (*)(mjModel*)> model(mj_loadXML(file.c_str(), nullptr, error, sizeof(error)),
-                                                                 mj_deleteModel);
+        const SpecPtr spec(parse_xml(file.c_str(), nullptr, error, sizeof(error)));
+        const std::unique_ptr<mjModel, void (*)(mjModel*)> model(spec ? mj_compile(spec.get(), nullptr) : nullptr, mj_deleteModel);
         if (!model)
-            throw std::runtime_error("Failed to load the file \"" + file + "\": " + error);
+            throw std::runtime_error("Failed to load the file \"" + file + "\": " + (spec ? mjs_getError(spec.get()) : error));
         return _box_of(model.get());
     }
 
@@ -6201,6 +6256,7 @@ public:
                                          + "\" does not exist. Add it with add_reference_frame() first.");
             return;
         }
+        const ModelLock::Use model(model_lock_);
         if (!model_loaded_)
             throw std::runtime_error(function_name + ". There is no model. Load it with load_model() first.");
         const bool is_body = source == TRAIL_SOURCE::BODY;
@@ -6532,6 +6588,13 @@ public:
                 return is_position ? (c.kp > 0 ? c.position : none) : (c.kd > 0 ? c.velocity : none);
             }
         }
+        if (const int plugin = m_->actuator_plugin[actuator]; plugin >= 0)
+        {
+            const mjpPlugin* type = mjp_getPluginAtSlot(m_->plugin[plugin]);
+            const double pid_gear = m_->actuator_gear[6 * actuator];
+            const bool is_pid = type && std::string(type->name) == "mujoco.pid" && pid_gear != 0;
+            return is_pid && is_position ? d->ctrl[actuator] / pid_gear : none;
+        }
         if (m_->actuator_biastype[actuator] != mjBIAS_AFFINE || m_->actuator_gaintype[actuator] != mjGAIN_FIXED)
             return none;
         const double force = m_->actuator_gainprm[mjNGAIN * actuator] * d->ctrl[actuator];
@@ -6555,12 +6618,32 @@ public:
         int steps = 0;
         if (replaying_)
             _replay_tick(now);
+        // The caller must hold physics_mutex_
+        auto is_ahead = [&]() {
+            return d_->time >= anchor_simulation_time_ + std::chrono::duration<double>(now - anchor_wall_time_).count();
+        };
         while (!replaying_ && steps < max_steps_per_tick_)
         {
+            std::unique_lock<std::mutex> plugins_lock;  // until the end of the step
+            if (plugins_.has_before_step())
+            {
+                {
+                    std::lock_guard<std::mutex> lock(physics_mutex_);
+                    if (is_ahead())
+                        break;
+                }
+                plugins_lock = plugins_.lock_step(false);
+                if (!plugins_lock)
+                {
+                    // The model is changing: the time waits for it, since no step is done without its before_step()
+                    std::lock_guard<std::mutex> lock(physics_mutex_);
+                    _anchor_real_time();
+                    break;
+                }
+                plugins_.before_step(*interface_);
+            }
             std::lock_guard<std::mutex> lock(physics_mutex_);
-            const double target = anchor_simulation_time_
-                                  + std::chrono::duration<double>(now - anchor_wall_time_).count();
-            if (d_->time >= target)
+            if (!plugins_lock && is_ahead())
                 break;
             _apply_commands();
             _step();
@@ -7201,6 +7284,7 @@ public:
         const bool same_model = model_loaded_ && m_->nnames == compiled.model->nnames
                                 && std::equal(m_->names, m_->names + m_->nnames, compiled.model->names);
         const std::string tracked = camera_tracking_body_;
+        const PluginList::Change plugin_change(plugins_, *interface_);
         _set_model(compiled, model.name, same_model);
         if (same_model)
             camera_tracking_body_ = tracked;
@@ -8146,6 +8230,23 @@ public:
     //----------------------------------------------------------------------------------------------
 
     /**
+     * @brief use_model lets a method be called from any thread, also while the main thread edits the scene or loads
+     *        another one: the model is not replaced until the returned object is destroyed.
+     *
+     * The methods that replace the model must not call it (see ModelLock).
+     * @throws std::runtime_error If no model is loaded
+     */
+    struct ModelUse
+    {
+        const ModelLock::Use use;
+        explicit ModelUse(Impl& impl) : use(impl.model_lock_) { impl.interface_->_check_model(); }
+    };
+    [[nodiscard]] ModelUse use_model()
+    {
+        return ModelUse(*this);
+    }
+
+    /**
      * @brief read_state calls f with the data that the getters read: the snapshot while the
      *        physics thread runs, and d_ otherwise, each one under its lock. d_ needs it too: the
      *        viewer thread writes d_ when a body or a joint is moved in the GUI.
@@ -8231,6 +8332,13 @@ public:
             throw std::runtime_error("The simulation is running in real time (start_simulation()). "
                                      "Call stop_simulation() before stepping it with "
                                      "trigger_next_simulation_step().");
+        std::unique_lock<std::mutex> plugins_lock;  // until the end of the step
+        if (plugins_.has_before_step() && !replaying_)
+        {
+            plugins_lock = plugins_.lock_step(true);
+            const MessageScope scope(messages_);
+            plugins_.before_step(*interface_);
+        }
         std::lock_guard<std::mutex> lock(physics_mutex_);
         if (!replaying_)
             _step();
@@ -8853,7 +8961,7 @@ public:
     {
         _get_single_dof_joint_handle(jointname);
         const int actuator_id = get_actuator_handle_from_joint(jointname);
-        if (m_->actuator_biastype[actuator_id] != mjBIAS_NONE)
+        if (m_->actuator_biastype[actuator_id] != mjBIAS_NONE || m_->actuator_plugin[actuator_id] >= 0)
             throw std::invalid_argument("The actuator of the joint \"" + jointname + "\" is not a motor. "
                                         "The motor commands need a <motor> actuator.");
         this->motor_command(actuator_id, motor_command);
@@ -8944,7 +9052,11 @@ Simulator::Simulator(const DISPLAY& display,
 }
 
 // Defined here, where Impl is a complete type (required by std::unique_ptr<Impl>)
-Simulator::~Simulator() = default;
+Simulator::~Simulator()
+{
+    const MessageScope scope(impl_->messages_);
+    impl_->plugins_.remove_all(*this);  // while they can use it
+}
 
 void Simulator::_check_model() const
 {
@@ -8958,13 +9070,15 @@ void Simulator::_check_model() const
  * @brief Load a model from an MJCF (XML) file, and open the window (in WINDOW mode)
  * @param xml_model Path of the XML file.
  *
- * It can be called again to switch models. It stops the real-time simulation, if it is running.
+ * It can be called again to switch models. It stops the real-time simulation, if it is running. The other threads that
+ * read or command the robots wait for the new model, where they may not find their joints.
  *
  * @throws std::invalid_argument If the path is empty
  * @throws std::runtime_error If MuJoCo fails to load the model (the message includes MuJoCo's error)
  */
 void Simulator::load_model(const std::string &xml_model)
 {
+    impl_->plugins_.check_model_can_change("load_model");
     impl_->load_model(xml_model);
     impl_->file_history_.add_recent(xml_model);
 }
@@ -8983,6 +9097,7 @@ void Simulator::load_model(const std::string &xml_model)
  */
 void Simulator::load_model(const Model& model)
 {
+    impl_->plugins_.check_model_can_change("load_model");
     impl_->load_model(model);
 }
 
@@ -9015,6 +9130,7 @@ void Simulator::load_model(const Model& model)
 void Simulator::trigger_next_simulation_step()
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("trigger_next_simulation_step");
     impl_->step_simulation();
     impl_->stepped_by_program_ = true;
 }
@@ -9026,7 +9142,7 @@ void Simulator::trigger_next_simulation_step()
  */
 double Simulator::get_simulation_time() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([](const mjData* d) { return d->time; });
 }
 
@@ -9049,6 +9165,7 @@ double Simulator::get_simulation_time() const
 void Simulator::set_integrator(const SceneBuilder::INTEGRATOR& integrator)
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("set_integrator");
     impl_->_set_integrator(integrator);
 }
 
@@ -9058,7 +9175,7 @@ void Simulator::set_integrator(const SceneBuilder::INTEGRATOR& integrator)
  */
 SceneBuilder::INTEGRATOR Simulator::get_integrator() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
     return impl_->_integrator();
 }
@@ -9083,6 +9200,7 @@ SceneBuilder::INTEGRATOR Simulator::get_integrator() const
 void Simulator::set_timestep(const double& timestep)
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("set_timestep");
     if (!std::isfinite(timestep) || timestep <= 0)
         throw std::invalid_argument(error_msg_layout_ + "set_timestep. The timestep must be positive.");
     impl_->_set_timestep(timestep);
@@ -9094,7 +9212,7 @@ void Simulator::set_timestep(const double& timestep)
  */
 double Simulator::get_timestep() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
     return impl_->m_->opt.timestep;
 }
@@ -9131,6 +9249,7 @@ double Simulator::get_timestep() const
 void Simulator::start_simulation()
 {
     _check_model();
+    impl_->plugins_.check_not_in_before_step("start_simulation");
     impl_->_start_simulation();
     impl_->stepped_by_program_ = false;  // the GUI can pause and play it again
 }
@@ -9144,6 +9263,7 @@ void Simulator::start_simulation()
  */
 void Simulator::stop_simulation()
 {
+    impl_->plugins_.check_not_in_before_step("stop_simulation");
     impl_->_stop_simulation();
 }
 
@@ -9172,14 +9292,20 @@ double Simulator::get_real_time_factor() const
  * It also processes the window events (mouse, resize, close), which GLFW only allows in the main
  * thread, so call it regularly from the main thread, e.g., as the condition of the main loop.
  * Otherwise the window keeps being drawn but does not respond.
+ *
+ * It updates the plugins too (see add_plugin()), also in HEADLESS mode.
  */
 bool Simulator::should_close_window() const
 {
     _check_model();
-    if (!impl_->window_)
-        return false;
-    impl_->poll_events();
-    return glfwWindowShouldClose(impl_->window_);
+    // A plugin that calls it only asks: what the window does could change the model again
+    if (!impl_->plugins_.is_in_a_call())
+    {
+        impl_->poll_events();
+        const MessageScope scope(impl_->messages_);
+        impl_->plugins_.update(*impl_->interface_);
+    }
+    return impl_->window_ && glfwWindowShouldClose(impl_->window_);
 }
 
 /**
@@ -9767,7 +9893,7 @@ void Simulator::set_site_frame_view(const bool &flag)
  */
 VectorXd Simulator::get_joint_positions(const std::vector<std::string> &jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     // All the values come from the same simulation step
     return impl_->read_state([&](const mjData* d) {
         const int n = jointnames.size();
@@ -9816,7 +9942,7 @@ VectorXd Simulator::get_joint_positions(const std::vector<std::string> &jointnam
  */
 VectorXd Simulator::get_joint_velocities(const std::vector<std::string>& jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     // All the values come from the same simulation step
     return impl_->read_state([&](const mjData* d) {
         const int n = jointnames.size();
@@ -9875,7 +10001,7 @@ VectorXd Simulator::get_joint_velocities(const std::vector<std::string>& jointna
 void Simulator::set_joint_positions(const std::vector<std::string>& jointnames,
                                                     const VectorXd& angles_rad)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     check_vector_size(jointnames, angles_rad, "set_joint_positions");
     impl_->modify_state([&]() {
         for (std::size_t i = 0; i < jointnames.size(); i++)
@@ -9901,7 +10027,7 @@ void Simulator::set_joint_positions(const std::vector<std::string>& jointnames,
 void Simulator::set_joint_target_positions(const std::vector<std::string>& jointnames,
                                            const VectorXd& angles_rad)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     check_vector_size(jointnames, angles_rad, "set_joint_target_positions");
     for(std::size_t i=0;i<jointnames.size();i++)
         impl_->_set_joint_target_position(jointnames.at(i), angles_rad(i));
@@ -9922,7 +10048,7 @@ void Simulator::set_joint_target_positions(const std::vector<std::string>& joint
 void Simulator::set_joint_target_velocities(const std::vector<std::string>& jointnames,
                                             const VectorXd& velocities_rad_per_sec)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     check_vector_size(jointnames, velocities_rad_per_sec, "set_joint_target_velocities");
     for(std::size_t i=0;i<jointnames.size();i++)
         impl_->_set_joint_target_velocity(jointnames.at(i), velocities_rad_per_sec(i));
@@ -9944,7 +10070,7 @@ void Simulator::set_joint_target_velocities(const std::vector<std::string>& join
 void Simulator::set_joint_target_forces(const std::vector<std::string>& jointnames,
                                         const VectorXd& forces)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     check_vector_size(jointnames, forces, "set_joint_target_forces");
     for(std::size_t i=0;i<jointnames.size();i++)
         impl_->_set_joint_target_force(jointnames.at(i), forces(i));
@@ -9973,7 +10099,7 @@ void Simulator::set_joint_motor_commands(const std::vector<std::string>& jointna
                                          const VectorXd& kp,
                                          const VectorXd& kd)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     check_vector_size(jointnames, positions, "set_joint_motor_commands");
     check_vector_size(jointnames, velocities, "set_joint_motor_commands");
     check_vector_size(jointnames, forces, "set_joint_motor_commands");
@@ -10007,7 +10133,7 @@ void Simulator::set_joint_motor_commands(const std::vector<std::string>& jointna
  */
 VectorXd Simulator::get_joint_forces(const std::vector<std::string>& jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     // All the values come from the same simulation step
     return impl_->read_state([&](const mjData* d) {
         const int n = jointnames.size();
@@ -10033,7 +10159,7 @@ VectorXd Simulator::get_joint_forces(const std::vector<std::string>& jointnames)
  */
 VectorXd Simulator::get_joint_gravity_forces(const std::vector<std::string>& jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_get_joint_gravity_forces(jointnames);
 }
 
@@ -10059,7 +10185,7 @@ VectorXd Simulator::get_joint_gravity_forces(const std::vector<std::string>& joi
  */
 VectorXd Simulator::get_joint_bias_forces(const std::vector<std::string>& jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_get_joint_bias_forces(jointnames);
 }
 
@@ -10081,7 +10207,7 @@ VectorXd Simulator::get_joint_bias_forces(const std::vector<std::string>& jointn
  */
 MatrixXd Simulator::get_mass_matrix(const std::vector<std::string>& jointnames) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_get_mass_matrix(jointnames);
 }
 
@@ -10093,7 +10219,7 @@ MatrixXd Simulator::get_mass_matrix(const std::vector<std::string>& jointnames) 
  */
 DQ Simulator::get_site_pose(const std::string &objectname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) { return impl_->_get_site_pose(d, objectname); });
 }
 
@@ -10115,7 +10241,7 @@ void Simulator::set_site_pose(const std::string &objectname, const DQ &pose)
     std::string function_name = {"Simulator::set_site_pose"};
     if (!is_unit_pose(pose))
         throw std::runtime_error(function_name + ". The pose must be a unit dual quaternion!");
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->modify_state([&]() { impl_->_set_site_pose(objectname, pose); });
 }
 
@@ -10125,7 +10251,7 @@ void Simulator::set_site_pose(const std::string &objectname, const DQ &pose)
  */
 std::vector<std::string> Simulator::get_sensor_names() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::vector<std::string> names;
     for (int s = 0; s < impl_->m_->nsensor; s++)
         if (const char* name = mj_id2name(impl_->m_, mjOBJ_SENSOR, s))
@@ -10146,7 +10272,7 @@ std::vector<std::string> Simulator::get_sensor_names() const
  */
 VectorXd Simulator::get_sensor_data(const std::string& sensorname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_sensor_id(sensorname, error_msg_layout_ + "get_sensor_data");
     return impl_->read_state([&](const mjData* d) {
         const mjtNum* data = impl_->_sensor_data(d, id);
@@ -10162,7 +10288,7 @@ VectorXd Simulator::get_sensor_data(const std::string& sensorname) const
  */
 DQ Simulator::get_imu_orientation(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_site_sensor_id(sitename, mjSENS_FRAMEQUAT, "IMU (framequat)",
                                               error_msg_layout_ + "get_imu_orientation");
     return impl_->read_state([&](const mjData* d) {
@@ -10178,7 +10304,7 @@ DQ Simulator::get_imu_orientation(const std::string& sitename) const
  */
 DQ Simulator::get_imu_angular_velocity(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_site_sensor_id(sitename, mjSENS_GYRO, "IMU (gyro)",
                                               error_msg_layout_ + "get_imu_angular_velocity");
     return impl_->read_state([&](const mjData* d) {
@@ -10197,7 +10323,7 @@ DQ Simulator::get_imu_angular_velocity(const std::string& sitename) const
  */
 DQ Simulator::get_imu_linear_acceleration(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_site_sensor_id(sitename, mjSENS_ACCELEROMETER, "IMU (accelerometer)",
                                               error_msg_layout_ + "get_imu_linear_acceleration");
     return impl_->read_state([&](const mjData* d) {
@@ -10218,7 +10344,7 @@ DQ Simulator::get_imu_linear_acceleration(const std::string& sitename) const
  */
 DQ Simulator::get_wrench(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const std::string function_name = error_msg_layout_ + "get_wrench";
     const int force_id = impl_->_get_site_sensor_id(sitename, mjSENS_FORCE, "force", function_name);
     const int torque_id = impl_->_get_site_sensor_id(sitename, mjSENS_TORQUE, "torque", function_name);
@@ -10238,7 +10364,7 @@ DQ Simulator::get_wrench(const std::string& sitename) const
  */
 double Simulator::get_touch(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_site_sensor_id(sitename, mjSENS_TOUCH, "touch", error_msg_layout_ + "get_touch");
     return impl_->read_state([&](const mjData* d) { return impl_->_sensor_data(d, id)[0]; });
 }
@@ -10253,7 +10379,7 @@ double Simulator::get_touch(const std::string& sitename) const
  */
 double Simulator::get_range(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int id = impl_->_get_site_sensor_id(sitename, mjSENS_RANGEFINDER, "rangefinder",
                                               error_msg_layout_ + "get_range");
     return impl_->read_state([&](const mjData* d) { return impl_->_sensor_data(d, id)[0]; });
@@ -10266,7 +10392,7 @@ double Simulator::get_range(const std::string& sitename) const
  */
 std::vector<std::string> Simulator::get_camera_names() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::vector<std::string> names;
     for (int c = 0; c < impl_->m_->ncam; c++)
         if (const char* name = mj_id2name(impl_->m_, mjOBJ_CAMERA, c))
@@ -10326,7 +10452,7 @@ void Simulator::stop_camera(const std::string& cameraname)
  */
 Simulator::CameraImage Simulator::get_camera_image(const std::string& cameraname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     if (!impl_->cameras_)
         throw std::runtime_error(error_msg_layout_ + "get_camera_image. The camera \"" + cameraname
                                  + "\" is not started (start_camera()).");
@@ -10347,7 +10473,7 @@ Simulator::CameraImage Simulator::get_camera_image(const std::string& cameraname
  */
 Simulator::PointCloud Simulator::get_camera_point_cloud(const std::string& cameraname, const int& stride) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const std::string function_name = error_msg_layout_ + "get_camera_point_cloud";
     if (stride < 1)
         throw std::invalid_argument(function_name + ". The stride must be positive.");
@@ -10654,7 +10780,7 @@ void Simulator::add_trail_trajectory(const std::string& name,
         return;
     }
 
-    _check_model();
+    const auto model = impl_->use_model();
     const bool is_body = source == TRAIL_SOURCE::BODY;
     std::lock_guard<std::mutex> physics_lock(impl_->physics_mutex_);
     trail.source_id = mj_name2id(impl_->m_, is_body ? mjOBJ_BODY : mjOBJ_SITE, source_name.c_str());
@@ -11599,6 +11725,7 @@ std::vector<std::string> Simulator::get_zone_names() const
  */
 void Simulator::add_ghost(const std::string& name, const std::string& bodyname, const Vector4d& rgba)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "add_ghost";
     if (name.empty())
         throw std::invalid_argument(function_name + ". The name cannot be empty.");
@@ -11627,6 +11754,7 @@ void Simulator::add_ghost(const std::string& name, const std::string& bodyname, 
 void Simulator::set_ghost_joint_positions(const std::string& name, const std::vector<std::string>& jointnames,
                                           const VectorXd& positions)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "set_ghost_joint_positions";
     check_vector_size(jointnames, positions, "set_ghost_joint_positions");
     if (!positions.allFinite())
@@ -11660,6 +11788,7 @@ void Simulator::set_ghost_joint_positions(const std::string& name, const std::ve
  */
 VectorXd Simulator::get_ghost_joint_positions(const std::string& name, const std::vector<std::string>& jointnames) const
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "get_ghost_joint_positions";
     const Particles::Ghost ghost = impl_->_ghost(name, function_name);
     VectorXd positions(jointnames.size());
@@ -11684,6 +11813,7 @@ VectorXd Simulator::get_ghost_joint_positions(const std::string& name, const std
  */
 void Simulator::set_ghost_base_pose(const std::string& name, const DQ& pose)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "set_ghost_base_pose";
     if (!pose.q.allFinite() || !is_unit(pose))
         throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion.");
@@ -11707,6 +11837,7 @@ void Simulator::set_ghost_base_pose(const std::string& name, const DQ& pose)
  */
 DQ Simulator::get_ghost_body_pose(const std::string& name, const std::string& bodyname) const
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "get_ghost_body_pose";
     const Particles::Ghost ghost = impl_->_ghost(name, function_name);
     return impl_->read_state([&](const mjData* d) {
@@ -11947,6 +12078,7 @@ std::vector<std::string> Simulator::get_point_cloud_names() const
  */
 void Simulator::set_layer(const LAYER_ELEMENT& type, const std::string& name, const std::string& layer)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "set_layer";
     if (layer.empty())
         throw std::invalid_argument(function_name + ". The name of the layer cannot be empty.");
@@ -11963,6 +12095,7 @@ void Simulator::set_layer(const LAYER_ELEMENT& type, const std::string& name, co
  */
 std::string Simulator::get_layer(const LAYER_ELEMENT& type, const std::string& name) const
 {
+    const ModelLock::Use model(impl_->model_lock_);
     std::string layer;
     impl_->_change_layer(type, name, error_msg_layout_ + "get_layer", [&layer](const std::string& current) { layer = current; });
     return layer;
@@ -12019,6 +12152,7 @@ bool Simulator::is_layer_visible(const std::string& layer) const
  */
 void Simulator::remove_layer(const std::string& layer)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     const std::string function_name = error_msg_layout_ + "remove_layer";
     if (layer == Layers::DEFAULT)
         throw std::invalid_argument(function_name + ". The layer \"" + layer + "\" cannot be removed.");
@@ -12179,7 +12313,7 @@ void Simulator::emit_confetti(const DQ& position, const DQ& direction, const dou
  */
 DQ Simulator::get_center_of_mass(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) {
         const mjtNum* p = d->subtree_com + 3 * impl_->_get_body_handle(bodyname);
         return DQ(0, p[0], p[1], p[2]);
@@ -12212,7 +12346,7 @@ void Simulator::add_center_of_mass(const std::string& bodyname,
                                    const double& projection_radius)
 {
     const std::string function_name = error_msg_layout_ + "add_center_of_mass";
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0 || impl_->m_->body_subtreemass[body] <= 0)
         throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" is the world or has no mass.");
@@ -12262,7 +12396,7 @@ void Simulator::remove_center_of_mass(const std::string& bodyname)
  */
 std::vector<Simulator::Contact> Simulator::get_contacts(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     return impl_->read_state([&](const mjData* d) {
         const mjModel* m = impl_->m_;
@@ -12316,7 +12450,7 @@ std::vector<Simulator::Contact> Simulator::get_contacts(const std::string& bodyn
 Simulator::Distance Simulator::get_distance(const std::string& bodyname,
                                             const std::string& other_bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const std::string function_name = error_msg_layout_ + "get_distance";
     const int body = impl_->_get_body_handle(bodyname);
     const int other_body = impl_->_get_body_handle(other_bodyname);
@@ -12354,7 +12488,7 @@ Simulator::Distance Simulator::get_distance(const std::string& bodyname,
  */
 std::vector<DQ> Simulator::get_support_polygon(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "get_support_polygon. The body is the world.");
@@ -12382,7 +12516,7 @@ std::vector<DQ> Simulator::get_support_polygon(const std::string& bodyname) cons
  */
 double Simulator::get_stability_margin(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "get_stability_margin. The body is the world.");
@@ -12409,7 +12543,7 @@ double Simulator::get_stability_margin(const std::string& bodyname) const
 void Simulator::add_support_polygon(const std::string& bodyname, const double& opacity)
 {
     const std::string function_name = error_msg_layout_ + "add_support_polygon";
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(function_name + ". The body is the world.");
@@ -12467,7 +12601,7 @@ void Simulator::add_harness(const std::string& bodyname,
                             const DQ& attachment,
                             const double& swing_damping)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "add_harness. The world cannot have a harness.");
@@ -12491,6 +12625,7 @@ void Simulator::add_harness(const std::string& bodyname,
  */
 void Simulator::set_harness_length(const std::string& bodyname, const double& length)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     if (impl_->_ignore_in_replay())
         return;
     impl_->drawings_version_++;
@@ -12506,6 +12641,7 @@ void Simulator::set_harness_length(const std::string& bodyname, const double& le
  */
 void Simulator::set_harness_enabled(const std::string& bodyname, const bool& flag)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     if (impl_->_ignore_in_replay())
         return;
     impl_->drawings_version_++;
@@ -12519,6 +12655,7 @@ void Simulator::set_harness_enabled(const std::string& bodyname, const bool& fla
  */
 void Simulator::remove_harness(const std::string& bodyname)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     if (impl_->_ignore_in_replay())
         return;
     impl_->drawings_version_++;
@@ -12532,6 +12669,7 @@ void Simulator::remove_harness(const std::string& bodyname)
  */
 std::vector<std::string> Simulator::get_harness_names() const
 {
+    const ModelLock::Use model(impl_->model_lock_);
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     std::vector<std::string> names;
     for (const auto& [name, harness] : impl_->harnesses_)
@@ -12545,6 +12683,7 @@ std::vector<std::string> Simulator::get_harness_names() const
  */
 Simulator::Harness Simulator::get_harness(const std::string& bodyname) const
 {
+    const ModelLock::Use model(impl_->model_lock_);
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     return impl_->_harness_values(impl_->_harness(bodyname));
 }
@@ -12561,6 +12700,7 @@ Simulator::Harness Simulator::get_harness(const std::string& bodyname) const
  */
 void Simulator::set_harness(const std::string& bodyname, const Harness& harness)
 {
+    const ModelLock::Use model(impl_->model_lock_);
     if (impl_->_ignore_in_replay())
         return;
     impl_->drawings_version_++;
@@ -12574,7 +12714,7 @@ void Simulator::set_harness(const std::string& bodyname, const Harness& harness)
  */
 std::vector<std::string> Simulator::get_weld_names() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::vector<std::string> names;
     for (int i = 0; i < impl_->m_->neq; i++)
         if (const char* name = mj_id2name(impl_->m_, mjOBJ_EQUALITY, i); name && impl_->m_->eq_type[i] == mjEQ_WELD)
@@ -12602,7 +12742,7 @@ std::vector<std::string> Simulator::get_weld_names() const
  */
 void Simulator::set_weld_enabled(const std::string& weldname, const bool& flag)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->modify_state([&]() { impl_->_set_weld_enabled(weldname, flag); });
 }
 
@@ -12612,7 +12752,7 @@ void Simulator::set_weld_enabled(const std::string& weldname, const bool& flag)
  */
 bool Simulator::is_weld_enabled(const std::string& weldname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) { return d->eq_active[impl_->_weld_id(weldname)] != 0; });
 }
 
@@ -12643,7 +12783,7 @@ bool Simulator::is_weld_enabled(const std::string& weldname) const
  */
 std::vector<std::string> Simulator::get_joint_names(const bool& only_single_dof) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_get_joint_names(only_single_dof);
 }
 
@@ -12664,7 +12804,7 @@ std::vector<std::string> Simulator::get_joint_names(const bool& only_single_dof)
  * @see set_joint_positions() for teleporting to specific configurations
  */
 void Simulator::reset_simulation() {
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->reset();
 }
 
@@ -12682,7 +12822,7 @@ void Simulator::reset_simulation() {
  */
 void Simulator::reset_simulation(const std::string& keyframe)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int keyframe_id = mj_name2id(impl_->m_, mjOBJ_KEY, keyframe.c_str());
     if (keyframe_id == -1)
         throw std::runtime_error(error_msg_layout_ + "reset_simulation. The keyframe \"" + keyframe
@@ -12707,7 +12847,7 @@ struct Simulator::SimulationState::Data
  */
 Simulator::SimulationState Simulator::get_state() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     SimulationState state;
     state.data_ = std::make_shared<const SimulationState::Data>(SimulationState::Data{impl_->save_state()});
     state.time_ = state.data_->state.time;
@@ -12730,7 +12870,7 @@ Simulator::SimulationState Simulator::get_state() const
  */
 void Simulator::set_state(const SimulationState& state)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const std::string function_name = error_msg_layout_ + "set_state";
     if (state.empty())
         throw std::invalid_argument(function_name + ". The state is empty: use one from get_state().");
@@ -12813,6 +12953,7 @@ bool Simulator::is_state_recording() const
  */
 void Simulator::load_state_recording(const std::string& file)
 {
+    impl_->plugins_.check_model_can_change("load_state_recording");
     impl_->_load_state_recording(file);
     impl_->file_history_.add_recent(file);
 }
@@ -12928,7 +13069,7 @@ void Simulator::export_state_recording(const std::string& recording, const std::
  */
 std::vector<std::string> Simulator::get_floating_base_names() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_get_floating_base_names();
 }
 
@@ -12946,7 +13087,7 @@ std::vector<std::string> Simulator::get_floating_base_names() const
  */
 DQ Simulator::get_base_pose(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) { return impl_->_get_base_pose(d, bodyname); });
 }
 
@@ -12965,7 +13106,7 @@ void Simulator::set_base_pose(const std::string& bodyname, const DQ& pose)
 {
     if (!is_unit_pose(pose))
         throw std::runtime_error(error_msg_layout_ + "set_base_pose. The pose must be a unit dual quaternion!");
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->modify_state([&]() {
         impl_->_set_base_pose(bodyname, pose);
         // update body/site poses, etc. to match the new base pose
@@ -13010,7 +13151,7 @@ void Simulator::set_base_pose(const std::string& bodyname, const DQ& pose)
  */
 DQ Simulator::get_base_twist(const std::string& bodyname, const REFERENCE_FRAME& reference_frame) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) { return impl_->_get_base_twist(d, bodyname, reference_frame); });
 }
 
@@ -13046,7 +13187,7 @@ void Simulator::set_base_twist(const std::string& bodyname, const DQ& twist,
 {
     if (!is_pure(twist))
         throw std::runtime_error(error_msg_layout_ + "set_base_twist. The twist must be a pure dual quaternion!");
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->modify_state([&]() {
         impl_->_set_base_twist(bodyname, twist, reference_frame);
         // update velocity-dependent quantities
@@ -13065,7 +13206,7 @@ void Simulator::set_base_twist(const std::string& bodyname, const DQ& twist,
  */
 DQ Simulator::get_body_pose(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->read_state([&](const mjData* d) { return impl_->_get_body_pose(d, bodyname); });
 }
 
@@ -13091,7 +13232,7 @@ void Simulator::set_body_pose(const std::string& bodyname, const DQ& pose)
 {
     if (!is_unit_pose(pose))
         throw std::runtime_error(error_msg_layout_ + "set_body_pose. The pose must be a unit dual quaternion!");
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->modify_state([&]() { impl_->_set_body_pose(bodyname, pose); });
 }
 
@@ -13143,7 +13284,7 @@ void Simulator::set_initial_pose(const std::string& bodyname, const DQ& pose)
  */
 void Simulator::set_external_wrench(const std::string& bodyname, const DQ& wrench)
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const std::string function_name = error_msg_layout_ + "set_external_wrench";
     if (!is_pure(wrench) || !wrench.q.allFinite())
         throw std::invalid_argument(function_name + ". The wrench must be a pure dual quaternion.");
@@ -13174,7 +13315,7 @@ void Simulator::set_external_wrench(const std::string& bodyname, const DQ& wrenc
  */
 DQ Simulator::get_external_wrench(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     impl_->_get_body_handle(bodyname);
     std::lock_guard<std::mutex> lock(impl_->command_mutex_);
     const auto it = impl_->external_wrenches_.find(bodyname);
@@ -13199,7 +13340,7 @@ DQ Simulator::get_external_wrench(const std::string& bodyname) const
  */
 DQ Simulator::get_contact_wrench(const std::string& bodyname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     if (body == 0)
         throw std::invalid_argument(error_msg_layout_ + "get_contact_wrench. The world includes all the bodies: there are no "
@@ -13233,7 +13374,7 @@ DQ Simulator::get_contact_wrench(const std::string& bodyname) const
  */
 Simulator::SiteProperties Simulator::get_site_properties(const std::string& sitename) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const ElementValues v = impl_->_element_values(mjOBJ_SITE, sitename, error_msg_layout_ + "get_site_properties");
     return {pose_from_mujoco(v.pos, v.quat), impl_->_site_shape(v.shape), Vector3d(v.size[0], v.size[1], v.size[2]),
             Vector4d(v.rgba[0], v.rgba[1], v.rgba[2], v.rgba[3])};
@@ -13282,7 +13423,7 @@ void Simulator::set_site_properties(const std::string& sitename, const SitePrope
  */
 Simulator::CameraProperties Simulator::get_camera_properties(const std::string& cameraname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const ElementValues v = impl_->_element_values(mjOBJ_CAMERA, cameraname, error_msg_layout_ + "get_camera_properties");
     return {pose_from_mujoco(v.pos, v.quat), v.fovy};
 }
@@ -13316,7 +13457,7 @@ void Simulator::set_camera_properties(const std::string& cameraname, const Camer
  */
 Simulator::LightProperties Simulator::get_light_properties(const std::string& lightname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     const ElementValues v = impl_->_element_values(mjOBJ_LIGHT, lightname, error_msg_layout_ + "get_light_properties");
     mjtNum direction[3];
     light_direction(v.quat, direction);
@@ -13369,7 +13510,7 @@ void Simulator::set_light_properties(const std::string& lightname, const LightPr
  */
 double Simulator::get_light_intensity(const std::string& lightname) const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     return impl_->_element_values(mjOBJ_LIGHT, lightname, error_msg_layout_ + "get_light_intensity").intensity();
 }
 
@@ -13405,7 +13546,7 @@ void Simulator::set_light_intensity(const std::string& lightname, const double& 
  */
 double Simulator::get_headlight_intensity() const
 {
-    _check_model();
+    const auto model = impl_->use_model();
     std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
     return headlight_intensity(read_headlight(impl_->m_->vis));
 }
@@ -14070,6 +14211,8 @@ void Simulator::show_assistant_message(const std::string& text, const MESSAGE& t
 void Simulator::open_file(const std::string& file)
 {
 #ifdef MUJOCO_STAGE_HAS_GUI
+    if (impl_->editor_enabled_ && impl_->gui_)
+        impl_->_update_document();  // the window must know the last changes, to ask about them
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->editor_enabled_ && impl_->gui_)
         return impl_->gui_->open_file(FileHistory::absolute_path(file));
@@ -14263,7 +14406,9 @@ std::string Simulator::get_selected_body() const
  * The edits are checked before they are applied: if they make the scene invalid (e.g., a name
  * that is already used), or edit throws, the scene is left as it was and the exception is
  * rethrown. A real-time simulation keeps running: it waits while the model is recompiled and then
- * catches up. Call it from the main thread (the one that loaded the model).
+ * catches up (or continues from the same time, if a plugin has Plugin::before_step()). Call it from the main
+ * thread (the one that loaded the model). Other threads can read and command the robots meanwhile: their calls
+ * wait for the new model.
  *
  * @note Recommendation: build the scene before starting the control loop, and do not edit it while
  *       the loop runs. Each edit recompiles the whole scene, which stalls the simulation: about 10 ms
@@ -14278,6 +14423,7 @@ std::string Simulator::get_selected_body() const
 void Simulator::edit_scene(const std::function<void(SceneBuilder&)>& edit)
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("edit_scene");
     impl_->_edit_scene(edit);
 #ifdef MUJOCO_STAGE_HAS_GUI
     impl_->_forget_history();  // undoing what was changed in the window before would undo this too
@@ -14295,6 +14441,7 @@ void Simulator::edit_scene(const std::function<void(SceneBuilder&)>& edit)
 bool Simulator::undo()
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("undo");
 #ifdef MUJOCO_STAGE_HAS_GUI
     return impl_->_step_history(true);
 #else
@@ -14310,6 +14457,7 @@ bool Simulator::undo()
 bool Simulator::redo()
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("redo");
 #ifdef MUJOCO_STAGE_HAS_GUI
     return impl_->_step_history(false);
 #else
@@ -14342,6 +14490,232 @@ void Simulator::save_model(const std::string& file)
 {
     _check_model();
     impl_->_save_model(file);
+}
+
+/**
+ * @brief Add a plugin, an object of a class derived from Plugin (in Plugin.h), and start it
+ * @param name To tell it from the others, e.g., in remove_plugin().
+ * @param plugin The simulator keeps it until it is removed. Do not add it to another simulator meanwhile.
+ *
+ * The plugin is told when the model changes (load_model(), edit_scene(), the changes made in the window, undo(), redo() and
+ * load_state_recording()), and it is updated in each should_close_window(). It can also command the robots before each step,
+ * with Plugin::before_step(). Call it from the main thread, after load_model(). The plugins stay when another model is loaded, and they are stopped before the simulator is destroyed, the
+ * last one first.
+ *
+ * @code
+ * sim.load_model("my_robot.xml");
+ * sim.add_plugin("driver", std::make_shared<MyDriver>());
+ * sim.start_simulation();
+ * while (!sim.should_close_window())
+ *     std::this_thread::sleep_for(std::chrono::milliseconds(5));
+ * @endcode
+ *
+ * @throws std::invalid_argument If the name is empty or already used, or there is no plugin
+ * @throws std::runtime_error If no model is loaded, or the plugin is told of a change of the model. What Plugin::start()
+ *         throws is rethrown, and the plugin is not added.
+ */
+void Simulator::add_plugin(const std::string& name, const std::shared_ptr<Plugin>& plugin)
+{
+    const std::string function_name = "Bad call in Simulator::add_plugin";
+    _check_model();
+    impl_->plugins_.check_model_can_change("add_plugin");
+    const MessageScope scope(impl_->messages_);
+    impl_->plugins_.remove_failed(*this);
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    if (!plugin)
+        throw std::invalid_argument(function_name + ". There is no plugin.");
+    if (impl_->plugins_.has(name))
+        throw std::invalid_argument(function_name + ". The plugin \"" + name + "\" already exists.");
+    impl_->plugins_.add(name, plugin, *this);
+    impl_->plugin_files_.erase(name);
+}
+
+/**
+ * @brief Load a plugin from its library, and add it as add_plugin() does. The menu Plugins of the editor does it too
+ * @param name To tell it from the others, e.g., in remove_plugin().
+ * @param file The library of the plugin (.so on Linux; .so or .dylib on macOS; .dll on Windows), with MUJOCO_STAGE_PLUGIN()
+ *        in its code.
+ *
+ * This program does not need to know the class of the plugin, nor to link the libraries that it uses.
+ *
+ * @code
+ * sim.load_model("my_robot.xml");
+ * sim.load_plugin("driver", "plugins/libmy_driver.so");
+ * @endcode
+ *
+ * The library must be built with this same version of mujoco_stage. It stays loaded after remove_plugin(): to use a plugin
+ * that was built again, start the program again. It is not available if mujoco_stage is a static library.
+ *
+ * @warning The plugin runs its code in this program, with all its permissions: load only those that you trust.
+ * @throws std::invalid_argument If the name is empty or already used
+ * @throws std::runtime_error If no model is loaded, or the file cannot be loaded, is not a plugin or was built with another
+ *         version. What Plugin::start() throws is rethrown, and the plugin is not added.
+ */
+void Simulator::load_plugin(const std::string& name, const std::string& file)
+{
+    const std::string function_name = "Bad call in Simulator::load_plugin";
+    _check_model();
+    impl_->plugins_.check_model_can_change("load_plugin");
+    // Before the code of the plugin runs
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    const std::vector<std::string> names = get_plugin_names();
+    if (std::find(names.begin(), names.end(), name) != names.end())
+        throw std::invalid_argument(function_name + ". The plugin \"" + name + "\" already exists.");
+    std::shared_ptr<Plugin> plugin;
+    try
+    {
+        plugin = load_plugin_file(file);
+    }
+    catch (const std::exception& e)
+    {
+        throw std::runtime_error(function_name + ". " + e.what());
+    }
+    add_plugin(name, plugin);
+    impl_->plugin_files_[name] = FileHistory::absolute_path(file);
+    impl_->file_history_.add_recent_plugin(file);
+}
+
+/**
+ * @brief Load plugins of MuJoCo from a library, or from all those of a folder, for the models that need them
+ * @param path The library (.so on Linux; .so or .dylib on macOS; .dll on Windows), or the folder.
+ * @return The names of the plugins, as in the attribute plugin of the XML files.
+ *
+ * They are not those of add_plugin(): MuJoCo defines them (see its documentation of engine plugins), and they are part of its
+ * physics, e.g., an actuator or a sensor. Those that come with MuJoCo (mujoco.pid, mujoco.sensor.touch_grid and mujoco.sdf.*)
+ * do not need this function: the models can always use them.
+ *
+ * Call it from the main thread, before loading the model. All the simulators of the program can use them, and they stay until it ends.
+ * A library is not loaded if it has a plugin with a name that is already used.
+ *
+ * @code
+ * sim.load_mujoco_plugins("plugins/libmy_actuator.so");
+ * sim.load_model("robot_with_my_actuator.xml");
+ * @endcode
+ * @warning It runs the code of the library, with all the permissions of this program: load only those that you trust.
+ * @throws std::runtime_error If there are no plugins of MuJoCo there, or the library cannot be loaded. If it is one of a folder, there
+ *         is a warning instead.
+ */
+std::vector<std::string> Simulator::load_mujoco_plugins(const std::string& path)
+{
+    impl_->plugins_.check_not_in_before_step("load_mujoco_plugins");
+    const MessageScope scope(impl_->messages_);
+    std::vector<std::string> names;
+    try
+    {
+        names = load_mujoco_plugin_files(path);
+    }
+    catch (const std::runtime_error& e)
+    {
+        throw std::runtime_error(std::string("Bad call in Simulator::load_mujoco_plugins. ") + e.what());
+    }
+    std::error_code error;
+    if (std::filesystem::is_directory(path, error))
+        return names;
+    impl_->file_history_.add_recent_plugin(path);
+    impl_->mujoco_plugin_files_[FileHistory::absolute_path(path)] = names;
+    return names;
+}
+
+/**
+ * @brief The plugins loaded last with load_plugin(), or in the menu Plugins of the editor, from the last one
+ * @return The absolute paths of their files, at most 12. Some may not exist any more. See set_file_history().
+ */
+std::vector<std::string> Simulator::get_recent_plugins() const
+{
+    return impl_->file_history_.recent_plugins();
+}
+
+/**
+ * @brief Forget the recent plugins (see get_recent_plugins()). Those that are loaded stay
+ */
+void Simulator::clear_recent_plugins()
+{
+    impl_->file_history_.clear_recent_plugins();
+}
+
+/**
+ * @brief Stop a plugin and remove it. Call it from the main thread
+ * @param name The one given to add_plugin().
+ * @throws std::runtime_error If it does not exist, or a plugin calls it when it is told of a change of the model
+ */
+void Simulator::remove_plugin(const std::string& name)
+{
+    impl_->plugins_.check_model_can_change("remove_plugin");
+    const MessageScope scope(impl_->messages_);
+    impl_->plugins_.remove_failed(*this);
+    if (!impl_->plugins_.has(name))
+        throw std::runtime_error("Bad call in Simulator::remove_plugin. The plugin \"" + name + "\" does not exist.");
+    impl_->plugins_.remove(name, *this);
+}
+
+/**
+ * @brief The names of the plugins, in the order in which they were added. Those that failed are not there. Call it from the
+ *        main thread
+ */
+std::vector<std::string> Simulator::get_plugin_names() const
+{
+    return impl_->plugins_.names();
+}
+
+/**
+ * @brief Change a setting of a plugin, as the Plugins panel does
+ * @param plugin The name of the plugin.
+ * @param setting The name of the setting, which the plugin gave to Plugin::add_setting().
+ * @param value It must be of the type of the setting. An integer is also a number.
+ *
+ * The plugin is told of it (see Plugin::setting_changed()). save_model() writes the settings in the file of the scene, and
+ * load_model() gives them to the plugins with the same names, also if they are added later. Call it from the main thread.
+ *
+ * @code
+ * sim.add_plugin("controller", std::make_shared<MyController>());
+ * sim.set_plugin_setting("controller", "gain", 80.0);
+ * @endcode
+ * @throws std::invalid_argument If there is no such plugin or setting, or it cannot have that value
+ * @throws std::runtime_error If the plugin does not accept it. The setting keeps the previous one
+ */
+void Simulator::set_plugin_setting(const std::string& plugin, const std::string& setting, const PluginValue& value)
+{
+    const std::string function_name = "Bad call in Simulator::set_plugin_setting. ";
+    impl_->plugins_.check_not_in_before_step("set_plugin_setting");
+    const MessageScope scope(impl_->messages_);
+    try
+    {
+        impl_->plugins_.set_setting(plugin, setting, value, *this);
+    }
+    catch (const std::invalid_argument& e)
+    {
+        throw std::invalid_argument(function_name + e.what() + ".");
+    }
+    catch (const std::runtime_error& e)
+    {
+        throw std::runtime_error(function_name + "The plugin \"" + plugin + "\" did not accept \"" + setting + "\": " + e.what());
+    }
+}
+
+/**
+ * @brief The value of a setting of a plugin (see set_plugin_setting())
+ * @throws std::invalid_argument If there is no such plugin or setting
+ */
+PluginValue Simulator::get_plugin_setting(const std::string& plugin, const std::string& setting) const
+{
+    for (const PluginSetting& other : get_plugin_settings(plugin))
+        if (other.name == setting)
+            return other.value;
+    throw std::invalid_argument("Bad call in Simulator::get_plugin_setting. The plugin \"" + plugin + "\" has no setting \"" + setting + "\".");
+}
+
+/**
+ * @brief The settings of a plugin, in the order in which it added them, with their values. Call it from the main thread
+ * @throws std::invalid_argument If there is no such plugin
+ */
+std::vector<PluginSetting> Simulator::get_plugin_settings(const std::string& plugin) const
+{
+    impl_->plugins_.check_not_in_before_step("get_plugin_settings");
+    if (!impl_->plugins_.has(plugin))
+        throw std::invalid_argument("Bad call in Simulator::get_plugin_settings. The plugin \"" + plugin + "\" does not exist.");
+    return impl_->plugins_.settings(plugin);
 }
 
 } // namespace mujoco_stage

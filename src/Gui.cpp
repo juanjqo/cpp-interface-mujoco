@@ -10,6 +10,8 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "Logo.h"
 #include "OpenUrl.h"
 #include "Placement.h"
+#include "PluginFile.h"
+#include "PluginSettings.h"
 #include "SaveFolder.h"
 #include "SceneBuilderImpl.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
@@ -24,6 +26,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <array>
 #include <cctype>
 #include <cfloat>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -384,7 +387,7 @@ bool is_image(const std::filesystem::path& file)
 template <typename Action>
 bool is_shown(const Action& action, const std::filesystem::path& file)
 {
-    return action == Action::LIBRARY_FOLDER ? false : action == Action::TEXTURE ? is_image(file) : action == Action::ADD_MESH ? is_mesh(file)
+    return action == Action::LIBRARY_FOLDER ? false : action == Action::PLUGIN ? is_plugin_file(file) : action == Action::TEXTURE ? is_image(file) : action == Action::ADD_MESH ? is_mesh(file)
            : action == Action::OPEN ? can_open(file) : is_model(file);
 }
 
@@ -881,6 +884,13 @@ void edit_row(const char* label, mjtNum* values, const int& n, const char* const
         ImGui::PopID();
     }
     ImGui::PopID();
+}
+
+/// Whether a plugin has settings, for the Plugins panel
+template <typename Plugins>
+bool has_settings(const Plugins& plugins)
+{
+    return std::any_of(plugins.begin(), plugins.end(), [](const auto& plugin) { return !plugin.settings.empty(); });
 }
 
 /**
@@ -1539,6 +1549,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _visualization_panel(frame);
     _profiler_panel(frame);
     _physics_panel(frame);
+    _plugins_panel();
     _layers_panel(frame);
     _plots_panel(frame);
     _messages_panel();
@@ -1714,6 +1725,7 @@ bool& MujocoGui::panel(const Simulator::PANEL& panel)
     case PANEL::PHYSICS:       return show_physics_;
     case PANEL::ASSISTANT:     return show_assistant_;
     case PANEL::LAYERS:        return show_layers_;
+    case PANEL::PLUGINS:       return show_plugins_;
     case PANEL::NAVIGATION_GIZMO: break;
     }
     return show_navigation_;
@@ -1722,7 +1734,7 @@ bool& MujocoGui::panel(const Simulator::PANEL& panel)
 void MujocoGui::reset_panels()
 {
     show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = show_profiler_ = true;
-    show_messages_ = true;
+    show_messages_ = show_plugins_ = true;
     show_library_ = show_physics_ = editor_panels_;
     show_layers_ = false;
     layers_frames_ = 0;
@@ -2309,6 +2321,7 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     ImGui::DockBuilderDockWindow("Sensors", left_top);
     ImGui::DockBuilderDockWindow("Profiler", right_bottom);
     ImGui::DockBuilderDockWindow("Physics", right_bottom);
+    ImGui::DockBuilderDockWindow("Plugins", right_bottom);
     ImGui::DockBuilderDockWindow("Plots", bottom);
     ImGui::DockBuilderDockWindow("Messages", below_view);
     ImGui::DockBuilderDockWindow("Library", below_view);
@@ -2456,6 +2469,85 @@ void MujocoGui::_recent_menu()
     if (ImGui::MenuItem("Clear the list"))
         _call([](Simulator& sim) { sim.clear_recent_files(); }, "The list was not cleared");
     ImGui::EndMenu();
+}
+
+void MujocoGui::_load_plugin(const std::string& file)
+{
+    _call([this, file](Simulator& sim) {
+        const std::string name = plugin_name(file);
+        if (!is_stage_plugin(file))
+        {
+            std::string names;
+            for (const std::string& loaded : sim.load_mujoco_plugins(file))
+                names += (names.empty() ? "" : ", ") + loaded;
+            show_message("The models can use " + names, file, false);
+            return;
+        }
+        sim.load_plugin(name, file);
+        show_message("Loaded the plugin " + name, file, false);
+    }, "The plugin was not loaded");
+}
+
+/**
+ * @brief _plugins_menu is the menu of the plugins: those that are loaded, with a mark, and those that were loaded before. A
+ *        click loads or removes them.
+ */
+void MujocoGui::_plugins_menu()
+{
+    if (ImGui::IsWindowAppearing())
+    {
+        recent_plugins_ = file_history_.recent_plugins();
+        std::erase_if(recent_plugins_, [](const std::string& file) {
+            std::error_code error;
+            return !std::filesystem::exists(file, error);
+        });
+    }
+    if (ImGui::MenuItem("Load plugin..."))
+        _open_file_dialog(FileRequest::Action::PLUGIN,
+                          recent_plugins_.empty() ? "" : std::filesystem::path(recent_plugins_.front()).parent_path().string(), "");
+    ImGui::SetItemTooltip("A plugin runs its code in this program: load only those that you trust");
+    ImGui::Separator();
+    const std::vector<LoadedPlugin> loaded = _document().plugins;
+    for (const LoadedPlugin& plugin : loaded)
+    {
+        ImGui::PushID((plugin.name + plugin.file).c_str());
+        const std::string where = plugin.file.empty() ? "Of this program"
+                                                      : short_folder(std::filesystem::path(plugin.file).parent_path().string());
+        const bool of_mujoco = !plugin.mujoco_names.empty();
+        if (ImGui::MenuItem(plugin.name.c_str(), where.c_str(), true, !plugin.file.empty() && !of_mujoco))
+            _call([name = plugin.name](Simulator& sim) { sim.remove_plugin(name); }, "The plugin was not removed");
+        if (of_mujoco && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        {
+            std::string names;
+            for (const std::string& name : plugin.mujoco_names)
+                names += "\n" + name;
+            ImGui::SetTooltip("%s\nThe models can use these plugins of MuJoCo, until the program ends:%s", plugin.file.c_str(), names.c_str());
+        }
+        else if (!plugin.file.empty())
+            ImGui::SetItemTooltip("%s\nClick to stop it and remove it", plugin.file.c_str());
+        ImGui::PopID();
+    }
+    bool has_others = false;
+    for (const std::string& file : recent_plugins_)
+    {
+        if (std::any_of(loaded.begin(), loaded.end(), [&](const LoadedPlugin& plugin) { return plugin.file == file; }))
+            continue;
+        has_others = true;
+        ImGui::PushID(file.c_str());
+        if (ImGui::MenuItem(plugin_name(file).c_str(), short_folder(std::filesystem::path(file).parent_path().string()).c_str()))
+            _load_plugin(file);
+        ImGui::SetItemTooltip("%s\nClick to load it", file.c_str());
+        ImGui::PopID();
+    }
+    if (loaded.empty() && !has_others)
+        ImGui::TextDisabled("There are no plugins");
+    if (has_others)
+    {
+        ImGui::Separator();
+        if (ImGui::MenuItem("Clear the list"))
+            _call([](Simulator& sim) { sim.clear_recent_plugins(); }, "The list was not cleared");
+        ImGui::SetItemTooltip("Those that are loaded stay");
+    }
 }
 
 void MujocoGui::_file_shortcuts(const Frame& frame)
@@ -2770,7 +2862,7 @@ void MujocoGui::_file_windows(const Frame& frame)
 
 namespace
 {
-enum class FileIcon { FOLDER, MODEL, RECORDING, IMAGE, RECENT, HOME, PROGRAM, FAVORITE };
+enum class FileIcon { FOLDER, MODEL, RECORDING, IMAGE, RECENT, HOME, PROGRAM, FAVORITE, PLUGIN };
 
 /**
  * @brief draw_file_icon draws an icon in a square, as those of the Scene panel (the font has no icons).
@@ -2825,6 +2917,12 @@ void draw_file_icon(const FileIcon& icon, const ImVec2& corner, const float& siz
         draw->AddLine(at(-0.08f, 0), at(-0.24f, 0.14f), gray, line);
         draw->AddLine(at(0.02f, 0.16f), at(0.24f, 0.16f), gray, line);
         break;
+    case FileIcon::PLUGIN:  // a plug
+        draw->AddRectFilled(at(-0.2f, -0.42f), at(-0.08f, -0.12f), gray);
+        draw->AddRectFilled(at(0.08f, -0.42f), at(0.2f, -0.12f), gray);
+        draw->AddRectFilled(at(-0.32f, -0.14f), at(0.32f, 0.16f), gray, 0.1f * size);
+        draw->AddLine(at(0, 0.14f), at(0, 0.44f), gray, 1.5f * line);
+        break;
     case FileIcon::FAVORITE:
         draw_star(c, 0.46f * size, ImGui::GetColorU32(color(SELECTION)), true);
         break;
@@ -2834,7 +2932,7 @@ void draw_file_icon(const FileIcon& icon, const ImVec2& corner, const float& siz
 FileIcon icon_of(const std::string& file)
 {
     const std::filesystem::path path(file);
-    return is_image(path) ? FileIcon::IMAGE : is_model(path) || is_mesh(path) ? FileIcon::MODEL : FileIcon::RECORDING;
+    return is_plugin_file(path) ? FileIcon::PLUGIN : is_image(path) ? FileIcon::IMAGE : is_model(path) || is_mesh(path) ? FileIcon::MODEL : FileIcon::RECORDING;
 }
 
 std::string size_text(const std::uintmax_t& size)
@@ -2963,7 +3061,7 @@ bool MujocoGui::_read_recent()
     namespace fs = std::filesystem;
     FileDialog& dialog = file_dialog_;
     std::vector<FileDialog::Entry> entries;
-    for (const std::string& file : file_history_.recent())
+    for (const std::string& file : dialog.action == FileRequest::Action::PLUGIN ? file_history_.recent_plugins() : file_history_.recent())
     {
         std::error_code error;
         const fs::path path(file);
@@ -3286,7 +3384,8 @@ const MujocoGui::FileDialog::Entry* MujocoGui::_file_table(const float& height)
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::TextDisabled("%s", dialog.search[0] ? "Nothing has that name"
-                                  : dialog.action == FileRequest::Action::LIBRARY_FOLDER ? "No folders" : "No folders nor models");
+                                  : dialog.action == FileRequest::Action::LIBRARY_FOLDER ? "No folders"
+                                  : dialog.action == FileRequest::Action::PLUGIN ? "No folders nor plugins" : "No folders nor models");
     }
     ImGui::EndTable();
     return opened;
@@ -3369,8 +3468,9 @@ void MujocoGui::_file_dialog()
     const bool adding = dialog.action == Action::ADD || adding_mesh;
     const bool choosing_image = dialog.action == Action::TEXTURE;
     const bool choosing_folder = dialog.action == Action::LIBRARY_FOLDER;
+    const bool choosing_plugin = dialog.action == Action::PLUGIN;
     const char* title = saving ? "Save the model" : adding_mesh ? "Add a mesh" : adding ? "Add a robot or a model"
-                        : choosing_image ? "Choose an image" : choosing_folder ? "Add a folder to the library"
+                        : choosing_image ? "Choose an image" : choosing_folder ? "Add a folder to the library" : choosing_plugin ? "Load a plugin"
                         : "Open a model or a recording";
     if (std::exchange(dialog.open_popup, false))
         ImGui::OpenPopup(title);
@@ -3481,6 +3581,7 @@ void MujocoGui::_file_dialog()
                                                                    : adding_mesh ? "Meshes (.stl, .obj, .msh)"
                                                                    : adding ? "MuJoCo models (.xml)"
                                                                    : choosing_image ? "Images (.png)"
+                                                                   : choosing_plugin ? ("Plugins (" + plugin_extensions() + ")").c_str()
                                                                             : "MuJoCo models (.xml) and recordings (.mjrec)");
 
     const ImVec2 button_size(7 * em, 0);
@@ -3500,7 +3601,7 @@ void MujocoGui::_file_dialog()
     ImGui::BeginDisabled(saving ? dialog.name[0] == 0 : !choosing_folder && selected == dialog.entries.end());
     ImGui::PushStyleColor(ImGuiCol_Button, color(ACCENT, 0.55f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color(ACCENT, 0.75f));
-    if (ImGui::Button(choosing_folder ? "Add folder" : adding ? "Add..." : !saving ? "Open" : (dialog.replace.empty() ? "Save" : "Replace"), button_size))
+    if (ImGui::Button(choosing_folder ? "Add folder" : adding ? "Add..." : choosing_plugin ? "Load" : !saving ? "Open" : (dialog.replace.empty() ? "Save" : "Replace"), button_size))
     {
         if (saving)
             accept = true;
@@ -3611,7 +3712,7 @@ void MujocoGui::_file_dialog()
         }
         else
         {
-            if (path.extension().empty())
+            if (path.extension().empty() && !choosing_plugin)
                 path += choosing_image ? ".png" : ".xml";
             const bool exists = fs::exists(path, error);
             if (!saving && !exists)
@@ -3630,6 +3731,8 @@ void MujocoGui::_file_dialog()
                     texture_edit_.file = path.string();
                     _request_edit(texture_edit_);
                 }
+                else if (choosing_plugin)
+                    _load_plugin(path.string());
                 else
                     _request_file(dialog.action, path.string());
                 dialog.action = Action::NONE;
@@ -3800,6 +3903,8 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::MenuItem("Profiler", nullptr, &show_profiler_);
         if (is_editor_)
             ImGui::MenuItem("Physics", nullptr, &show_physics_);
+        if (has_settings(_document().plugins))
+            ImGui::MenuItem("Plugins", nullptr, &show_plugins_);
         ImGui::MenuItem("Plots", nullptr, &show_plots_);
         if (ImGui::MenuItem("Messages", nullptr, &show_messages_))
             open_messages_ = show_messages_;
@@ -3903,6 +4008,12 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (ImGui::MenuItem("Save the replay as .csv", nullptr, false, frame.replay.active && !frame.capture_busy))
             _request_capture(CaptureRequest::Action::EXPORT_REPLAY);
         ImGui::SetItemTooltip("The joints, the sensors and the signals of the program at each step, in the folder captures");
+        ImGui::EndMenu();
+    }
+
+    if (_document().editor && ImGui::BeginMenu("Plugins"))
+    {
+        _plugins_menu();
         ImGui::EndMenu();
     }
 
@@ -7508,6 +7619,160 @@ void MujocoGui::_physics_panel(const Frame& frame)
 }
 
 /**
+ * @brief _plugins_panel shows the settings of the plugins, to change them. It is only there while a plugin has some.
+ */
+void MujocoGui::_plugins_panel()
+{
+    if (!show_plugins_)
+        return;
+    const std::vector<LoadedPlugin> plugins = _document().plugins;
+    if (!has_settings(plugins))
+        return;
+    if (ImGui::Begin("Plugins", &show_plugins_))
+    {
+        float label_width = 4 * ImGui::GetFontSize();
+        for (const LoadedPlugin& plugin : plugins)
+            for (const PluginSetting& setting : plugin.settings)
+                label_width = std::max(label_width, ImGui::CalcTextSize(setting.name.c_str()).x);
+        label_width = std::min(label_width + ImGui::GetStyle().ItemSpacing.x, 0.5f * ImGui::GetContentRegionAvail().x);
+        for (const LoadedPlugin& plugin : plugins)
+        {
+            if (plugin.settings.empty())
+                continue;
+            ImGui::PushID(plugin.name.c_str());
+            ImGui::SeparatorText(plugin.name.c_str());
+            for (const PluginSetting& setting : plugin.settings)
+                _setting_row(plugin.name, setting, label_width);
+            ImGui::PopID();
+        }
+    }
+    ImGui::End();
+}
+
+/**
+ * @brief _setting_row draws a setting. What is dragged or written changes when it ends, since the plugin may need some time for it,
+ *        e.g., to connect again to its robot.
+ */
+void MujocoGui::_setting_row(const std::string& plugin, const PluginSetting& setting, const float& label_width)
+{
+    using TYPE = PluginValue::TYPE;
+    ImGui::PushID(setting.name.c_str());
+    const bool is_edited = edited_setting_ && edited_setting_->plugin == plugin && edited_setting_->setting == setting.name
+                           && edited_setting_->value.type() == setting.value.type();
+    PluginValue value = is_edited ? edited_setting_->value : setting.value;
+    const TYPE type = value.type();
+    const bool is_number = type == TYPE::INTEGER || type == TYPE::NUMBER;
+    const bool has_range = is_number && std::isfinite(setting.min) && std::isfinite(setting.max);
+
+    std::string help = setting.description;
+    auto add_help = [&](const std::string& text) { help += (help.empty() ? "" : "\n") + text; };
+    if (has_range)
+        add_help("From " + text_of(setting.min) + " to " + text_of(setting.max));
+    if (is_number)
+        add_help(has_range ? "Drag it, or Ctrl+click to type it" : "Drag it, or double-click to type it");
+
+    const float left = ImGui::GetCursorPosX();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(setting.name.c_str());
+    if (!help.empty())
+        ImGui::SetItemTooltip("%s", help.c_str());
+    ImGui::SameLine(left + label_width);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+
+    bool changed = false;
+    if (type == TYPE::BOOLEAN)
+    {
+        bool flag = value.as_bool();
+        changed = ImGui::Checkbox("##value", &flag);
+        value = flag;
+    }
+    else if (!setting.choices.empty())
+    {
+        if (ImGui::BeginCombo("##value", value.as_text().c_str()))
+        {
+            for (const std::string& choice : setting.choices)
+            {
+                const bool selected = choice == setting.value.as_text();
+                ImGui::PushID(choice.c_str());
+                if (ImGui::Selectable(choice.empty() ? "(none)" : choice.c_str(), selected) && !selected)
+                {
+                    value = choice;
+                    changed = true;
+                }
+                ImGui::PopID();
+                if (selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    }
+    else
+    {
+        if (type == TYPE::TEXT)
+        {
+            const std::string text = value.as_text();
+            std::vector<char> buffer(text.size() + 1024, 0);
+            std::copy(text.begin(), text.end(), buffer.begin());
+            ImGui::InputText("##value", buffer.data(), buffer.size());
+            value = std::string(buffer.data());
+        }
+        else
+        {
+            const ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
+            if (type == TYPE::INTEGER)
+            {
+                int number = value.as_int();
+                const int low = static_cast<int>(std::max<double>(std::ceil(setting.min), INT_MIN / 2)),
+                          high = static_cast<int>(std::min<double>(std::floor(setting.max), INT_MAX / 2));
+                if (has_range)
+                    ImGui::SliderInt("##value", &number, low, high, "%d", flags);
+                else
+                    ImGui::DragInt("##value", &number, 0.2f, low, high, "%d", flags);
+                value = number;
+            }
+            else
+            {
+                double number = value.as_double();
+                const double low = std::max(setting.min, -DBL_MAX / 2), high = std::min(setting.max, DBL_MAX / 2);
+                if (has_range)
+                {
+                    // About a thousandth of its range, and all the digits that were written
+                    const std::string digits = text_of(setting.value);
+                    const std::size_t point = digits.find('.');
+                    const int written = point == std::string::npos || digits.find('e') != std::string::npos
+                                            ? 0 : static_cast<int>(digits.size() - point - 1);
+                    const int needed = static_cast<int>(std::ceil(3 - std::log10(std::max(setting.max - setting.min, 1e-9))));
+                    const std::string format = "%." + std::to_string(std::clamp(std::max(written, needed), 0, 12)) + "f";
+                    ImGui::SliderScalar("##value", ImGuiDataType_Double, &number, &low, &high, format.c_str(), flags);
+                }
+                else
+                    ImGui::DragScalar("##value", ImGuiDataType_Double, &number,
+                                      static_cast<float>(std::max(1e-4, 0.005 * std::abs(setting.value.as_double()))), &low, &high, "%.6g",
+                                      flags | ImGuiSliderFlags_NoRoundToFormat);
+                value = number;
+            }
+        }
+        changed = ImGui::IsItemDeactivatedAfterEdit();
+        if (ImGui::IsItemActive())
+            edited_setting_ = {plugin, setting.name, value};
+        else if (is_edited)
+            edited_setting_.reset();
+    }
+    if (!help.empty() && !ImGui::IsItemActive())
+        ImGui::SetItemTooltip("%s", help.c_str());
+    if (changed && value != setting.value)
+    {
+        SceneEdit edit;
+        edit.action = SceneEdit::Action::SET_PLUGIN_SETTING;
+        edit.plugin = plugin;
+        edit.setting = setting.name;
+        edit.value = value;
+        _request_edit(edit);
+    }
+    ImGui::PopID();
+}
+
+/**
  * @brief _profiler_panel shows what takes the time of a simulation step, and the size of the problem that it
  *        solves (View menu). It measures while it is open.
  */
@@ -7707,7 +7972,7 @@ bool plot_limits(const mjModel* m, const MujocoGui::PlotSource& source, double l
     if (m->actuator_forcelimited[a])
         return set(m->actuator_forcerange + 2 * a, gear);
     // A motor, by the limits of its control
-    if (m->actuator_ctrllimited[a] && m->actuator_biastype[a] == mjBIAS_NONE && m->actuator_gaintype[a] == mjGAIN_FIXED)
+    if (m->actuator_ctrllimited[a] && m->actuator_plugin[a] < 0 && m->actuator_biastype[a] == mjBIAS_NONE && m->actuator_gaintype[a] == mjGAIN_FIXED)
         return set(m->actuator_ctrlrange + 2 * a, gear * m->actuator_gainprm[mjNGAIN * a]);
     return false;
 }
