@@ -33,7 +33,7 @@ while (!sim.should_close_window())
 
 | Method | When it is called |
 |---|---|
-| `start(sim)` | By `add_plugin()`. There is already a model. If it throws an exception, the plugin is not added |
+| `start(sim)` | By `add_plugin()` or `load_plugin()`. There is already a model. If it throws an exception, the plugin is not added |
 | `stop(sim)` | By `remove_plugin()`, or before the simulator is destroyed. The threads of the plugin must end here |
 | `before_model_change(sim)` | Before the model changes: `edit_scene()`, a change in the window, undo and redo, `load_model()`, `load_state_recording()` |
 | `model_changed(sim)` | After it, also if the change failed. Names that the plugin uses may have disappeared |
@@ -46,6 +46,50 @@ the plugins are not told.
 
 If one of them throws an exception (except `start()`), a warning tells it, in the terminal and in the Messages panel, the plugin is
 stopped and removed, and the program continues.
+
+## Plugins in a library
+
+A plugin can also be a library of its own, which a program loads while it runs. The program does not have to be built again, nor to know what
+the plugin uses, e.g., the driver of a robot. It is also how the [editor](gui.md#editor) gets plugins.
+
+Write `MUJOCO_STAGE_PLUGIN()` once in its code, with the name of the class. Its constructor has no arguments:
+
+```cpp
+#include <mujoco_stage/Plugin.h>
+
+class SpeedPlotter : public mujoco_stage::Plugin
+{
+    // ...
+};
+
+MUJOCO_STAGE_PLUGIN(SpeedPlotter)
+```
+
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(speed_plotter LANGUAGES CXX)
+
+find_package(mujoco_stage REQUIRED)
+add_library(speed_plotter MODULE speed_plotter.cpp)
+target_link_libraries(speed_plotter PRIVATE mujoco_stage::mujoco_stage)
+```
+
+It makes `libspeed_plotter.so` (Windows: `speed_plotter.dll`). To load it from your code, instead of `add_plugin()`:
+
+```cpp
+sim.load_plugin("speed", "build/libspeed_plotter.so");
+```
+
+In the editor, use **Plugins > Load plugin...** The menu shows the plugins that are loaded, with a mark, and those that were loaded before: a
+click removes or loads them. The editor remembers them for the next time, but it does not load any on its own.
+
+- **A plugin runs its code in your program, with all its permissions.** Load only those that you trust. Opening a model or a recording
+  never loads a plugin.
+- **Build it with the same version of mujoco_stage** that loads it, and again after each update. Otherwise, it is not loaded, and the
+  error says both versions. On Windows, both must also be Release, or both Debug.
+- **After you build a plugin again, start the program again.** Its library stays loaded, also after `remove_plugin()`, and
+  `load_plugin()` says so instead of using the old one.
+- It is not available if mujoco_stage is a static library (`BUILD_SHARED_LIBS=OFF`).
 
 ## Controllers before each step
 

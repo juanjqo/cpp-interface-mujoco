@@ -1026,8 +1026,11 @@ public:
 
     // Plugins (see Plugin.h): objects that add something to this simulator, e.g., a connection to a robot driver
     void add_plugin(const std::string& name, const std::shared_ptr<Plugin>& plugin);
+    void load_plugin(const std::string& name, const std::string& file);  // from its library. It runs its code
     void remove_plugin(const std::string& name);
     std::vector<std::string> get_plugin_names() const;
+    std::vector<std::string> get_recent_plugins() const;  // the files loaded last
+    void clear_recent_plugins();
 
 
     virtual ~Simulator();

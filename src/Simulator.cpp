@@ -32,6 +32,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "NearPlane.h"
 #include "Particles.h"
 #include "Placement.h"
+#include "PluginFile.h"
 #include "PluginList.h"
 #include "Preview.h"
 #include "Recording.h"
@@ -437,6 +438,7 @@ public:
     RobotLibrary library_robots_;  // of the Library panel
 
     PluginList plugins_;
+    std::map<std::string, std::string> plugin_files_;  // of those of load_plugin(), by name. Main thread only
     ModelLock model_lock_;      // held by the methods for any thread, and by the changes of the model
     std::mutex physics_mutex_;  // protects d_ and the mutable parts of m_ (site poses)
     std::mutex viewer_mutex_;   // protects cam_, opt_, scn_
@@ -3527,6 +3529,7 @@ public:
             case Action::ADD_MESH:
             case Action::TEXTURE:
             case Action::LIBRARY_FOLDER:
+            case Action::PLUGIN:
             case Action::NONE:
                 break;
             }
@@ -3544,6 +3547,17 @@ public:
         }
     }
 
+    std::vector<MujocoGui::LoadedPlugin> _plugins_of_menu() const
+    {
+        std::vector<MujocoGui::LoadedPlugin> plugins;
+        for (const std::string& name : plugins_.names())
+        {
+            const auto file = plugin_files_.find(name);
+            plugins.push_back({name, file != plugin_files_.end() ? file->second : ""});
+        }
+        return plugins;
+    }
+
     /**
      * @brief _update_document tells the GUI what is the file of the model, and whether it has changes. In the editor, the
      *        title of the window shows them, and the window asks before it is closed with changes. Main thread only.
@@ -3554,7 +3568,7 @@ public:
         gui_->set_document({document_file_, document_saved_, modified, editor_enabled_,
                             history_position_ > 0 ? history_[history_position_ - 1].label : "",
                             history_position_ < history_.size() ? history_[history_position_].label : "",
-                            last_state_recording_});
+                            last_state_recording_, _plugins_of_menu()});
         if (!editor_enabled_)
             return;
         if (modified && glfwWindowShouldClose(window_))
@@ -14167,6 +14181,8 @@ void Simulator::show_assistant_message(const std::string& text, const MESSAGE& t
 void Simulator::open_file(const std::string& file)
 {
 #ifdef MUJOCO_STAGE_HAS_GUI
+    if (impl_->editor_enabled_ && impl_->gui_)
+        impl_->_update_document();  // the window must know the last changes, to ask about them
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     if (impl_->editor_enabled_ && impl_->gui_)
         return impl_->gui_->open_file(FileHistory::absolute_path(file));
@@ -14482,6 +14498,70 @@ void Simulator::add_plugin(const std::string& name, const std::shared_ptr<Plugin
     if (impl_->plugins_.has(name))
         throw std::invalid_argument(function_name + ". The plugin \"" + name + "\" already exists.");
     impl_->plugins_.add(name, plugin, *this);
+    impl_->plugin_files_.erase(name);
+}
+
+/**
+ * @brief Load a plugin from its library, and add it as add_plugin() does. The menu Plugins of the editor does it too
+ * @param name To tell it from the others, e.g., in remove_plugin().
+ * @param file The library of the plugin (.so on Linux; .so or .dylib on macOS; .dll on Windows), with MUJOCO_STAGE_PLUGIN()
+ *        in its code.
+ *
+ * This program does not need to know the class of the plugin, nor to link the libraries that it uses.
+ *
+ * @code
+ * sim.load_model("my_robot.xml");
+ * sim.load_plugin("driver", "plugins/libmy_driver.so");
+ * @endcode
+ *
+ * The library must be built with this same version of mujoco_stage. It stays loaded after remove_plugin(): to use a plugin
+ * that was built again, start the program again. It is not available if mujoco_stage is a static library.
+ *
+ * @warning The plugin runs its code in this program, with all its permissions: load only those that you trust.
+ * @throws std::invalid_argument If the name is empty or already used
+ * @throws std::runtime_error If no model is loaded, or the file cannot be loaded, is not a plugin or was built with another
+ *         version. What Plugin::start() throws is rethrown, and the plugin is not added.
+ */
+void Simulator::load_plugin(const std::string& name, const std::string& file)
+{
+    const std::string function_name = "Bad call in Simulator::load_plugin";
+    _check_model();
+    impl_->plugins_.check_model_can_change("load_plugin");
+    // Before the code of the plugin runs
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    const std::vector<std::string> names = get_plugin_names();
+    if (std::find(names.begin(), names.end(), name) != names.end())
+        throw std::invalid_argument(function_name + ". The plugin \"" + name + "\" already exists.");
+    std::shared_ptr<Plugin> plugin;
+    try
+    {
+        plugin = load_plugin_file(file);
+    }
+    catch (const std::exception& e)
+    {
+        throw std::runtime_error(function_name + ". " + e.what());
+    }
+    add_plugin(name, plugin);
+    impl_->plugin_files_[name] = FileHistory::absolute_path(file);
+    impl_->file_history_.add_recent_plugin(file);
+}
+
+/**
+ * @brief The plugins loaded last with load_plugin(), or in the menu Plugins of the editor, from the last one
+ * @return The absolute paths of their files, at most 12. Some may not exist any more. See set_file_history().
+ */
+std::vector<std::string> Simulator::get_recent_plugins() const
+{
+    return impl_->file_history_.recent_plugins();
+}
+
+/**
+ * @brief Forget the recent plugins (see get_recent_plugins()). Those that are loaded stay
+ */
+void Simulator::clear_recent_plugins()
+{
+    impl_->file_history_.clear_recent_plugins();
 }
 
 /**

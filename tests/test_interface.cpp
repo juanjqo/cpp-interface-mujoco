@@ -41,6 +41,7 @@ ffmpeg (it is skipped without it).
 #include "LayerEdit.h"  // internal: the changes of the Layers panel
 #include "FitView.h"  // internal: from where an object is seen whole
 #include "NearPlane.h"  // internal: from where the view draws the objects
+#include "PluginFile.h"  // internal: the names of the files of the plugins
 #include "Placement.h"  // internal: where an object is dropped
 #include "SaveFolder.h"  // internal: where the dialog of the GUI saves a file
 #include "Preview.h"  // internal: the light and the floor that are only drawn
@@ -2469,6 +2470,145 @@ static void check_plugins_update(Simulator& mi)
     CHECK(mi.get_plugin_names().empty());
 }
 
+// What a call throws, or an empty text
+template <typename Function>
+static std::string message_of(Function&& function)
+{
+    try
+    {
+        function();
+        return "";
+    }
+    catch (const std::exception& e)
+    {
+        return e.what();
+    }
+}
+
+// The text where tests/plugins/good_plugin.cpp says what it does
+static void add_note(Simulator& sim)
+{
+    if (sim.get_text_names().empty())
+        sim.add_text("plugin", "ball0", Simulator::TRAIL_SOURCE::BODY, "");
+}
+
+static void load_plugins()
+{
+    auto has = [](const std::string& text, const std::string& part) {
+        if (text.find(part) == std::string::npos)
+            std::cerr << "The message was: " << text << std::endl;
+        return text.find(part) != std::string::npos;
+    };
+#ifdef _WIN32
+    CHECK(is_plugin_file("a/driver.DLL"));
+    CHECK(!is_plugin_file("driver.so"));
+#else
+    CHECK(is_plugin_file("a/libdriver.so"));
+    CHECK(!is_plugin_file("driver.dll"));
+#endif
+    CHECK(!is_plugin_file("a/driver.xml"));
+    CHECK(!is_plugin_file("so"));
+    CHECK(plugin_name("a/libdriver.so") == "driver");
+    CHECK(plugin_name("driver.dll") == "driver");
+    CHECK(plugin_name("lib.so") == "lib");
+
+    Simulator mi(HEADLESS);
+#ifndef GOOD_PLUGIN
+    mi.load_model(scene_with_balls(1));
+    CHECK(has(message_of([&]() { mi.load_plugin("good", "good.so"); }), "static library"));
+#else
+    CHECK_THROWS(std::runtime_error, mi.load_plugin("good", GOOD_PLUGIN));  // there is no model
+    mi.load_model(scene_with_balls(1));
+    add_note(mi);
+    mi.load_plugin("good", GOOD_PLUGIN);
+    CHECK(mi.get_text("plugin") == "started");
+    CHECK(mi.get_plugin_names() == std::vector<std::string>{"good"});
+    CHECK_THROWS(std::invalid_argument, mi.load_plugin("good", GOOD_PLUGIN));
+    CHECK_THROWS(std::invalid_argument, mi.load_plugin("", GOOD_PLUGIN));
+    mi.edit_scene([](SceneBuilder& s) { s.add_sphere("other", 1 + 0.5*E_*(3*k_), 0.1); });
+    CHECK(mi.get_text("plugin") == "changed");
+    for (int i = 0; i < 3; i++)
+        mi.trigger_next_simulation_step();
+    mi.remove_plugin("good");
+    CHECK(mi.get_text("plugin") == "stopped after 3");
+    // Again, and twice: each one is another object. A relative path too
+    mi.set_text("plugin", "");
+    mi.load_plugin("good", std::filesystem::relative(GOOD_PLUGIN).string());
+    CHECK(mi.get_text("plugin") == "started");
+    mi.trigger_next_simulation_step();
+    mi.set_text("plugin", "");
+    mi.load_plugin("second", GOOD_PLUGIN);
+    mi.trigger_next_simulation_step();
+    mi.remove_plugin("good");
+    CHECK(mi.get_text("plugin") == "stopped after 2");
+    mi.remove_plugin("second");
+    CHECK(mi.get_text("plugin") == "stopped after 1");
+
+    // Those that cannot be loaded are not added, and the message says why
+    const std::string version = EXPECTED_VERSION;
+    const std::string old = message_of([&]() { mi.load_plugin("old", OLD_PLUGIN); });
+    CHECK(has(old, "1.2.3"));
+    CHECK(has(old, version));
+    CHECK(has(message_of([&]() { mi.load_plugin("a", NOT_A_PLUGIN); }), "is not a plugin"));
+    CHECK(has(message_of([&]() { mi.load_plugin("a", "nothing.so"); }), "There is no file \"nothing.so\""));
+    CHECK(has(message_of([&]() { mi.load_plugin("a", "."); }), "There is no file"));
+    CHECK(has(message_of([&]() { mi.load_plugin("a", "test_scene.xml"); }), "cannot be loaded: "));
+    mi.load_model(scene_with_balls(0));
+    CHECK(message_of([&]() { mi.load_plugin("a", GOOD_PLUGIN); }) == "There are no joints");  // what its start() throws
+    CHECK(mi.get_plugin_names().empty());
+    CHECK(mi.get_recent_plugins().size() == 1);
+
+    // If it is built again while the program runs, the new one is not used without saying it
+    mi.load_model(scene_with_balls(1));
+    add_note(mi);
+    const std::filesystem::path copy = std::filesystem::absolute("copy_of_" + std::filesystem::path(GOOD_PLUGIN).filename().string());
+    std::filesystem::copy_file(GOOD_PLUGIN, copy, std::filesystem::copy_options::overwrite_existing);
+    mi.load_plugin("copy", copy.string());
+    mi.remove_plugin("copy");
+    mi.set_text("plugin", "");
+    std::error_code error;
+    std::filesystem::last_write_time(copy, std::filesystem::last_write_time(copy) + std::chrono::seconds(10), error);
+    if (!error)  // Windows may not let it change
+        CHECK(has(message_of([&]() { mi.load_plugin("copy", copy.string()); }), "Start the program again"));
+    mi.load_plugin("good", GOOD_PLUGIN);  // the simulator ends with it
+#endif
+}
+
+static void recent_plugins()
+{
+#ifdef GOOD_PLUGIN
+    const std::filesystem::path file = std::filesystem::absolute("recent_plugins.txt");
+    std::filesystem::remove(file);
+    const std::string plugin = std::filesystem::absolute(GOOD_PLUGIN).lexically_normal().string();
+    {
+        Simulator mi(HEADLESS);
+        mi.set_file_history(file.string());
+        mi.load_model(scene_with_balls(1));
+        add_note(mi);
+        CHECK(mi.get_recent_plugins().empty());
+        CHECK_THROWS(std::runtime_error, mi.load_plugin("old", OLD_PLUGIN));
+        CHECK(mi.get_recent_plugins().empty());
+        mi.load_plugin("a", GOOD_PLUGIN);
+        CHECK(mi.get_recent_plugins() == std::vector<std::string>{plugin});
+        mi.clear_recent_files();  // others
+    }
+    {
+        Simulator mi(HEADLESS);
+        mi.set_file_history(file.string());
+        CHECK(mi.get_recent_plugins() == std::vector<std::string>{plugin});
+        CHECK(mi.get_recent_files().empty());
+        CHECK(mi.get_plugin_names().empty());  // it is only remembered: nothing runs its code
+        mi.load_model("test_scene.xml");
+        mi.clear_recent_plugins();
+        CHECK(mi.get_recent_plugins().empty());
+        CHECK(mi.get_recent_files().size() == 1);
+    }
+    Simulator mi(HEADLESS);
+    mi.set_file_history(file.string());
+    CHECK(mi.get_recent_plugins().empty());
+#endif
+}
+
 static void plugins_update()
 {
     Simulator mi(HEADLESS);
@@ -2492,6 +2632,23 @@ static void plugins_in_window()
     CHECK(mi.get_joint_names().size() == 2);
     mi.add_plugin("last", last);
     last->on_stop = [](Simulator& sim) { sim.edit_scene([](SceneBuilder& s) { s.remove("ball1"); }); };
+#ifdef GOOD_PLUGIN
+    // From its file, in the editor, which has the menu
+    Simulator editor;
+    editor.set_editor_enabled(true);
+    editor.load_model(scene_with_balls(1));
+    add_note(editor);
+    editor.load_plugin("good", GOOD_PLUGIN);
+    editor.start_simulation();
+    show_for(editor, 0.2);
+    editor.edit_scene([](SceneBuilder& s) { s.add_sphere("other", 1 + 0.5*E_*(3*k_), 0.1); });
+    show_for(editor, 0.2);
+    CHECK(editor.get_text("plugin") == "changed");
+    editor.remove_plugin("good");
+    CHECK(editor.get_text("plugin").rfind("stopped after ", 0) == 0);
+    editor.load_plugin("good", GOOD_PLUGIN);
+    show_for(editor, 0.1);
+#endif
     CHECK(glfw_errors == 0);
 }
 
@@ -2731,6 +2888,7 @@ static void plugin_before_step_refuses_the_main_thread()
         [&]() { mi.redo(); },
         [&]() { mi.add_plugin("other", std::make_shared<Plugin>()); },
         [&]() { mi.remove_plugin("plugin"); },
+        [&]() { mi.load_plugin("other", "other.so"); },
         [&]() { mi.start_simulation(); },
         [&]() { mi.stop_simulation(); },
         [&]() { mi.trigger_next_simulation_step(); },
@@ -12739,6 +12897,7 @@ static void open_file_in_window()
     // With changes that are not saved, it asks first
     mi.edit_scene([](SceneBuilder& s) { s.add_box("box", 1 + 0.5*E_*k_, {0.1, 0.1, 0.1}); });
     mi.open_file(other);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the window draws before the next should_close_window()
     show_for(mi, 0.5);
     CHECK(has(mi, "opened") && !has(mi, "other"));
 
@@ -13360,6 +13519,8 @@ int main(int argc, char** argv)
         {"plugins_that_fail", plugins_that_fail},
         {"plugins_update", plugins_update},
         {"plugins_in_window", plugins_in_window},
+        {"load_plugins", load_plugins},
+        {"recent_plugins", recent_plugins},
         {"plugin_with_a_thread", plugin_with_a_thread},
         {"plugin_before_step", plugin_before_step},
         {"plugin_before_step_in_real_time", plugin_before_step_in_real_time},

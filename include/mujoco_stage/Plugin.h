@@ -80,3 +80,34 @@ public:
 };
 
 }
+
+/// @cond INTERNAL
+#ifdef _WIN32
+#define MUJOCO_STAGE_PLUGIN_EXPORT extern "C" __declspec(dllexport)
+#else
+#define MUJOCO_STAGE_PLUGIN_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
+// What must be the same in a plugin and in the library that loads it. MUJOCO_STAGE_VERSION comes with the target of CMake
+#if defined(_MSC_VER) && defined(_DEBUG)
+#define MUJOCO_STAGE_PLUGIN_BUILD MUJOCO_STAGE_VERSION " (Debug)"
+#else
+#define MUJOCO_STAGE_PLUGIN_BUILD MUJOCO_STAGE_VERSION
+#endif
+/// @endcond
+
+/**
+ * @brief Write it once in the code of a plugin that is a library, outside of any namespace, so that Simulator::load_plugin()
+ *        and the menu Plugins of the editor can load it
+ * @param Class The plugin, with a constructor without arguments.
+ *
+ * The library is a MODULE of CMake that links mujoco_stage::mujoco_stage. Build it again for each version of mujoco_stage.
+ *
+ * @code
+ * MUJOCO_STAGE_PLUGIN(my_project::MyDriver)
+ * @endcode
+ */
+#define MUJOCO_STAGE_PLUGIN(Class)                                                                              \
+    MUJOCO_STAGE_PLUGIN_EXPORT const char* mujoco_stage_plugin_build();                                          \
+    MUJOCO_STAGE_PLUGIN_EXPORT mujoco_stage::Plugin* mujoco_stage_create_plugin();                               \
+    MUJOCO_STAGE_PLUGIN_EXPORT const char* mujoco_stage_plugin_build() { return MUJOCO_STAGE_PLUGIN_BUILD; }     \
+    MUJOCO_STAGE_PLUGIN_EXPORT mujoco_stage::Plugin* mujoco_stage_create_plugin() { return new Class(); }

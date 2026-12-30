@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "Logo.h"
 #include "OpenUrl.h"
 #include "Placement.h"
+#include "PluginFile.h"
 #include "SaveFolder.h"
 #include "SceneBuilderImpl.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
@@ -384,7 +385,7 @@ bool is_image(const std::filesystem::path& file)
 template <typename Action>
 bool is_shown(const Action& action, const std::filesystem::path& file)
 {
-    return action == Action::LIBRARY_FOLDER ? false : action == Action::TEXTURE ? is_image(file) : action == Action::ADD_MESH ? is_mesh(file)
+    return action == Action::LIBRARY_FOLDER ? false : action == Action::PLUGIN ? is_plugin_file(file) : action == Action::TEXTURE ? is_image(file) : action == Action::ADD_MESH ? is_mesh(file)
            : action == Action::OPEN ? can_open(file) : is_model(file);
 }
 
@@ -2458,6 +2459,69 @@ void MujocoGui::_recent_menu()
     ImGui::EndMenu();
 }
 
+void MujocoGui::_load_plugin(const std::string& file)
+{
+    _call([this, file](Simulator& sim) {
+        const std::string name = plugin_name(file);
+        sim.load_plugin(name, file);
+        show_message("Loaded the plugin " + name, file, false);
+    }, "The plugin was not loaded");
+}
+
+/**
+ * @brief _plugins_menu is the menu of the plugins: those that are loaded, with a mark, and those that were loaded before. A
+ *        click loads or removes them.
+ */
+void MujocoGui::_plugins_menu()
+{
+    if (ImGui::IsWindowAppearing())
+    {
+        recent_plugins_ = file_history_.recent_plugins();
+        std::erase_if(recent_plugins_, [](const std::string& file) {
+            std::error_code error;
+            return !std::filesystem::exists(file, error);
+        });
+    }
+    if (ImGui::MenuItem("Load plugin..."))
+        _open_file_dialog(FileRequest::Action::PLUGIN,
+                          recent_plugins_.empty() ? "" : std::filesystem::path(recent_plugins_.front()).parent_path().string(), "");
+    ImGui::SetItemTooltip("A plugin runs its code in this program: load only those that you trust");
+    ImGui::Separator();
+    const std::vector<LoadedPlugin> loaded = _document().plugins;
+    for (const LoadedPlugin& plugin : loaded)
+    {
+        ImGui::PushID(plugin.name.c_str());
+        const std::string where = plugin.file.empty() ? "Of this program"
+                                                      : short_folder(std::filesystem::path(plugin.file).parent_path().string());
+        if (ImGui::MenuItem(plugin.name.c_str(), where.c_str(), true, !plugin.file.empty()))
+            _call([name = plugin.name](Simulator& sim) { sim.remove_plugin(name); }, "The plugin was not removed");
+        if (!plugin.file.empty())
+            ImGui::SetItemTooltip("%s\nClick to stop it and remove it", plugin.file.c_str());
+        ImGui::PopID();
+    }
+    bool has_others = false;
+    for (const std::string& file : recent_plugins_)
+    {
+        if (std::any_of(loaded.begin(), loaded.end(), [&](const LoadedPlugin& plugin) { return plugin.file == file; }))
+            continue;
+        has_others = true;
+        ImGui::PushID(file.c_str());
+        if (ImGui::MenuItem(plugin_name(file).c_str(), short_folder(std::filesystem::path(file).parent_path().string()).c_str()))
+            _load_plugin(file);
+        ImGui::SetItemTooltip("%s\nClick to load it", file.c_str());
+        ImGui::PopID();
+    }
+    if (loaded.empty() && !has_others)
+        ImGui::TextDisabled("There are no plugins");
+    if (has_others)
+    {
+        ImGui::Separator();
+        if (ImGui::MenuItem("Clear the list"))
+            _call([](Simulator& sim) { sim.clear_recent_plugins(); }, "The list was not cleared");
+        ImGui::SetItemTooltip("Those that are loaded stay");
+    }
+}
+
 void MujocoGui::_file_shortcuts(const Frame& frame)
 {
     const ImGuiIO& io = ImGui::GetIO();
@@ -2770,7 +2834,7 @@ void MujocoGui::_file_windows(const Frame& frame)
 
 namespace
 {
-enum class FileIcon { FOLDER, MODEL, RECORDING, IMAGE, RECENT, HOME, PROGRAM, FAVORITE };
+enum class FileIcon { FOLDER, MODEL, RECORDING, IMAGE, RECENT, HOME, PROGRAM, FAVORITE, PLUGIN };
 
 /**
  * @brief draw_file_icon draws an icon in a square, as those of the Scene panel (the font has no icons).
@@ -2825,6 +2889,12 @@ void draw_file_icon(const FileIcon& icon, const ImVec2& corner, const float& siz
         draw->AddLine(at(-0.08f, 0), at(-0.24f, 0.14f), gray, line);
         draw->AddLine(at(0.02f, 0.16f), at(0.24f, 0.16f), gray, line);
         break;
+    case FileIcon::PLUGIN:  // a plug
+        draw->AddRectFilled(at(-0.2f, -0.42f), at(-0.08f, -0.12f), gray);
+        draw->AddRectFilled(at(0.08f, -0.42f), at(0.2f, -0.12f), gray);
+        draw->AddRectFilled(at(-0.32f, -0.14f), at(0.32f, 0.16f), gray, 0.1f * size);
+        draw->AddLine(at(0, 0.14f), at(0, 0.44f), gray, 1.5f * line);
+        break;
     case FileIcon::FAVORITE:
         draw_star(c, 0.46f * size, ImGui::GetColorU32(color(SELECTION)), true);
         break;
@@ -2834,7 +2904,7 @@ void draw_file_icon(const FileIcon& icon, const ImVec2& corner, const float& siz
 FileIcon icon_of(const std::string& file)
 {
     const std::filesystem::path path(file);
-    return is_image(path) ? FileIcon::IMAGE : is_model(path) || is_mesh(path) ? FileIcon::MODEL : FileIcon::RECORDING;
+    return is_plugin_file(path) ? FileIcon::PLUGIN : is_image(path) ? FileIcon::IMAGE : is_model(path) || is_mesh(path) ? FileIcon::MODEL : FileIcon::RECORDING;
 }
 
 std::string size_text(const std::uintmax_t& size)
@@ -2963,7 +3033,7 @@ bool MujocoGui::_read_recent()
     namespace fs = std::filesystem;
     FileDialog& dialog = file_dialog_;
     std::vector<FileDialog::Entry> entries;
-    for (const std::string& file : file_history_.recent())
+    for (const std::string& file : dialog.action == FileRequest::Action::PLUGIN ? file_history_.recent_plugins() : file_history_.recent())
     {
         std::error_code error;
         const fs::path path(file);
@@ -3286,7 +3356,8 @@ const MujocoGui::FileDialog::Entry* MujocoGui::_file_table(const float& height)
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::TextDisabled("%s", dialog.search[0] ? "Nothing has that name"
-                                  : dialog.action == FileRequest::Action::LIBRARY_FOLDER ? "No folders" : "No folders nor models");
+                                  : dialog.action == FileRequest::Action::LIBRARY_FOLDER ? "No folders"
+                                  : dialog.action == FileRequest::Action::PLUGIN ? "No folders nor plugins" : "No folders nor models");
     }
     ImGui::EndTable();
     return opened;
@@ -3369,8 +3440,9 @@ void MujocoGui::_file_dialog()
     const bool adding = dialog.action == Action::ADD || adding_mesh;
     const bool choosing_image = dialog.action == Action::TEXTURE;
     const bool choosing_folder = dialog.action == Action::LIBRARY_FOLDER;
+    const bool choosing_plugin = dialog.action == Action::PLUGIN;
     const char* title = saving ? "Save the model" : adding_mesh ? "Add a mesh" : adding ? "Add a robot or a model"
-                        : choosing_image ? "Choose an image" : choosing_folder ? "Add a folder to the library"
+                        : choosing_image ? "Choose an image" : choosing_folder ? "Add a folder to the library" : choosing_plugin ? "Load a plugin"
                         : "Open a model or a recording";
     if (std::exchange(dialog.open_popup, false))
         ImGui::OpenPopup(title);
@@ -3481,6 +3553,7 @@ void MujocoGui::_file_dialog()
                                                                    : adding_mesh ? "Meshes (.stl, .obj, .msh)"
                                                                    : adding ? "MuJoCo models (.xml)"
                                                                    : choosing_image ? "Images (.png)"
+                                                                   : choosing_plugin ? ("Plugins (" + plugin_extensions() + ")").c_str()
                                                                             : "MuJoCo models (.xml) and recordings (.mjrec)");
 
     const ImVec2 button_size(7 * em, 0);
@@ -3500,7 +3573,7 @@ void MujocoGui::_file_dialog()
     ImGui::BeginDisabled(saving ? dialog.name[0] == 0 : !choosing_folder && selected == dialog.entries.end());
     ImGui::PushStyleColor(ImGuiCol_Button, color(ACCENT, 0.55f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color(ACCENT, 0.75f));
-    if (ImGui::Button(choosing_folder ? "Add folder" : adding ? "Add..." : !saving ? "Open" : (dialog.replace.empty() ? "Save" : "Replace"), button_size))
+    if (ImGui::Button(choosing_folder ? "Add folder" : adding ? "Add..." : choosing_plugin ? "Load" : !saving ? "Open" : (dialog.replace.empty() ? "Save" : "Replace"), button_size))
     {
         if (saving)
             accept = true;
@@ -3611,7 +3684,7 @@ void MujocoGui::_file_dialog()
         }
         else
         {
-            if (path.extension().empty())
+            if (path.extension().empty() && !choosing_plugin)
                 path += choosing_image ? ".png" : ".xml";
             const bool exists = fs::exists(path, error);
             if (!saving && !exists)
@@ -3630,6 +3703,8 @@ void MujocoGui::_file_dialog()
                     texture_edit_.file = path.string();
                     _request_edit(texture_edit_);
                 }
+                else if (choosing_plugin)
+                    _load_plugin(path.string());
                 else
                     _request_file(dialog.action, path.string());
                 dialog.action = Action::NONE;
@@ -3903,6 +3978,12 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (ImGui::MenuItem("Save the replay as .csv", nullptr, false, frame.replay.active && !frame.capture_busy))
             _request_capture(CaptureRequest::Action::EXPORT_REPLAY);
         ImGui::SetItemTooltip("The joints, the sensors and the signals of the program at each step, in the folder captures");
+        ImGui::EndMenu();
+    }
+
+    if (_document().editor && ImGui::BeginMenu("Plugins"))
+    {
+        _plugins_menu();
         ImGui::EndMenu();
     }
 

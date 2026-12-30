@@ -312,6 +312,7 @@ window does the same as the function in each frame.
 | Camera menu, mouse, navigation gizmo and its buttons | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |
+| Plugins menu (editor) | `load_plugin()`, `remove_plugin()`, `get_recent_plugins()`, `clear_recent_plugins()` |
 | View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |
 | Messages | `log_message()`, `get_messages()`, `clear_messages()` |
@@ -394,7 +395,10 @@ file is saved. **New folder...** makes one in the folder that the dialog shows, 
 | Ctrl+Shift+N | Make a folder, when saving |
 | Esc | Clear the search, or close the dialog |
 
-`mujoco_stage_editor` keeps the recent files, the favorites and the folders of the library for the next time, in
+The **Plugins** menu loads [plugins](plugins.md#plugins-in-a-library), which add something to the editor, e.g., the connection to the driver of a
+robot. They run their code in the editor: load only those that you trust.
+
+`mujoco_stage_editor` keeps the recent files, the recent plugins, the favorites and the folders of the library for the next time, in
 `~/.config/mujoco_stage_editor/files.txt` (Linux). Your own programs write nothing, unless they call `sim.set_file_history(file)`.
 
 How bright a light is depends on its color, and the lights add up. **Intensity**, in the Properties panel of a light, makes its

@@ -28,6 +28,18 @@ target_include_directories(test_interface PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}"
                            RECORDINGS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/recordings")
 
+# The plugins of the tests of load_plugin(), which needs the shared library
+if(BUILD_SHARED_LIBS)
+    foreach(plugin IN ITEMS good_plugin old_plugin not_a_plugin)
+        add_library(${plugin} MODULE plugins/${plugin}.cpp)
+        set_target_properties(${plugin} PROPERTIES CXX_STANDARD 17)
+        target_link_libraries(${plugin} PRIVATE mujoco_stage::mujoco_stage)
+        add_dependencies(test_interface ${plugin})
+        string(TOUPPER ${plugin} PLUGIN_FILE)
+        target_compile_definitions(test_interface PRIVATE ${PLUGIN_FILE}="$<TARGET_FILE:${plugin}>")
+    endforeach()
+endif()
+
 # Embeds tests/models/embedded, to test mujoco_stage_embed_model (MUJOCO_STAGE_BUILD_ROBOTS includes it)
 mujoco_stage_embed_model(test_interface
     FUNCTION  embedded_test_scene
@@ -120,6 +132,8 @@ set(TESTS
     plugins_that_fail
     plugins_update
     plugins_in_window
+    load_plugins
+    recent_plugins
     plugin_with_a_thread
     plugin_before_step
     plugin_before_step_in_real_time

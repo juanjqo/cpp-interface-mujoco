@@ -98,6 +98,7 @@ add_library(${PROJECT_NAME}
     src/FitView.cpp
     src/Particles.cpp
     src/Placement.cpp
+    src/PluginFile.cpp
     src/PluginList.cpp
     src/Preview.cpp
     src/Recording.cpp
@@ -135,7 +136,12 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 # get_version(), the title of the window and the About window of the GUI
-target_compile_definitions(${PROJECT_NAME} PRIVATE MUJOCO_STAGE_VERSION="${PROJECT_VERSION}")
+# Also of the plugins (Plugin.h), which must be built with the same version that loads them
+target_compile_definitions(${PROJECT_NAME} PUBLIC MUJOCO_STAGE_VERSION="${PROJECT_VERSION}")
+target_link_libraries(${PROJECT_NAME} PRIVATE ${CMAKE_DL_LIBS})  # load_plugin()
+if(NOT BUILD_SHARED_LIBS)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE MUJOCO_STAGE_IS_STATIC)
+endif()
 # The recordings (.mjrec) say which version wrote them, and its commit
 set(MUJOCO_STAGE_COMMIT_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_custom_target(mujoco_stage_commit

@@ -107,6 +107,8 @@ The documentation of each class and method, with all its details, is at
 | `get_harness_names()` / `get_harness(body)` / `set_harness(body, harness)` | The bodies with a [harness](simulation.md) / all the values of one / change them |
 | `set_weld_enabled(name, flag)` / `is_weld_enabled(name)` / `get_weld_names()` | Hold the bodies of a weld as they are now, or release them / whether they are held / names of the welds |
 | `add_plugin(name, plugin)` / `remove_plugin(name)` / `get_plugin_names()` | Add an object that adds something to the simulator, e.g., the connection to a robot driver, or a controller that runs before each step (see [Plugins](plugins.md)) / stop it and remove it / names of the plugins |
+| `load_plugin(name, file)` | Load a plugin from its own library and add it (see [Plugins in a library](plugins.md#plugins-in-a-library)). It runs the code of that file |
+| `get_recent_plugins()` / `clear_recent_plugins()` | The files of the plugins that were loaded last / forget them |
 | `set_view_mode(mode)` / `get_view_mode()` | How the window draws the scene: `WIREFRAME`, `NORMAL`, `DYNAMIC`, `COLLISION` or `REALISTIC` (see [View modes](visualization.md#view-modes)) / the current mode, also if it was chosen in the GUI |
 | `set_view_option(option, flag)` / `get_view_option(option)` | Show or hide shadows, joints, contact points, lights, ... (see [What is shown](visualization.md#what-is-shown)) / whether it is shown |
 | `set_view_frames(frames)`, `set_view_labels(labels)`, `set_view_group(type, group, flag)`, and their `get_` | The elements whose frames are drawn / whose names are written / the groups of geometries, sites and joints that are shown |

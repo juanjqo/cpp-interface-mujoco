@@ -20,6 +20,7 @@ const std::string RECENT = "recent ";      // the beginning of the lines of the 
 const std::string FAVORITE = "favorite ";
 const std::string LIBRARY = "library ";
 const std::string TIP = "tip ";
+const std::string PLUGIN = "plugin ";
 const std::string NO_ASSISTANT = "assistant off";  // all the line
 }  // namespace
 
@@ -41,23 +42,43 @@ void FileHistory::set_file(const std::string& file)
 
 void FileHistory::add_recent(const std::string& file)
 {
+    _add_recent(recent_, file);
+}
+
+void FileHistory::add_recent_plugin(const std::string& file)
+{
+    _add_recent(plugins_, file);
+}
+
+void FileHistory::_add_recent(std::vector<std::string>& files, const std::string& file)
+{
     const std::string path = absolute_path(file);
     if (path.find('\n') != std::string::npos)
         return;  // the file has one per line
     std::lock_guard<std::mutex> lock(mutex_);
     _read();
-    std::erase(recent_, path);
-    recent_.insert(recent_.begin(), path);
-    if (recent_.size() > MAX_RECENT)
-        recent_.resize(MAX_RECENT);
+    std::erase(files, path);
+    files.insert(files.begin(), path);
+    if (files.size() > MAX_RECENT)
+        files.resize(MAX_RECENT);
     _write();
 }
 
 void FileHistory::clear_recent()
 {
+    _clear(recent_);
+}
+
+void FileHistory::clear_recent_plugins()
+{
+    _clear(plugins_);
+}
+
+void FileHistory::_clear(std::vector<std::string>& files)
+{
     std::lock_guard<std::mutex> lock(mutex_);
     _read();
-    recent_.clear();
+    files.clear();
     _write();
 }
 
@@ -90,6 +111,12 @@ std::vector<std::string> FileHistory::recent() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     return recent_;
+}
+
+std::vector<std::string> FileHistory::recent_plugins() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return plugins_;
 }
 
 std::vector<std::string> FileHistory::favorites() const
@@ -145,6 +172,7 @@ void FileHistory::_read()
     if (!in)
         return;
     recent_.clear();
+    plugins_.clear();
     favorites_.clear();
     library_.clear();
     tips_.clear();
@@ -153,6 +181,8 @@ void FileHistory::_read()
     {
         if (line.rfind(RECENT, 0) == 0 && recent_.size() < MAX_RECENT)
             recent_.push_back(line.substr(RECENT.size()));
+        else if (line.rfind(PLUGIN, 0) == 0 && plugins_.size() < MAX_RECENT)
+            plugins_.push_back(line.substr(PLUGIN.size()));
         else if (line.rfind(FAVORITE, 0) == 0)
             favorites_.push_back(line.substr(FAVORITE.size()));
         else if (line.rfind(LIBRARY, 0) == 0)
@@ -176,6 +206,8 @@ void FileHistory::_write() const
     std::ofstream out(unfinished, std::ios::binary);
     for (const std::string& file : recent_)
         out << RECENT << file << "\n";
+    for (const std::string& file : plugins_)
+        out << PLUGIN << file << "\n";
     for (const std::string& folder : favorites_)
         out << FAVORITE << folder << "\n";
     for (const std::string& folder : library_)

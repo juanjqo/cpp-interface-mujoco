@@ -260,6 +260,11 @@ public:
     /**
      * @brief What the File menu shows about the model. The main thread sets it.
      */
+    struct LoadedPlugin
+    {
+        std::string name;
+        std::string file;  // empty: the program added it
+    };
     struct Document
     {
         std::string file;       // its path; empty if it is not from a file
@@ -268,6 +273,7 @@ public:
         bool editor = false;    // the window can also open other models, and edit all of this one
         std::string undo, redo;  // the changes that can be undone and redone now (empty: none)
         std::string recording = {};  // the last one of the simulation made in this window (empty: none)
+        std::vector<LoadedPlugin> plugins = {};
     };
 
     /**
@@ -275,8 +281,9 @@ public:
      */
     struct FileRequest
     {
-        // The last four: only of the dialog, for what is added to the scene, the image of an object, and a folder of the library
-        enum class Action { NONE, NEW, OPEN, SAVE, QUIT, ADD, ADD_MESH, TEXTURE, LIBRARY_FOLDER };
+        // The last five: only of the dialog, for what is added to the scene, the image of an object, a folder of the library, and
+        // a plugin
+        enum class Action { NONE, NEW, OPEN, SAVE, QUIT, ADD, ADD_MESH, TEXTURE, LIBRARY_FOLDER, PLUGIN };
         Action action = Action::NONE;
         std::string file;  // OPEN, SAVE
     };
@@ -947,6 +954,9 @@ private:
     void _save(const Frame& frame, const bool& as);
     void _open_file_dialog(const FileRequest::Action& action, const std::string& folder, const std::string& name);
     void _recent_menu();
+    void _plugins_menu();
+    void _load_plugin(const std::string& file);
+    std::vector<std::string> recent_plugins_;  // of the menu: those that exist
     void _file_dialog();
     void _new_folder(const bool& open, std::optional<std::string>& go_to);
     std::string _folder_bar(const float& width);
