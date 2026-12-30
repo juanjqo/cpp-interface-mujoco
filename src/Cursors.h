@@ -49,7 +49,8 @@ std::vector<unsigned char> cursor_image(const int& size, const Shape& shape, con
 }
 
 /**
- * @brief A closed hand. Its center is that of the image. See cursor_image().
+ * @brief The hand of a capybara, closed: that of the button that moves the camera (see Icon::CAMERA_MOVE in Gui.cpp), with a thumb and
+ *        three short fingers. Its center is that of the image. See cursor_image().
  */
 inline std::vector<unsigned char> closed_hand_image(const int& size)
 {
@@ -58,25 +59,16 @@ inline std::vector<unsigned char> closed_hand_image(const int& size)
         const double t = std::clamp(((x - x1)*ux + (y - y1)*uy) / (ux*ux + uy*uy), 0.0, 1.0);
         return std::hypot(x - x1 - t*ux, y - y1 - t*uy) - radius;
     };
-    auto rounded_box = [](double x, double y, double left, double top, double right, double bottom, double radius) {
-        const double dx = std::abs(x - (left + right)/2) - (right - left)/2 + radius;
-        const double dy = std::abs(y - (top + bottom)/2) - (bottom - top)/2 + radius;
-        return std::hypot(std::max(dx, 0.0), std::max(dy, 0.0)) + std::min(std::max(dx, dy), 0.0) - radius;
-    };
     auto hand = [&](double x, double y) {
-        y += 1;  // centered
-        double d = rounded_box(x, y, 6.2, 9, 19.6, 18.5, 3.5);          // the palm
-        d = std::min(d, rounded_box(x, y, 8.4, 14, 18.2, 20.6, 1.2));   // the wrist
-        d = std::min(d, capsule(x, y, 8.1, 7.6, 8.1, 12, 1.9));         // the fingers
-        d = std::min(d, capsule(x, y, 11.4, 6.8, 11.4, 12, 1.9));
-        d = std::min(d, capsule(x, y, 14.7, 7.2, 14.7, 12, 1.9));
-        d = std::min(d, capsule(x, y, 17.8, 8.4, 17.8, 12, 1.8));
-        return std::min(d, capsule(x, y, 5.4, 12.2, 8.5, 15.5, 1.8));   // the thumb
+        double d = capsule(x, y, 11.6, 13.2, 14.2, 13.2, 5.2);           // the palm
+        d = std::min(d, capsule(x, y, 11.4, 17.8, 14.4, 17.8, 2.4));     // the wrist
+        d = std::min(d, capsule(x, y, 8.7, 8.2, 9.2, 12, 2.4));          // the fingers, folded
+        d = std::min(d, capsule(x, y, 13, 6.8, 13, 12, 2.5));
+        d = std::min(d, capsule(x, y, 17.2, 8.4, 16.8, 12, 2.3));
+        return std::min(d, capsule(x, y, 5.4, 12.6, 9.5, 15.2, 2.3));    // the thumb
     };
     auto lines = [&](double x, double y) {  // between the fingers
-        y += 1;
-        return std::min({capsule(x, y, 9.75, 7.8, 9.75, 11, 0.4), capsule(x, y, 13.05, 7.4, 13.05, 11, 0.4),
-                         capsule(x, y, 16.3, 8.2, 16.3, 11, 0.4)});
+        return std::min(capsule(x, y, 10.5, 7.8, 10.5, 11, 0.5), capsule(x, y, 15.5, 7.8, 15.5, 11, 0.5));
     };
     return cursor_image(size, hand, lines);
 }
