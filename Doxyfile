@@ -23,7 +23,16 @@ PROJECT_LOGO           = docs/images/logo_small.png
 PROJECT_ICON           = docs/images/logo_small.png
 OUTPUT_DIRECTORY       = build
 HTML_OUTPUT            = site/api
-HTML_EXTRA_STYLESHEET  = docs/doxygen/logo.css
+# The theme, of https://github.com/jothepro/doxygen-awesome-css. docs/build_site.sh adds the scripts to the pages
+HTML_EXTRA_STYLESHEET  = docs/doxygen/doxygen-awesome-css/doxygen-awesome.css \
+                         docs/doxygen/doxygen-awesome-css/doxygen-awesome-sidebar-only.css \
+                         docs/doxygen/doxygen-awesome-css/doxygen-awesome-sidebar-only-darkmode-toggle.css \
+                         docs/doxygen/custom.css
+HTML_EXTRA_FILES       = docs/doxygen/doxygen-awesome-css/doxygen-awesome-darkmode-toggle.js \
+                         docs/doxygen/doxygen-awesome-css/doxygen-awesome-fragment-copy-button.js \
+                         docs/doxygen/doxygen-awesome-css/doxygen-awesome-paragraph-link.js \
+                         docs/doxygen/custom.js
+HTML_COLORSTYLE        = LIGHT
 
 #---------------------------------------------------------------------------
 # Input
@@ -61,6 +70,9 @@ EXTRACT_STATIC         = NO
 GENERATE_HTML          = YES
 GENERATE_LATEX         = NO
 GENERATE_TREEVIEW      = YES
+TREEVIEW_WIDTH         = 335
+DISABLE_INDEX          = NO
+FULL_SIDEBAR           = NO
 SOURCE_BROWSER         = YES
 
 #---------------------------------------------------------------------------
