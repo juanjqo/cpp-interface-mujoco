@@ -25,10 +25,10 @@ class Layers
 public:
     static constexpr const char* DEFAULT = "default";  // that of the elements at first. It always exists
 
-    void add(const std::string& layer)  // if it does not exist
+    bool add(const std::string& layer)  // false if it exists: it stays as it is
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        visible_.try_emplace(layer, true);
+        return visible_.try_emplace(layer, true).second;
     }
     bool exists(const std::string& layer) const
     {
@@ -62,6 +62,12 @@ public:
         for (const auto& [name, visible] : visible_)
             names.push_back(name);
         return names;
+    }
+
+    std::map<std::string, bool> all() const  // and whether each one is shown
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return visible_;
     }
 
 private:

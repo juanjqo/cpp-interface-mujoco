@@ -263,7 +263,8 @@ public:
         LIBRARY,  ///< the objects of SceneBuilder::add_asset() the models of add_library_folder() and the robots of
                   ///< add_library_robot(), with an image. Only an editor shows it at first
         PHYSICS,  ///< the integrator and the timestep of the model. Only an editor has it (see set_editor_enabled())
-        ASSISTANT  ///< Cappy, a capybara over the 3D view that gives tips and explains errors. Only an editor shows it at first
+        ASSISTANT,  ///< Cappy, a capybara over the 3D view that gives tips and explains errors. Only an editor shows it at first
+        LAYERS  ///< the layers of set_layer(), to show and hide them. It is not shown at first
     };
 
     /**
@@ -947,6 +948,7 @@ public:
     // element is in one layer: "default", until set_layer() moves it to another one, which is created if it does not exist
     void set_layer(const LAYER_ELEMENT& type, const std::string& name, const std::string& layer);
     std::string get_layer(const LAYER_ELEMENT& type, const std::string& name) const;
+    void add_layer(const std::string& layer);  // an empty one: it is not necessary before set_layer()
     void set_layer_visible(const std::string& layer, const bool& flag);
     bool is_layer_visible(const std::string& layer) const;
     void remove_layer(const std::string& layer);  // what it has goes to "default"

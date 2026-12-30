@@ -35,6 +35,7 @@ ffmpeg (it is skipped without it).
 #include "Cursors.h"  // internal: those that move and rotate the camera
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
+#include "LayerEdit.h"  // internal: the changes of the Layers panel
 #include "FitView.h"  // internal: from where an object is seen whole
 #include "NearPlane.h"  // internal: from where the view draws the objects
 #include "Placement.h"  // internal: where an object is dropped
@@ -7124,6 +7125,18 @@ static void layers()
     CHECK_THROWS(std::runtime_error, mi.remove_layer("unknown"));
     CHECK_THROWS(std::invalid_argument, mi.remove_layer("default"));
 
+    // An empty one
+    CHECK_THROWS(std::invalid_argument, mi.add_layer(""));
+    CHECK_THROWS(std::invalid_argument, mi.add_layer("default"));
+    mi.add_layer("empty");
+    CHECK_THROWS(std::invalid_argument, mi.add_layer("empty"));
+    CHECK(mi.is_layer_visible("empty") && mi.get_layer_names().size() == 2 + LAYER_ELEMENTS.size());
+    mi.set_layer_visible("empty", false);
+    mi.set_layer(LAYER::ZONE, "a", "empty");
+    CHECK(!mi.is_layer_visible("empty"));  // it stays as it was
+    mi.set_layer(LAYER::ZONE, "a", "layer 4");
+    mi.remove_layer("empty");
+
     // Without its layer, an element goes to the default one
     for (std::size_t i = 0; i < LAYER_ELEMENTS.size(); i++)
     {
@@ -7229,6 +7242,143 @@ static void layers()
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     other.join();
+}
+
+// The changes of the Layers panel, which are undone and redone
+static void layer_changes()
+{
+    using Names = std::vector<std::string>;
+    using Action = LayerEdit::Action;
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_of_layers().build());
+    add_one_of_each(mi, "a");
+    mi.add_arrow("b", "top", TRAIL::SITE, 0.3*k_);
+    auto elements = [&mi]() {
+        LayerChange::Elements list;
+        for (const LAYER& type : LAYER_ELEMENTS)
+            list.push_back({type, "a", mi.get_layer(type, "a")});
+        for (const std::string& name : mi.get_arrow_names())
+            if (name != "a")
+                list.push_back({LAYER::ARROW, name, mi.get_layer(LAYER::ARROW, name)});
+        return list;
+    };
+    // What there is: the layers, whether they are shown, and what they have
+    auto state = [&]() {
+        std::string text;
+        for (const std::string& layer : mi.get_layer_names())
+            text += layer + (mi.is_layer_visible(layer) ? " shown\n" : " hidden\n");
+        for (const LayerElement& e : elements())
+            text += e.name + " " + e.layer + "\n";
+        return text;
+    };
+
+    // All the changes, undone and redone twice
+    const std::vector<LayerEdit> edits = {
+        {Action::ADD, "constraints"},
+        {Action::MOVE, "constraints", LAYER::ZONE, "a"},
+        {Action::MOVE, "constraints", LAYER::ARROW, "a"},
+        {Action::HIDE, "constraints"},
+        {Action::MOVE, "new", LAYER::ARROW, "a"},  // it creates the layer
+        {Action::MOVE, "new", LAYER::REFERENCE_FRAME, "a"},
+        {Action::REMOVE, "constraints"},           // it is hidden
+        {Action::REMOVE, "new"},
+        {Action::ADD, "empty"},
+        {Action::HIDE, "empty"},
+        {Action::REMOVE, "empty"},                 // without elements
+        {Action::HIDE, "default"},
+        {Action::SHOW, "default"}};
+    std::vector<LayerChange> changes;
+    std::vector<std::string> states = {state()};
+    for (const LayerEdit& edit : edits)
+    {
+        changes.emplace_back(edit).run(mi, elements());
+        states.push_back(state());
+        CHECK(states.back() != states[states.size() - 2]);
+    }
+    for (int repetition = 0; repetition < 2; repetition++)
+    {
+        for (std::size_t i = changes.size(); i-- > 0;)
+        {
+            changes[i].undo(mi, elements());
+            CHECK(state() == states[i]);
+        }
+        for (std::size_t i = 0; i < changes.size(); i++)
+        {
+            changes[i].redo(mi, elements());
+            CHECK(state() == states[i + 1]);
+        }
+    }
+    CHECK(changes[1].label() == "move a to the layer constraints" && changes[3].label() == "hide the layer constraints");
+    CHECK(LayerChange({Action::MOVE, "x", LAYER::TRAJECTORY, "gui:body:box", "box"}).label() == "move box to the layer x");
+
+    // What is not possible the first time
+    CHECK_THROWS(std::invalid_argument, LayerChange({Action::ADD, "default"}).run(mi, elements()));
+    CHECK_THROWS(std::runtime_error, LayerChange({Action::REMOVE, "unknown"}).run(mi, elements()));
+    CHECK_THROWS(std::runtime_error, LayerChange({Action::HIDE, "unknown"}).run(mi, elements()));
+    CHECK_THROWS(std::runtime_error, LayerChange({Action::MOVE, "x", LAYER::ZONE, "unknown"}).run(mi, elements()));
+    CHECK(mi.get_layer_names() == Names{"default"});
+
+    // The program removes or moves the elements and the layers meanwhile: nothing fails, and what it did stays
+    LayerChange move({Action::MOVE, "x", LAYER::ARROW, "b"});
+    move.run(mi, elements());
+    mi.set_layer(LAYER::ARROW, "b", "of the program");
+    mi.set_layer(LAYER::ZONE, "a", "x");
+    move.undo(mi, elements());
+    CHECK(mi.get_layer(LAYER::ARROW, "b") == "of the program" && mi.get_layer(LAYER::ZONE, "a") == "x");
+    move.redo(mi, elements());
+    CHECK(mi.get_layer(LAYER::ARROW, "b") == "x");
+    LayerChange remove({Action::REMOVE, "x"});
+    remove.run(mi, elements());
+    mi.remove_arrow("b");
+    remove.undo(mi, elements());
+    CHECK(mi.get_layer(LAYER::ZONE, "a") == "x");
+    move.undo(mi, elements());
+    move.redo(mi, elements());
+    CHECK(mi.get_layer(LAYER::ZONE, "a") == "x");
+    LayerChange hide({Action::HIDE, "x"});
+    hide.run(mi, elements());
+    mi.remove_layer("x");
+    hide.undo(mi, elements());
+    hide.redo(mi, elements());
+    remove.redo(mi, elements());
+    CHECK((mi.get_layer_names() == Names{"default", "of the program"}));
+}
+
+// The panel, while what it shows changes
+static void layers_panel_in_window()
+{
+    using PANEL = Simulator::PANEL;
+    if (!Simulator::is_gui_available())
+        return;
+    glfwSetErrorCallback(count_glfw_error);
+    Simulator mi;
+    mi.load_model(scene_of_layers().build());
+    CHECK(!mi.is_panel_visible(PANEL::LAYERS));
+    mi.set_panel_visible(PANEL::LAYERS, true);
+    CHECK(mi.is_panel_visible(PANEL::LAYERS));
+    show_for(mi, 0.1);  // nothing is drawn yet
+    add_one_of_each(mi, "a");
+    for (int i = 0; i < 1000; i++)
+        mi.add_arrow(std::to_string(i), "top", TRAIL::SITE, 0.001*i*k_);
+    mi.start_simulation();
+    for (int k = 0; k < 20; k++)
+    {
+        const std::string layer = "layer " + std::to_string(k % 3);
+        for (const LAYER& type : LAYER_ELEMENTS)
+            mi.set_layer(type, "a", layer);
+        mi.set_layer_visible(layer, k % 2);
+        show_for(mi, 0.02);
+        if (k % 5 == 4)
+            mi.remove_layer(layer);
+    }
+    CHECK(!mi.undo());  // only what the user changes can be undone
+    mi.set_panel_visible(PANEL::LAYERS, false);
+    show_for(mi, 0.05);
+    mi.set_panel_visible(PANEL::LAYERS, true);
+    mi.reset_panels();
+    CHECK(!mi.is_panel_visible(PANEL::LAYERS));
+    show_for(mi, 0.05);
+    CHECK(glfw_errors == 0);
 }
 
 // All the elements, also the frames and the trajectories, which the cameras do not have
@@ -11404,7 +11554,9 @@ int main(int argc, char** argv)
         {"texts", texts},
         {"zones", zones},
         {"layers", layers},
+        {"layer_changes", layer_changes},
         {"layers_in_window", layers_in_window},
+        {"layers_panel_in_window", layers_panel_in_window},
         {"ghosts", ghosts},
         {"point_clouds", point_clouds},
         {"orthographic_camera_depth", orthographic_camera_depth},

@@ -1029,6 +1029,20 @@ void Particles::empty_layer(const std::string& layer)
     empty(clouds_);
 }
 
+void Particles::for_each_in_layers(const std::function<void(const Simulator::LAYER_ELEMENT&, const std::string&, const std::string&, bool)>& function)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto all = [&function](const Simulator::LAYER_ELEMENT& type, const auto& elements) {
+        for (const auto& [name, element] : elements)
+            function(type, name, element.layer, element.enabled);
+    };
+    all(Simulator::LAYER_ELEMENT::ARROW, arrows_);
+    all(Simulator::LAYER_ELEMENT::TEXT, texts_);
+    all(Simulator::LAYER_ELEMENT::ZONE, zones_);
+    all(Simulator::LAYER_ELEMENT::GHOST, ghosts_);
+    all(Simulator::LAYER_ELEMENT::POINT_CLOUD, clouds_);
+}
+
 /**
  * @brief add_tongues makes the tongues of a flame at a time. They come out one after another, always the same ones, rise and vanish.
  * @param velocity That of its source: the flame is left behind.

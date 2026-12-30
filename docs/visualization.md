@@ -443,6 +443,8 @@ sim.set_layer_visible("constraints", false);  // hides the three of them
 sim.remove_layer("constraints");              // they go back to the layer "default"
 ```
 
+In the window, **View > Layers** opens a [panel](gui.md#layers) to do it with the mouse.
+
 - The elements that can be in a layer are the reference frames, the trajectories and trails, the arrows, the texts, the zones, the
   ghosts and the point clouds. The type is needed because, e.g., a zone and an arrow can have the same name.
 - Each element is in **one layer**. At first, it is `default`, which always exists.

@@ -611,6 +611,7 @@ public:
         ValueChange value;                   // is_value
         MujocoGui::SceneEdit undo, redo;     // otherwise. undo is not used if there is a scene
         std::shared_ptr<SceneBuilder::Impl::ObjectValues> object;  // before a change of its properties
+        std::shared_ptr<LayerChange> layers;  // it does not change the scene, and the file does not have it
         SpecPtr scene;                       // before the change
         double scene_size = 0;               // bytes, about
         NamedState state;                    // before the change, for what it deleted
@@ -2734,7 +2735,7 @@ public:
                                              _gui_trajectories(), _gui_effects(particles_.smokes()), _gui_effects(particles_.flames()),
                                              _gui_effects(particles_.lasers()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
                                              _gui_annotations(particles_.zones()), _gui_annotations(particles_.ghosts()),
-                                             _gui_annotations(particles_.clouds()), _is_recording(),
+                                             _gui_annotations(particles_.clouds()), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
@@ -3661,6 +3662,34 @@ public:
         return trajectories;
     }
 
+    // Everything that is in the layers
+    std::vector<LayerElement> _layer_elements()
+    {
+        std::vector<LayerElement> elements;
+        {
+            std::lock_guard<std::mutex> lock(reference_frames_mutex_);
+            for (const auto& [name, frame] : reference_frames_)
+                elements.push_back({LAYER_ELEMENT::REFERENCE_FRAME, name, frame.layer, true});
+        }
+        {
+            std::lock_guard<std::mutex> lock(trajectories_mutex_);
+            for (const auto& [name, t] : trajectories_)
+                elements.push_back({LAYER_ELEMENT::TRAJECTORY, name, t.layer, !t.hidden});
+        }
+        particles_.for_each_in_layers([&elements](const LAYER_ELEMENT& type, const std::string& name, const std::string& layer, bool shown) {
+            elements.push_back({type, name, layer, shown});
+        });
+        return elements;
+    }
+
+    // Of the Layers panel. The caller must hold viewer_mutex_.
+    MujocoGui::LayerList _gui_layers()
+    {
+        if (!gui_->panel(PANEL::LAYERS))
+            return {};
+        return {layers_.all(), _layer_elements()};
+    }
+
     // The arrows, the texts, the zones, the ghosts or the point clouds
     template<typename T>
     static std::vector<MujocoGui::Effect> _gui_annotations(const std::map<std::string, T>& annotations)
@@ -4514,6 +4543,11 @@ public:
             entry.undo.integrator = _integrator();
             _set_integrator(edit.integrator, false);
             return entry;
+        case Action::CHANGE_LAYERS:
+            entry.layers = std::make_shared<LayerChange>(edit.layers);
+            entry.label = entry.layers->label();
+            entry.layers->run(*interface_, _layer_elements());
+            return entry;
         case Action::SET_TIMESTEP:
             entry.label = "change the timestep";
             entry.undo.timestep = m_->opt.timestep;
@@ -4907,7 +4941,9 @@ public:
     {
         history_.resize(history_position_);
         entry.previous_revision = revision_;
-        entry.revision = revision_ = ++last_revision_;
+        if (!entry.layers)
+            revision_ = ++last_revision_;
+        entry.revision = revision_;
         history_.push_back(std::move(entry));
         // The oldest ones are forgotten when there are too many, or their copies of the scene are too large
         double size = 0;
@@ -4970,6 +5006,8 @@ public:
         HistoryEntry& entry = history_[undo ? history_position_ - 1 : history_position_];
         if (entry.is_value)
             _set_values(entry.value, undo);
+        else if (entry.layers)
+            undo ? entry.layers->undo(*interface_, _layer_elements()) : entry.layers->redo(*interface_, _layer_elements());
         else if (undo && entry.scene)
             _restore_scene(entry);
         else if (undo && entry.object)
@@ -11494,6 +11532,19 @@ std::string Simulator::get_layer(const LAYER_ELEMENT& type, const std::string& n
     std::string layer;
     impl_->_change_layer(type, name, error_msg_layout_ + "get_layer", [&layer](const std::string& current) { layer = current; });
     return layer;
+}
+
+/**
+ * @brief Add an empty layer. It is not necessary before set_layer(), which creates it.
+ * @throws std::invalid_argument if the name is empty or already used.
+ */
+void Simulator::add_layer(const std::string& layer)
+{
+    const std::string function_name = error_msg_layout_ + "add_layer";
+    if (layer.empty())
+        throw std::invalid_argument(function_name + ". The name of the layer cannot be empty.");
+    if (!impl_->layers_.add(layer))
+        throw std::invalid_argument(function_name + ". The layer \"" + layer + "\" already exists.");
 }
 
 /**

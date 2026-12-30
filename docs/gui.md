@@ -23,7 +23,7 @@ contact forces, frames, labels, groups, ...). The **Profiler** shows what takes 
 constraints and iterations of the [solver](https://mujoco.readthedocs.io/en/stable/computation/index.html#constraint-solver). It measures the physics, not the program. **Plots** draws joints, sensors and signals
 of the program (see [Plots](#plots)). **Messages** lists what happened (see [Messages](#messages)). **Library** has
 the objects that can be added, with their images (see [Library](#library)). An editor also has **Physics**, with the integrator and the
-timestep of the model (see [Editor](#editor)). The panels can be moved, docked elsewhere
+timestep of the model (see [Editor](#editor)). **Layers** (View menu) shows or hides many drawn elements at once (see [Layers](#layers)). The panels can be moved, docked elsewhere
 and closed (View menu). **View > Camera windows** shows the images of a camera in a floating window (see
 [Cameras](sensors_and_cameras.md#cameras)). The menu bar has the simulation controls (also reset to a keyframe), the camera (free, following
 a body, or a camera of the model) and the version and license of the library (Help > About mujoco_stage), and
@@ -222,6 +222,26 @@ default) or as a quaternion. The **Joints** panel has a slider per hinge and sli
 the joint as `set_joint_positions()` does, holds it there while dragged, and then its actuator (and the program) move
 it again.
 
+## Layers
+
+![The Layers panel, with the layers constraints, which is hidden, and default, and the elements of each one](images/layers.jpg)
+
+**View > Layers** opens a panel with the [layers](visualization.md#layers) and what each one has: the reference frames, the
+trails and trajectories, the arrows, the texts, the zones, the ghosts and the point clouds, of the program or added in the window.
+
+- The **eye** of a layer hides everything in it, or shows it again. What is gray is not seen.
+- **Drag** an element to another layer to move it, or use its menu (right click), which also moves it to a new layer.
+- **New layer...** adds an empty one, and the menu of a layer (right click) removes it. What it has goes to the layer `default`.
+
+All these changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). They do not change the scene, so they are not saved with it, and
+the editor does not ask to save them. The changes that the program makes cannot be undone.
+
+From the code, after `load_model()`:
+
+```cpp
+sim.set_panel_visible(Simulator::PANEL::LAYERS, true);
+```
+
 ## Controls of the simulation
 
 Play/pause, step and reset (also with Space, Right and Backspace) act as `start_simulation()`/`stop_simulation()`,
@@ -266,6 +286,7 @@ window does the same as the function in each frame.
 | Zones | `set_zone_visible()` |
 | Ghosts | `set_ghost_visible()` |
 | Point clouds | `set_point_cloud_visible()` |
+| Layers panel | `set_layer()`, `set_layer_visible()`, `add_layer()`, `remove_layer()` |
 | Camera menu, mouse and navigation gizmo | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |

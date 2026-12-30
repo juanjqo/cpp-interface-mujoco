@@ -26,6 +26,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "mujoco_stage/SceneBuilder.h"
 #include "ElementValues.h"
 #include "FileHistory.h"
+#include "LayerEdit.h"
 #include "LibraryFolder.h"
 #include "Messages.h"
 #include "RobotLibrary.h"
@@ -157,6 +158,15 @@ public:
     };
 
     /**
+     * @brief What the Layers panel shows. It is empty if the panel is not shown.
+     */
+    struct LayerList
+    {
+        std::map<std::string, bool> layers;  // and whether each one is shown
+        std::vector<LayerElement> elements;
+    };
+
+    /**
      * @brief What the viewer thread gives the GUI to draw a frame. The caller holds the viewer lock,
      *        which protects m (its structure), opt, scn and cam. The GUI only shows them: to change something, it calls
      *        the methods of Simulator (see Call), or while it is dragged, it gives it to the viewer thread
@@ -199,6 +209,7 @@ public:
         const std::vector<Effect>& zones;
         const std::vector<Effect>& ghosts;
         const std::vector<Effect>& clouds;
+        const LayerList& layers;
         bool recording;      // the window is being recorded
         bool capture_busy;   // a screenshot or a video is being started or written
         bool screenshot;     // this frame is a screenshot
@@ -335,7 +346,7 @@ public:
     struct SceneEdit
     {
         enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, ADD_MODEL, ADD_ASSET,
-                            SET_INTEGRATOR, SET_TIMESTEP };
+                            SET_INTEGRATOR, SET_TIMESTEP, CHANGE_LAYERS };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
         mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_BODY: an object with physics, or mjOBJ_GEOM: the floor
@@ -388,6 +399,7 @@ public:
         // SET_INTEGRATOR and SET_TIMESTEP: as Simulator::set_integrator() and set_timestep(), but they can be undone
         SceneBuilder::INTEGRATOR integrator = SceneBuilder::INTEGRATOR::IMPLICITFAST;
         double timestep = 0;
+        LayerEdit layers;  // CHANGE_LAYERS
     };
 
     /**
@@ -748,6 +760,17 @@ private:
     bool show_visualization_ = true;
     bool show_profiler_ = true;
     bool show_physics_ = false;
+    bool show_layers_ = false;
+    int layers_frames_ = 0;  // since it was opened, up to those in which it is put in front of the panels with which it shares its place
+    // The popup of the Layers panel that asks for the name of a new layer
+    struct NewLayer
+    {
+        bool open = false;  // in the next frame
+        char name[128] = "";
+        std::optional<LayerElement> element;  // which goes to it
+    };
+    NewLayer new_layer_;
+    std::optional<LayerElement> dragged_element_;  // the last one that was dragged in the Layers panel
     std::optional<double> edited_timestep_;  // in ms, while it is edited in the Physics panel
     bool show_about_ = false;
 
@@ -980,6 +1003,10 @@ private:
     void _update_profiler(const State& state);
     void _profiler_panel(const Frame& frame);
     void _physics_panel(const Frame& frame);
+    void _layers_panel(const Frame& frame);
+    void _layer_row(const LayerList& list, const LayerElement& element, const bool& visible);
+    void _new_layer_popup(const LayerList& list);
+    void _edit_layers(const LayerEdit::Action& action, const std::string& layer, const LayerElement* element = nullptr);
     void _joint_plot_menu(const mjModel* m, const int& joint);
     void _plots_panel(const Frame& frame);
     void _messages_panel();

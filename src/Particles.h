@@ -325,6 +325,8 @@ public:
     bool set_layer(const Simulator::LAYER_ELEMENT& type, const std::string& name, const std::string& layer);  // false if it does not exist
     bool get_layer(const Simulator::LAYER_ELEMENT& type, const std::string& name, std::string& layer);
     void empty_layer(const std::string& layer);  // what it has goes to the default one
+    // Calls a function with the type, the name, the layer and enabled of each one
+    void for_each_in_layers(const std::function<void(const Simulator::LAYER_ELEMENT&, const std::string&, const std::string&, bool)>& function);
 
     struct BodyPose
     {

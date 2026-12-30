@@ -433,7 +433,7 @@ constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
     {"Meters", 1}, {"Centimeters", 0.01}, {"Millimeters", 0.001}, {"Inches", 0.0254}};
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
-                  BACK, FORWARD, UP, STAR, STAR_ON, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC };
+                  BACK, FORWARD, UP, STAR, STAR_ON, EYE, EYE_CLOSED, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
 
@@ -594,6 +594,23 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
     case Icon::STAR_ON:
         draw_star(c, 1.2f * r, ImGui::GetColorU32(color(SELECTION)), true);
         break;
+    case Icon::EYE:
+    case Icon::EYE_CLOSED:
+    {
+        const float t = std::max(1.0f, 0.16f * r);
+        const ImVec2 corner(1.3f * r, 0);
+        const ImU32 eye = icon == Icon::EYE ? col : ImGui::GetColorU32(ImGuiCol_TextDisabled);
+        draw->AddBezierQuadratic(c - corner, c + ImVec2(0, 1.5f * r), c + corner, eye, t);
+        if (icon == Icon::EYE)
+        {
+            draw->AddBezierQuadratic(c - corner, c - ImVec2(0, 1.5f * r), c + corner, eye, t);
+            draw->AddCircleFilled(c, 0.38f * r, eye);
+        }
+        else  // its eyelashes
+            for (const float x : {-0.75f, 0.0f, 0.75f})
+                draw->AddLine(c + ImVec2(x * r, (0.75f - 0.45f * x * x) * r), c + ImVec2(1.3f * x * r, (1.25f - 0.45f * x * x) * r), eye, t);
+        break;
+    }
     case Icon::VIEW_WIREFRAME:  // a globe
     {
         const float t = std::max(1.0f, 0.16f * r);
@@ -1474,6 +1491,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _visualization_panel(frame);
     _profiler_panel(frame);
     _physics_panel(frame);
+    _layers_panel(frame);
     _plots_panel(frame);
     _messages_panel();
     _library_panel(frame);
@@ -1646,6 +1664,7 @@ bool& MujocoGui::panel(const Simulator::PANEL& panel)
     case PANEL::LIBRARY:       return show_library_;
     case PANEL::PHYSICS:       return show_physics_;
     case PANEL::ASSISTANT:     return show_assistant_;
+    case PANEL::LAYERS:        return show_layers_;
     case PANEL::NAVIGATION_GIZMO: break;
     }
     return show_navigation_;
@@ -1656,6 +1675,8 @@ void MujocoGui::reset_panels()
     show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = show_profiler_ = true;
     show_messages_ = true;
     show_library_ = show_physics_ = editor_panels_;
+    show_layers_ = false;
+    layers_frames_ = 0;
     library_in_front_ = false;
     reset_layout_ = true;
     camera_windows_moved_ = true;
@@ -2177,6 +2198,7 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
     const ImGuiID right_bottom = ImGui::DockBuilderSplitNode(right_top, ImGuiDir_Down, 0.50f, nullptr, &right_top);
     ImGui::DockBuilderDockWindow("Scene", left_top);
     ImGui::DockBuilderDockWindow("Visualization", left_bottom);
+    ImGui::DockBuilderDockWindow("Layers", left_bottom);
     ImGui::DockBuilderDockWindow("Properties", right_top);
     ImGui::DockBuilderDockWindow("Joints", left_top);
     ImGui::DockBuilderDockWindow("Sensors", left_top);
@@ -3669,6 +3691,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::MenuItem("Joints", nullptr, &show_joints_);
         ImGui::MenuItem("Sensors", nullptr, &show_sensors_);
         ImGui::MenuItem("Visualization", nullptr, &show_visualization_);
+        ImGui::MenuItem("Layers", nullptr, &show_layers_);
         ImGui::MenuItem("Profiler", nullptr, &show_profiler_);
         if (is_editor_)
             ImGui::MenuItem("Physics", nullptr, &show_physics_);
@@ -7022,6 +7045,217 @@ void MujocoGui::_profiler_chart(const float& height, const double& mean)
         ImGui::EndTooltip();
     }
     draw->PopClipRect();
+}
+
+namespace
+{
+constexpr const char* LAYER_ELEMENT_PAYLOAD = "LAYER_ELEMENT";  // of what is dragged to a layer
+
+const char* layer_element_kind(const Simulator::LAYER_ELEMENT& type)
+{
+    using LAYER_ELEMENT = Simulator::LAYER_ELEMENT;
+    switch (type)
+    {
+    case LAYER_ELEMENT::REFERENCE_FRAME: return "Frame";
+    case LAYER_ELEMENT::TRAJECTORY:      return "Trajectory";
+    case LAYER_ELEMENT::ARROW:           return "Arrow";
+    case LAYER_ELEMENT::TEXT:            return "Text";
+    case LAYER_ELEMENT::ZONE:            return "Zone";
+    case LAYER_ELEMENT::GHOST:           return "Ghost";
+    case LAYER_ELEMENT::POINT_CLOUD:     break;
+    }
+    return "Points";
+}
+
+// Its name, without what the trails of the GUI have before that of their body or site
+std::string layer_element_label(const LayerElement& element)
+{
+    if (element.type == Simulator::LAYER_ELEMENT::TRAJECTORY)
+        for (const bool of_site : {false, true})
+            if (const std::string start = gui_trail_name(of_site, ""); element.name.starts_with(start))
+                return element.name.substr(start.size());
+    return element.name;
+}
+}  // namespace
+
+void MujocoGui::_edit_layers(const LayerEdit::Action& action, const std::string& layer, const LayerElement* element)
+{
+    SceneEdit edit;
+    edit.action = SceneEdit::Action::CHANGE_LAYERS;
+    edit.layers.action = action;
+    edit.layers.layer = layer;
+    if (element)
+    {
+        edit.layers.type = element->type;
+        edit.layers.name = element->name;
+        edit.layers.label = layer_element_label(*element);
+    }
+    _request_edit(edit);
+}
+
+/**
+ * @brief _layers_panel lists the layers and what each one has, to hide them and to move their elements to another one.
+ */
+void MujocoGui::_layers_panel(const Frame& frame)
+{
+    if (!show_layers_)
+    {
+        layers_frames_ = 0;
+        return;
+    }
+    // In the first frame, another panel can ask for the same, and the panels do not have their places yet
+    if (layers_frames_ < 3)
+    {
+        layers_frames_++;
+        ImGui::SetNextWindowFocus();
+    }
+    if (ImGui::Begin("Layers", &show_layers_, ImGuiWindowFlags_NoFocusOnAppearing))
+    {
+        using Action = LayerEdit::Action;
+        const LayerList& list = frame.layers;
+        if (ImGui::Button("New layer..."))
+        {
+            new_layer_ = NewLayer();
+            new_layer_.open = true;
+        }
+        _new_layer_popup(list);
+        std::map<std::string, std::vector<const LayerElement*>> elements;
+        for (const LayerElement& element : list.elements)
+            elements[element.layer].push_back(&element);
+
+        for (const auto& [layer, visible] : list.layers)
+        {
+            const std::vector<const LayerElement*>& members = elements[layer];
+            ImGui::PushID(layer.c_str());
+            if (icon_button("##eye", visible ? Icon::EYE : Icon::EYE_CLOSED, visible ? "Hide the layer" : "Show the layer"))
+                _edit_layers(visible ? Action::HIDE : Action::SHOW, layer);
+            ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+            if (!visible)
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            const bool open = ImGui::TreeNodeEx("##layer", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding
+                                                               | (members.empty() ? ImGuiTreeNodeFlags_Leaf : 0),
+                                                "%s (%zu)", layer.c_str(), members.size());
+            if (!visible)
+                ImGui::PopStyleColor();
+            const bool is_default = layer == Layers::DEFAULT;
+            ImGui::SetItemTooltip("%s", is_default ? "Where everything is until it is moved to another layer"
+                                                   : "Drag here what goes to this layer. Right click: remove it");
+            if (ImGui::BeginDragDropTarget())
+            {
+                if (ImGui::AcceptDragDropPayload(LAYER_ELEMENT_PAYLOAD) && dragged_element_ && dragged_element_->layer != layer)
+                    _edit_layers(Action::MOVE, layer, &*dragged_element_);
+                ImGui::EndDragDropTarget();
+            }
+            if (!is_default && ImGui::BeginPopupContextItem("##layer_menu"))
+            {
+                if (ImGui::MenuItem("Remove"))
+                    _edit_layers(Action::REMOVE, layer);
+                ImGui::SetItemTooltip("What it has goes to the layer \"%s\"", Layers::DEFAULT);
+                ImGui::EndPopup();
+            }
+            if (open)
+            {
+                // Below the name of the layer. Only those that are seen: there can be thousands
+                const float indent = ICON_BUTTON_WIDTH * ImGui::GetFrameHeight();
+                ImGui::Indent(indent);
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(members.size()));
+                while (clipper.Step())
+                    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+                        _layer_row(list, *members[static_cast<std::size_t>(i)], visible);
+                ImGui::Unindent(indent);
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
+        }
+        if (list.elements.empty())
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("The reference frames, trails, arrows, texts, zones, ghosts and point clouds are listed here.");
+            ImGui::PopStyleColor();
+        }
+    }
+    ImGui::End();
+}
+
+// An element in its layer
+void MujocoGui::_layer_row(const LayerList& list, const LayerElement& element, const bool& visible)
+{
+    const std::string label = layer_element_label(element);
+    ImGui::PushID(static_cast<int>(element.type));
+    ImGui::PushID(element.name.c_str());
+    ImGui::Selectable("##element");
+    // Its texts are drawn over it. They are cut at the side of the panel
+    const ImU32 disabled = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const ImVec2 position = ImGui::GetItemRectMin() + ImVec2(0.5f * ImGui::GetStyle().ItemSpacing.x, 0.5f * ImGui::GetStyle().ItemSpacing.y);
+    ImGui::GetWindowDrawList()->AddText(position, disabled, layer_element_kind(element.type));
+    ImGui::GetWindowDrawList()->AddText(position + ImVec2(5.5f * ImGui::GetFontSize(), 0),
+                                        visible && element.shown ? ImGui::GetColorU32(ImGuiCol_Text) : disabled, label.c_str());
+    if (!element.shown)
+        ImGui::SetItemTooltip("It is hidden on its own (Visualization panel).\nDrag it to another layer, or right click");
+    else
+        ImGui::SetItemTooltip("Drag it to another layer, or right click");
+    if (ImGui::BeginDragDropSource())
+    {
+        dragged_element_ = element;
+        ImGui::SetDragDropPayload(LAYER_ELEMENT_PAYLOAD, nullptr, 0);
+        ImGui::TextUnformatted(label.c_str());
+        ImGui::EndDragDropSource();
+    }
+    if (ImGui::BeginPopupContextItem("##element_menu"))
+    {
+        if (ImGui::BeginMenu("Move to"))
+        {
+            for (const auto& [layer, layer_visible] : list.layers)
+            {
+                ImGui::PushID(layer.c_str());
+                if (ImGui::MenuItem(layer.c_str(), nullptr, layer == element.layer) && layer != element.layer)
+                    _edit_layers(LayerEdit::Action::MOVE, layer, &element);
+                ImGui::PopID();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("New layer..."))
+            {
+                new_layer_ = NewLayer();
+                new_layer_.open = true;
+                new_layer_.element = element;
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    ImGui::PopID();
+}
+
+void MujocoGui::_new_layer_popup(const LayerList& list)
+{
+    if (std::exchange(new_layer_.open, false))
+        ImGui::OpenPopup("##new_layer");
+    if (!ImGui::BeginPopup("##new_layer"))
+        return;
+    ImGui::TextUnformatted("Name of the layer");
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(12 * ImGui::GetFontSize());
+    bool create = ImGui::InputText("##name", new_layer_.name, sizeof(new_layer_.name), ImGuiInputTextFlags_EnterReturnsTrue);
+    const std::string name = new_layer_.name;
+    const bool exists = list.layers.count(name) > 0;
+    ImGui::SameLine();
+    ImGui::BeginDisabled(name.empty() || exists);
+    create = ImGui::Button("Create") || create;
+    ImGui::EndDisabled();
+    if (exists)
+        ImGui::TextDisabled("There is already one");
+    if (create && !name.empty() && !exists)
+    {
+        if (new_layer_.element)
+            _edit_layers(LayerEdit::Action::MOVE, name, &*new_layer_.element);
+        else
+            _edit_layers(LayerEdit::Action::ADD, name);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 /**
