@@ -660,21 +660,18 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         draw->AddLine(lens + ImVec2(0.65f * r, 0.65f * r), c + ImVec2(1.05f * r, 1.05f * r), col, 2 * t);
         break;
     }
-    case Icon::CAMERA_MOVE:  // an open hand
+    case Icon::CAMERA_MOVE:  // the hand of a capybara, as that of Cappy: a thumb and three short fingers. With the wrist, it is not a footprint
     {
-        const float t = 0.36f * r;
-        auto finger = [&](const float& x, const float& y, const float& tip_x, const float& tip_y) {
-            draw->AddLine(c + ImVec2(x * r, y * r), c + ImVec2(tip_x * r, tip_y * r), col, t);
-            draw->AddCircleFilled(c + ImVec2(tip_x * r, tip_y * r), 0.5f * t, col);
+        auto finger = [&](const float& x, const float& y, const float& tip_x, const float& tip_y, const float& radius) {
+            draw->AddLine(c + ImVec2(x * r, y * r), c + ImVec2(tip_x * r, tip_y * r), col, 2 * radius * r);
+            draw->AddCircleFilled(c + ImVec2(tip_x * r, tip_y * r), radius * r, col);
         };
-        finger(-0.42f, 0.2f, -0.62f, -0.6f);
-        finger(-0.12f, 0.2f, -0.18f, -1.0f);
-        finger(0.24f, 0.2f, 0.28f, -0.95f);
-        finger(0.52f, 0.3f, 0.72f, -0.55f);
-        finger(-0.35f, 0.75f, -1.05f, 0.12f);  // the thumb
-        const ImVec2 palm[6] = {c + ImVec2(-0.62f * r, 0.0f), c + ImVec2(0.7f * r, 0.0f), c + ImVec2(0.68f * r, 0.6f * r),
-                                c + ImVec2(0.4f * r, 1.15f * r), c + ImVec2(-0.25f * r, 1.15f * r), c + ImVec2(-0.6f * r, 0.7f * r)};
-        draw->AddConvexPolyFilled(palm, 6, col);
+        finger(-0.3f, 0.55f, -1.0f, 0.1f, 0.27f);  // the thumb
+        finger(-0.3f, 0.1f, -0.5f, -0.68f, 0.27f);
+        finger(0.1f, 0.0f, 0.12f, -0.9f, 0.28f);
+        finger(0.5f, 0.15f, 0.74f, -0.6f, 0.26f);
+        draw->AddEllipseFilled(c + ImVec2(0.08f * r, 0.4f * r), ImVec2(0.76f * r, 0.6f * r), col);
+        draw->AddRectFilled(c + ImVec2(-0.34f * r, 0.5f * r), c + ImVec2(0.5f * r, 1.2f * r), col, 0.2f * r);
         break;
     }
     case Icon::CAMERA_ROTATE:  // two curved arrows around a point, as the cursor
@@ -687,7 +684,7 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
             draw->PathArcTo(c, 0.95f * r, half + IM_PI * 1.08f, end, 16);
             draw->PathStroke(col, t);
             const ImVec2 out(std::cos(end), std::sin(end)), along(-out.y, out.x), tip = c + out * (0.95f * r);
-            draw->AddTriangleFilled(tip + along * (0.55f * r), tip + out * (0.42f * r), tip - out * (0.42f * r), col);
+            draw->AddTriangleFilled(tip + along * (0.55f * r), tip - out * (0.42f * r), tip + out * (0.42f * r), col);
         }
         break;
     }
