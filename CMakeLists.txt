@@ -98,6 +98,7 @@ add_library(${PROJECT_NAME}
     src/FitView.cpp
     src/Particles.cpp
     src/Placement.cpp
+    src/PluginList.cpp
     src/Preview.cpp
     src/Recording.cpp
     src/Signals.cpp

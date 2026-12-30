@@ -22,6 +22,7 @@ window_screenshots, window_recording, size_of_the_frames_in_window, plots_in_win
 ffmpeg (it is skipped without it).
 */
 
+#include "mujoco_stage/Plugin.h"
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/GenericDifferentialRobot.h"
@@ -2195,6 +2196,380 @@ static void robot_used_in_threads_while_loading()
     CHECK(errors == 0);
     CHECK(loads > 20);
     CHECK(loops > 20);
+}
+
+// A plugin that writes what it is told, with the number of joints of the model at that time
+class NotedPlugin : public Plugin
+{
+public:
+    NotedPlugin(const std::string& name, std::string& notes) : name_(name), notes_(notes) {}
+    void start(Simulator& sim) override { _note("start", sim); }
+    void stop(Simulator& sim) override { _note("stop", sim); }
+    void before_model_change(Simulator& sim) override { _note("before", sim); }
+    void model_changed(Simulator& sim) override { _note("changed", sim); }
+private:
+    void _note(const std::string& what, Simulator& sim)
+    {
+        notes_ += name_ + ":" + what + std::to_string(sim.get_joint_names().size()) + " ";
+    }
+    const std::string name_;
+    std::string& notes_;
+};
+
+// A plugin made of functions
+class FunctionPlugin : public Plugin
+{
+public:
+    using Function = std::function<void(Simulator&)>;
+    Function on_start, on_stop, on_before_change, on_change, on_update;
+    void start(Simulator& sim) override { _call(on_start, sim); }
+    void stop(Simulator& sim) override { _call(on_stop, sim); }
+    void before_model_change(Simulator& sim) override { _call(on_before_change, sim); }
+    void model_changed(Simulator& sim) override { _call(on_change, sim); }
+    void update(Simulator& sim) override { _call(on_update, sim); }
+private:
+    static void _call(const Function& function, Simulator& sim)
+    {
+        if (function)
+            function(sim);
+    }
+};
+
+static Model scene_with_balls(const int& balls)
+{
+    SceneBuilder builder;
+    builder.add_floor();
+    for (int i = 0; i < balls; i++)
+        builder.add_sphere("ball" + std::to_string(i), 1 + 0.5*E_*(i*i_ + k_), 0.1, SceneBuilder::BODY::FREE);
+    return builder.build();
+}
+
+static void plugins_start_and_stop()
+{
+    std::string notes;
+    const auto a = std::make_shared<NotedPlugin>("a", notes);
+    const auto b = std::make_shared<NotedPlugin>("b", notes);
+    {
+        Simulator mi(HEADLESS);
+        CHECK(mi.get_plugin_names().empty());
+        CHECK_THROWS(std::runtime_error, mi.add_plugin("a", a));  // there is no model
+        CHECK_THROWS(std::runtime_error, mi.remove_plugin("a"));
+        mi.load_model(scene_with_balls(1));
+        mi.add_plugin("a", a);
+        mi.add_plugin("b", b);
+        CHECK(notes == "a:start1 b:start1 ");
+        CHECK((mi.get_plugin_names() == std::vector<std::string>{"a", "b"}));
+        CHECK_THROWS(std::invalid_argument, mi.add_plugin("a", std::make_shared<Plugin>()));
+        CHECK_THROWS(std::invalid_argument, mi.add_plugin("", std::make_shared<Plugin>()));
+        CHECK_THROWS(std::invalid_argument, mi.add_plugin("c", nullptr));
+
+        // It is not added if it cannot start
+        const auto bad = std::make_shared<FunctionPlugin>();
+        int stops = 0;
+        bad->on_start = [](Simulator&) { throw std::out_of_range("no robot"); };
+        bad->on_stop = [&](Simulator&) { stops++; };
+        CHECK_THROWS(std::out_of_range, mi.add_plugin("bad", bad));
+        CHECK(mi.get_plugin_names().size() == 2);
+        CHECK(stops == 0);
+
+        notes.clear();
+        mi.remove_plugin("a");
+        CHECK(notes == "a:stop1 ");
+        CHECK(a.use_count() == 1);
+        CHECK_THROWS(std::runtime_error, mi.remove_plugin("a"));
+        mi.add_plugin("a", a);  // again
+        notes.clear();
+    }
+    CHECK(notes == "a:stop1 b:stop1 ");  // the last one first
+    CHECK(b.use_count() == 1);
+}
+
+static void plugins_know_that_the_model_changes()
+{
+    std::string notes;
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_balls(1));
+    mi.add_plugin("a", std::make_shared<NotedPlugin>("a", notes));
+    mi.add_plugin("b", std::make_shared<NotedPlugin>("b", notes));
+    auto told = [&](const std::string& expected) {
+        const bool same = notes == expected;
+        if (!same)
+            std::cerr << "They were told: " << notes << std::endl;
+        notes.clear();
+        return same;
+    };
+    CHECK(told("a:start1 b:start1 "));
+    for (const bool running : {false, true})
+    {
+        if (running)
+            mi.start_simulation();
+        mi.edit_scene([](SceneBuilder& s) { s.remove("ball0"); });
+        CHECK(told("a:before1 b:before1 a:changed0 b:changed0 "));
+        mi.edit_scene([](SceneBuilder& s) { s.add_sphere("ball0", 1 + 0.5*E_*k_, 0.1, SceneBuilder::BODY::FREE); });
+        CHECK(told("a:before0 b:before0 a:changed1 b:changed1 "));
+    }
+    // Nothing changes
+    CHECK_THROWS(std::exception, mi.edit_scene([](SceneBuilder& s) { s.remove("nothing"); }));
+    CHECK_THROWS(std::exception, mi.load_model("nothing.xml"));
+    mi.set_integrator(SceneBuilder::INTEGRATOR::RK4);
+    mi.reset_simulation();
+    CHECK(told(""));
+
+    // They stay with other models
+    mi.load_model(scene_with_balls(3));
+    CHECK(told("a:before1 b:before1 a:changed3 b:changed3 "));
+    mi.load_model("test_scene.xml");
+    notes.clear();
+    const std::string file = "plugins.mjrec";
+    mi.load_model(scene_with_balls(2));
+    mi.start_state_recording(file);
+    for (int i = 0; i < 5; i++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    mi.load_model(scene_with_balls(0));
+    notes.clear();
+    mi.load_state_recording(file);
+    CHECK(told("a:before0 b:before0 a:changed2 b:changed2 "));
+    CHECK(mi.get_plugin_names().size() == 2);
+    mi.end_replay();
+
+    // The model does not change while they are told of a change
+    int refused = 0;
+    const auto editor = std::make_shared<FunctionPlugin>();
+    editor->on_change = [&](Simulator& sim) {
+        const std::vector<std::function<void()>> calls = {
+            [&]() { sim.edit_scene([](SceneBuilder& s) { s.remove("ball0"); }); },
+            [&]() { sim.load_model(scene_with_balls(1)); },
+            [&]() { sim.load_model("test_scene.xml"); },
+            [&]() { sim.load_state_recording(file); },
+            [&]() { sim.undo(); },
+            [&]() { sim.redo(); },
+            [&]() { sim.add_plugin("c", std::make_shared<Plugin>()); },
+            [&]() { sim.remove_plugin("a"); }};
+        for (const auto& call : calls)
+        {
+            try
+            {
+                call();
+            }
+            catch (const std::runtime_error&)
+            {
+                refused++;
+            }
+        }
+        sim.should_close_window();
+    };
+    editor->on_before_change = editor->on_change;
+    mi.add_plugin("editor", editor);
+    notes.clear();
+    mi.edit_scene([](SceneBuilder& s) { s.remove("ball1"); });
+    CHECK(refused == 16);
+    CHECK(told("a:before2 b:before2 a:changed1 b:changed1 "));
+    CHECK(mi.get_plugin_names().size() == 3);
+}
+
+static void plugins_that_fail()
+{
+    using Function = FunctionPlugin::Function;
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_balls(1));
+    int updates = 0;
+    const auto good = std::make_shared<FunctionPlugin>();
+    good->on_update = [&](Simulator&) { updates++; };
+    int edits = 0;
+    auto change = [&]() {
+        const std::string name = "box" + std::to_string(edits++);
+        mi.edit_scene([&](SceneBuilder& s) { s.add_box(name, 1 + 0.5*E_*(edits*j_), Vector3d(0.1, 0.1, 0.1)); });
+        CHECK(!mi.should_close_window());
+        CHECK(mi.get_body_pose(name).q.size() == 8);
+    };
+    for (Function FunctionPlugin::* method : {&FunctionPlugin::on_before_change, &FunctionPlugin::on_change, &FunctionPlugin::on_update})
+    {
+        const auto bad = std::make_shared<FunctionPlugin>();
+        int calls = 0, stops = 0;
+        (*bad).*method = [&](Simulator&) {
+            calls++;
+            throw std::runtime_error("no connection");
+        };
+        bad->on_stop = [&](Simulator& sim) {
+            stops++;
+            CHECK(sim.get_joint_names().size() == 1);
+        };
+        mi.add_plugin("bad", bad);
+        mi.add_plugin("good", good);
+        mi.clear_messages();
+        updates = 0;
+        change();
+        change();
+        CHECK(calls == 1);
+        CHECK(stops == 1);
+        CHECK(updates == 2);
+        CHECK(mi.get_plugin_names() == std::vector<std::string>{"good"});
+        const auto messages = mi.get_messages();
+        CHECK(messages.size() == 1);
+        CHECK(messages[0].type == Simulator::MESSAGE::WARNING);
+        CHECK(messages[0].text.find("\"bad\"") != std::string::npos);
+        CHECK(messages[0].text.find("no connection") != std::string::npos);
+        mi.remove_plugin("good");
+    }
+    // Also with other types, and when it stops
+    const auto bad = std::make_shared<FunctionPlugin>();
+    bad->on_update = [](Simulator&) { throw 1; };
+    bad->on_stop = [](Simulator&) { throw 2; };
+    mi.add_plugin("bad", bad);
+    mi.should_close_window();
+    CHECK(mi.get_plugin_names().empty());
+    mi.add_plugin("bad", bad);
+    mi.remove_plugin("bad");
+    CHECK(mi.get_plugin_names().empty());
+    mi.add_plugin("bad", bad);  // the simulator ends with it
+}
+
+static void check_plugins_update(Simulator& mi)
+{
+    mi.load_model(scene_with_balls(0));
+    const auto editor = std::make_shared<FunctionPlugin>();
+    int updates = 0, changes = 0;
+    editor->on_update = [&](Simulator& sim) {
+        updates++;
+        CHECK(!sim.should_close_window());  // it does not update them again
+        if (updates == 1)
+            sim.edit_scene([](SceneBuilder& s) { s.add_sphere("ball", 1 + 0.5*E_*k_, 0.1, SceneBuilder::BODY::FREE); });
+        if (updates == 2)
+            sim.load_model(scene_with_balls(3));
+        if (updates == 3)
+        {
+            const auto other = std::make_shared<FunctionPlugin>();
+            other->on_update = [](Simulator& s) { s.remove_plugin("other"); };
+            sim.add_plugin("other", other);
+        }
+        if (updates == 5)
+            sim.remove_plugin("editor");  // itself
+    };
+    editor->on_change = [&](Simulator&) { changes++; };
+    mi.add_plugin("editor", editor);
+    CHECK(updates == 0);
+    CHECK(!mi.should_close_window());
+    CHECK(updates == 1);
+    CHECK(changes == 1);
+    CHECK(mi.get_joint_names().size() == 1);
+    mi.should_close_window();
+    CHECK(updates == 2);
+    CHECK(changes == 2);
+    CHECK(mi.get_joint_names().size() == 3);
+    mi.should_close_window();
+    CHECK((mi.get_plugin_names() == std::vector<std::string>{"editor", "other"}));
+    mi.should_close_window();
+    CHECK(mi.get_plugin_names() == std::vector<std::string>{"editor"});
+    mi.should_close_window();
+    mi.should_close_window();
+    CHECK(updates == 5);
+    CHECK(mi.get_plugin_names().empty());
+}
+
+static void plugins_update()
+{
+    Simulator mi(HEADLESS);
+    check_plugins_update(mi);
+}
+
+static void plugins_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    Simulator mi;
+    check_plugins_update(mi);
+    // The window can be closed before the plugins stop
+    const auto last = std::make_shared<FunctionPlugin>();
+    last->on_stop = [](Simulator& sim) { sim.edit_scene([](SceneBuilder& s) { s.remove("ball0"); }); };
+    mi.add_plugin("last", last);
+    mi.start_simulation();
+    show_for(mi, 0.2);
+    mi.close_window();
+    CHECK(mi.should_close_window());
+    mi.remove_plugin("last");
+    CHECK(mi.get_joint_names().size() == 2);
+    mi.add_plugin("last", last);
+    last->on_stop = [](Simulator& sim) { sim.edit_scene([](SceneBuilder& s) { s.remove("ball1"); }); };
+    CHECK(glfw_errors == 0);
+}
+
+// As a plugin that serves the robots of the scene from its thread, with a mutex to pause it
+class ServerPlugin : public Plugin
+{
+public:
+    std::atomic<long> loops{0};
+    std::atomic<int> errors{0};
+    void start(Simulator& sim) override
+    {
+        joints_ = sim.get_joint_names(true);
+        thread_ = std::thread([this, &sim]() {
+            while (!stop_)
+            {
+                {
+                    const std::lock_guard<std::mutex> lock(pause_);
+                    try
+                    {
+                        sim.set_joint_target_positions(joints_, sim.get_joint_positions(joints_));
+                        loops++;
+                    }
+                    catch (const std::exception&)
+                    {
+                        errors++;
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+        });
+    }
+    void stop(Simulator&) override
+    {
+        stop_ = true;
+        thread_.join();
+    }
+    void before_model_change(Simulator&) override { pause_.lock(); }
+    void model_changed(Simulator& sim) override
+    {
+        joints_ = sim.get_joint_names(true);
+        pause_.unlock();
+    }
+private:
+    std::vector<std::string> joints_;
+    std::mutex pause_;
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+};
+
+// The robot that the plugin uses is removed and added
+static void plugin_with_a_thread()
+{
+    Simulator mi(HEADLESS);
+    const Model model = scene_with_an_arm().build();
+    mi.load_model(model);
+    const auto server = std::make_shared<ServerPlugin>();
+    mi.add_plugin("server", server);
+    mi.start_simulation();
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    int changes = 0;
+    for (; std::chrono::steady_clock::now() < end; changes++)
+    {
+        if (changes % 4 == 3)
+        {
+            mi.load_model(model);
+            mi.start_simulation();
+        }
+        else if (changes % 4 == 1)
+            mi.edit_scene([](SceneBuilder& s) { s.remove("other_base"); });
+        else
+            mi.edit_scene([&](SceneBuilder& s) {
+                s.add_robot(GenericManipulatorRobot::description(), changes % 4 == 0 ? "other_" : "third_", 1 + 0.5*E_*i_);
+            });
+        mi.should_close_window();
+    }
+    CHECK(mi.get_plugin_names().size() == 1);
+    CHECK(server->errors == 0);
+    CHECK(server->loops > 20);
+    CHECK(changes > 20);
+    mi.remove_plugin("server");
 }
 
 static void edit_scene_of_a_model_file()
@@ -12673,6 +13048,12 @@ int main(int argc, char** argv)
         {"edit_scene_while_running", edit_scene_while_running},
         {"robot_used_in_threads_while_editing", robot_used_in_threads_while_editing},
         {"robot_used_in_threads_while_loading", robot_used_in_threads_while_loading},
+        {"plugins_start_and_stop", plugins_start_and_stop},
+        {"plugins_know_that_the_model_changes", plugins_know_that_the_model_changes},
+        {"plugins_that_fail", plugins_that_fail},
+        {"plugins_update", plugins_update},
+        {"plugins_in_window", plugins_in_window},
+        {"plugin_with_a_thread", plugin_with_a_thread},
         {"edit_scene_of_a_model_file", edit_scene_of_a_model_file},
         {"edit_scene_with_window", edit_scene_with_window},
         {"kinematic_body", kinematic_body},

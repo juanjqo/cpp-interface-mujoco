@@ -32,6 +32,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "NearPlane.h"
 #include "Particles.h"
 #include "Placement.h"
+#include "PluginList.h"
 #include "Preview.h"
 #include "Recording.h"
 #include "RobotLibrary.h"
@@ -433,6 +434,7 @@ public:
     FileHistory file_history_;
     RobotLibrary library_robots_;  // of the Library panel
 
+    PluginList plugins_;        // main thread only
     ModelLock model_lock_;      // held by the methods for any thread, and by the changes of the model
     std::mutex physics_mutex_;  // protects d_ and the mutable parts of m_ (site poses)
     std::mutex viewer_mutex_;   // protects cam_, opt_, scn_
@@ -1139,6 +1141,7 @@ public:
         }
         compiled.spec = spec;
         compiled.model = m;
+        const PluginList::Change plugin_change(plugins_, *interface_);
         _set_model(compiled, xml_model);
         memory_files_.clear();
         model_folder_ = std::filesystem::absolute(xml_model).parent_path();
@@ -1160,6 +1163,7 @@ public:
         // The virtual file system is kept with the model: edit_scene() compiles it again
         CompiledModel compiled;
         compile_model(model, compiled);
+        const PluginList::Change plugin_change(plugins_, *interface_);
         _set_model(compiled, model.name);
         memory_files_ = model.assets;
         model_folder_.clear();
@@ -4566,6 +4570,8 @@ public:
     {
         Impl& impl = *this;
         _check_not_replaying("edit_scene");
+        const MessageScope plugin_scope(messages_);
+        std::optional<PluginList::Change> plugin_change;  // it ends when the scene is complete, or as it was
         _end_state_recording("the scene was edited");
         const MessageScope scope(messages_, true);  // it compiles again what was already loaded
         _keep_changes();  // what was moved in the GUI, or with set_initial_pose(), etc., stays where it is
@@ -4651,6 +4657,7 @@ public:
                 throw std::runtime_error(std::string("Bad call in Simulator::edit_scene. Invalid scene: ")
                                          + mjs_getError(check.spec ? check.spec : impl.spec_));
 
+            plugin_change.emplace(plugins_, *interface_);
             const SceneChange change(impl, check.model);
             impl.recompile(*scene.impl_, change.rebuild_gpu_context);
             if (scene.impl_->new_body_types_)
@@ -5337,6 +5344,8 @@ public:
         mjModel* model = mj_compile(entry.scene.get(), vfs_.get());
         if (!model)
             throw std::runtime_error(std::string("Invalid scene: ") + mjs_getError(entry.scene.get()));
+        const MessageScope scope(messages_);
+        const PluginList::Change plugin_change(plugins_, *interface_);
         {
             // What comes back also has the layer that it had
             std::vector<std::pair<std::string, std::string>> layers;
@@ -7209,6 +7218,7 @@ public:
         const bool same_model = model_loaded_ && m_->nnames == compiled.model->nnames
                                 && std::equal(m_->names, m_->names + m_->nnames, compiled.model->names);
         const std::string tracked = camera_tracking_body_;
+        const PluginList::Change plugin_change(plugins_, *interface_);
         _set_model(compiled, model.name, same_model);
         if (same_model)
             camera_tracking_body_ = tracked;
@@ -8969,7 +8979,11 @@ Simulator::Simulator(const DISPLAY& display,
 }
 
 // Defined here, where Impl is a complete type (required by std::unique_ptr<Impl>)
-Simulator::~Simulator() = default;
+Simulator::~Simulator()
+{
+    const MessageScope scope(impl_->messages_);
+    impl_->plugins_.remove_all(*this);  // while they can use it
+}
 
 void Simulator::_check_model() const
 {
@@ -8991,6 +9005,7 @@ void Simulator::_check_model() const
  */
 void Simulator::load_model(const std::string &xml_model)
 {
+    impl_->plugins_.check_model_can_change("load_model");
     impl_->load_model(xml_model);
     impl_->file_history_.add_recent(xml_model);
 }
@@ -9009,6 +9024,7 @@ void Simulator::load_model(const std::string &xml_model)
  */
 void Simulator::load_model(const Model& model)
 {
+    impl_->plugins_.check_model_can_change("load_model");
     impl_->load_model(model);
 }
 
@@ -9198,14 +9214,20 @@ double Simulator::get_real_time_factor() const
  * It also processes the window events (mouse, resize, close), which GLFW only allows in the main
  * thread, so call it regularly from the main thread, e.g., as the condition of the main loop.
  * Otherwise the window keeps being drawn but does not respond.
+ *
+ * It updates the plugins too (see add_plugin()), also in HEADLESS mode.
  */
 bool Simulator::should_close_window() const
 {
     _check_model();
-    if (!impl_->window_)
-        return false;
-    impl_->poll_events();
-    return glfwWindowShouldClose(impl_->window_);
+    // A plugin that calls it only asks: what the window does could change the model again
+    if (!impl_->plugins_.is_updating() && !impl_->plugins_.is_notifying())
+    {
+        impl_->poll_events();
+        const MessageScope scope(impl_->messages_);
+        impl_->plugins_.update(*impl_->interface_);
+    }
+    return impl_->window_ && glfwWindowShouldClose(impl_->window_);
 }
 
 /**
@@ -12853,6 +12875,7 @@ bool Simulator::is_state_recording() const
  */
 void Simulator::load_state_recording(const std::string& file)
 {
+    impl_->plugins_.check_model_can_change("load_state_recording");
     impl_->_load_state_recording(file);
     impl_->file_history_.add_recent(file);
 }
@@ -14319,6 +14342,7 @@ std::string Simulator::get_selected_body() const
 void Simulator::edit_scene(const std::function<void(SceneBuilder&)>& edit)
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("edit_scene");
     impl_->_edit_scene(edit);
 #ifdef MUJOCO_STAGE_HAS_GUI
     impl_->_forget_history();  // undoing what was changed in the window before would undo this too
@@ -14336,6 +14360,7 @@ void Simulator::edit_scene(const std::function<void(SceneBuilder&)>& edit)
 bool Simulator::undo()
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("undo");
 #ifdef MUJOCO_STAGE_HAS_GUI
     return impl_->_step_history(true);
 #else
@@ -14351,6 +14376,7 @@ bool Simulator::undo()
 bool Simulator::redo()
 {
     _check_model();
+    impl_->plugins_.check_model_can_change("redo");
 #ifdef MUJOCO_STAGE_HAS_GUI
     return impl_->_step_history(false);
 #else
@@ -14383,6 +14409,66 @@ void Simulator::save_model(const std::string& file)
 {
     _check_model();
     impl_->_save_model(file);
+}
+
+/**
+ * @brief Add a plugin, an object of a class derived from Plugin (in Plugin.h), and start it
+ * @param name To tell it from the others, e.g., in remove_plugin().
+ * @param plugin The simulator keeps it until it is removed. Do not add it to another simulator meanwhile.
+ *
+ * The plugin is told when the model changes (load_model(), edit_scene(), the changes made in the window, undo(), redo() and
+ * load_state_recording()), and it is updated in each should_close_window(). Call it from the main thread, after
+ * load_model(). The plugins stay when another model is loaded, and they are stopped before the simulator is destroyed, the
+ * last one first.
+ *
+ * @code
+ * sim.load_model("my_robot.xml");
+ * sim.add_plugin("driver", std::make_shared<MyDriver>());
+ * sim.start_simulation();
+ * while (!sim.should_close_window())
+ *     std::this_thread::sleep_for(std::chrono::milliseconds(5));
+ * @endcode
+ *
+ * @throws std::invalid_argument If the name is empty or already used, or there is no plugin
+ * @throws std::runtime_error If no model is loaded, or the plugin is told of a change of the model. What Plugin::start()
+ *         throws is rethrown, and the plugin is not added.
+ */
+void Simulator::add_plugin(const std::string& name, const std::shared_ptr<Plugin>& plugin)
+{
+    const std::string function_name = "Bad call in Simulator::add_plugin";
+    _check_model();
+    impl_->plugins_.check_model_can_change("add_plugin");
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    if (!plugin)
+        throw std::invalid_argument(function_name + ". There is no plugin.");
+    if (impl_->plugins_.has(name))
+        throw std::invalid_argument(function_name + ". The plugin \"" + name + "\" already exists.");
+    const MessageScope scope(impl_->messages_);
+    impl_->plugins_.add(name, plugin, *this);
+}
+
+/**
+ * @brief Stop a plugin and remove it. Call it from the main thread
+ * @param name The one given to add_plugin().
+ * @throws std::runtime_error If it does not exist, or a plugin calls it when it is told of a change of the model
+ */
+void Simulator::remove_plugin(const std::string& name)
+{
+    impl_->plugins_.check_model_can_change("remove_plugin");
+    if (!impl_->plugins_.has(name))
+        throw std::runtime_error("Bad call in Simulator::remove_plugin. The plugin \"" + name + "\" does not exist.");
+    const MessageScope scope(impl_->messages_);
+    impl_->plugins_.remove(name, *this);
+}
+
+/**
+ * @brief The names of the plugins, in the order in which they were added. Those that failed are not there. Call it from the
+ *        main thread
+ */
+std::vector<std::string> Simulator::get_plugin_names() const
+{
+    return impl_->plugins_.names();
 }
 
 } // namespace mujoco_stage

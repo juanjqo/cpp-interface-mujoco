@@ -154,6 +154,7 @@ pacing the loop works too.)
 | [Robots library](docs/robots.md) | The generic robots, their kinematics, and embedding your own models |
 | [GUI and editor](docs/gui.md) | The panels, moving and adding objects, `mujoco_stage_editor`, plots, screenshots and videos |
 | [Frames, trajectories and measurements](docs/visualization.md) | Reference frames, trails, center of mass, contacts, distances, support polygon |
+| [Plugins](docs/plugins.md) | Adding your own parts to a simulator, e.g., the connection to a robot driver |
 | [API summary](docs/api.md) | All the methods in a table |
 | [Updating to version 2.0](docs/migration.md) | The previous names of the code, and the new ones |
 | [Development](docs/development.md) | Running the tests, and building the web page |

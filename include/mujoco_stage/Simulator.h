@@ -19,6 +19,8 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 namespace mujoco_stage
 {
 
+class Plugin;
+
 /**
  * @brief Loads a MuJoCo model, simulates it (in real time or step by step) and draws it in a window,
  *        with the poses, twists and wrenches given as DQ Robotics types.
@@ -1021,6 +1023,11 @@ public:
     std::vector<std::string> get_weld_names() const;
     void set_weld_enabled(const std::string& weldname, const bool& flag);
     bool is_weld_enabled(const std::string& weldname) const;
+
+    // Plugins (see Plugin.h): objects that add something to this simulator, e.g., a connection to a robot driver
+    void add_plugin(const std::string& name, const std::shared_ptr<Plugin>& plugin);
+    void remove_plugin(const std::string& name);
+    std::vector<std::string> get_plugin_names() const;
 
 
     virtual ~Simulator();

@@ -115,6 +115,12 @@ set(TESTS
     edit_scene_while_running
     robot_used_in_threads_while_editing
     robot_used_in_threads_while_loading
+    plugins_start_and_stop
+    plugins_know_that_the_model_changes
+    plugins_that_fail
+    plugins_update
+    plugins_in_window
+    plugin_with_a_thread
     edit_scene_of_a_model_file
     edit_scene_with_window
     kinematic_body
@@ -331,6 +337,7 @@ set_tests_properties(
     replay_in_window
     large_scene_in_window
     gui_functions_in_window
+    plugins_in_window
     library_panel_in_window
     assistant_in_window
     open_file_in_window

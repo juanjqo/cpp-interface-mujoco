@@ -21,7 +21,7 @@ The documentation of each class and method, with all its details, is at
 | `get_simulation_time()` | Simulation time in seconds |
 | `set_integrator(integrator)` / `get_integrator()` | [How MuJoCo computes each step](simulation.md#integrator): `SceneBuilder::INTEGRATOR::EULER`, `RK4`, `IMPLICIT` or `IMPLICITFAST` |
 | `set_timestep(dt)` / `get_timestep()` | [The simulated time of each step](simulation.md#timestep), in seconds |
-| `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless) |
+| `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless). It updates the [plugins](plugins.md) too |
 | `close_window()` | Close the window, as its close button |
 | `undo()` / `redo()` | Undo or redo the last change of the scene made in the GUI; `false` if there is none (see [Undo and redo](gui.md#undo-and-redo)) |
 | `reset_simulation()` / `reset_simulation(keyframe)` | Reset the state to the model's initial configuration or to a keyframe |
@@ -106,6 +106,7 @@ The documentation of each class and method, with all its details, is at
 | `add_support_polygon(body, opacity)` / `remove_support_polygon(body)` | Draw it / stop drawing it |
 | `get_harness_names()` / `get_harness(body)` / `set_harness(body, harness)` | The bodies with a [harness](simulation.md) / all the values of one / change them |
 | `set_weld_enabled(name, flag)` / `is_weld_enabled(name)` / `get_weld_names()` | Hold the bodies of a weld as they are now, or release them / whether they are held / names of the welds |
+| `add_plugin(name, plugin)` / `remove_plugin(name)` / `get_plugin_names()` | Add an object that adds something to the simulator, e.g., the connection to a robot driver (see [Plugins](plugins.md)) / stop it and remove it / names of the plugins |
 | `set_view_mode(mode)` / `get_view_mode()` | How the window draws the scene: `WIREFRAME`, `NORMAL`, `DYNAMIC`, `COLLISION` or `REALISTIC` (see [View modes](visualization.md#view-modes)) / the current mode, also if it was chosen in the GUI |
 | `set_view_option(option, flag)` / `get_view_option(option)` | Show or hide shadows, joints, contact points, lights, ... (see [What is shown](visualization.md#what-is-shown)) / whether it is shown |
 | `set_view_frames(frames)`, `set_view_labels(labels)`, `set_view_group(type, group, flag)`, and their `get_` | The elements whose frames are drawn / whose names are written / the groups of geometries, sites and joints that are shown |

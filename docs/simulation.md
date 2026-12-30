@@ -39,6 +39,8 @@ but what was removed is not found, and the method throws an exception. `load_mod
 
 Call from the main thread those of the window, `load_model()`, `edit_scene()`, and `start_simulation()` and `stop_simulation()`.
 
+A [plugin](plugins.md#plugins-with-threads) can have a thread that is paused while the model is replaced.
+
 ## Integrator
 
 It computes the velocities and the positions after each step. `set_integrator()` changes that of the loaded model, also while the
