@@ -565,8 +565,6 @@ static void trajectories_in_window()
     mi.start_simulation();
     for (const bool gui : {false, true})
     {
-        if (gui && !Simulator::is_gui_available())
-            continue;
         mi.set_gui_enabled(gui);
         for (int i = 0; i < 300; i++)
         {
@@ -662,8 +660,6 @@ static void center_of_mass_in_window()
     mi.start_simulation();
     for (const bool gui : {false, true})
     {
-        if (gui && !Simulator::is_gui_available())
-            continue;
         mi.set_gui_enabled(gui);
         show_for(mi, 0.2);
         mi.add_center_of_mass("base");
@@ -830,8 +826,6 @@ static void support_polygon_in_window()
     mi.start_simulation();
     for (const bool gui : {false, true})
     {
-        if (gui && !Simulator::is_gui_available())
-            continue;
         mi.set_gui_enabled(gui);
         mi.add_support_polygon("pelvis");
         mi.add_support_polygon("cargo", 0.0);
@@ -3040,8 +3034,6 @@ static void plugin_settings_and_steps()
 static void plugins_panel_in_window()
 {
     using PANEL = Simulator::PANEL;
-    if (!Simulator::is_gui_available())
-        return;
     glfwSetErrorCallback(count_glfw_error);
     Simulator mi;
     mi.load_model(scene_with_balls(1));
@@ -6810,43 +6802,31 @@ static void version()
 
 static void gui_api()
 {
-    // The GUI is enabled by default, if the library has it. In HEADLESS mode it has no effect. Without the GUI,
-    // enabling it throws.
+    // The GUI is enabled by default. In HEADLESS mode it has no effect
     Simulator mi(HEADLESS);
-    CHECK(mi.is_gui_enabled() == Simulator::is_gui_available());
-    if (Simulator::is_gui_available())
+    CHECK(mi.is_gui_enabled() && Simulator::is_gui_available());
+    mi.load_model("test_scene.xml");
+    mi.trigger_next_simulation_step();
+    CHECK(!mi.should_close_window());
+    mi.set_gui_enabled(false);
+    CHECK(!mi.is_gui_enabled());
+    // The editor of models shows the GUI
+    CHECK(!mi.is_editor_enabled());
+    mi.set_editor_enabled(true);
+    CHECK(mi.is_editor_enabled() && mi.is_gui_enabled());
+    mi.set_editor_enabled(false);
+    CHECK(!mi.is_editor_enabled() && mi.is_gui_enabled());
+    // It shows the preview environment and the axes of the world, unless the program chooses
+    using OPTION = Simulator::VIEW_OPTION;
+    for (const OPTION option : {OPTION::PREVIEW_ENVIRONMENT, OPTION::WORLD_AXES})
     {
-        mi.load_model("test_scene.xml");
-        mi.trigger_next_simulation_step();
-        CHECK(!mi.should_close_window());
-        mi.set_gui_enabled(false);
-        CHECK(!mi.is_gui_enabled());
-        // The editor of models shows the GUI
-        CHECK(!mi.is_editor_enabled());
-        mi.set_editor_enabled(true);
-        CHECK(mi.is_editor_enabled() && mi.is_gui_enabled());
         mi.set_editor_enabled(false);
-        CHECK(!mi.is_editor_enabled() && mi.is_gui_enabled());
-        // It shows the preview environment and the axes of the world, unless the program chooses
-        using OPTION = Simulator::VIEW_OPTION;
-        for (const OPTION option : {OPTION::PREVIEW_ENVIRONMENT, OPTION::WORLD_AXES})
-        {
-            mi.set_editor_enabled(false);
-            CHECK(!mi.get_view_option(option));
-            mi.set_editor_enabled(true);
-            CHECK(mi.get_view_option(option));
-            mi.set_view_option(option, false);
-            mi.set_editor_enabled(true);
-            CHECK(!mi.get_view_option(option));
-        }
-    }
-    else
-    {
-        CHECK_THROWS(std::runtime_error, mi.set_editor_enabled(true));
-        CHECK(!mi.is_editor_enabled());
-        CHECK_THROWS(std::runtime_error, mi.set_gui_enabled(true));
-        mi.set_gui_enabled(false);
-        CHECK(!mi.is_gui_enabled());
+        CHECK(!mi.get_view_option(option));
+        mi.set_editor_enabled(true);
+        CHECK(mi.get_view_option(option));
+        mi.set_view_option(option, false);
+        mi.set_editor_enabled(true);
+        CHECK(!mi.get_view_option(option));
     }
 }
 
@@ -7425,13 +7405,10 @@ static void realistic_view()
     mi.remove_trajectory("behind");
     CHECK(image(mi) == realistic);
 
-    if (Simulator::is_gui_available())
-    {
-        mi.set_gui_enabled(true);
-        const std::string before = image(mi);
-        mi.select("box");
-        CHECK(image(mi) != before);
-    }
+    mi.set_gui_enabled(true);
+    const std::string before = image(mi);
+    mi.select("box");
+    CHECK(image(mi) != before);
     std::filesystem::remove_all(folder);
 }
 
@@ -7466,15 +7443,12 @@ static void window_screenshots()
         CHECK(read_binary(file("same.png")) != before);
     }
 
-    if (Simulator::is_gui_available())
-    {
-        mi.set_gui_enabled(true);
-        mi.save_screenshot(file("window_gui.png"));
-        mi.save_screenshot(file("view_gui.png"), CAPTURE_AREA::VIEW_3D);
-        CHECK(png_size(file("window_gui.png")) == png_size(file("window.png")));
-        CHECK(png_size(file("view_gui.png"))[0] < png_size(file("window.png"))[0]);
-        CHECK(png_size(file("view_gui.png"))[1] < png_size(file("window.png"))[1]);
-    }
+    mi.set_gui_enabled(true);
+    mi.save_screenshot(file("window_gui.png"));
+    mi.save_screenshot(file("view_gui.png"), CAPTURE_AREA::VIEW_3D);
+    CHECK(png_size(file("window_gui.png")) == png_size(file("window.png")));
+    CHECK(png_size(file("view_gui.png"))[0] < png_size(file("window.png"))[0]);
+    CHECK(png_size(file("view_gui.png"))[1] < png_size(file("window.png"))[1]);
 
     CHECK_THROWS(std::invalid_argument, mi.save_screenshot(file("a.jpg")));
     CHECK_THROWS(std::invalid_argument, mi.save_screenshot(file("")));
@@ -9305,8 +9279,6 @@ static void body_layers_in_window()
 static void layers_panel_in_window()
 {
     using PANEL = Simulator::PANEL;
-    if (!Simulator::is_gui_available())
-        return;
     glfwSetErrorCallback(count_glfw_error);
     Simulator mi;
     mi.load_model(scene_of_layers().build());
@@ -9957,11 +9929,6 @@ static void size_of_the_frames_in_window()
 
 static void plots_in_window()
 {
-    if (!Simulator::is_gui_available())
-    {
-        std::cout << "SKIPPED: the library was built without the GUI" << std::endl;
-        return;
-    }
     const std::filesystem::path folder = empty_folder("plots_in_window");
     auto view_height = [&](Simulator& mi) {
         mi.save_screenshot((folder / "view.png").string(), CAPTURE_AREA::VIEW_3D);
@@ -12253,7 +12220,7 @@ static void replay_in_window()
     }
 
     // With the GUI, while the program does the same as always
-    mi.set_gui_enabled(Simulator::is_gui_available());
+    mi.set_gui_enabled(true);
     mi.start_simulation();
     for (int i = 0; i < 20; i++)
     {
@@ -12740,8 +12707,6 @@ static void library_robots()
 
 static void library_robots_in_window()
 {
-    if (!Simulator::is_gui_available())
-        return;
     glfwSetErrorCallback(count_glfw_error);
     std::map<std::string, RobotDescription> all = {
         {"Arm", robots::GenericManipulatorRobot::description()}, {"Quadruped", robots::GenericQuadrupedRobot::description()},
@@ -12964,8 +12929,6 @@ static void gui_functions_in_window()
 {
     using PANEL = Simulator::PANEL;
     using OPTION = Simulator::VIEW_OPTION;
-    if (!Simulator::is_gui_available())
-        return;
     const std::filesystem::path folder = empty_folder("gui_functions_in_window");
     glfwSetErrorCallback(count_glfw_error);
     SceneBuilder scene("gui");
@@ -13059,8 +13022,6 @@ static void gui_functions_in_window()
 static void library_panel_in_window()
 {
     using PANEL = Simulator::PANEL;
-    if (!Simulator::is_gui_available())
-        return;
     glfwSetErrorCallback(count_glfw_error);
     SceneBuilder scene("library");
     scene.add_floor();
@@ -13341,8 +13302,6 @@ static void folder_to_save()
 // open_file() opens it as the File menu. The editor needs it for the files that macOS gives to an app
 static void open_file_in_window()
 {
-    if (!Simulator::is_gui_available())
-        return;
     glfwSetErrorCallback(count_glfw_error);
     const TestDirectory folder("mujoco_stage_test_open_file");
     const std::string file = (folder.path / "with spaces.xml").string(), other = (folder.path / "other.xml").string();
@@ -13388,8 +13347,6 @@ static void open_file_in_window()
 static void assistant_in_window()
 {
     using PANEL = Simulator::PANEL;
-    if (!Simulator::is_gui_available())
-        return;
     glfwSetErrorCallback(count_glfw_error);
     const TestDirectory folder("mujoco_stage_test_assistant");
     const std::string history = (folder.path / "files.txt").string();
@@ -13536,8 +13493,6 @@ static void assistant_in_window()
 static void physics_panel_in_window()
 {
     using PANEL = Simulator::PANEL;
-    if (!Simulator::is_gui_available())
-        return;
     glfwSetErrorCallback(count_glfw_error);
     SceneBuilder scene("physics");
     scene.add_floor();
@@ -13574,8 +13529,6 @@ static void physics_panel_in_window()
 static void library_folders_in_window()
 {
     using PANEL = Simulator::PANEL;
-    if (!Simulator::is_gui_available())
-        return;
     glfwSetErrorCallback(count_glfw_error);
     const TestDirectory folder("mujoco_stage_test_library_window");
     const std::string library = (folder.path / "models").lexically_normal().string();
@@ -13800,8 +13753,6 @@ static void camera_windows()
         mi.set_camera_window("cam", true);  // no window: no effect
         CHECK_THROWS(std::runtime_error, mi.get_camera_image("cam"));
     }
-    if (!Simulator::is_gui_available())
-        return;
 
     glfwSetErrorCallback(count_glfw_error);
     Simulator mi;
@@ -13855,11 +13806,6 @@ static void camera_windows()
 
 static void gui_in_window_mode()
 {
-    if (!Simulator::is_gui_available())
-    {
-        std::cout << "The library has no GUI: nothing to test" << std::endl;
-        return;
-    }
     glfwSetErrorCallback(count_glfw_error);
     {
         Simulator mi;

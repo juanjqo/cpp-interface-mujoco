@@ -153,7 +153,6 @@ With `--test`, it ends with the time of the build and of the tests, to compare c
 | `-DMUJOCO_STAGE_BUILD_TESTS=OFF` | The tests |
 | `-DMUJOCO_STAGE_BUILD_ROBOTS=OFF` | The [robots library](robots.md) (embedded robot models) |
 | `-DMUJOCO_STAGE_BUILD_UMIROBOT=OFF` | Only the [UMIRobot](robots.md#umirobot), whose model is under the GPL |
-| `-DMUJOCO_STAGE_BUILD_GUI=OFF` | The [GUI](gui.md) of the viewer (Dear ImGui) |
 | `-DMUJOCO_STAGE_BUILD_EDITOR=OFF` | The [editor](gui.md#editor) (`mujoco_stage_editor`) |
 | `-DMUJOCO_STAGE_BUILD_FILAMENT=OFF` | The [realistic images](#realistic-images-filament) (Filament) |
 | `-DCMAKE_INSTALL_PREFIX=<folder>` | Nothing: it is where to install the library. The default is that of the system (`/usr/local` on Linux) |
@@ -269,7 +268,7 @@ do not want them.
 | Eigen3, GLFW, OpenGL | System packages |
 | EGL (optional, Linux) | System package. It renders the cameras in HEADLESS mode (no display needed); without it, cameras need WINDOW mode |
 | [ffmpeg](https://ffmpeg.org) (optional) | System package (`sudo apt install ffmpeg` or `brew install ffmpeg`). It is only needed to [record videos](gui.md#screenshots-and-videos), not to build the library |
-| [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) and [ImPlot](https://github.com/epezent/implot) 1.1 | For the GUI (`MUJOCO_STAGE_BUILD_GUI`, ON by default). Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
+| [Dear ImGui](https://github.com/ocornut/imgui) 1.93.0 (docking branch), [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), [ImOGuizmo](https://github.com/fknfilewalker/imoguizmo) and [ImPlot](https://github.com/epezent/implot) 1.1 | For the GUI. Downloaded automatically by CMake and built into the library, with their symbols hidden: they are not installed, and projects that use this library need nothing else (they can use their own ImGui) |
 | [Filament](https://github.com/google/filament) (optional, Linux and macOS) | For the [realistic images](gui.md#realistic-images) (`MUJOCO_STAGE_BUILD_FILAMENT`, ON by default on Linux and on macOS with Apple silicon). CMake downloads the library of the official release of MuJoCo (30 MB), which is installed with this one. See [Realistic images (Filament)](#realistic-images-filament) |
 
 ## Realistic images (Filament)

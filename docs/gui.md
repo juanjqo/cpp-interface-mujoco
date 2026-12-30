@@ -277,9 +277,7 @@ the program". Reset, selection, the gizmos and Ctrl + drag still work. They are 
 The two buttons after reset save the state of the simulation (F5) and go back to it (F9), as `get_state()` and `set_state()`. The
 GUI keeps the last state that was saved there, until another model is loaded.
 
-The GUI has no effect in headless mode. `Simulator::is_gui_available()` is `false` if the library was built with
-`-DMUJOCO_STAGE_BUILD_GUI=OFF`: the window then has only the 3D view, and `set_gui_enabled(true)` throws. The API is the same in
-both builds.
+The GUI has no effect in headless mode.
 
 ## Everything from the code
 

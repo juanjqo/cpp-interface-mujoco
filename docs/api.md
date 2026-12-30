@@ -116,7 +116,7 @@ The documentation of each class and method, with all its details, is at
 | `set_view_option(option, flag)` / `get_view_option(option)` | Show or hide shadows, joints, contact points, lights, ... (see [What is shown](visualization.md#what-is-shown)) / whether it is shown |
 | `set_view_frames(frames)`, `set_view_labels(labels)`, `set_view_group(type, group, flag)`, and their `get_` | The elements whose frames are drawn / whose names are written / the groups of geometries, sites and joints that are shown |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Shorthands of the most common ones |
-| `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show or hide the [GUI](gui.md) of the viewer (shown by default, if the library has it) / whether it is shown / (static) whether the library has it |
+| `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show or hide the [GUI](gui.md) of the viewer (shown by default) / whether it is shown / (static) always `true`, kept for older programs |
 | `set_editor_enabled(flag)` / `is_editor_enabled()` | Make the GUI an [editor](gui.md#editor) of models, as `mujoco_stage_editor` (off by default) / whether it is one |
 | `set_panel_visible(panel, flag)` / `is_panel_visible(panel)` / `reset_panels()` | Show or hide a panel of the GUI / whether it is shown / put them in their places |
 | `show_assistant_message(text, type)` / `show_assistant_message(text, type, cappy)` | Make [Cappy](gui.md#cappy-the-assistant), the assistant of the GUI, say something / with the capybara that you choose. It is also in the Messages panel |

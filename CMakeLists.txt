@@ -6,7 +6,6 @@
 #      To build only the library, add: -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DMUJOCO_STAGE_BUILD_TESTS=OFF
 #      To skip the robots library (embedded robot models), add: -DMUJOCO_STAGE_BUILD_ROBOTS=OFF
 #      To skip the UMIRobot, whose model is under the GPL, add: -DMUJOCO_STAGE_BUILD_UMIROBOT=OFF
-#      To build without the GUI of the viewer (Dear ImGui), add: -DMUJOCO_STAGE_BUILD_GUI=OFF
 #      To build without the realistic images (Filament, a download of 30 MB), add: -DMUJOCO_STAGE_BUILD_FILAMENT=OFF
 #
 #   2. Build the library, examples and tests
@@ -42,7 +41,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(mujoco_stage
-        VERSION 2.16.0
+        VERSION 2.17.0
         DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
         HOMEPAGE_URL "https://github.com/juanjqo/mujoco_stage"
         LANGUAGES CXX)
@@ -65,7 +64,6 @@ option(MUJOCO_STAGE_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(MUJOCO_STAGE_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 option(MUJOCO_STAGE_BUILD_ROBOTS "Build the generic robots library (generic robot models embedded in the library)" ON)
 option(MUJOCO_STAGE_BUILD_UMIROBOT "Build the library of the UMIRobot, whose model is under the GPL (needs the robots library)" ON)
-option(MUJOCO_STAGE_BUILD_GUI "Build the GUI of the viewer (Dear ImGui, built into the library)" ON)
 # Only where the release of MuJoCo has its library (see cmake/Filament.cmake)
 set(FILAMENT_BY_DEFAULT OFF)
 if(BUILD_SHARED_LIBS AND ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|aarch64|arm64)$")
@@ -73,7 +71,7 @@ if(BUILD_SHARED_LIBS AND ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_P
     set(FILAMENT_BY_DEFAULT ON)
 endif()
 option(MUJOCO_STAGE_BUILD_FILAMENT "Build the images of Filament, a physically based renderer (Linux and macOS)" ${FILAMENT_BY_DEFAULT})
-option(MUJOCO_STAGE_BUILD_EDITOR "Build the editor of models (needs the GUI)" ${PROJECT_IS_TOP_LEVEL})
+option(MUJOCO_STAGE_BUILD_EDITOR "Build the editor of models" ${PROJECT_IS_TOP_LEVEL})
 
 include(dependencies.cmake)
 include(GNUInstallDirs)
@@ -234,48 +232,44 @@ endif()
 # to be exported in static builds), and their symbols are hidden, so that the programs that load
 # this library and use their own ImGui do not bind to this copy. Each viewer thread has its own
 # ImGui, ImGuizmo, ImOGuizmo and ImPlot states (mujoco_stage_imconfig.h, cmake/PatchThreadLocal.cmake).
-# Without the GUI, the public API is the same.
-if(MUJOCO_STAGE_BUILD_GUI)
-    set(IMGUI_SOURCES
-        ${imgui_SOURCE_DIR}/imgui.cpp
-        ${imgui_SOURCE_DIR}/imgui_draw.cpp
-        ${imgui_SOURCE_DIR}/imgui_tables.cpp
-        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
-        ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp
-        ${implot_SOURCE_DIR}/implot.cpp
-        ${implot_SOURCE_DIR}/implot_items.cpp
-    )
-    set(GUI_SOURCES
-        src/Gui.cpp
-        src/OpenUrl.cpp
-        ${CMAKE_CURRENT_BINARY_DIR}/generated/mujoco_stage_gui_font.cpp
-        ${CMAKE_CURRENT_BINARY_DIR}/generated/mujoco_stage_assistant.cpp
-    )
-    # The font of the GUI (Roboto, in ImGui's sources)
-    embed_as_array(${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf mujoco_stage_gui_font "Roboto-Medium.ttf (Apache-2.0)")
-    # The assistant of the GUI (see tools/assistant/assistant.py)
-    embed_as_array(${CMAKE_CURRENT_SOURCE_DIR}/resources/assistant.rgba mujoco_stage_assistant "resources/assistant.rgba")
+set(IMGUI_SOURCES
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+    ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp
+    ${implot_SOURCE_DIR}/implot.cpp
+    ${implot_SOURCE_DIR}/implot_items.cpp
+)
+set(GUI_SOURCES
+    src/Gui.cpp
+    src/OpenUrl.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/mujoco_stage_gui_font.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/mujoco_stage_assistant.cpp
+)
+# The font of the GUI (Roboto, in ImGui's sources)
+embed_as_array(${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf mujoco_stage_gui_font "Roboto-Medium.ttf (Apache-2.0)")
+# The assistant of the GUI (see tools/assistant/assistant.py)
+embed_as_array(${CMAKE_CURRENT_SOURCE_DIR}/resources/assistant.rgba mujoco_stage_assistant "resources/assistant.rgba")
 
-    target_sources(${PROJECT_NAME} PRIVATE ${IMGUI_SOURCES} ${GUI_SOURCES})
-    if(NOT WIN32)
-        set_source_files_properties(${IMGUI_SOURCES} PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden;-w")
-        set_source_files_properties(${GUI_SOURCES} PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
-    endif()
-    target_include_directories(${PROJECT_NAME} PRIVATE
-        $<BUILD_INTERFACE:${imgui_SOURCE_DIR}>
-        $<BUILD_INTERFACE:${imgui_SOURCE_DIR}/backends>
-        $<BUILD_INTERFACE:${imguizmo_SOURCE_DIR}/src>
-        $<BUILD_INTERFACE:${imoguizmo_SOURCE_DIR}>
-        $<BUILD_INTERFACE:${implot_SOURCE_DIR}>
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
-    )
-    target_compile_definitions(${PROJECT_NAME} PRIVATE
-        MUJOCO_STAGE_HAS_GUI
-        IMGUI_USER_CONFIG="mujoco_stage_imconfig.h"
-        "IMPLOT_CUSTOM_NUMERIC_TYPES=(double)"  # the only type used here: it compiles faster
-    )
+target_sources(${PROJECT_NAME} PRIVATE ${IMGUI_SOURCES} ${GUI_SOURCES})
+if(NOT WIN32)
+    set_source_files_properties(${IMGUI_SOURCES} PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden;-w")
+    set_source_files_properties(${GUI_SOURCES} PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
 endif()
+target_include_directories(${PROJECT_NAME} PRIVATE
+    $<BUILD_INTERFACE:${imgui_SOURCE_DIR}>
+    $<BUILD_INTERFACE:${imgui_SOURCE_DIR}/backends>
+    $<BUILD_INTERFACE:${imguizmo_SOURCE_DIR}/src>
+    $<BUILD_INTERFACE:${imoguizmo_SOURCE_DIR}>
+    $<BUILD_INTERFACE:${implot_SOURCE_DIR}>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
+)
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    IMGUI_USER_CONFIG="mujoco_stage_imconfig.h"
+    "IMPLOT_CUSTOM_NUMERIC_TYPES=(double)"  # the only type used here: it compiles faster
+)
 
 # Images rendered with Filament (set_image_renderer()). Without it, the public API is the same.
 if(MUJOCO_STAGE_BUILD_FILAMENT)
@@ -390,7 +384,7 @@ install(FILES
 # Examples and tests
 #---------------------------------------------------------------------------------------------------
 # The editor of models: mujoco_stage_editor [model.xml]
-if(MUJOCO_STAGE_BUILD_EDITOR AND MUJOCO_STAGE_BUILD_GUI)
+if(MUJOCO_STAGE_BUILD_EDITOR)
     add_executable(mujoco_stage_editor apps/mujoco_stage_editor.cpp)
     target_link_libraries(mujoco_stage_editor PRIVATE ${PROJECT_NAME})
     if(MUJOCO_STAGE_BUILD_ROBOTS)  # for its Library panel
