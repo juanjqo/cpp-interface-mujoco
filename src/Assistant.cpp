@@ -38,6 +38,9 @@ const std::vector<SituationTip>& situation_tips()
         {{"fixed_body", "This object does not fall because it is fixed. To let the physics move it, choose the type Free in the "
                         "Properties panel.", CAPPY::NEWTON},
          [](const Situation& s) { return s.running && !s.replaying && s.selected_fixed; }, 3},
+        {{"camera", "Each program moves the camera in its own way. Here, drag with the left button to rotate it, and with the right button "
+                    "to move it. The wheel zooms.", CAPPY::TIPS},
+         [](const Situation& s) { return s.bodies > 0 && !s.moves_camera; }, 2},
         {{"play", "Press Space to start the simulation, and see what your objects do. Backspace takes them back to the start.", CAPPY::TIPS},
          [](const Situation& s) { return !s.running && !s.replaying && s.added > 0 && s.simulation_time == 0; }, 8},
         {{"tools", "Press W to move the selected object, E to rotate it, and F to look at it closely.", CAPPY::TIPS},
@@ -70,6 +73,10 @@ const std::vector<SituationTip>& situation_tips()
 const std::vector<Assistant::Tip>& other_tips()
 {
     static const std::vector<Assistant::Tip> tips = {
+        {"camera_buttons", "Without a mouse, or without its middle button? Hold the magnifier, the hand or the arrows on the right of the 3D "
+                           "view, and drag to zoom, move or rotate the camera.", CAPPY::TIPS},
+        {"camera_axes", "Click X, Y or Z in the corner of the 3D view, to look along that axis. F shows the whole scene again, or the "
+                        "selected object.", CAPPY::TIPS},
         {"undo", "Ctrl+Z undoes the last change, and Ctrl+Y does it again. Ctrl+D duplicates the selected object.", CAPPY::NOTES},
         {"capture", "F12 saves a screenshot, and F10 starts and stops a video.", CAPPY::NOTES},
         {"drop", "You can drop a model on this window, to open it or to add it to the scene.", CAPPY::TIPS},

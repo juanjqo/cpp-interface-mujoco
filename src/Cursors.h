@@ -112,4 +112,22 @@ inline std::vector<unsigned char> rotation_image(const int& size)
     return cursor_image(size, shape, [](double, double) { return 1.0; });
 }
 
+/**
+ * @brief A magnifier. Its center is that of the image. See cursor_image().
+ */
+inline std::vector<unsigned char> magnifier_image(const int& size)
+{
+    auto shape = [](double x, double y) {
+        x -= 12;
+        y -= 12;
+        const double lens = std::abs(std::hypot(x, y) - 5.6) - 1;
+        // The handle, down to the right
+        const double t = std::clamp((x + y - 9.4)/(2*2.8), 0.0, 1.0);
+        const double handle = std::hypot(x - 4.7 - 2.8*t, y - 4.7 - 2.8*t) - 1.4;
+        const double plus = std::min(std::max(std::abs(x) - 2.7, std::abs(y) - 1), std::max(std::abs(x) - 1, std::abs(y) - 2.7));
+        return std::min({lens, handle, plus});
+    };
+    return cursor_image(size, shape, [](double, double) { return 1.0; });
+}
+
 }  // namespace mujoco_stage

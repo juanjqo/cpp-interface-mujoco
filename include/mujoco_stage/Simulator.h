@@ -259,7 +259,7 @@ public:
         VISUALIZATION,
         PROFILER,
         PLOTS,
-        NAVIGATION_GIZMO,
+        NAVIGATION_GIZMO,  ///< the axes that turn the view, with the buttons below them that zoom, move and rotate it
         MESSAGES,
         LIBRARY,  ///< the objects of SceneBuilder::add_asset() the models of add_library_folder() and the robots of
                   ///< add_library_robot(), with an image. Only an editor shows it at first

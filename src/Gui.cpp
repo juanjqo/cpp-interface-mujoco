@@ -440,7 +440,8 @@ constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
     {"Meters", 1}, {"Centimeters", 0.01}, {"Millimeters", 0.001}, {"Inches", 0.0254}};
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
-                  BACK, FORWARD, UP, STAR, STAR_ON, EYE, EYE_CLOSED, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC };
+                  BACK, FORWARD, UP, STAR, STAR_ON, EYE, EYE_CLOSED, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC,
+                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
 
@@ -649,6 +650,47 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         draw->PathFillConcave(col);
         draw->AddCircleFilled(c - ImVec2(0.4f * r, 0.4f * r), 0.22f * r, col);
         break;
+    case Icon::CAMERA_ZOOM:  // a magnifier
+    {
+        const float t = std::max(1.0f, 0.2f * r);
+        const ImVec2 lens = c - ImVec2(0.25f * r, 0.25f * r);
+        draw->AddCircle(lens, 0.85f * r, col, 0, t);
+        draw->AddLine(lens - ImVec2(0.4f * r, 0), lens + ImVec2(0.4f * r, 0), col, t);
+        draw->AddLine(lens - ImVec2(0, 0.4f * r), lens + ImVec2(0, 0.4f * r), col, t);
+        draw->AddLine(lens + ImVec2(0.65f * r, 0.65f * r), c + ImVec2(1.05f * r, 1.05f * r), col, 2 * t);
+        break;
+    }
+    case Icon::CAMERA_MOVE:  // an open hand
+    {
+        const float t = 0.36f * r;
+        auto finger = [&](const float& x, const float& y, const float& tip_x, const float& tip_y) {
+            draw->AddLine(c + ImVec2(x * r, y * r), c + ImVec2(tip_x * r, tip_y * r), col, t);
+            draw->AddCircleFilled(c + ImVec2(tip_x * r, tip_y * r), 0.5f * t, col);
+        };
+        finger(-0.42f, 0.2f, -0.62f, -0.6f);
+        finger(-0.12f, 0.2f, -0.18f, -1.0f);
+        finger(0.24f, 0.2f, 0.28f, -0.95f);
+        finger(0.52f, 0.3f, 0.72f, -0.55f);
+        finger(-0.35f, 0.75f, -1.05f, 0.12f);  // the thumb
+        const ImVec2 palm[6] = {c + ImVec2(-0.62f * r, 0.0f), c + ImVec2(0.7f * r, 0.0f), c + ImVec2(0.68f * r, 0.6f * r),
+                                c + ImVec2(0.4f * r, 1.15f * r), c + ImVec2(-0.25f * r, 1.15f * r), c + ImVec2(-0.6f * r, 0.7f * r)};
+        draw->AddConvexPolyFilled(palm, 6, col);
+        break;
+    }
+    case Icon::CAMERA_ROTATE:  // two curved arrows around a point, as the cursor
+    {
+        const float t = std::max(1.5f, 0.22f * r);
+        draw->AddCircleFilled(c, 0.22f * r, col);
+        for (const float half : {0.0f, IM_PI})
+        {
+            const float end = half + IM_PI * 1.7f;
+            draw->PathArcTo(c, 0.95f * r, half + IM_PI * 1.08f, end, 16);
+            draw->PathStroke(col, t);
+            const ImVec2 out(std::cos(end), std::sin(end)), along(-out.y, out.x), tip = c + out * (0.95f * r);
+            draw->AddTriangleFilled(tip + along * (0.55f * r), tip + out * (0.42f * r), tip - out * (0.42f * r), col);
+        }
+        break;
+    }
     }
     if (hovered && tooltip)
         ImGui::SetTooltip("%s", tooltip);
@@ -1531,6 +1573,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _viewport_overlay(frame, overlay_rect);
     _viewport_toolbar(frame, overlay_rect);
     _view_mode_toolbar(frame, overlay_rect);
+    _navigation_buttons(frame, overlay_rect);
     _camera_windows(frame, overlay_rect);
     _update_assistant(frame);
     _assistant(frame, overlay_rect);
@@ -2176,6 +2219,62 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
     }
     ImGui::End();
     ImGui::PopStyleVar(3);
+}
+
+/**
+ * @brief _navigation_buttons draws the buttons that zoom, move and rotate the camera while they are held, below the navigation gizmo,
+ *        as those of Blender. The main thread moves the camera (see Simulator::Impl::mouse_move()), as with a drag in the 3D view.
+ */
+void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4])
+{
+    VIEW_BUTTON held = VIEW_BUTTON::NONE;
+    const float margin = 6.0f * content_scale_, spacing = 1;
+    const ImVec2 padding(2, 2);
+    const float height = 3 * ImGui::GetFrameHeight() + 2 * spacing + 2 * padding.y;
+    ImVec2 corner(view_rect[2] - margin, view_rect[1] + margin + 124.0f * content_scale_);  // the top-right one of the column
+    if (const ImGuiWindow* modes = ImGui::FindWindowByName("##view_mode_toolbar"); modes && modes->Pos.y + 1 > corner.y)
+        corner.y = modes->Pos.y + modes->Size.y + margin;  // they are below the gizmo, in a narrow view
+    if (show_navigation_ && frame.cam.type != mjCAMERA_FIXED && corner.y + height + margin <= view_rect[3])
+    {
+        ImGui::SetNextWindowPos(corner, ImGuiCond_Always, ImVec2(1, 0));
+        ImGui::SetNextWindowBgAlpha(0.85f);
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
+                                       | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing
+                                       | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0f * content_scale_);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, spacing));
+        if (ImGui::Begin("##navigation_buttons", nullptr, flags))
+        {
+            auto button = [&](const char* id, const Icon& icon, const VIEW_BUTTON& kind, const char* tooltip, const bool& enabled = true) {
+                auto is_held = [id]() { return ImGui::GetActiveID() == ImGui::GetID(id); };
+                icon_button(id, icon, is_held() ? nullptr : tooltip, enabled, is_held());
+                if (is_held())
+                    held = kind;
+            };
+            button("##zoom", Icon::CAMERA_ZOOM, VIEW_BUTTON::ZOOM,
+                   "Zoom: hold it, and drag up or down\nAlso with the wheel, or the middle button in the 3D view");
+            const bool follows = frame.cam.type == mjCAMERA_TRACKING;
+            button("##pan", Icon::CAMERA_MOVE, VIEW_BUTTON::MOVE,
+                   follows ? "The camera follows a body, so it cannot be moved"
+                           : "Move the camera: hold it, and drag\nAlso with the right button in the 3D view (with Shift: horizontally)",
+                   !follows);
+            button("##orbit", Icon::CAMERA_ROTATE, VIEW_BUTTON::ROTATE,
+                   "Rotate the camera: hold it, and drag\nAlso with the left button in the 3D view");
+        }
+        ImGui::End();
+        ImGui::PopStyleVar(3);
+    }
+    held_view_button_ = held;
+}
+
+/// The mouse moved the camera. Main thread
+void MujocoGui::on_view_drag(const int& action)
+{
+    if (action == mjMOUSE_ROTATE_V || action == mjMOUSE_ROTATE_H)
+        view_rotated_ = true;
+    else if (action == mjMOUSE_MOVE_V || action == mjMOUSE_MOVE_H)
+        view_moved_ = true;
 }
 
 void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
@@ -3722,7 +3821,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        ImGui::MenuItem("Navigation gizmo", nullptr, &show_navigation_);
+        ImGui::MenuItem("Navigation gizmo and buttons", nullptr, &show_navigation_);
         if (ImGui::MenuItem("Cappy, the assistant", nullptr, show_assistant_))
             _call([flag = !show_assistant_](Simulator& sim) { sim.set_panel_visible(Simulator::PANEL::ASSISTANT, flag); });
         ImGui::Separator();
@@ -8799,6 +8898,7 @@ void MujocoGui::_update_assistant(const Frame& frame)
     situation.bodies = m->nbody - 1;
     situation.added = static_cast<int>(added_.size());
     situation.sensors = m->nsensor;
+    situation.moves_camera = view_rotated_ && view_moved_;
     situation.plots = show_plots_;
     situation.selected = b > 0;
     situation.selected_moves = b > 0 && m->body_weldid[b] != 0;

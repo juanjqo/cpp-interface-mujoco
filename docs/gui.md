@@ -37,6 +37,19 @@ Drag in the 3D view with the left button to rotate the camera, and with the righ
 curved arrows, or a closed hand. With Shift, the right button moves it in the horizontal
 plane. The wheel, or a drag with the middle button, zooms.
 
+The three buttons on the right of the 3D view do the same with only the left button, as in Blender. They are for the camera, not for
+the objects. Hold one, and drag:
+
+| Button | Drag |
+|---|---|
+| Magnifier | Up to go nearer, down to go away |
+| Hand | The scene follows the cursor. With Shift, in the horizontal plane |
+| Two curved arrows | Rotates the camera |
+
+The drag can go out of the 3D view, and when the cursor arrives at a side of the window it goes on from the other one (not on Wayland).
+The hand is disabled while the camera follows a body. The buttons are not shown with a camera of the model, which does not move, nor if the
+3D view is too low for them. **View > Navigation gizmo and buttons** hides them, with the gizmo.
+
 **F**, or the last button of the toolbar of the 3D view, moves the camera to see the selected object whole, with all that hangs
 from it (e.g., the base of a robot is the whole robot). If nothing is selected, it is the whole scene, without its floor. The
 direction of the camera does not change, and it stays inside the walls of an environment if there is room. It is also in the Camera menu, and `sim.fit_view("name")` in the code.
@@ -296,7 +309,7 @@ window does the same as the function in each frame.
 | Ghosts | `set_ghost_visible()` |
 | Point clouds | `set_point_cloud_visible()` |
 | Layers panel | `set_layer()`, `set_layer_visible()`, `add_layer()`, `remove_layer()` |
-| Camera menu, mouse and navigation gizmo | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
+| Camera menu, mouse, navigation gizmo and its buttons | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
 | Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |
 | View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
@@ -417,6 +430,7 @@ Cappy is a capybara in the bottom-left corner of the 3D view of the editor:
 
 - It gives a tip about what you are doing, e.g., that an object does not fall because it is fixed. It gives each one only once,
   and not while you drag something, write or record a video.
+- It tells how to move the camera, since each program does it in its own way, unless you already did it.
 - If they are not in [your folders](#your-folders), it recommends [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie),
   for more robots, and [mujoco_stage_assets](https://github.com/juanjqo/mujoco_stage_assets), for more objects and environments. It also has a
   link to this documentation.

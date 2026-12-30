@@ -32,6 +32,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "RobotLibrary.h"
 #include "Signals.h"
 #include "Thumbnails.h"
+#include "ViewDrag.h"
 #include "ViewMode.h"
 
 struct ImGuiContext;
@@ -475,6 +476,9 @@ public:
     // Whether the GUI uses the mouse (it is over a panel), as of the last frame: the 3D view then
     // ignores it
     bool wants_mouse() const { return wants_mouse_; }
+    // The button over the 3D view that is held, as of the last frame: the mouse then moves the camera (see mouse_move())
+    VIEW_BUTTON held_view_button() const { return held_view_button_; }
+    void on_view_drag(const int& action);  // the mouse moved the camera (mjtMouse)
     // Whether a body is selected: Ctrl + drag in the 3D view is then for the body, not the camera
     bool has_selection() const { return has_selection_; }
     Requests take_requests();
@@ -597,6 +601,8 @@ private:
     std::mutex events_mutex_;
     std::vector<Event> events_;
     std::atomic<bool> wants_mouse_{false};
+    std::atomic<VIEW_BUTTON> held_view_button_{VIEW_BUTTON::NONE};
+    std::atomic<bool> view_rotated_{false}, view_moved_{false};  // the user already knows how: Cappy does not tell it
     std::atomic<bool> has_selection_{false};
 
     std::mutex requests_mutex_;
@@ -1055,6 +1061,7 @@ private:
     void _fit_view(const mjModel* m);  // to the selection, or to the whole scene
     bool _has_fit_target(const mjModel* m) const;
     void _view_mode_toolbar(const Frame& frame, const float view_rect[4]);
+    void _navigation_buttons(const Frame& frame, const float view_rect[4]);
 };
 
 }

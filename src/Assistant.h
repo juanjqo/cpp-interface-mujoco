@@ -48,6 +48,7 @@ public:
         int bodies = 0;             // without the world
         int added = 0;              // in the GUI
         int sensors = 0;
+        bool moves_camera = false;  // the user already rotated it, and moved it, with the mouse
         bool plots = false;         // the Plots panel is open
         bool selected = false;      // a body
         bool selected_moves = false;  // it has joints, or its parents do

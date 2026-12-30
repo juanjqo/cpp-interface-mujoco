@@ -22,6 +22,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "ElementValues.h"
 #include "Signals.h"
 #include "Cursors.h"
+#include "ViewDrag.h"
 #include "FileHistory.h"
 #include "FitView.h"
 #include "LibraryFolder.h"
@@ -263,6 +264,8 @@ public:
     // Mouse button handler
     void mouse_button(GLFWwindow* window, [[maybe_unused]] int button, [[maybe_unused]] int action, [[maybe_unused]] int mods) {
 #ifdef MUJOCO_STAGE_HAS_GUI
+        if (action == GLFW_PRESS)  // also on a button of the GUI that moves the camera: see _view_button()
+            glfwGetCursorPos(window, &lastx_, &lasty_);
         if (_gui_active())
         {
             gui_->on_mouse_button(button, action == GLFW_PRESS, mods);
@@ -281,21 +284,23 @@ public:
         // The left button also selects, with a click: it has its cursor when it drags. See mouse_move()
         if (button_right_)
             _set_cursor(window, CURSOR::HAND);
-        else if (!button_left_ || cursor_ == CURSOR::HAND)
+        else if (button_middle_ && !button_left_)
+            _set_cursor(window, CURSOR::MAGNIFIER);
+        else if (!button_left_ || cursor_ != CURSOR::ROTATION)
             _set_cursor(window, CURSOR::ARROW);
     }
 
-    enum class CURSOR { ARROW, HAND, ROTATION };
+    enum class CURSOR { ARROW, HAND, ROTATION, MAGNIFIER };
 
-    // A closed hand while the right button moves the camera, as if it held the scene, and two curved arrows while the left one
-    // rotates it. Main thread
+    // A closed hand while the right button moves the camera, as if it held the scene, two curved arrows while the left one
+    // rotates it, and a magnifier while the middle one zooms. Main thread
     void _set_cursor(GLFWwindow* window, const CURSOR& cursor) {
         if (cursor == cursor_)
             return;
         GLFWcursor* shown = nullptr;  // the arrow of the system
         if (cursor != CURSOR::ARROW)
         {
-            GLFWcursor*& made = cursor == CURSOR::HAND ? hand_cursor_ : rotation_cursor_;
+            GLFWcursor*& made = cursor == CURSOR::HAND ? hand_cursor_ : cursor == CURSOR::ROTATION ? rotation_cursor_ : magnifier_cursor_;
             if (!made)
             {
                 int size = 24;
@@ -304,7 +309,9 @@ public:
                 glfwGetWindowContentScale(window, &scale_x, &scale_y);
                 size = std::clamp(static_cast<int>(std::lround(24*scale_x)), 24, 96);
 #endif
-                std::vector<unsigned char> pixels = cursor == CURSOR::HAND ? closed_hand_image(size) : rotation_image(size);
+                std::vector<unsigned char> pixels = cursor == CURSOR::HAND       ? closed_hand_image(size)
+                                                    : cursor == CURSOR::ROTATION ? rotation_image(size)
+                                                                                 : magnifier_image(size);
                 const GLFWimage image = {size, size, pixels.data()};
                 made = glfwCreateCursor(&image, size/2, size/2);
             }
@@ -314,16 +321,43 @@ public:
         cursor_ = cursor;
     }
 
+    // The button over the 3D view that is held, if there is one. Main thread
+    VIEW_BUTTON _view_button([[maybe_unused]] GLFWwindow* window) {
+#ifdef MUJOCO_STAGE_HAS_GUI
+        if (_gui_active() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS)
+            return gui_->held_view_button();
+#endif
+        return VIEW_BUTTON::NONE;
+    }
+
+    // In a drag of one of those buttons, the cursor goes to the other side of the window when it arrives at one. Main thread
+    void _wrap_cursor(GLFWwindow* window, const double& xpos, const double& ypos, const int& width, const int& height) {
+        const double x = wrapped_position(xpos, width), y = wrapped_position(ypos, height);
+        if (x == xpos && y == ypos)
+            return;
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+        if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND)  // it does not let a program move the cursor
+            return;
+#endif
+        glfwSetCursorPos(window, x, y);
+        glfwGetCursorPos(window, &lastx_, &lasty_);  // where it is now, also if it could not be moved
+    }
+
     // Mouse move handler
     void mouse_move(GLFWwindow* window, double xpos, double ypos) {
 #ifdef MUJOCO_STAGE_HAS_GUI
         if (_gui_active())
             gui_->on_mouse_move(xpos, ypos);
 #endif
-        if (!button_left_ && !button_middle_ && !button_right_)
+        const VIEW_BUTTON view_button = _view_button(window);
+        if (!button_left_ && !button_middle_ && !button_right_ && view_button == VIEW_BUTTON::NONE)
             return;
         constexpr double DRAG_THRESHOLD = 6;  // as that of the GUI: less than this is a click
-        if (button_left_ && !button_right_ && std::hypot(xpos - pressx_, ypos - pressy_) >= DRAG_THRESHOLD)
+        if (view_button != VIEW_BUTTON::NONE)
+            _set_cursor(window, view_button == VIEW_BUTTON::MOVE     ? CURSOR::HAND
+                                : view_button == VIEW_BUTTON::ROTATE ? CURSOR::ROTATION
+                                                                     : CURSOR::MAGNIFIER);
+        else if (button_left_ && !button_right_ && std::hypot(xpos - pressx_, ypos - pressy_) >= DRAG_THRESHOLD)
             _set_cursor(window, CURSOR::ROTATION);
         double dx = xpos - lastx_;
         double dy = ypos - lasty_;
@@ -336,17 +370,21 @@ public:
         bool shift = (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
                       glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS);
 
-        mjtMouse action;
-        if (button_right_) {
-            action = shift ? mjMOUSE_MOVE_H : mjMOUSE_MOVE_V;
-        } else if (button_left_) {
-            action = shift ? mjMOUSE_ROTATE_H : mjMOUSE_ROTATE_V;
-        } else {
-            action = mjMOUSE_ZOOM;
+        const ViewDrag drag = view_button != VIEW_BUTTON::NONE ? ViewDrag::of(view_button, shift)
+                                                               : ViewDrag::of(button_left_, button_right_, shift);
+        if (view_button != VIEW_BUTTON::NONE)
+        {
+            _wrap_cursor(window, xpos, ypos, width, height);
+            if (is_wrap_jump(dx, width) || is_wrap_jump(dy, height))
+                return;
         }
+#ifdef MUJOCO_STAGE_HAS_GUI
+        if (_gui_active())
+            gui_->on_view_drag(drag.action);
+#endif
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         view_transition_.reset();
-        mjv_moveCamera(m_, action, dx / height, dy / height, &cam_);
+        mjv_moveCamera(m_, drag.action, dx / height, drag.dy_sign * dy / height, &cam_);
     }
 
     // Scroll handler
@@ -738,6 +776,7 @@ public:
     CURSOR cursor_ = CURSOR::ARROW;
     GLFWcursor* hand_cursor_ = nullptr;  // each one is made the first time that it is shown
     GLFWcursor* rotation_cursor_ = nullptr;
+    GLFWcursor* magnifier_cursor_ = nullptr;
     double lastx_{0};
     double lasty_{0};
 
@@ -904,6 +943,7 @@ public:
         }
         if (hand_cursor_) glfwDestroyCursor(hand_cursor_);
         if (rotation_cursor_) glfwDestroyCursor(rotation_cursor_);
+        if (magnifier_cursor_) glfwDestroyCursor(magnifier_cursor_);
         _release_glfw();
 
         //free MuJoCo model and data

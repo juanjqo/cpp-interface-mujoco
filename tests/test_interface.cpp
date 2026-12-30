@@ -33,6 +33,7 @@ ffmpeg (it is skipped without it).
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
 #include "Assistant.h"  // internal: when the assistant of the GUI speaks
 #include "Cursors.h"  // internal: those that move and rotate the camera
+#include "ViewDrag.h"  // internal: how the mouse moves it
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
 #include "LayerEdit.h"  // internal: the changes of the Layers panel
@@ -11063,7 +11064,7 @@ static void fit_distance_to_points()
 static void camera_cursors()
 {
     for (const int size : {24, 32, 48})
-        for (const std::vector<unsigned char>& image : {closed_hand_image(size), rotation_image(size)})
+        for (const std::vector<unsigned char>& image : {closed_hand_image(size), rotation_image(size), magnifier_image(size)})
         {
             CHECK(image.size() == static_cast<std::size_t>(4*size*size));
             const int center = 4*((size/2)*size + size/2);
@@ -11072,6 +11073,53 @@ static void camera_cursors()
                 CHECK(image[4*k + 3] == 0 && image[4*(k*size) + 3] == 0 && image[4*(k*size + size - 1) + 3] == 0
                       && image[4*((size - 1)*size + k) + 3] == 0);
         }
+}
+
+// The mouse and the buttons over the 3D view move the camera in the same way, but the magnifier zooms as in Blender
+static void camera_drags()
+{
+    char error[500] = "";
+    mjSpec* spec = mj_parseXMLString("<mujoco><worldbody><geom size='0.5'/></worldbody></mujoco>", nullptr, error, sizeof(error));
+    mjModel* m = spec ? mj_compile(spec, nullptr) : nullptr;
+    CHECK(m);
+    auto moved = [m](const ViewDrag& drag, const double& dx, const double& dy) {  // y is down, as in the window
+        mjvCamera cam;
+        mjv_defaultCamera(&cam);
+        cam.distance = 3;
+        cam.azimuth = 90;
+        cam.elevation = -20;
+        mjv_moveCamera(m, drag.action, dx, drag.dy_sign*dy, &cam);
+        return cam;
+    };
+    for (const bool shift : {false, true})
+    {
+        const ViewDrag zoom = ViewDrag::of(VIEW_BUTTON::ZOOM, shift), move = ViewDrag::of(VIEW_BUTTON::MOVE, shift),
+                       rotate = ViewDrag::of(VIEW_BUTTON::ROTATE, shift);
+        CHECK(moved(zoom, 0, -0.1).distance < 3 && moved(zoom, 0, 0.1).distance > 3);  // up: nearer
+        CHECK(moved(zoom, 0, -0.1).azimuth == 90 && moved(zoom, 0, -0.1).lookat[2] == 0);
+        // The camera looks along y: the scene goes to the right with the cursor, so the camera goes to the left
+        CHECK(moved(move, 0.1, 0).lookat[0] < 0 && moved(move, 0.1, 0).distance == 3);
+        CHECK((std::abs(moved(move, 0, 0.1).lookat[2]) < 1e-9) == shift);  // in the horizontal plane
+        CHECK(moved(rotate, 0.1, 0).azimuth != 90 || shift);
+        CHECK(moved(rotate, 0.1, 0).distance == 3 && moved(rotate, 0.1, 0).lookat[0] == 0);
+        // In the 3D view
+        CHECK(ViewDrag::of(true, false, shift).action == rotate.action && ViewDrag::of(false, true, shift).action == move.action
+              && ViewDrag::of(true, true, shift).action == move.action);
+        CHECK(moved(ViewDrag::of(false, false, shift), 0, 0.1).distance < 3);  // the middle button, as in MuJoCo
+    }
+    mj_deleteModel(m);
+    mj_deleteSpec(spec);
+
+    // The cursor goes to the other side of the window, and does not come back at once
+    for (const double p : {3.0, 500.0, 996.0})
+        CHECK(wrapped_position(p, 1000) == p);
+    for (const double p : {-20.0, 0.0, 2.0, 997.0, 999.0, 1200.0})
+    {
+        const double q = wrapped_position(p, 1000);
+        CHECK((q > 500) == (p < 500) && wrapped_position(q, 1000) == q && is_wrap_jump(q - p, 1000));
+    }
+    CHECK(wrapped_position(0, 10) == 0);  // too small
+    CHECK(!is_wrap_jump(300, 1000));
 }
 
 // The robots that a program adds to the Library panel
@@ -11479,6 +11527,7 @@ static void assistant_tips()
     CHECK(assistant.seen().count("empty_scene") == 1);
     // It goes away when the user does it, and the next one waits
     now.bodies = now.added = 1;
+    now.moves_camera = true;
     advance(0.5);
     CHECK(says(""));
     advance(30);
@@ -11558,6 +11607,7 @@ static void assistant_tips()
     Assistant sleepy;
     Assistant::Situation alone;
     alone.bodies = 1;
+    alone.moves_camera = true;
     auto wait = [&](const double& seconds) {
         for (const double end = alone.now + seconds; alone.now < end; alone.now += 0.1, alone.idle += 0.1)
             sleepy.update(alone);
@@ -11596,6 +11646,17 @@ static void assistant_tips()
         assistant.next();
     CHECK(given.size() > 5);
     CHECK(says("empty_scene"));
+
+    // How to move the camera, first of all, only for those who did not do it yet
+    Assistant camera;
+    now = Assistant::Situation();
+    now.bodies = now.added = 1;
+    for (; now.now < 5; now.now += 0.1)
+        camera.update(now);
+    CHECK(camera.tip().id == "camera");
+    now.moves_camera = true;
+    camera.update(now);
+    CHECK(camera.tip().text.empty());
 
     // More robots and objects, only for those who do not have them
     Assistant collections;
@@ -12441,6 +12502,7 @@ int main(int argc, char** argv)
         {"library_folders", library_folders},
         {"library_robots", library_robots},
         {"camera_cursors", camera_cursors},
+        {"camera_drags", camera_drags},
         {"near_plane_of_view", near_plane_of_view},
         {"fit_view", fit_view},
         {"fit_distance_to_points", fit_distance_to_points},

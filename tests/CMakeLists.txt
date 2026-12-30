@@ -228,6 +228,7 @@ set(TESTS
     folder_to_save
     library_robots
     camera_cursors
+    camera_drags
     near_plane_of_view
     fit_view
     fit_distance_to_points
