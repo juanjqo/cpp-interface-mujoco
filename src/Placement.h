@@ -22,6 +22,15 @@ void ray_of_view(const mjvScene& scene, const double& relx, const double& rely, 
                  mjtNum ray[3]);
 
 /**
+ * @brief depth_of_view finds how far is what is seen in a point of the 3D view, along the direction of the view, so that a drag of the camera
+ *        moves it with the cursor. If there is nothing, e.g., the sky, it is the nearest of what is seen around it.
+ * @param target The distance to the target of the camera.
+ * @return At most the size of the scene, or target if it is farther: with the floor at the horizon, the camera would go too far.
+ */
+double depth_of_view(const mjModel* m, const mjData* d, const mjtByte* geomgroup, const mjvScene& scene, const double& relx,
+                     const double& rely, const double& aspect_ratio, const double& target);
+
+/**
  * @brief place_on_scene finds where to put an object so that it rests on what a ray hits: a geometry of the scene, or the ground
  *        (z = 0) if there is none. On a wall, or on the side of another object, it is put in front of it, on what is below.
  * @param geomgroup The groups of geometries that are seen (mjNGROUP values).

@@ -268,6 +268,7 @@ public:
 
     // Mouse button handler
     void mouse_button(GLFWwindow* window, int button, int action, int mods) {
+        drag_depth_ = 0;
         if (action == GLFW_PRESS)  // also on a button of the GUI that moves the camera: see _view_button()
             glfwGetCursorPos(window, &lastx_, &lasty_);
         if (_gui_active())
@@ -384,7 +385,16 @@ public:
         // The scene follows the cursor in the 3D view, which is smaller than the window if there are panels. The rest turns or zooms as much
         const bool moves = drag.action == mjMOUSE_MOVE_V || drag.action == mjMOUSE_MOVE_H;
         const double scale = height * (moves ? static_cast<double>(view_height_) : 1.0);
-        drag_view(m_, drag, dx / scale, dy / scale, cam_);
+        if (moves && drag_depth_ <= 0)
+        {
+            // Of what is under the cursor where the drag began, or in the middle of the view if it began on the button of the hand
+            const double x = (pressx_/width - view_left_)/view_width_, y = (1 - pressy_/height - view_bottom_)/view_height_;
+            const bool in_view = view_button == VIEW_BUTTON::NONE;
+            std::lock_guard<std::mutex> physics_lock(physics_mutex_);
+            drag_depth_ = depth_of_view(m_, d_, opt_.geomgroup, scn_, in_view ? std::clamp(x, 0.0, 1.0) : 0.5, in_view ? std::clamp(y, 0.0, 1.0) : 0.5,
+                                        view_aspect_ratio_, cam_.distance);
+        }
+        drag_view(m_, drag, dx / scale, dy / scale, cam_, drag_depth_);
     }
 
     // Scroll handler
@@ -397,6 +407,7 @@ public:
         }
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         view_transition_.reset();
+        drag_depth_ = 0;
         mjv_moveCamera(m_, mjMOUSE_ZOOM, 0, 0.05 * yoffset, &cam_);
     }
 
@@ -749,7 +760,8 @@ public:
     };
     std::optional<ViewTransition> view_transition_;
     std::atomic<float> view_aspect_ratio_{4.0f/3.0f};  // of the 3D view, without the panels
-    std::atomic<float> view_height_{1};                // the same, as a fraction of that of the window
+    std::atomic<float> view_height_{1}, view_width_{1}, view_left_{0}, view_bottom_{0};  // the same, as fractions of the window
+    double drag_depth_ = 0;  // of what the mouse drags to move the camera (0: not known yet). Main thread
     mjvOption opt_;                      // visualization options
     mjvScene scn_;                       // abstract scene
     mjrContext con_;                     // custom GPU context
@@ -3239,7 +3251,12 @@ public:
                 if (rect.width > 0 && rect.height > 0)
                 {
                     view_aspect_ratio_ = static_cast<float>(rect.width)/static_cast<float>(rect.height);
-                    view_height_ = static_cast<float>(rect.height)/static_cast<float>(std::max(rect.height, framebuffer_height_.load()));
+                    const float window_width = static_cast<float>(std::max(rect.width, framebuffer_width_.load()));
+                    const float window_height = static_cast<float>(std::max(rect.height, framebuffer_height_.load()));
+                    view_height_ = static_cast<float>(rect.height)/window_height;
+                    view_width_ = static_cast<float>(rect.width)/window_width;
+                    view_left_ = static_cast<float>(rect.left)/window_width;
+                    view_bottom_ = static_cast<float>(rect.bottom)/window_height;
                 }
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
                 if (view_mode_ == VIEW_MODE::REALISTIC)

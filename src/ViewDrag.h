@@ -52,12 +52,16 @@ struct ViewDrag
  * @brief drag_view moves the camera of the window, as mjv_moveCamera(), except that mjMOUSE_MOVE_V moves it in the plane of the image, so that the
  *        scene always follows the cursor. That of MuJoCo goes along the z axis of the world: from above, it would go nearer or farther.
  * @param dx, dy The movement of the mouse, to the right and down, as fractions of the height of the window or, to move the camera, of the 3D view.
+ * @param depth How far is what the mouse drags, along the view (see depth_of_view()). 0: as far as the target of the camera.
  */
-inline void drag_view(const mjModel* m, const ViewDrag& drag, const double& dx, const double& dy, mjvCamera& cam)
+inline void drag_view(const mjModel* m, const ViewDrag& drag, const double& dx, const double& dy, mjvCamera& cam, const double& depth = 0)
 {
+    // In perspective, what is far moves less in the image. Near its target, the camera would hardly move
+    const bool moves = drag.action == mjMOUSE_MOVE_V || drag.action == mjMOUSE_MOVE_H;
+    const double scale = moves && depth > 0 && !cam.orthographic && cam.distance > 0 ? depth / cam.distance : 1;
     if (drag.action != mjMOUSE_MOVE_V)
     {
-        mjv_moveCamera(m, drag.action, dx, drag.dy_sign*dy, &cam);
+        mjv_moveCamera(m, drag.action, scale*dx, scale*drag.dy_sign*dy, &cam);
         return;
     }
     if (cam.type != mjCAMERA_FREE)
@@ -65,7 +69,7 @@ inline void drag_view(const mjModel* m, const ViewDrag& drag, const double& dx, 
     // The height of what is seen at the distance of the target: how much MuJoCo moves it for the whole height of the window
     mjvCamera moved = cam;
     mjv_moveCamera(m, mjMOUSE_MOVE_V, 1, 0, &moved);
-    const double height = mju_dist3(moved.lookat, cam.lookat);
+    const double height = scale*mju_dist3(moved.lookat, cam.lookat);
     mjtNum up[3], right[3];
     mjv_cameraFrame(nullptr, nullptr, up, right, nullptr, &cam);
     mju_addToScl3(cam.lookat, right, -height*dx);

@@ -14970,6 +14970,50 @@ static void camera_drags()
                 CHECK_NEAR(mju_dot3(cam.lookat, forward), 0.0);
                 CHECK(cam.distance == 3 && cam.azimuth == azimuth && cam.elevation == elevation);
             }
+    // After a zoom, the target is much nearer than the ball: with the depth of the ball, it still follows the cursor
+    for (const int orthographic : {0, 1})
+        for (const bool shift : {false, true})
+        {
+            mjvCamera cam;
+            mjv_defaultCamera(&cam);
+            cam.distance = 0.01;
+            cam.elevation = 0;
+            cam.orthographic = orthographic;
+            mjtNum right[3];
+            mjv_cameraFrame(nullptr, nullptr, nullptr, right, nullptr, &cam);
+            drag_view(m, ViewDrag::of(VIEW_BUTTON::MOVE, shift), 0.1, 0, cam, 2.0);
+            const double depth = orthographic ? 0.01 : 2;
+            CHECK_NEAR(mju_dot3(cam.lookat, right), -0.1*2*depth*std::tan(0.5*m->vis.global.fovy*mjPI/180));
+            CHECK(cam.distance == 0.01);
+        }
+    {
+        // The depth of the ball, that around the sky, and that of a scene without anything in front
+        const std::unique_ptr<mjData, decltype(&mj_deleteData)> d(mj_makeData(m), mj_deleteData);
+        mj_forward(m, d.get());
+        mjvScene scene;
+        mjv_defaultScene(&scene);
+        mjv_makeScene(m, &scene, 100);
+        mjvOption option;
+        mjv_defaultOption(&option);
+        const auto depth_from = [&](const double& distance, const double& azimuth, const double& x, const double& lookat) {
+            mjvCamera cam;
+            mjv_defaultCamera(&cam);
+            cam.distance = distance;
+            cam.azimuth = azimuth;
+            cam.elevation = 0;
+            cam.lookat[0] = lookat;
+            mjv_updateScene(m, d.get(), &option, nullptr, &cam, mjCAT_ALL, &scene);
+            return depth_of_view(m, d.get(), option.geomgroup, scene, x, 0.5, 1.5, distance);
+        };
+        m->stat.extent = 10;
+        CHECK(std::abs(depth_from(3, 0, 0.5, 0) - 2.5) < 1e-3);
+        CHECK(std::abs(depth_from(0.01, 0, 0.5, -2.99) - 2.5) < 1e-3);  // the same place, with the target near the camera
+        CHECK(std::abs(depth_from(3, 0, 0.01, 0) - 2.5) < 0.1);         // the sky, beside the ball
+        CHECK(depth_from(3, 180, 0.5, -5) == 10);                       // the ball is behind
+        CHECK(depth_from(20, 180, 0.5, -30) == 20);
+        CHECK(depth_from(0.1, 0, 0.5, 0) == 10);  // inside the ball, which is not seen
+        mjv_freeScene(&scene);
+    }
     mjvCamera tracking;
     mjv_defaultCamera(&tracking);
     tracking.type = mjCAMERA_TRACKING;

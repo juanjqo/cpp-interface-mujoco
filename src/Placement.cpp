@@ -62,6 +62,40 @@ void ray_of_view(const mjvScene& scene, const double& relx, const double& rely, 
     mju_normalize3(ray);
 }
 
+double depth_of_view(const mjModel* m, const mjData* d, const mjtByte* geomgroup, const mjvScene& scene, const double& relx,
+                     const double& rely, const double& aspect_ratio, const double& target)
+{
+    const double farthest = std::max(target, m->stat.extent);
+    const mjvGLCamera cam = mjv_averageCamera(scene.camera, scene.camera + 1);
+    const auto depth = [&](const double& x, const double& y) {
+        mjtNum start[3], ray[3], normal[3];
+        ray_of_view(scene, x, y, aspect_ratio, start, ray);
+        const double along = ray[0] * cam.forward[0] + ray[1] * cam.forward[1] + ray[2] * cam.forward[2];
+        double travelled = 0;
+        // The faces that are seen from the inside of an object are not drawn
+        for (int i = 0; i < 4; i++)
+        {
+            int geom = -1;
+            const double distance = mj_ray(m, d, start, ray, geomgroup, 1, -1, &geom, normal);
+            if (geom < 0)
+                break;
+            travelled += distance;
+            if (mju_dot3(normal, ray) <= 0)
+                return std::min(travelled * along, farthest);
+            mju_addToScl3(start, ray, distance + 1e-6);
+        }
+        return farthest;
+    };
+    double nearest = depth(relx, rely);
+    if (nearest < farthest)
+        return nearest;
+    constexpr int SIDE = 5;
+    for (int i = 0; i < SIDE; i++)
+        for (int j = 0; j < SIDE; j++)
+            nearest = std::min(nearest, depth((i + 0.5) / SIDE, (j + 0.5) / SIDE));
+    return nearest;
+}
+
 bool place_on_scene(const mjModel* m, const mjData* d, const mjtByte* geomgroup, const mjtNum start[3], const mjtNum ray[3],
                     const mjtNum low[3], const mjtNum high[3], mjtNum pos[3])
 {
