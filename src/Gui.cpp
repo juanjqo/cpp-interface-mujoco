@@ -6328,7 +6328,8 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
                 changed = true;
             }
             if (material == MATERIAL::CRYSTAL)
-                ImGui::SetItemTooltip("Also makes it transparent, in all the views. The opacity of its color changes how much");
+                ImGui::SetItemTooltip("Also makes it transparent, in all the views. The opacity of its color changes how much.\n"
+                                      "The realistic view distorts what is behind it, as real glass");
         }
         ImGui::EndCombo();
     }

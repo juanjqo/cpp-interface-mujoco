@@ -167,7 +167,8 @@ The free objects with several parts, as most of those of the [Library](#library)
 **Material**, below them, is what the object looks made of: metal, gold, paint, plastic, rubber or crystal, or your own values of
 **Metallic** and **Roughness**. It keeps its color, except with **Gold**. It is only seen in the
 [view mode](visualization.md#view-modes) `REALISTIC` and in the [realistic images](#realistic-images), except the color of **Gold** and the transparency of
-**Glass, crystal**, also for clear acrylic: the last value of the color changes how much it is seen.
+**Glass, crystal**, also for clear acrylic: the last value of the color changes how much it is seen. In those images it also distorts
+what is behind it.
 
 **Image** puts a PNG image on the object, e.g., of wood, and **Repeat** sets how many times it is repeated along each side. It is seen
 in all the views. The object becomes white, to see the image as it is, and its color tints it. The floor can have one too.
@@ -666,7 +667,9 @@ In the GUI: **Capture > Realistic images (Filament)**, or the ball below the ima
 only for that camera (`set_camera_renderer()`). It needs Linux with Vulkan, or macOS (Apple silicon), and a library
 [built with Filament](installation.md#realistic-images-filament), as it is by default.
 
-- **Transparent materials** (`MATERIAL::CRYSTAL`) reflect the light, but what is behind them is seen without distortion.
+- **Glass** (`MATERIAL::CRYSTAL`, or a transparent material with `metallic="0"` and `roughness="0.05"` in an XML file) distorts
+  what is behind it, more the thicker it is: a cup less than a ball. Other transparent objects are not seen through it, and its shadow
+  is that of an opaque object. The other transparent materials reflect the light, without distortion.
 - **Materials** make most of the difference. `set_material()` sets those of an object, a body of a robot, a site or the floor. The
   [generic robots](robots.md) have theirs: glossy white covers and metallic joints. An XML file can also have the attributes
   `metallic` and `roughness` in its [`<material>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#asset-material), normal maps (of the OpenGL kind), and lights with [`intensity`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-light-intensity).

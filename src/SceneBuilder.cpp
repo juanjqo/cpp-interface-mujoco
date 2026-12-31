@@ -575,7 +575,7 @@ MaterialValues material_values(const SceneBuilder::MATERIAL& material)
     case MATERIAL::GLOSSY_PLASTIC: return {0.0, 0.2};
     case MATERIAL::MATTE_PLASTIC:  return {0.0, 0.5};
     case MATERIAL::RUBBER:         return {0.0, 0.9};
-    case MATERIAL::CRYSTAL:        return {0.0, 0.05, 0.25};
+    case MATERIAL::CRYSTAL:        return {0.0, 0.05, 0.25};  // Filament.cpp finds the glass with these values
     case MATERIAL::GOLD:           return {1.0, 0.2, 1.0, {{1.0f, 0.77f, 0.34f}}};
     }
     throw std::invalid_argument("Unknown material.");

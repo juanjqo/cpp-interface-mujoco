@@ -87,7 +87,12 @@ else()
     file(COPY ${FILAMENT_RELEASE_DIR}/lib/libmujoco_filament.so DESTINATION ${FILAMENT_BUILD_DIR})
     set(FILAMENT_LIBRARY ${FILAMENT_BUILD_DIR}/libmujoco_filament.so)
 endif()
+# The glass that refracts, in the place of a shader that src/Filament.cpp does not use for anything else
+list(FILTER FILAMENT_ASSETS EXCLUDE REGEX "/pbr_packed_transparent\\.filamat$")
 file(COPY ${FILAMENT_ASSETS} DESTINATION ${FILAMENT_BUILD_DIR}/assets)
+set(FILAMENT_GLASS ${FILAMENT_BUILD_DIR}/assets/pbr_packed_transparent.filamat)
+configure_file(${CMAKE_CURRENT_LIST_DIR}/../resources/filament/glass.filamat ${FILAMENT_GLASS} COPYONLY)
+list(APPEND FILAMENT_ASSETS ${FILAMENT_GLASS})
 
 set(FILAMENT_SUPPORT_DIR ${mujoco_SOURCE_DIR}/src/render/filament/support)
 add_library(mujoco_stage_filament OBJECT

@@ -55,6 +55,62 @@ constexpr float studio_diffuse = 0.35f; // of its light, the part that lights th
 
 float brightness(const float* rgb) { return std::max({rgb[0], rgb[1], rgb[2]}); }
 
+constexpr float glass_roughness = 0.05f;  // of SceneBuilder::MATERIAL::CRYSTAL, which is not a metal
+
+/**
+ * @brief solid_thickness returns how much glass the light crosses in a shape: the diameter of a sphere and the side of a
+ *        cube, at most its smallest side. In a hollow shape, e.g., a cup, it is about that of its walls.
+ */
+float solid_thickness(const double& volume, const double& area, const double& smallest_side)
+{
+    return area > 0 ? static_cast<float>(std::min(6*std::abs(volume)/area, smallest_side)) : 0.0f;
+}
+
+float shape_thickness(const mjtGeom& type, const mjtNum size[3])
+{
+    const double a = size[0], b = size[1], c = size[2];
+    switch (type)
+    {
+    case mjGEOM_SPHERE:    return static_cast<float>(2*a);
+    case mjGEOM_CAPSULE:   return static_cast<float>(2*a);
+    case mjGEOM_ELLIPSOID: return static_cast<float>(2*std::min({a, b, c}));
+    case mjGEOM_CYLINDER:  return solid_thickness(2*a*a*b, 2*a*a + 4*a*b, 2*std::min(a, b));  // both divided by pi
+    case mjGEOM_BOX:       return solid_thickness(8*a*b*c, 8*(a*b + b*c + c*a), 2*std::min({a, b, c}));
+    default:               return 0;  // a plane or a terrain: what is behind it is seen in its place
+    }
+}
+
+float mesh_thickness(const mjModel* m, const int& mesh)
+{
+    const float* vertices = m->mesh_vert + 3*m->mesh_vertadr[mesh];
+    const int* faces = m->mesh_face + 3*m->mesh_faceadr[mesh];
+    if (m->mesh_vertnum[mesh] == 0)
+        return 0;
+    double lowest[3], highest[3];
+    for (int k = 0; k < 3; k++)
+        lowest[k] = highest[k] = vertices[k];
+    for (int i = 0; i < 3*m->mesh_vertnum[mesh]; i++)
+    {
+        lowest[i % 3] = std::min<double>(lowest[i % 3], vertices[i]);
+        highest[i % 3] = std::max<double>(highest[i % 3], vertices[i]);
+    }
+    double volume = 0, area = 0;
+    for (int i = 0; i < m->mesh_facenum[mesh]; i++)
+    {
+        double corner[3], sides[2][3], normal[3];
+        for (int k = 0; k < 3; k++)
+        {
+            corner[k] = vertices[3*faces[3*i] + k];
+            sides[0][k] = vertices[3*faces[3*i + 1] + k] - corner[k];
+            sides[1][k] = vertices[3*faces[3*i + 2] + k] - corner[k];
+        }
+        mju_cross(normal, sides[0], sides[1]);
+        volume += mju_dot3(corner, normal)/6;
+        area += mju_norm3(normal)/2;
+    }
+    return solid_thickness(volume, area, std::min({highest[0] - lowest[0], highest[1] - lowest[1], highest[2] - lowest[2]}));
+}
+
 #ifdef MUJOCO_STAGE_FILAMENT_OPENGL
 constexpr bool uses_opengl = true;  // on macOS
 #else
@@ -252,6 +308,7 @@ public:
         _add_studio_light();
         renderables_ = std::make_unique<mujoco::ModelRenderables>(scene_.get(), resources_.get());
         _find_mapped();
+        _find_glass();
         decorations_ = std::make_unique<mujoco::ModelDecorations>(context_.get(), scene_.get(), m, max_decorations);
         if (uses_opengl)
         {
@@ -292,6 +349,7 @@ public:
         renderables_->MarkAsSelected(shot.selected_type, shot.selected_id);
         renderables_->Update(shot.data_);
         _update_mapped(shot);
+        _update_glass();
         const mjrRect viewport = {0, 0, shot.width, shot.height};
         mjvOption decorations = shot.options;
         if (!shot.own_decorations)
@@ -370,6 +428,21 @@ private:
     };
     std::vector<Mapped> mapped_;
     std::array<int, 4> relief_state_ = {-1, -1, -1, -1};  // what makes MuJoCo set its shapes again
+
+    // A geometry or a site made of glass, or with a map of the kind whose shader is that of the glass. See _find_glass()
+    struct Glass
+    {
+        mjtObj object;
+        int id;
+        mjtGeom type;
+        const mjtNum* size;
+        float mesh_thickness = 0;
+        bool glass = true;
+        const mjrfTexture* roughness = nullptr;
+        const mjrfTexture* metallic = nullptr;
+    };
+    std::vector<Glass> glass_;
+    std::map<std::pair<int, int>, mujoco::UniquePtr<mjrfTexture>> channels_;  // by the texture of the model and the channel
 
     // The mesh of a line, and its data, which Filament can read until the image is complete
     struct LineMesh
@@ -668,6 +741,97 @@ private:
             mjrf_setRenderableMaterial(renderable, &material);
             if (item.floor)
                 _update_floor(item, renderable, material, shot);
+        }
+    }
+
+    /**
+     * @brief _find_glass finds the geometries and sites made of glass (SceneBuilder::MATERIAL::CRYSTAL): those are the values
+     *        of its material, so it is also found in the XML files of others.
+     *
+     * MuJoCo's renderer has no glass that refracts, but it chooses the shader with the maps of the material: that of the
+     * transparent ones with a map of three values (ORM) is replaced with resources/filament/glass.mat, and the glass gets a
+     * white map. What has such a map and is transparent, but is not glass, gets its values in separate maps, which look
+     * the same with the shader of the other transparent materials.
+     */
+    void _find_glass()
+    {
+        std::map<int, float> meshes;  // many geometries can have the same one
+        auto add = [&](const mjtObj& object, const int& id, const int& material, const int& type, const mjtNum* size,
+                       const int& mesh) {
+            if (material < 0)
+                return;
+            Glass item{object, id, static_cast<mjtGeom>(type), size};
+            item.glass = m_->mat_metallic[material] == 0.0f && m_->mat_roughness[material] == glass_roughness;
+            const int packed = m_->mat_texid[mjNTEXROLE*material + mjTEXROLE_ORM];
+            if (!item.glass && packed < 0)
+                return;
+            if (!item.glass)
+            {
+                item.roughness = _channel(packed, 1);
+                item.metallic = _channel(packed, 2);
+            }
+            else if (type == mjGEOM_MESH && mesh >= 0)
+            {
+                if (meshes.find(mesh) == meshes.end())
+                    meshes[mesh] = mesh_thickness(m_, mesh);
+                item.mesh_thickness = meshes[mesh];
+            }
+            glass_.push_back(item);
+        };
+        for (int i = 0; i < m_->ngeom; i++)
+            add(mjOBJ_GEOM, i, m_->geom_matid[i], m_->geom_type[i], m_->geom_size + 3*i, m_->geom_dataid[i]);
+        for (int i = 0; i < m_->nsite; i++)
+            add(mjOBJ_SITE, i, m_->site_matid[i], m_->site_type[i], m_->site_size + 3*i, m_->site_dataid[i]);
+        if (!glass_.empty() && !white_texture_)
+            white_texture_ = _make_texture(1, 1, 3, {255, 255, 255});
+    }
+
+    const mjrfTexture* _channel(const int& texture, const int& channel)
+    {
+        const auto it = channels_.find({texture, channel});
+        if (it != channels_.end())
+            return it->second.get();
+        const int channels = m_->tex_nchannel[texture];
+        mujoco::UniquePtr<mjrfTexture> map{nullptr, nullptr};
+        mjtByte* bytes = nullptr;
+        int width = 0, height = 0;
+        if (channels >= 3 && mj_loadTexture(m_, texture, &bytes, &width, &height, nullptr, nullptr, 0) == 0)
+        {
+            const std::size_t count = static_cast<std::size_t>(width)*height;
+            std::vector<unsigned char> pixels(3*count);
+            for (std::size_t i = 0; i < pixels.size(); i++)
+                pixels[i] = bytes[i/3*channels + channel];
+            map = _make_texture(width, height, 3, std::move(pixels));
+        }
+        mju_free(bytes);
+        return channels_.emplace(std::make_pair(texture, channel), std::move(map)).first->second.get();
+    }
+
+    void _update_glass()
+    {
+        for (const Glass& item : glass_)
+        {
+            mjrfRenderable* renderable = renderables_->GetRenderable(item.object, item.id);
+            if (!renderable)
+                continue;
+            mjrfMaterial material;
+            mjrf_getRenderableMaterial(renderable, &material);
+            if (material.decor || (material.color[3] >= 1.0f && !material.opacity_texture))
+                continue;  // opaque
+            if (item.glass)
+            {
+                if (!material.orm_texture)
+                    material.orm_texture = white_texture_.get();
+                material.uv_offset[2] = item.type == mjGEOM_MESH ? item.mesh_thickness : shape_thickness(item.type, item.size);
+            }
+            else if (material.orm_texture && item.roughness && item.metallic)
+            {
+                material.occlusion_texture = material.orm_texture;  // its first value
+                material.roughness_texture = item.roughness;
+                material.metallic_texture = item.metallic;
+                material.orm_texture = nullptr;
+            }
+            mjrf_setRenderableMaterial(renderable, &material);
         }
     }
 

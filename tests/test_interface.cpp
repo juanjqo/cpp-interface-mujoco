@@ -7127,6 +7127,62 @@ static void realistic_light()
     CHECK(configured[0] < studio[0]/2);
 }
 
+// What is behind the glass (SceneBuilder::MATERIAL::CRYSTAL) is not seen in its place with Filament, unlike that of the other
+// transparent materials, also those with a map whose shader is the one replaced by that of the glass
+static void glass()
+{
+    using MATERIAL = SceneBuilder::MATERIAL;
+    if (!Simulator::is_renderer_available(RENDERER::FILAMENT))
+    {
+        std::cout << "SKIPPED: Filament is not available" << std::endl;
+        return;
+    }
+    // A green bar on a red wall, behind a ball, at one side of its center
+    auto bar_behind = [](const std::string& material, const std::string& textures = "", const std::string& shape = "type='sphere' size='0.3'") {
+        Model model;
+        model.name = "glass.xml";
+        model.xml = "<mujoco><custom><text name='filament.dithering.type' data='none'/></custom><asset>" + textures + material +
+                    "</asset><worldbody><light directional='true' dir='-1 0 -0.3' pos='3 0 1' castshadow='false'/>"
+                    "<geom type='box' size='0.01 2 2' pos='-1 0 0' rgba='0.8 0 0 1'/>"
+                    "<geom type='box' size='0.01 0.06 2' pos='-0.95 0.25 0' rgba='0 0.8 0 1'/>"
+                    "<body name='ball' mocap='true'><geom name='ball' " + shape + " material='tested'/></body>"
+                    "<camera name='cam' pos='2 0 0' xyaxes='0 1 0 0 0 1' fovy='30' resolution='160 120'/></worldbody></mujoco>";
+        Simulator mi(CAMERAS_DISPLAY);
+        mi.load_model(model);
+        mi.start_camera("cam", 60);
+        mi.set_camera_renderer("cam", RENDERER::FILAMENT);
+        const auto image = wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 3);
+        // The column of the bar: 0.25 m at 2.95 m
+        return pixel(image, 60, 80 + static_cast<int>(std::lround(0.25/2.95*60/std::tan(0.2618))));
+    };
+    auto green = [](const std::array<int, 3>& p) { return p[1] > p[0]; };
+    auto material = [](const std::string& values) { return "<material name='tested' rgba='1 1 1 0.25' " + values + "/>"; };
+    CHECK(green(bar_behind(material("metallic='0' roughness='0.07'"))));
+    CHECK(!green(bar_behind(material("metallic='0' roughness='0.05'"))));
+    // The one of the API, which has those values
+    SceneBuilder scene;
+    scene.add_sphere("ball", DQ(1), 0.3, BODY::KINEMATIC, {1, 1, 1, 1});
+    scene.set_material("ball", MATERIAL::CRYSTAL);
+    CHECK(scene.build().xml.find("metallic=\"0\" roughness=\"0.05\"") != std::string::npos);
+    // A thin sheet does not move it
+    CHECK(green(bar_behind(material("metallic='0' roughness='0.05'"), "", "type='box' size='0.002 0.3 0.3'")));
+
+    // With a map of three values, which looks as its values in separate maps, and does not refract
+    auto flat = [](const std::string& name, const std::string& rgb) {
+        return "<texture name='" + name + "' type='2d' builtin='flat' rgb1='" + rgb + "' width='4' height='4'/>";
+    };
+    auto maps = [](const std::string& layers) {
+        return "<material name='tested' rgba='1 1 1 0.25' metallic='1' roughness='1'>" + layers + "</material>";
+    };
+    const auto packed = bar_behind(maps("<layer role='orm' texture='orm'/>"), flat("orm", "1 0.4 0.2"));
+    const auto separate = bar_behind(maps("<layer role='occlusion' texture='o'/><layer role='roughness' texture='r'/>"
+                                          "<layer role='metallic' texture='m'/>"),
+                                     flat("o", "1 1 1") + flat("r", "0.4 0.4 0.4") + flat("m", "0.2 0.2 0.2"));
+    CHECK(green(packed));
+    for (int k = 0; k < 3; k++)
+        CHECK(std::abs(packed[k] - separate[k]) <= 2);
+}
+
 // Only one of two cameras at the same place is rendered with Filament
 static void camera_renderer()
 {
@@ -16471,6 +16527,7 @@ int main(int argc, char** argv)
         {"ktx_textures_warning", ktx_textures_warning},
         {"realistic_light", realistic_light},
         {"realistic_added_lights", realistic_added_lights},
+        {"glass", glass},
         {"camera_renderer", camera_renderer},
         {"realistic_relief", realistic_relief},
         {"image_renderer", image_renderer},

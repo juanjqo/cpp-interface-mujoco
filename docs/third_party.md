@@ -33,7 +33,8 @@ view have its letters too, also without the GUI.
 
 The [realistic images](gui.md#realistic-images), if the library was built with them, are rendered with
 [Filament](https://github.com/google/filament) (Apache-2.0), through the library `libmujoco_filament.so` of the official release
-of MuJoCo, which is installed with this one, with its license and the notices of its dependencies.
+of MuJoCo, which is installed with this one, with its license and the notices of its dependencies. The shader of the
+glass ([`resources/filament/glass.mat`](https://github.com/juanjqo/mujoco_stage/blob/main/resources/filament/glass.mat)) is one of MuJoCo (Apache-2.0), changed.
 
 The [live examples](https://juanjqo.github.io/mujoco_stage/live/tennis_racket.html) of the web page run MuJoCo in the browser, with
 its official package, and draw the scene with [three.js](https://threejs.org) (MIT). Both are downloaded when the page is built, and
