@@ -3703,7 +3703,7 @@ public:
         if (!pert_.active)
             return;
         if (moved)
-            mjv_movePerturb(m_, d_, input.action, input.dx, input.dy, &scn_, &pert_);
+            drag_object(m_, d_, input.action, input.dx, input.dy, scn_, pert_);
         if (!simulation_running_)
         {
             mjv_applyPerturbPose(m_, d_, &pert_, 1);

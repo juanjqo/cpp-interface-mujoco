@@ -80,7 +80,7 @@ looks at, down to 1 cm. The cameras of the model keep the distance of MuJoCo.
 ## Moving bodies with the mouse
 
 **Ctrl + drag** in the 3D view interacts with the selected body, as in MuJoCo's simulate (MuJoCo's [perturbation](https://mujoco.readthedocs.io/en/stable/programming/visualization.html#perturbations)):
-left drag rotates it, right drag moves it (with Shift: in the horizontal plane). While the simulation steps, a spring
+left drag rotates it, right drag moves it up, down and to the sides (with Shift, or seen almost from above or below: in the horizontal plane). While the simulation steps, a spring
 force pulls the body towards the mouse, so the robot and its controller respond (e.g., push a quadruped to test its
 balance, or lift an object into a gripper); while it does not run, free and kinematic bodies are moved to the mouse at
 once. The force is only applied while dragging.

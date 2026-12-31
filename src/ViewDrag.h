@@ -5,7 +5,7 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 */
 
-// Internal header (not installed): how a drag of the mouse moves the camera of the window.
+// Internal header (not installed): how a drag of the mouse moves the camera of the window, or an object.
 
 #pragma once
 #include "mujoco/mujoco.h"
@@ -70,6 +70,35 @@ inline void drag_view(const mjModel* m, const ViewDrag& drag, const double& dx, 
     mjv_cameraFrame(nullptr, nullptr, up, right, nullptr, &cam);
     mju_addToScl3(cam.lookat, right, -height*dx);
     mju_addToScl3(cam.lookat, up, height*drag.dy_sign*dy);
+}
+
+/**
+ * @brief drag_object moves or rotates the body that the mouse drags, as mjv_movePerturb(), except when it is seen almost from above or below. There,
+ *        that of MuJoCo would move it along the z axis of the world, towards the view, so it goes in the horizontal plane, with or without Shift, and it follows the
+ *        cursor.
+ * @param dx, dy The movement of the mouse, to the right and down, as fractions of the height of the 3D view.
+ */
+inline void drag_object(const mjModel* m, const mjData* d, const int& action, const double& dx, const double& dy, const mjvScene& scn, mjvPerturb& pert)
+{
+    constexpr double STEEP = 0.866;  // more than 60 degrees from the horizontal plane
+    const mjvGLCamera& eye = scn.camera[0];
+    if ((action != mjMOUSE_MOVE_V && action != mjMOUSE_MOVE_H) || std::abs(eye.forward[2]) < STEEP)
+    {
+        mjv_movePerturb(m, d, action, dx, dy, &scn, &pert);
+        return;
+    }
+    if (pert.select <= 0 || pert.select >= m->nbody)
+        return;
+    // What is up and to the right in the image, along the horizontal plane. The first one is seen shorter
+    const double seen = std::hypot(eye.up[0], eye.up[1]);
+    const mjtNum up[3] = {eye.up[0]/seen, eye.up[1]/seen, 0};
+    const double side = eye.forward[2] < 0 ? 1 : -1;
+    const mjtNum right[3] = {side*up[1], -side*up[0], 0};
+    for (mjtNum* position : {pert.refpos, pert.refselpos})
+    {
+        mju_addToScl3(position, right, pert.scale*dx);
+        mju_addToScl3(position, up, -pert.scale*dy/seen);
+    }
 }
 
 /**

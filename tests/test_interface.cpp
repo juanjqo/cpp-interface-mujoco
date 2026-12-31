@@ -13510,6 +13510,69 @@ static void camera_drags()
     CHECK(!is_wrap_jump(300, 1000));
 }
 
+// An object that is dragged follows the cursor, also from above and from below
+static void object_drags()
+{
+    char error[500] = "";
+    mjSpec* spec = mj_parseXMLString("<mujoco><worldbody><body><freejoint/><geom size='0.1'/></body>"
+                                     "<camera name='down' pos='0 0 3' euler='0 0 40'/></worldbody></mujoco>", nullptr, error, sizeof(error));
+    mjModel* m = spec ? mj_compile(spec, nullptr) : nullptr;
+    CHECK(m);
+    mjData* d = mj_makeData(m);
+    mj_forward(m, d);
+    mjvOption options;
+    mjv_defaultOption(&options);
+    mjvScene scn;
+    mjv_defaultScene(&scn);
+    mjv_makeScene(m, &scn, 100);
+    // Where the body goes, along the right, the up and the forward directions of the image
+    auto moved = [&](mjvCamera cam, const int& action, const double& dx, const double& dy) {
+        mjv_updateScene(m, d, &options, nullptr, &cam, mjCAT_ALL, &scn);
+        mjvPerturb pert;
+        mjv_defaultPerturb(&pert);
+        pert.select = 1;
+        mjv_initPerturb(m, d, &scn, &pert);
+        mjtNum before[3], difference[3];
+        mju_copy3(before, pert.refpos);
+        drag_object(m, d, action, dx, dy, scn, pert);
+        mju_sub3(difference, pert.refpos, before);
+        const mjvGLCamera& eye = scn.camera[0];
+        const Vector3d forward(eye.forward[0], eye.forward[1], eye.forward[2]), up(eye.up[0], eye.up[1], eye.up[2]);
+        const Vector3d x = Vector3d(difference[0], difference[1], difference[2])/pert.scale;
+        return std::array<double, 4>{x.dot(forward.cross(up)), x.dot(up), x.dot(forward), x[2]};
+    };
+    std::vector<mjvCamera> steep;
+    mjvCamera cam;
+    mjv_defaultCamera(&cam);
+    cam.distance = 3;
+    for (const double elevation : {-89.5, -89.0, -65.0, 65.0, 89.0})
+        for (const double azimuth : {0.0, 90.0, -130.0})
+        {
+            cam.elevation = elevation;
+            cam.azimuth = azimuth;
+            steep.push_back(cam);
+        }
+    cam.type = mjCAMERA_FIXED;  // straight down
+    cam.fixedcamid = 0;
+    steep.push_back(cam);
+    for (const mjvCamera& view : steep)
+        for (const int action : {mjMOUSE_MOVE_V, mjMOUSE_MOVE_H})
+        {
+            const auto x = moved(view, action, 0.1, 0.2);  // down
+            CHECK(std::abs(x[0] - 0.1) < 1e-5 && std::abs(x[1] + 0.2) < 1e-5 && std::abs(x[3]) < 1e-9);
+        }
+    // From the side, as MuJoCo: up and down, or in the horizontal plane with Shift
+    mjv_defaultCamera(&cam);
+    cam.distance = 3;
+    cam.elevation = -45;
+    CHECK_NEAR(moved(cam, mjMOUSE_MOVE_V, 0, -0.1)[3], 0.1);
+    CHECK(std::abs(moved(cam, mjMOUSE_MOVE_H, 0, -0.1)[3]) < 1e-9 && moved(cam, mjMOUSE_MOVE_H, 0, -0.1)[2] > 0);
+    mjv_freeScene(&scn);
+    mj_deleteData(d);
+    mj_deleteModel(m);
+    mj_deleteSpec(spec);
+}
+
 // The robots that a program adds to the Library panel
 static void library_robots()
 {
@@ -14928,6 +14991,7 @@ int main(int argc, char** argv)
         {"library_robots", library_robots},
         {"camera_cursors", camera_cursors},
         {"camera_drags", camera_drags},
+        {"object_drags", object_drags},
         {"near_plane_of_view", near_plane_of_view},
         {"fit_view", fit_view},
         {"fit_distance_to_points", fit_distance_to_points},
