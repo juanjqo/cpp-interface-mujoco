@@ -197,6 +197,9 @@ touch ~/.local/share/icons/hicolor   # so that the desktop looks for new icons: 
 install -Dm644 resources/mujoco_stage.desktop -t ~/.local/share/applications   # the last one: GNOME reads the icons again after it
 ```
 
+Do it only if you install the library in a folder of your own: the desktop prefers these copies to the files of `/usr/local`, so an old one
+hides the icon of a new version. `./install.sh` warns if a copy is old, and shows the commands to remove it or to update it.
+
 ## The editor as an application
 
 The installation adds [`mujoco_stage_editor`](gui.md#editor) to the menu of applications:

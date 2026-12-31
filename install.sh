@@ -57,3 +57,59 @@ fi
 
 echo
 echo "mujoco_stage $(cached CMAKE_PROJECT_VERSION) is installed in $prefix"
+
+# On Linux, the desktop prefers the files of the user to those of the system. So an old copy there, e.g., of the icon (see
+# docs/installation.md), hides the one that was just installed. This tells which ones are old, and what to do: it changes nothing
+warn_old_copies() {
+    user_data=${XDG_DATA_HOME:-$HOME/.local/share}
+    # Whether the desktop reads the folder of the installation. Otherwise, the copies are needed
+    case ":$(echo "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" | sed 's|/*:|:|g; s|/*$||'):" in
+        *":$prefix/share:"*) is_read=1 ;;
+        *) is_read= ;;
+    esac
+    commands=
+    list=
+    for file in icons/hicolor/512x512/apps/mujoco_stage.png icons/hicolor/scalable/apps/mujoco_stage.svg \
+                applications/mujoco_stage.desktop applications/mujoco_stage_editor.desktop mime/packages/mujoco_stage_editor.xml; do
+        copy=$user_data/$file
+        installed=$prefix/share/$file
+        [ -f "$copy" ] || continue
+        if [ ! -f "$installed" ]; then
+            case $file in *.svg) ;; *) continue ;; esac  # the logo is not an SVG any more
+        elif cmp -s "$copy" "$installed"; then
+            continue
+        fi
+        list="$list
+  $copy"
+        if [ -n "$is_read" ] || [ ! -f "$installed" ]; then
+            commands="$commands
+  rm \"$copy\""
+        else
+            commands="$commands
+  install -m644 \"$installed\" \"$copy\""
+        fi
+    done
+    [ -n "$list" ] || return 0
+    case $list in *icons/*) commands="$commands
+  touch \"$user_data/icons/hicolor\"   # so that the desktop reads the icons again" ;; esac
+    case $list in *mime/*) commands="$commands
+  update-mime-database \"$user_data/mime\"" ;; esac
+    case $list in *applications/*) commands="$commands
+  update-desktop-database \"$user_data/applications\"" ;; esac
+    echo
+    echo "Warning: your user folder has old copies of these files, and the desktop uses them instead of the new ones (e.g., the old icon):"
+    echo "$list" | sed 1d
+    echo
+    if [ -n "$is_read" ]; then
+        echo "They are not needed. To remove them:"
+    else
+        echo "The desktop does not look in $prefix/share, so they are needed. To update them:"
+    fi
+    echo
+    echo "$commands" | sed 1d
+    echo
+    echo "Then open the editor again. If the dock still has the old icon, log out and log in."
+}
+if [ "$(uname -s)" = Linux ] && command -v cmp >/dev/null; then
+    warn_old_copies
+fi
