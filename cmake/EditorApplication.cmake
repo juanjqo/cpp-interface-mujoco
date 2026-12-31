@@ -18,6 +18,7 @@ if(APPLE)
     target_compile_definitions(mujoco_stage_editor_app PRIVATE IS_MACOS_APP)
     set_target_properties(mujoco_stage_editor_app PROPERTIES
         OUTPUT_NAME mujoco_stage_editor
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/app.noindex  # Spotlight ignores .noindex: it only shows the installed app
         MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/apps/macos/Info.plist.in
         OBJCXX_STANDARD 20

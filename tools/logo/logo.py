@@ -12,8 +12,9 @@ It writes these files. Run it after changing the drawing or the curtains:
     docs/images/logo_small.png  192 x 192, closer to the face, for small sizes: the web page
     apps/macos/mujoco_stage.icns   the icon of the editor on macOS, which is square
     apps/linux/mujoco_stage.png    512 x 512: that of the Linux desktops, with a smaller margin
-    resources/logo_192.rgba     the pixels that CMakeLists.txt embeds in the library (rows from top to bottom, 4 bytes per pixel)
-    resources/logo_96.rgba      those of the small one
+    resources/logo_192.rgba     the square one of the About window and of the icon of the windows. CMakeLists.txt embeds its pixels in
+                                the library (rows from top to bottom, 4 bytes per pixel)
+    resources/logo_96.rgba      the same closer to the face, for the small icons of the windows
 
     python3 tools/logo/logo.py
 """
@@ -82,14 +83,18 @@ def logo(*options):
     return image
 
 
-def save(image, size, png, rgba, rgba_size):
-    image.resize((size, size), Image.LANCZOS).save(os.path.join(ROOT, png), optimize=True)
-    with open(os.path.join(ROOT, rgba), 'wb') as file:
-        file.write(image.resize((rgba_size, rgba_size), Image.LANCZOS).tobytes())
+def save(image, size, file):
+    """A PNG, or the pixels of a .rgba"""
+    image, path = image.resize((size, size), Image.LANCZOS), os.path.join(ROOT, file)
+    if file.endswith('.png'):
+        image.save(path, optimize=True)
+    else:
+        with open(path, 'wb') as pixels:
+            pixels.write(image.tobytes())
 
 
-def square_icon(image, size):
-    """The stage in a square of that size with round corners, with a margin around it."""
+def square_icon(image, size=N):
+    """The stage in a square of that size with round corners. If it is smaller than N, with a margin around it."""
     image = image.copy()
     image.putalpha(shape('rounded_rectangle', [(0, 0), (N - 0.5, N - 0.5)], fill=255, radius=2*230))
     icon = Image.new('RGBA', (N, N))
@@ -99,10 +104,11 @@ def square_icon(image, size):
 
 if __name__ == '__main__':
     capybara = load(os.path.join(HERE, 'capybara.webp'))
-    large = logo(capybara, (1062, 520), 1250, 222, 110, 3)
     square = stage(capybara, (1062, 490), 1080, 185, 100, 3)
     # The icons of macOS have this size. It makes those with another shape smaller, on a gray square
     square_icon(square, 824).save(os.path.join(ROOT, 'apps/macos/mujoco_stage.icns'))
-    square_icon(square, 928).resize((512, 512), Image.LANCZOS).save(os.path.join(ROOT, 'apps/linux/mujoco_stage.png'), optimize=True)
-    save(large, 512, 'docs/images/logo.png', 'resources/logo_192.rgba', 192)
-    save(logo(capybara, (1062, 480), 1010, 185, 85, 2), 192, 'docs/images/logo_small.png', 'resources/logo_96.rgba', 96)
+    save(square_icon(square, 928), 512, 'apps/linux/mujoco_stage.png')
+    save(square_icon(square), 192, 'resources/logo_192.rgba')
+    save(square_icon(stage(capybara, (1062, 480), 1010, 185, 85, 2)), 96, 'resources/logo_96.rgba')
+    save(logo(capybara, (1062, 520), 1250, 222, 110, 3), 512, 'docs/images/logo.png')
+    save(logo(capybara, (1062, 480), 1010, 185, 85, 2), 192, 'docs/images/logo_small.png')
