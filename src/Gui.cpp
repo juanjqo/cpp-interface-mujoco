@@ -5921,6 +5921,8 @@ void MujocoGui::_object_properties(const Frame& frame)
         {
             if (ImGui::Button("Plot", ImVec2(-FLT_MIN, 0)))
                 ImGui::OpenPopup("##plot");
+            ImGui::SetItemTooltip("Draw the position, the velocity or the actuator force of this joint over time.\n"
+                                  "Click: choose which one, for the Plots panel");
             if (ImGui::BeginPopup("##plot"))
             {
                 _joint_plot_menu(m, j);
@@ -5943,6 +5945,7 @@ void MujocoGui::_object_properties(const Frame& frame)
         }
         if (ImGui::Button("Plot", ImVec2(-FLT_MIN, 0)))
             add_plot(m, PlotSource::Kind::SENSOR, i);
+        ImGui::SetItemTooltip("Draw what this sensor measures over time, in the Plots panel");
     }
     else if (type == mjOBJ_GEOM)
     {
