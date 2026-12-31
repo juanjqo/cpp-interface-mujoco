@@ -769,7 +769,7 @@ private:
     };
     ObjectDraft draft_;
     bool reveal_selection_ = false;     // open the tree of the Scene panel at the selection
-    bool reveal_after_search_ = false;  // it was selected in the results of a search
+    bool reveal_after_search_ = false;  // it was selected in the results of a search, or with a shortcut
     bool click_in_view_ = false;     // the left button was pressed in the 3D view
     bool pick_requested_ = false;
     Pick pick_;

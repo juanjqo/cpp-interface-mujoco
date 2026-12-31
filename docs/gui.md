@@ -305,7 +305,9 @@ The **ruler** of the **Tools** bar (M) draws a line between two objects with the
 other one, which can be the floor. The line follows them, also while the simulation runs, and is seen through what is in front. Then, the tool goes
 back to **Select**: press M again to add another line. Esc forgets the first object, or leaves the ruler.
 
-The **Scene** panel has them below the tree, those of the program too, with the names of the two objects and the distance. The new one is selected. **Del**, or
+The **Scene** panel has them below the tree, in the group **Measurements**, those of the program too, with the names of the two objects and the distance.
+Open one to see its two objects, which are shortcuts: a click selects the real one in the tree. A right click on the group hides, shows or deletes all of
+them. The new one is selected. **Del**, or
 **Delete** in its menu (right click), removes the selected line, and the two objects stay. Its **Properties** are:
 
 - **From** and **To**, the two objects. A click selects them.

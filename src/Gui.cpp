@@ -5669,6 +5669,7 @@ void MujocoGui::_scene_panel(const Frame& frame)
                             && (type != mjOBJ_GEOM || show_tree_geoms_ || m->geom_bodyid[i] == 0))
                             _scene_node(frame, type, i, false, false);
                     }
+                _measurement_nodes(frame);
             }
             else
             {
@@ -5677,9 +5678,9 @@ void MujocoGui::_scene_panel(const Frame& frame)
                 reveal_after_search_ = false;
                 ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 0.8f * ImGui::GetFontSize());
                 _scene_tree(frame);
+                _measurement_nodes(frame);
                 ImGui::PopStyleVar();
             }
-            _measurement_nodes(frame);
             reveal_selection_ = false;
         }
         ImGui::EndChild();
@@ -7646,25 +7647,71 @@ void MujocoGui::_update_measurement(const Frame& frame)
 }
 
 /**
- * @brief _measurement_nodes lists the measurements in the Scene panel, below the tree: they are between two bodies, not on one.
+ * @brief _measurement_nodes lists the measurements in the Scene panel, below the tree, since they are between two bodies, not on one: all in a group,
+ *        and each one with shortcuts to its two bodies. In a search, they are a flat list.
  */
 void MujocoGui::_measurement_nodes(const Frame& frame)
 {
     if (!show_tree_measurements_ || frame.measurements.empty())
         return;
+    const bool searching = filter_[0] != 0;
     const float icon = 0.85f * ImGui::GetFontSize();
-    const float text = icon + 0.35f * ImGui::GetFontSize();
+    const int spaces = static_cast<int>(std::ceil((icon + 0.35f * ImGui::GetFontSize()) / ImGui::CalcTextSize(" ").x));
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    // The place of the icon of the next node
+    auto icon_center = [&]() {
+        return ImGui::GetCursorScreenPos() + ImVec2(ImGui::GetTreeNodeToLabelSpacing() + 0.5f * icon, 0.5f * ImGui::GetTextLineHeight());
+    };
     ImGui::PushID("measurements");
+    if (!searching)
+    {
+        if (reveal_selection_ && !selected_measurement_.empty())
+            ImGui::SetNextItemOpen(true);
+        const ImVec2 center = icon_center();
+        const bool is_open = ImGui::TreeNodeEx("##group", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth, "%*sMeasurements", spaces, "");
+        ImGui::SetItemTooltip("The distances of the ruler (M), and of the program");
+        if (ImGui::BeginPopupContextItem("##menu"))
+        {
+            const bool any_shown = std::any_of(frame.measurements.begin(), frame.measurements.end(), [](const Measurement& x) { return x.enabled; });
+            if (ImGui::MenuItem(any_shown ? "Hide all" : "Show all"))
+                _call([names = measurement_names_, any_shown](Simulator& sim) {
+                    for (const std::string& name : names)
+                        sim.set_measurement_visible(name, !any_shown);
+                });
+            if (ImGui::MenuItem("Delete all"))
+                _call([names = measurement_names_](Simulator& sim) {
+                    for (const std::string& name : names)
+                        sim.remove_measurement(name);
+                });
+            ImGui::SetItemTooltip("The objects stay");
+            ImGui::EndPopup();
+        }
+        const ImU32 gray = object_color(mjOBJ_BODY);
+        draw_ruler(draw, center, 0.42f * icon, gray, gray);
+        ImGui::SameLine();
+        ImGui::TextDisabled("(%zu)", frame.measurements.size());
+        if (!is_open)
+        {
+            ImGui::PopID();
+            return;
+        }
+    }
     for (const Measurement& measurement : frame.measurements)
     {
         const std::string& name = measurement.name;
         const std::string pair = measurement.body + " - " + measurement.other_body;
-        if (filter_[0] && !contains_case_insensitive(name, filter_) && !contains_case_insensitive(pair, filter_))
+        if (searching && !contains_case_insensitive(name, filter_) && !contains_case_insensitive(pair, filter_))
             continue;
         const bool selected = name == selected_measurement_;
         ImGui::PushID(name.c_str());
-        const ImVec2 corner = ImGui::GetCursorScreenPos() + ImVec2(ImGui::GetTreeNodeToLabelSpacing(), 0);
-        if (ImGui::Selectable("##node", selected, ImGuiSelectableFlags_AllowOverlap))
+        const ImVec2 center = icon_center();
+        const ImGuiTreeNodeFlags kind = searching ? ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen
+                                                  : ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(measurement.distance ? ImGuiCol_Text : ImGuiCol_TextDisabled));
+        const bool is_open = ImGui::TreeNodeEx("##node", kind | ImGuiTreeNodeFlags_SpanAvailWidth | (selected ? ImGuiTreeNodeFlags_Selected : 0),
+                                               "%*s%s", spaces, "", name.c_str());
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
             _select_measurement(name);
         if (selected && reveal_selection_)
             ImGui::SetScrollHereY(0.5f);
@@ -7680,19 +7727,43 @@ void MujocoGui::_measurement_nodes(const Frame& frame)
         }
         const auto& c = measurement.rgba;
         const ImU32 ink = ImGui::GetColorU32(ImVec4(c[0], c[1], c[2], measurement.distance ? 1.0f : 0.4f));
-        draw_ruler(ImGui::GetWindowDrawList(), corner + ImVec2(0.5f * icon, 0.5f * ImGui::GetTextLineHeight()), 0.42f * icon, ink, ink);
-        ImGui::SameLine(0, 0);
-        ImGui::SetCursorScreenPos(corner + ImVec2(text, 0));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(measurement.distance ? ImGuiCol_Text : ImGuiCol_TextDisabled));
-        ImGui::TextUnformatted(name.c_str());
-        ImGui::PopStyleColor();
+        draw_ruler(draw, center, 0.42f * icon, ink, ink);
         // The names of the ruler already say it
         const std::string details = (name.compare(0, pair.size(), pair) == 0 ? "" : pair + "  ")
                                     + (measurement.distance ? distance_label(*measurement.distance) : "hidden");
         ImGui::SameLine();
         ImGui::TextDisabled("%s", details.c_str());
+        if (is_open && !searching)
+        {
+            // They are not on the measurement, as the children of the tree: they are fainter, with the arrow of a shortcut
+            const ImU32 faint = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+            for (const auto& [id, body] : {std::make_pair(0, &measurement.body), std::make_pair(1, &measurement.other_body)})
+            {
+                const int b = mj_name2id(frame.m, mjOBJ_BODY, body->c_str());
+                const ImVec2 place = icon_center();
+                ImGui::PushID(id);
+                ImGui::PushStyleColor(ImGuiCol_Text, faint);
+                ImGui::TreeNodeEx("##shortcut", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth,
+                                  "%*s%s", spaces, "", body->c_str());
+                ImGui::PopStyleColor();
+                if (ImGui::IsItemClicked() && b >= 0)
+                {
+                    _select(frame.m, mjOBJ_BODY, b);
+                    reveal_after_search_ = true;  // in the tree, which was already drawn
+                }
+                ImGui::SetItemTooltip("%s of the two measured objects\nClick: select it in the tree", id == 0 ? "The first" : "The second");
+                const float r = 0.36f * icon, line = std::max(1.0f, 0.1f * icon);
+                const ImVec2 points[] = {place + ImVec2(-r, -r), place + ImVec2(-r, 0.35f * r), place + ImVec2(0.4f * r, 0.35f * r)};
+                draw->AddPolyline(points, 3, faint, line);
+                draw->AddTriangleFilled(place + ImVec2(0.3f * r, -0.4f * r), place + ImVec2(1.2f * r, 0.35f * r), place + ImVec2(0.3f * r, 1.1f * r), faint);
+                ImGui::PopID();
+            }
+            ImGui::TreePop();
+        }
         ImGui::PopID();
     }
+    if (!searching)
+        ImGui::TreePop();
     ImGui::PopID();
 }
 
