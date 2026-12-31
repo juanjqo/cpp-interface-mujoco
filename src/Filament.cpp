@@ -9,6 +9,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "FitView.h"
 #include "NearPlane.h"
 #include "Relief.h"
+#include "SiteFrames.h"
 #include "StudioLight.h"
 
 #include "render/filament/support/mjrf_ptr.h"
@@ -301,6 +302,12 @@ public:
             decorations.frame = mjFRAME_NONE;
             decorations.label = mjLABEL_NONE;
             mjv_defaultPerturb(&shot.perturb);
+        }
+        if (decorations.frame == mjFRAME_SITE)
+        {
+            const std::vector<mjvGeom> frames = site_frames(m_, shot.data_, decorations);
+            shot.geoms.insert(shot.geoms.end(), frames.begin(), frames.end());
+            decorations.frame = mjFRAME_NONE;
         }
         decorations_->Update(shot.data_, &decorations, &shot.perturb, &shot.model_camera_, viewport, nullptr, shot.geoms);
         _show_hidden_bodies(shot, false);

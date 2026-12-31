@@ -100,6 +100,7 @@ ImVec4 color(const unsigned int& rgb, const float& alpha = 1.0f)
 
 const unsigned int ACCENT = 0x4FA3E0;
 const unsigned int SELECTION = 0xFFB020;
+const unsigned int SELECTION_BOX = 0xFFDC32;
 
 const char* const STEPPED_BY_PROGRAM =
     "The program steps the simulation (trigger_next_simulation_step()),\n"
@@ -2041,6 +2042,7 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
     style.Colors[ImGuizmo::DIRECTION_Z] = style.Colors[ImGuizmo::PLANE_Z] = z_color;
     style.Colors[ImGuizmo::SELECTION] = color(SELECTION);
 
+    _selection_box(frame, view_rect, view, projection);
     _object_overlay(frame, view_rect, view, projection);
     _drop_overlay(view_rect, view, projection);
     _measure_overlay(frame, view_rect, view, projection);
@@ -6889,6 +6891,73 @@ void MujocoGui::_measure_overlay(const Frame& frame, const float view_rect[4], c
 }
 
 /**
+ * @brief _selection_box draws a yellow box around the selected body, with what hangs from it, or around the selected geometry, since the
+ *        color of highlight_selection() is hardly seen over some textures. The edges behind the object are fainter.
+ */
+void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16])
+{
+    const mjModel* m = frame.m;
+    const int body = selected_body_ > 0 && selected_body_ < m->nbody ? selected_body_ : -1;
+    const int geom = body < 0 && object_.type == mjOBJ_GEOM ? object_.id : -1;
+    for (int i = 0; i < m->nlight; i++)
+        if (m->light_type[i] == mjLIGHT_IMAGE && m->light_bodyid[i] == body)
+            return;  // an environment: the view is inside it
+    OrientedBox box;
+    if ((body < 0 && geom < 0) || !selection_box_.find(m, frame.scn, body, geom, frame.state.xpos, frame.state.xquat, box))
+        return;
+    // A little larger, so that its lines are not over the edges of the object
+    const mjtNum margin = 0.02 * std::max({box.half[0], box.half[1], box.half[2]});
+    for (mjtNum& half : box.half)
+        half += margin;
+
+    // The faces that are seen: along each axis, that of the low and that of the high side
+    const mjvGLCamera camera = mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1);
+    bool seen_face[3][2], outside = false;
+    for (int k = 0; k < 3; k++)
+    {
+        double position = 0, direction = 0;  // of the camera, along the axis of the box
+        for (int l = 0; l < 3; l++)
+        {
+            position += box.mat[3 * l + k] * (camera.pos[l] - box.pos[l]);
+            direction += box.mat[3 * l + k] * camera.forward[l];
+        }
+        seen_face[k][0] = camera.orthographic ? direction > 0 : position < -box.half[k];
+        seen_face[k][1] = camera.orthographic ? direction < 0 : position > box.half[k];
+        outside |= seen_face[k][0] || seen_face[k][1];
+    }
+
+    const ImVec2 origin(view_rect[0], view_rect[1]), size(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
+    ImVec2 corners[8];
+    bool seen[8];
+    for (int i = 0; i < 8; i++)
+    {
+        mjtNum corner[3];
+        for (int l = 0; l < 3; l++)
+        {
+            corner[l] = box.pos[l];
+            for (int k = 0; k < 3; k++)
+                corner[l] += box.mat[3 * l + k] * (i >> k & 1 ? box.half[k] : -box.half[k]);
+        }
+        float depth = 0;
+        seen[i] = project_point(corner, view, projection, origin, size, corners[i], depth);
+    }
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float line = 2 * content_scale_;
+    for (const bool front : {false, true})
+        for (int i = 0; i < 8; i++)
+            for (int k = 0; k < 3; k++)
+            {
+                const int j = i | 1 << k, a = (k + 1) % 3, b = (k + 2) % 3;  // the edge is between a face of the axis a and one of b
+                if (j == i || !seen[i] || !seen[j]
+                    || front != (!outside || seen_face[a][i >> a & 1] || seen_face[b][i >> b & 1]))
+                    continue;
+                if (front)
+                    draw->AddLine(corners[i], corners[j], IM_COL32(0, 0, 0, 110), line + 2);  // also seen over a yellow object
+                draw->AddLine(corners[i], corners[j], ImGui::GetColorU32(color(SELECTION_BOX, front ? 1.0f : 0.35f)), line);
+            }
+}
+
+/**
  * @brief _selection_mark draws the origin of the selected object over the 3D view: an orange point in a white ring, with a circle of red and
  *        white dashes between them if the physics moves it.
  */
@@ -7850,6 +7919,11 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         ImGui::SetItemTooltip("Where the lights of the model are, and where they shine. The selected one is always drawn.");
         checkbox("Sensors", frame.sensors_view, VIEW_OPTION::SENSORS);
         ImGui::SetItemTooltip("Where the sensors of the model are, and their sites, also through the bodies. The selected one is always drawn.");
+        bool site_axes = opt.frame == mjFRAME_SITE;
+        if (ImGui::Checkbox("Site axes", &site_axes))
+            _call([site_axes](Simulator& sim) { sim.set_site_frame_view(site_axes); });
+        ImGui::SetItemTooltip("The axes of all the sites, as Frames below. Without them, only their shapes are drawn.\n"
+                              "The selected one always has its axes.");
         const bool centers_of_mass = opt.flags[mjVIS_COM] != 0;
         checkbox("Center of Mass", centers_of_mass, VIEW_OPTION::CENTERS_OF_MASS);
         ImGui::Indent();

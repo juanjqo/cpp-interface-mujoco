@@ -300,6 +300,8 @@ set(TESTS
     object_drags
     near_plane_of_view
     fit_view
+    selection_box
+    size_of_the_site_frames
     fit_distance_to_points
     place_dropped_objects
     trails_of_a_replay

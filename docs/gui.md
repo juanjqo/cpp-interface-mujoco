@@ -13,7 +13,7 @@ sim.load_model(scene.build());
 The GUI surrounds the 3D view with docked panels: **Scene** (the tree of the model, with a search box: each joint is
 between the body that it moves and the parent of that body, and the sites, cameras, lights and sensors are on their
 bodies; **Show** chooses what is listed, also the geometries; select a body there or by clicking it in the 3D view, and
-it is highlighted with its children, and a mark shows its origin: an orange point in a white ring, with a circle of red and white dashes if
+it is highlighted with its children, in a yellow box, and a mark shows its origin: an orange point in a white ring, with a circle of red and white dashes if
 the physics moves it; Escape clears the selection), **Properties** (the pose of the selected body:
 position and rotation; its mass; follow it with the camera; or the data of the selected joint, site, camera, light or
 sensor, e.g., the pose of a site in the world and in its body), **Joints** (positions

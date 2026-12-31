@@ -32,6 +32,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "LibraryFolder.h"
 #include "Messages.h"
 #include "RobotLibrary.h"
+#include "SelectionBox.h"
 #include "Signals.h"
 #include "Thumbnails.h"
 #include "ViewDrag.h"
@@ -1088,6 +1089,8 @@ private:
     void _remove_selection(const mjModel* m);
     static bool _can_duplicate(const mjModel* m, const int& type, const int& id);
     void _duplicate_selection(const mjModel* m);
+    void _selection_box(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
+    SelectionBox selection_box_;
     void _selection_mark(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _object_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _joints_panel(const Frame& frame);

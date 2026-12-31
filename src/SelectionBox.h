@@ -1,0 +1,62 @@
+/**
+SPDX-License-Identifier: LGPL-3.0-or-later
+Copyright (C) 2025-2026 Juan Jose Quiroz Omana
+
+This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
+*/
+
+// Internal header (not installed): the box around the object that is selected in the GUI.
+
+#pragma once
+#include <array>
+#include <map>
+#include <vector>
+#include "mujoco/mujoco.h"
+
+namespace mujoco_stage
+{
+
+/// A box in the world: its center, its axes (the columns of mat) and half of its sizes
+struct OrientedBox
+{
+    mjtNum pos[3] = {0, 0, 0};
+    mjtNum mat[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    mjtNum half[3] = {0, 0, 0};
+};
+
+/**
+ * @brief Finds the box around what is seen of an object. It remembers those of the meshes, whose vertices are only read once.
+ */
+class SelectionBox
+{
+public:
+    /**
+     * @brief find finds the box around a body, with what hangs from it, or around a geometry.
+     * @param scn What is drawn: the geometries that are hidden do not count, and those that are being resized have their new size.
+     * @param body The body, or -1 for a geometry. The box has its axes, or those of its only geometry.
+     * @param geom The geometry, if body is -1.
+     * @param xpos,xquat The poses of the bodies (as those of mjData).
+     * @return false if nothing of it is drawn, or it has no end, as a floor.
+     */
+    bool find(const mjModel* m, const mjvScene& scn, const int& body, const int& geom, const std::vector<mjtNum>& xpos,
+              const std::vector<mjtNum>& xquat, OrientedBox& box);
+
+private:
+    struct Range
+    {
+        std::array<mjtNum, 3> low, high;
+        Range();
+        void add(const mjtNum point[3]);
+    };
+    // The box of a mesh in the frame of the body of its geometry, and what it depends on
+    struct MeshBox
+    {
+        const float* vertices = nullptr;
+        std::vector<mjtNum> key;
+        Range range;
+    };
+    std::map<int, MeshBox> meshes_;  // by geometry
+    const Range& _mesh(const mjModel* m, const int& geom);
+};
+
+}

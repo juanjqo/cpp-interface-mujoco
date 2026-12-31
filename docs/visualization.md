@@ -49,7 +49,7 @@ using VIEW_OPTION = Simulator::VIEW_OPTION;
 
 sim.set_view_option(VIEW_OPTION::CONTACT_POINTS, true);
 sim.set_view_option(VIEW_OPTION::SHADOWS, false);                 // also before load_model()
-sim.set_view_frames(Simulator::VIEW_FRAMES::BODIES);              // the frames of the bodies
+sim.set_view_frames(Simulator::VIEW_FRAMES::BODIES);              // the frames of the bodies, instead of those of the sites
 sim.set_view_labels(Simulator::VIEW_LABELS::JOINTS);              // the names of the joints
 sim.set_view_group(Simulator::VIEW_GROUP::GEOMETRIES, 3, true);   // usually, the collision geometries
 sim.set_camera_view({0.5*k_, 2.0, 135, -20});                     // 2 m away from (0, 0, 0.5)

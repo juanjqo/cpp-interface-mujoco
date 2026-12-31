@@ -24,6 +24,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "ElementValues.h"
 #include "Signals.h"
 #include "Cursors.h"
+#include "SiteFrames.h"
 #include "ViewDrag.h"
 #include "WorldAxes.h"
 #include "FileHistory.h"
@@ -441,6 +442,7 @@ public:
     // The effects of the rendering (mjRND_*: shadows, fog, ...), which the scene of each model takes
     std::array<mjtByte, mjNRNDFLAG> effects_{};
     VIEW_MODE view_mode_{VIEW_MODE::NORMAL};  // of set_view_mode(), with viewer_mutex_
+    bool frames_chosen_ = false;  // with set_view_frames(): an editor keeps them with other models. With viewer_mutex_
     // What the mode DYNAMIC turned on, and turns off when it ends
     bool dynamic_shows_centers_of_mass_{false};
     bool dynamic_shows_support_polygons_{false};
@@ -1329,8 +1331,9 @@ public:
         {
             view_transition_.reset();
             mjv_defaultFreeCamera(m_, &cam_);
+            const int frames = !editor_enabled_ ? static_cast<int>(mjFRAME_SITE) : frames_chosen_ ? opt_.frame : static_cast<int>(mjFRAME_NONE);
             mjv_defaultOption(&opt_);
-            opt_.frame = mjFRAME_SITE;
+            opt_.frame = frames;
             support_polygon_view_ = false;
             center_of_mass_projection_ = true;
             dynamic_shows_centers_of_mass_ = dynamic_shows_support_polygons_ = false;
@@ -1638,7 +1641,7 @@ public:
         //// bodyframe axis width and length
         m_->vis.scale.framewidth = 0.05;
         m_->vis.scale.framelength = 1;
-        // What is drawn on the scene (frames, joints, centers of mass, contacts...) has the size of the robots or, without them, of
+        // What is drawn on the scene (frames, except those of the sites, joints, centers of mass, contacts...) has the size of the robots or, without them, of
         // the objects, unless the model sets it (<statistic meansize>). If nothing moves, e.g., in a room, it is not larger than
         // that of a scene without bodies
         constexpr double LARGEST_FIXED = 0.2;  // m
@@ -2918,7 +2921,16 @@ public:
                 support_polygons = _get_support_polygon_markers(hidden);
                 mjvOption options = view_options;
                 options.flags[mjVIS_COM] = 0;  // the markers replace the spheres of MuJoCo
-                mjv_updateScene(seen, d_, &options, &pert_, &cam_, mjCAT_ALL, &scn_);
+                mjvOption without_site_frames = options;
+                if (options.frame == mjFRAME_SITE)
+                    without_site_frames.frame = mjFRAME_NONE;
+                mjv_updateScene(seen, d_, &without_site_frames, &pert_, &cam_, mjCAT_ALL, &scn_);
+                for (mjvGeom& geom : site_frames(seen, d_, options))
+                    if (scn_.ngeom < scn_.maxgeom)
+                    {
+                        geom.segid = scn_.ngeom;
+                        scn_.geoms[scn_.ngeom++] = geom;
+                    }
                 fit_near_plane(scn_, cam_, has_environment(m_));
                 apply_view_mode(view_mode_, m_, d_, options, scn_);
                 remove_hidden_bodies(m_, d_, options, hidden, scn_);
@@ -9766,8 +9778,9 @@ bool Simulator::get_view_option(const VIEW_OPTION& option) const
 }
 
 /**
- * @brief Choose the elements of the model whose frames are drawn (those of the sites, by default)
- * @param frames See VIEW_FRAMES.
+ * @brief Choose the elements of the model whose frames are drawn: those of the sites, by default, or none in an editor (see
+ *        set_editor_enabled())
+ * @param frames See VIEW_FRAMES. Another model starts again with the default one, except in an editor.
  * @throws std::runtime_error If no model is loaded
  */
 void Simulator::set_view_frames(const VIEW_FRAMES& frames)
@@ -9775,6 +9788,7 @@ void Simulator::set_view_frames(const VIEW_FRAMES& frames)
     _check_model();
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     impl_->opt_.frame = static_cast<int>(frames);
+    impl_->frames_chosen_ = true;
 }
 
 /**
@@ -10214,7 +10228,7 @@ void Simulator::set_support_polygon_view(const bool& flag)
 
 /**
  * @brief Show or hide the frames of the sites defined in the XML model
- * @param flag true to show the site frames (default), false to hide them
+ * @param flag true to show the site frames (the default, except in an editor), false to hide them
  *
  * Hiding them is useful when drawing reference frames (add_reference_frame()) on top of sites.
  * The site geometries themselves (e.g., spheres) are still drawn.
@@ -14594,6 +14608,8 @@ void Simulator::set_editor_enabled(const bool& flag)
                                        &impl_->sensors_view_})
         if (!option->chosen)
             option->shown = flag;
+    if (!impl_->frames_chosen_)
+        impl_->opt_.frame = flag ? mjFRAME_NONE : mjFRAME_SITE;  // the selected site has them anyway
     if (impl_->gui_)
         impl_->gui_->set_editor(flag);
 }

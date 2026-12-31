@@ -42,6 +42,8 @@ ffmpeg (it is skipped without it).
 #include "SensorWires.h"  // internal: how the sensors are drawn
 #include "LightWires.h"  // internal: how the cameras and the lights of the model are drawn
 #include "FitView.h"  // internal: from where an object is seen whole
+#include "SiteFrames.h"  // internal: the axes of the sites
+#include "SelectionBox.h"  // internal: the box around the selected object
 #include "NearPlane.h"  // internal: from where the view draws the objects
 #include "PluginSettings.h"  // internal: their text in the files
 #include "PluginFile.h"  // internal: the names of the files of the plugins
@@ -6830,6 +6832,25 @@ static void gui_api()
         mi.set_editor_enabled(true);
         CHECK(!mi.get_view_option(option));
     }
+    // The axes of the sites are drawn in a program, and not in an editor, which keeps what is chosen with other models
+    using FRAMES = Simulator::VIEW_FRAMES;
+    {
+        Simulator editor(HEADLESS);
+        CHECK(editor.get_view_frames() == FRAMES::SITES);
+        editor.set_editor_enabled(true);
+        CHECK(editor.get_view_frames() == FRAMES::NONE);
+        editor.set_editor_enabled(false);
+        CHECK(editor.get_view_frames() == FRAMES::SITES);
+        editor.set_editor_enabled(true);
+        editor.load_model("pendulum.xml");
+        CHECK(editor.get_view_frames() == FRAMES::NONE);
+        editor.set_site_frame_view(true);
+        editor.load_model(scene_with_balls(1));
+        CHECK(editor.get_view_frames() == FRAMES::SITES);
+        editor.set_site_frame_view(false);
+        editor.load_model("pendulum.xml");
+        CHECK(editor.get_view_frames() == FRAMES::NONE);
+    }
 }
 
 /*********************************************
@@ -10044,7 +10065,10 @@ static void sensors_in_window()
         mi.set_view_option(OPTION::SENSORS, false);
         const auto clean = image();
         if (mode == Simulator::VIEW_MODE::NORMAL)
-            CHECK(difference(start, clean) > NOISE);  // a program draws the sites, until it turns them off
+        {
+            CHECK(difference(start, clean) > 10);  // a program draws the sites, which are small, until it turns them off
+            CHECK(difference(clean, image()) == 0);
+        }
         mi.set_view_option(OPTION::SENSORS, true);
         const int both = difference(image(), clean);
         CHECK(both > NOISE);
@@ -10841,7 +10865,44 @@ static void plots_api()
     CHECK_THROWS(std::invalid_argument, mi.plot("q", VectorXd()));
 }
 
-// The frames of the sites have the size of the robot, whatever there is around it
+// The axes of each site have the size of its shape, in a small and in a large scene
+static void size_of_the_site_frames()
+{
+    for (const std::string room : {"", R"(<body><freejoint/><geom type="box" size="5 5 5"/></body>)"})
+    {
+        const std::string xml = R"(<mujoco><worldbody>
+            <site name="small" size="0.01"/>
+            <site name="box" type="box" size="0.1 0.3 0.05" pos="1 0 0" euler="0 0 90"/>
+            <site name="capsule" type="capsule" size="0.1 0.2" pos="2 0 0"/>
+            <site name="hidden" size="0.1" group="4"/>
+            <site name="invisible" size="0.1" rgba="0 0 0 0"/>)" + room + "</worldbody></mujoco>";
+        char error[500] = "";
+        mjSpec* spec = mj_parseXMLString(xml.c_str(), nullptr, error, sizeof(error));
+        mjModel* m = spec ? mj_compile(spec, nullptr) : nullptr;
+        CHECK(m);
+        mjData* d = mj_makeData(m);
+        mj_kinematics(m, d);
+        mjvOption options;
+        mjv_defaultOption(&options);
+        CHECK(site_frames(m, d, options).empty());
+        options.frame = mjFRAME_SITE;
+        const std::vector<mjvGeom> axes = site_frames(m, d, options);
+        CHECK(axes.size() == 9);
+        const double lengths[3] = {0.025, 0.75, 0.75};
+        for (int i = 0; i < 9; i++)
+        {
+            CHECK(axes[i].objid == i/3 && axes[i].category == mjCAT_DECOR && axes[i].rgba[i%3] > 0.5f);
+            CHECK(std::abs(2*axes[i].size[2] - lengths[i/3]) < 1e-6);
+        }
+        // Along the axes of the site: its x is the y of the world
+        CHECK(std::abs(axes[3].pos[0] - 1) < 1e-6 && std::abs(axes[3].pos[1] - 0.375) < 1e-6);
+        mj_deleteData(d);
+        mj_deleteModel(m);
+        mj_deleteSpec(spec);
+    }
+}
+
+// The other frames have the size of the robot, whatever there is around it
 static void size_of_the_frames_in_window()
 {
     const std::filesystem::path folder = empty_folder("size_of_the_frames_in_window");
@@ -10857,6 +10918,7 @@ static void size_of_the_frames_in_window()
     mi.set_gui_enabled(false);
     mi.set_view_option(Simulator::VIEW_OPTION::PREVIEW_ENVIRONMENT, false);
     auto view = [&]() {
+        mi.set_view_frames(Simulator::VIEW_FRAMES::WORLD);
         mi.set_camera_view({0.1*k_, 0.5, 90, 0});
         show_for(mi, 0.1);
         mi.save_screenshot((folder / "view.png").string(), CAPTURE_AREA::VIEW_3D);
@@ -13559,6 +13621,73 @@ static void near_plane_of_view()
 }
 
 // The camera that sees an object whole (fit_view())
+// The box that the GUI draws around the selected object
+static void selection_box()
+{
+    // The mesh is a thin rod along the diagonal of its body: the box of MuJoCo has other axes
+    const std::string xml = R"(<mujoco>
+        <asset><mesh name="rod" vertex="0 0 0  1 1 0  1.02 0.98 0  0.02 -0.02 0  0 0 0.1  1 1 0.1  1.02 0.98 0.1  0.02 -0.02 0.1"/></asset>
+        <worldbody>
+          <geom name="floor" type="plane" size="0 0 1"/>
+          <body name="box" pos="1 2 3" euler="0 0 30">
+            <geom name="box" type="box" size="0.1 0.2 0.3" euler="0 0 15" pos="0.5 0 0"/>
+          </body>
+          <body name="arm" pos="0 0 1">
+            <geom name="base" type="sphere" size="0.1"/>
+            <body name="hand" pos="1 0 0"><joint type="slide" axis="1 0 0"/><geom name="hand" type="capsule" size="0.05 0.2"/></body>
+          </body>
+          <body name="mesh"><geom name="mesh" type="mesh" mesh="rod"/></body>
+          <body name="empty"/>
+          <body name="hidden"><geom name="hidden" type="sphere" size="0.1" group="4"/></body>
+        </worldbody></mujoco>)";
+    char error[500] = "";
+    mjSpec* spec = mj_parseXMLString(xml.c_str(), nullptr, error, sizeof(error));
+    mjModel* m = spec ? mj_compile(spec, nullptr) : nullptr;
+    CHECK(m);
+    mjData* d = mj_makeData(m);
+    mjvScene scn;
+    mjv_defaultScene(&scn);
+    mjv_makeScene(m, &scn, 100);
+    mjvOption option;
+    mjv_defaultOption(&option);
+    mjvCamera camera;
+    mjv_defaultCamera(&camera);
+    SelectionBox boxes;
+    OrientedBox box;
+    auto find = [&](const char* body, const char* geom = nullptr) {
+        mj_kinematics(m, d);
+        mjv_updateScene(m, d, &option, nullptr, &camera, mjCAT_ALL, &scn);
+        return boxes.find(m, scn, body ? mj_name2id(m, mjOBJ_BODY, body) : -1, geom ? mj_name2id(m, mjOBJ_GEOM, geom) : -1,
+                          std::vector<mjtNum>(d->xpos, d->xpos + 3*m->nbody), std::vector<mjtNum>(d->xquat, d->xquat + 4*m->nbody), box);
+    };
+    auto near = [](const mjtNum a[3], const double& x, const double& y, const double& z) {
+        return std::abs(a[0] - x) < 1e-6 && std::abs(a[1] - y) < 1e-6 && std::abs(a[2] - z) < 1e-6;
+    };
+    // A shape that is alone has its own axes, not those of its body
+    const double c = std::cos(M_PI/6), s = std::sin(M_PI/6);
+    CHECK(find("box"));
+    CHECK(near(box.half, 0.1, 0.2, 0.3) && near(box.pos, 1 + 0.5*c, 2 + 0.5*s, 3));
+    CHECK(std::abs(box.mat[0] - std::cos(M_PI/4)) < 1e-6);
+    CHECK(find(nullptr, "box") && near(box.half, 0.1, 0.2, 0.3));
+    // With what hangs from it, also when it moves
+    CHECK(find("arm"));
+    CHECK(near(box.half, 0.575, 0.1, 0.25) && near(box.pos, 0.475, 0, 1));
+    d->qpos[0] = 1;
+    CHECK(find("arm") && near(box.half, 1.075, 0.1, 0.25));
+    CHECK(find("hand") && near(box.half, 0.05, 0.05, 0.25) && near(box.pos, 2, 0, 1));
+    // That of the vertices, in the axes of the body, the first time and the others
+    for (int i = 0; i < 2; i++)
+        CHECK(find("mesh") && near(box.half, 0.51, 0.51, 0.05) && near(box.pos, 0.51, 0.49, 0.05));
+    // Nothing to enclose
+    CHECK(!find("empty") && !find("hidden") && !find(nullptr, "floor") && !find(nullptr));
+    option.geomgroup[4] = 1;
+    CHECK(find("hidden") && near(box.half, 0.1, 0.1, 0.1));
+    mjv_freeScene(&scn);
+    mj_deleteData(d);
+    mj_deleteModel(m);
+    mj_deleteSpec(spec);
+}
+
 static void fit_view()
 {
     using ELEMENT = SceneBuilder::ELEMENT;
@@ -15413,6 +15542,7 @@ int main(int argc, char** argv)
         {"plot_history", plot_history},
         {"plots_in_a_file", plots_in_a_file},
         {"plots_api", plots_api},
+        {"size_of_the_site_frames", size_of_the_site_frames},
         {"size_of_the_frames_in_window", size_of_the_frames_in_window},
         {"plots_in_window", plots_in_window},
         {"shadows_and_reflections", shadows_and_reflections},
@@ -15449,6 +15579,7 @@ int main(int argc, char** argv)
         {"object_drags", object_drags},
         {"near_plane_of_view", near_plane_of_view},
         {"fit_view", fit_view},
+        {"selection_box", selection_box},
         {"fit_distance_to_points", fit_distance_to_points},
         {"library_robots_in_window", library_robots_in_window},
         {"place_dropped_objects", place_dropped_objects},

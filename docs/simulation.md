@@ -235,7 +235,8 @@ link moves with that link. The generic manipulator of the robots library
         <site name="end_effector" pos="0 0 0.06" size="0.01"/>
 ```
 
-Site frames are drawn in the viewer by default; hide them with `set_site_frame_view(false)`.
+Site frames are drawn in the viewer by default, each one with the size of the shape of its site; hide them with `set_site_frame_view(false)`, or **Visualization > Site axes** in the GUI.
+The [editor](gui.md#editor) starts without them: a site is only its shape, and the selected one has its axes.
 
 ## Floating-base robots
 
