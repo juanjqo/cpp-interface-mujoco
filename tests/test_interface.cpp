@@ -40,6 +40,7 @@ ffmpeg (it is skipped without it).
 #include "Messages.h"  // internal: the log of the messages
 #include "LayerEdit.h"  // internal: the changes of the Layers panel
 #include "SensorWires.h"  // internal: how the sensors are drawn
+#include "JointWires.h"  // internal: how the joints are drawn
 #include "LightWires.h"  // internal: how the cameras and the lights of the model are drawn
 #include "FitView.h"  // internal: from where an object is seen whole
 #include "SiteFrames.h"  // internal: the axes of the sites
@@ -6838,6 +6839,8 @@ static void gui_api()
         mi.set_editor_enabled(true);
         CHECK(!mi.get_view_option(option));
     }
+    // The joints are not drawn there until somebody asks for them
+    CHECK(!mi.get_view_option(OPTION::JOINT_AXES));
     // The tools are small, also in an editor, unless the program chooses
     CHECK(!mi.is_large_tools_enabled());
     mi.set_large_tools_enabled(true);
@@ -10454,6 +10457,72 @@ static void shape_of_sensors()
     }
 }
 
+static void shape_of_joints()
+{
+    char error[500] = "";
+    const TestDirectory directory("mujoco_stage_test_joint_wires");
+    // The last body is small, and so is its joint
+    mjModel* m = mj_loadXML(directory.write("scene.xml", R"(<mujoco><worldbody>
+        <body pos="2 0 0"><joint axis="0 1 0"/><geom size="0.2"/></body>
+        <body pos="2 0 0"><joint type="slide" axis="0 0 1"/><geom size="0.2"/></body>
+        <body pos="2 0 0"><joint type="ball"/><geom size="0.2"/></body>
+        <body pos="2 0 0"><freejoint/><geom size="0.2"/></body>
+        <body pos="2 0 0"><joint axis="0 1 0"/><geom size="0.03"/></body>
+        </worldbody></mujoco>)").c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    mjData* d = mj_makeData(m);
+    mj_forward(m, d);
+    mjvGLCamera eye{};
+    eye.forward[0] = 1;
+    eye.up[2] = 1;
+    eye.frustum_near = 0.01f;
+    eye.frustum_top = 0.005f;
+    eye.frustum_bottom = -0.005f;
+    auto wires = [&](const int& j) { return joint_wires(m, j, d->xanchor + 3*j, d->xaxis + 3*j, d->xmat + 9*m->jnt_bodyid[j], eye); };
+    auto farthest = [](const std::vector<WireStrip>& strips) {
+        double distance = 0;
+        for (const WireStrip& strip : strips)
+            for (const auto& p : strip)
+                distance = std::max(distance, std::hypot(p[0] - 2, p[1], p[2]));
+        return distance;
+    };
+    // A hinge: a line along the axis, and an arrow around it, in the positive direction
+    const std::vector<WireStrip> hinge = wires(0);
+    CHECK(hinge.size() == 3);
+    CHECK_NEAR(hinge[0][0][0], 2.0);
+    CHECK_NEAR(hinge[0][1][2], 0.0);
+    CHECK(hinge[0][0][1] < -0.05 && hinge[0][1][1] > 0.05);
+    double angle = 0;
+    for (std::size_t k = 0; k + 1 < hinge[1].size(); k++)
+    {
+        const auto &p = hinge[1][k], &q = hinge[1][k + 1];
+        CHECK_NEAR(p[1], 0.0);
+        const double turn = p[2]*(q[0] - 2) - (p[0] - 2)*q[2];  // about y
+        CHECK(turn > 0);
+        angle += std::asin(turn/(std::hypot(p[0] - 2, p[2])*std::hypot(q[0] - 2, q[2])));
+    }
+    CHECK(angle > mjPI && angle < 2*mjPI);
+    CHECK(hinge[2][1] == hinge[1].back());  // the head is at the end
+    // A slide: its arrow is at the positive end
+    double up = 0, down = 0;
+    const std::vector<WireStrip> slide = wires(1);
+    for (std::size_t k = 1; k < 3; k++)
+        for (const auto& p : slide[k])
+            up = std::max(up, p[2]), down = std::max(down, -p[2]);
+    CHECK_NEAR(up, slide[0][1][2]);
+    CHECK(up > 0.05 && down <= 0);
+    CHECK(wires(2).size() == 3 && wires(3).empty());
+    CHECK(farthest(wires(4)) < 0.6*farthest(hinge) && farthest(wires(4)) > 0.02);
+    // The arrow of a hinge turns with its body
+    d->qpos[m->jnt_qposadr[0]] = 1;
+    mj_forward(m, d);
+    CHECK(std::abs(wires(0)[1][0][0] - hinge[1][0][0]) + std::abs(wires(0)[1][0][2] - hinge[1][0][2]) > 0.01);
+    eye.forward[0] = -1;  // it is behind
+    CHECK(wires(0).empty());
+    mj_deleteData(d);
+    mj_deleteModel(m);
+}
+
 // The sensors are in their own layer, unless they have another one
 static void sensor_layers()
 {
@@ -10623,6 +10692,46 @@ static void sensors_in_window()
         mi.set_layer(LAYER::SENSOR, "inside", "sensors");
         mi.remove_layer("hidden");
         mi.remove_layer("objects");
+    }
+    CHECK(glfw_errors == 0);
+}
+
+static void joint_axes_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    const std::filesystem::path folder = empty_folder("joint_axes_in_window");
+    Simulator mi;
+    mi.set_gui_enabled(false);
+    std::ofstream(folder / "scene.xml") << R"(<mujoco><worldbody><light pos="0 0 3"/>
+        <body name="link" pos="0 0 0.5"><joint name="j" axis="0 1 0"/><geom type="box" size="0.3 0.3 0.3"/></body></worldbody></mujoco>)";
+    mi.load_model((folder / "scene.xml").string());
+    using OPTION = Simulator::VIEW_OPTION;
+    std::vector<Simulator::VIEW_MODE> modes = {Simulator::VIEW_MODE::NORMAL};
+    if (Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
+        modes.push_back(Simulator::VIEW_MODE::REALISTIC);
+    mi.set_camera_view({0.5*k_, 2.5, 180, -15});
+    constexpr int NOISE = 100;  // pixels, as in sensors_in_window()
+    int images = 0;
+    for (const auto& mode : modes)
+    {
+        mi.set_view_mode(mode);
+        auto image = [&]() {
+            const std::filesystem::path file = folder / (std::to_string(images++) + ".png");
+            mi.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
+            return colors_of(file);
+        };
+        image();
+        const auto clean = image();
+        mi.set_view_option(OPTION::JOINT_AXES, true);
+        CHECK(difference(image(), clean) > NOISE);  // it is inside the box
+        // Not without its body
+        mi.set_layer(LAYER::BODY, "link", "links");
+        mi.set_layer_visible("links", false);
+        const auto hidden = image();
+        mi.set_view_option(OPTION::JOINT_AXES, false);
+        CHECK(difference(image(), hidden) < NOISE);
+        mi.remove_layer("links");
+        CHECK(difference(image(), clean) < NOISE);
     }
     CHECK(glfw_errors == 0);
 }
@@ -11946,7 +12055,7 @@ static void view_options()
     CHECK(!mi.get_view_option(OPTION::FOG));
     mi.set_view_option(OPTION::FOG, true);  // before load_model(), and kept
     mi.set_view_option(OPTION::SKYBOX, false);
-    for (const OPTION option : {OPTION::WORLD_AXES, OPTION::CAMERAS, OPTION::LIGHTS})
+    for (const OPTION option : {OPTION::WORLD_AXES, OPTION::CAMERAS, OPTION::LIGHTS, OPTION::JOINT_AXES})
     {
         CHECK(!mi.get_view_option(option));
         mi.set_view_option(option, true);
@@ -11957,9 +12066,10 @@ static void view_options()
     CHECK(mi.get_view_option(OPTION::FOG));
     CHECK(!mi.get_view_option(OPTION::SKYBOX));
     CHECK(mi.get_view_option(OPTION::WORLD_AXES) && mi.get_view_option(OPTION::CAMERAS) && mi.get_view_option(OPTION::LIGHTS));
+    CHECK(mi.get_view_option(OPTION::JOINT_AXES) && !mi.get_view_option(OPTION::JOINTS));
 
     // Each one changes only itself
-    const int count = static_cast<int>(OPTION::WORLD_AXES) + 1;
+    const int count = static_cast<int>(OPTION::JOINT_AXES) + 1;
     auto all = [&]() {
         std::vector<bool> values;
         for (int i = 0; i < count; i++)
@@ -15218,6 +15328,49 @@ static void assistant_tips()
     wait(Assistant::WAIT + 1);
     CHECK(!sleepy.is_asleep() && sleepy.tip().id == "empty_scene");
 
+    // When it says nothing, it has its coffee between one disguise and the next, and never the drawings of the warnings nor the good news
+    std::set<Assistant::CAPPY> disguises;
+    Assistant::CAPPY last = Assistant::CAPPY::COFFEE;
+    double since = -1;
+    CHECK(Assistant::quiet_cappy(0, since) == Assistant::CAPPY::COFFEE && since == 0);
+    for (double t = 0; t < 4 * (Assistant::COFFEE + Assistant::DISGUISE); t += 0.5)
+    {
+        const Assistant::CAPPY cappy = Assistant::quiet_cappy(t, since);
+        CHECK(since <= t && t - since < Assistant::COFFEE);
+        CHECK(cappy == last || cappy == Assistant::CAPPY::COFFEE || last == Assistant::CAPPY::COFFEE);
+        if (cappy != Assistant::CAPPY::COFFEE)
+            disguises.insert(cappy);
+        last = cappy;
+    }
+    CHECK(disguises.size() == 4 && !disguises.count(Assistant::CAPPY::WARNING) && !disguises.count(Assistant::CAPPY::CELEBRATING));
+
+    // Also when the user goes on working, but the mouse is not near it. A tip wakes it up, and the time begins again when it was read
+    Assistant ignored;
+    ignored.set_seen({"documentation"});  // the only one that is for all, after some minutes
+    Assistant::Situation working;
+    working.bodies = 1;
+    working.moves_camera = true;
+    auto work = [&](const double& seconds) {
+        for (const double end = working.now + seconds; working.now < end; working.now += 0.1, working.away += 0.1)
+            ignored.update(working);
+    };
+    work(Assistant::AWAY - 1);
+    CHECK(!ignored.is_asleep());
+    work(2);
+    CHECK(ignored.is_asleep());
+    working.away = 0;  // the mouse comes near
+    work(1);
+    CHECK(!ignored.is_asleep());
+    work(Assistant::AWAY);
+    CHECK(ignored.is_asleep());
+    working.bodies = 0;
+    work(3);
+    CHECK(!ignored.is_asleep() && ignored.tip().id == "empty_scene");
+    work(20);
+    CHECK(!ignored.is_asleep() && ignored.is_shrunk());
+    work(Assistant::AWAY);
+    CHECK(ignored.is_asleep() && ignored.is_shrunk());
+
     // Those that the user asks for: first, about what they are doing. They are closed on their own too, and none is repeated before the others
     assistant.close();
     assistant.next();
@@ -16112,8 +16265,10 @@ int main(int argc, char** argv)
         {"shape_of_lights", shape_of_lights},
         {"lights_in_window", lights_in_window},
         {"shape_of_sensors", shape_of_sensors},
+        {"shape_of_joints", shape_of_joints},
         {"sensor_layers", sensor_layers},
         {"sensors_in_window", sensors_in_window},
+        {"joint_axes_in_window", joint_axes_in_window},
         {"shape_of_cameras", shape_of_cameras},
         {"camera_with_the_view", camera_with_the_view},
         {"cameras_in_window", cameras_in_window},

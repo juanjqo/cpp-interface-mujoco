@@ -237,7 +237,8 @@ public:
         bool cameras_view;
         bool lights_view;
         bool sensors_view;
-        bool large_tools;  // those of the Tools bar
+        bool joints_view;
+        bool large_tools;  // the buttons of the three bars of the 3D view
         Replay replay;
         bool filament;  // the images are rendered with Filament (set_image_renderer())
         const std::map<std::string, Simulator::RENDERER>& camera_renderers;  // of the cameras with another one
@@ -853,6 +854,7 @@ private:
     Assistant assistant_;
     bool assistant_read_ = false;          // the mouse is over what it says
     double last_input_ = 0;                // of the mouse or the keyboard (ImGui::GetTime())
+    double last_near_assistant_ = 0;       // the last time that the mouse was near it, or over what it says
     long assistant_message_ = 0;           // the last one of messages_ that it read
     std::optional<std::vector<std::string>> assistant_folders_;  // of the library, when the next two were found
     bool has_menagerie_ = false;
@@ -1097,6 +1099,7 @@ private:
     OrientedBox unscaled_box_;  // the last one of the selected body before it is scaled with the gizmo
     // While the gizmo scales a body or a site: a body changes when it is released (see _finish_object_edit()), and a site at once
     bool scaling_ = false;
+    bool scale_changed_ = false;  // the handle is not where the drag started
     std::string scaled_name_;
     int scale_handle_ = -1;
     float scale_mouse_[2] = {0, 0}, scale_drag_[2] = {1, 0};  // where the drag started, and what doubles the size
@@ -1181,7 +1184,7 @@ private:
     bool _has_fit_target(const mjModel* m) const;
     void _view_mode_toolbar(const Frame& frame, const float view_rect[4]);
     void _navigation_buttons(const Frame& frame, const float view_rect[4]);
-    void _camera_button(const Frame& frame);
+    void _camera_button(const Frame& frame, const float& size);
 };
 
 }

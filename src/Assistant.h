@@ -26,7 +26,8 @@ namespace mujoco_stage
  * needs to close anything. There is only one: an error, or a message of the
  * program (say()), replaces a tip.
  *
- * It sleeps when nobody uses the window for a while (is_asleep()). Then it gives no tips, but errors and messages wake it up.
+ * It sleeps when the mouse is not near it for a while, or nobody uses the window (is_asleep()). What it says wakes it up. While nobody
+ * uses the window, it gives no tips.
  */
 class Assistant
 {
@@ -41,6 +42,7 @@ public:
         bool busy = false;          // do not interrupt: something is dragged, written, asked or recorded
         bool reading = false;       // the mouse is over what it says
         double idle = 0;            // seconds without the mouse and the keyboard
+        double away = 0;            // seconds without the mouse near the assistant
         bool running = false;
         bool replaying = false;
         double simulation_time = 0;
@@ -72,6 +74,9 @@ public:
     static constexpr double FIRST_WAIT = 3;    // seconds until the first tip, and from one to the next
     static constexpr double WAIT = 45;
     static constexpr double SLEEP = 120;       // seconds without the mouse and the keyboard until it sleeps
+    static constexpr double AWAY = 60;         // or without the mouse near it, since it spoke
+    static constexpr double COFFEE = 25;       // when it says nothing: seconds with its coffee, and then as somebody else
+    static constexpr double DISGUISE = 20;
     static double reading_time(const std::string& text);  // seconds until it shrinks, or is closed
 
     /// The tips that it already gave, e.g., in other programs. It does not give them again, unless the user asks for them
@@ -88,7 +93,10 @@ public:
     double tip_time() const { return tip_time_; }  // when it began (Situation::now)
     bool is_shrunk() const { return shrunk_time_ >= 0; }
     double shrunk_time() const { return shrunk_time_; }  // when it shrank
-    bool is_asleep() const { return situation_.idle >= SLEEP && (tip_.text.empty() || is_shrunk()); }
+    bool is_asleep() const;
+    /// The drawing while it says nothing at an instant (Situation::now), and since when: with its coffee, and each time as another scientist
+    /// or composer. Not those that mean something, as WARNING
+    static CAPPY quiet_cappy(const double& now, double& since);
 
 private:
     Situation situation_;
@@ -98,6 +106,7 @@ private:
     double read_since_ = 0;         // the time to read it begins again when the mouse leaves it
     double shrunk_time_ = -1;       // -1: it is open
     double free_time_ = -1;         // it is quiet until then
+    double spoke_time_ = 0;         // the last time that what it says was open
     std::map<std::string, double> since_;  // when the situation of each tip began
     std::map<std::string, double> explained_;  // when each error was
     std::set<std::string> seen_;    // given on its own

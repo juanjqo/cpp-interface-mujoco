@@ -43,7 +43,7 @@ model, and the version and the author of the library (a click opens About), as f
 
 They do not add objects: the **Add** menu does.
 
-The buttons of the **Tools** bar are as small as the others. **View > Large tools** makes them larger, as well as:
+**View > Large tools** makes the buttons of the three bars larger, e.g., for a large screen, as far as they fit in the 3D view. As well as:
 
 ```cpp
 sim.set_large_tools_enabled(true);   // also before load_model()
@@ -136,16 +136,18 @@ simulation runs (free bodies are released with zero velocity). Fixed bodies, sit
 0): then they start where they were placed. The **navigation gizmo**, in the top-right corner, shows the
 axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or drag the gizmo to turn the camera.
 
-With **Scale** (R), the gizmo makes the selected object or site larger or smaller: drag a handle to change it along one of its own
+With **Scale** (S, as in Blender), the gizmo makes the selected object or site larger or smaller: drag a handle to change it along one of its own
 axes, or the one in the center to change all of them. The axes that its shape needs to keep equal change together, e.g., those of the radius of a cylinder.
 The origin of the object stays where it is, and its density too, so the mass changes as its volume. The yellow box shows the new size of an object with meshes until
-the mouse is released. It has no handles for the robots, the floors and the environments. It is `scale()` of the scene builder, and it can be undone.
+the mouse is released. It has no handles for the robots, the floors and the environments. When the mouse is released, the tool goes back to **Select**, so that the next click
+selects another object. It is `scale()` of the scene builder, and it can be undone.
 
 The **View modes** bar, beside it (below it, if the 3D view is narrow), chooses how the scene is drawn: **wireframe**,
 **normal**, **dynamic** (how each body moves, the centers of mass and the support polygons), **collision** (only what can collide) and
 **realistic**. They are the [view modes](visualization.md#view-modes) of `set_view_mode()`. The button on their left, a ball with lines, shows
 and hides the [cameras and the lights](visualization.md#the-cameras-and-the-lights-of-the-model) of the model, in any mode, and the one with waves, its
-[sensors](visualization.md#the-sensors-of-the-model) with their sites. Both are on at the start in the editor.
+[sensors](visualization.md#the-sensors-of-the-model) with their sites. Both are on at the start in the editor. The third one, an axis with an arrow around it,
+draws the [joints](visualization.md#the-joints-of-the-model), also through the robot.
 
 ## Adding and changing objects
 
@@ -300,8 +302,8 @@ names `gui:body:NAME` and `gui:site:NAME`, and they are removed with their body.
 ## Measuring distances
 
 The **ruler** of the **Tools** bar (M) draws a line between two objects with the distance between them, in meters. Click the first one, and then the
-other one, which can be the floor. The line follows them, also while the simulation runs, and is seen through what is in front. Click two more
-to add another line. Esc forgets the first object, or leaves the ruler.
+other one, which can be the floor. The line follows them, also while the simulation runs, and is seen through what is in front. Then, the tool goes
+back to **Select**: press M again to add another line. Esc forgets the first object, or leaves the ruler.
 
 The **Scene** panel has them below the tree, those of the program too, with the names of the two objects and the distance. The new one is selected. **Del**, or
 **Delete** in its menu (right click), removes the selected line, and the two objects stay. Its **Properties** are:
@@ -540,12 +542,14 @@ Cappy is a capybara in the bottom-left corner of the 3D view of the editor:
   for more robots, and [mujoco_stage_assets](https://github.com/juanjqo/mujoco_stage_assets), for more objects and environments. It also has a
   link to this documentation.
 - It explains some errors of MuJoCo in other words, e.g., a body without mass or an unstable simulation.
-- It dresses as Newton when it speaks about physics.
+- It dresses as Newton when it speaks about physics. When it has nothing to say, it drinks its coffee, and from time to time it dresses as
+  Newton, Mozart, Gauss or Beethoven.
 - What it says shrinks to a small cloud when there was time to read it: with a **1** if it is a tip, or a **!** if it explains an
   error. A click on the cloud opens it again, and then it is closed on its own.
 - A click on Cappy gives another tip, which is also closed on its own. While the mouse is over the text, it stays.
-- It falls asleep when the mouse and the keyboard are not used in the window for two minutes, and then it gives no tips. The mouse, a key, an
-  error or a message of your program wakes it up.
+- It falls asleep when the mouse has not been near it for a minute, also if you go on working, but not while it says something. Bring the
+  mouse near to wake it up. A tip, an error or a message of your program also does. It gives no tips when the mouse and the keyboard are
+  not used in the window for two minutes.
 
 It is not shown while the 3D view is too small for it.
 

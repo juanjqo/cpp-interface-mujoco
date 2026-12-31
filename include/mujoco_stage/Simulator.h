@@ -160,6 +160,8 @@ public:
      * - SENSORS: those on the sites of the model, by what they measure: an IMU is a chip; a force-torque sensor, a flange with an arrow; a
      *   rangefinder, waves; a touch sensor, a target; and any other one, a crosshair. They are seen through the bodies, since most of them are inside
      *   one. To turn it off hides their sites too, with their frames and rays.
+     * - JOINT_AXES: the hinge, slide and ball joints, with an arrow around or along their axes. They are seen through the bodies, and not JOINTS,
+     *   which are the cylinders of MuJoCo.
      * - TRANSPARENT: the moving bodies are translucent.
      * - CONVEX_HULLS: the meshes that collide are drawn as their convex hulls.
      * - STATIC_BODIES: the bodies that are fixed to the world.
@@ -200,7 +202,8 @@ public:
         SUPPORT_POLYGONS,
         PREVIEW_ENVIRONMENT,
         WORLD_AXES,
-        SENSORS
+        SENSORS,
+        JOINT_AXES
     };
 
     /**
@@ -662,7 +665,7 @@ public:
     void set_panel_visible(const PANEL& panel, const bool& flag);
     bool is_panel_visible(const PANEL& panel) const;
     void reset_panels();  // to their places
-    void set_large_tools_enabled(const bool& flag);  // the buttons of PANEL::TOOLS. By default, small
+    void set_large_tools_enabled(const bool& flag);  // the buttons of the bars of the 3D view. By default, small
     bool is_large_tools_enabled() const;
     // What Cappy says (see PANEL::ASSISTANT)
     void show_assistant_message(const std::string& text, const MESSAGE& type = MESSAGE::INFO);  // of the program, from any thread

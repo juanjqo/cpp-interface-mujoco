@@ -7,6 +7,8 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 #include "Assistant.h"
 #include <algorithm>
+#include <cmath>
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -43,7 +45,7 @@ const std::vector<SituationTip>& situation_tips()
          [](const Situation& s) { return s.bodies > 0 && !s.moves_camera; }, 2},
         {{"play", "Press Space to start the simulation, and see what your objects do. Backspace takes them back to the start.", CAPPY::TIPS},
          [](const Situation& s) { return !s.running && !s.replaying && s.added > 0 && s.simulation_time == 0; }, 8},
-        {{"tools", "Press W to move the selected object, E to rotate it, R to scale it, and F to look at it closely.", CAPPY::TIPS},
+        {{"tools", "Press W to move the selected object, E to rotate it, S to scale it, and F to look at it closely.", CAPPY::TIPS},
          [](const Situation& s) { return !s.running && !s.replaying && s.selected; }, 4},
         {{"perturb", "While the simulation runs, you can pull the selected object: hold Ctrl and drag it with the right button. "
                      "The left button turns it.", CAPPY::NEWTON},
@@ -123,6 +125,23 @@ double Assistant::reading_time(const std::string& text)
     return std::clamp(2 + 0.05 * text.size(), 5.0, 10.0);
 }
 
+bool Assistant::is_asleep() const
+{
+    const bool speaking = !tip_.text.empty() && !is_shrunk();
+    return !speaking && (situation_.idle >= SLEEP || std::min(situation_.away, situation_.now - spoke_time_) >= AWAY);
+}
+
+Assistant::CAPPY Assistant::quiet_cappy(const double& now, double& since)
+{
+    constexpr CAPPY DISGUISES[] = {CAPPY::NEWTON, CAPPY::MOZART, CAPPY::GAUSS, CAPPY::BEETHOVEN};
+    const double round = std::floor(std::max(now, 0.0) / (COFFEE + DISGUISE));
+    since = round * (COFFEE + DISGUISE);
+    if (now < since + COFFEE)
+        return CAPPY::COFFEE;
+    since += COFFEE;
+    return DISGUISES[static_cast<long>(round) % std::size(DISGUISES)];
+}
+
 void Assistant::update(const Situation& situation)
 {
     situation_ = situation;
@@ -166,6 +185,8 @@ void Assistant::update(const Situation& situation)
         _say(wanted->tip, false);
         seen_.insert(wanted->tip.id);
     }
+    if (!tip_.text.empty() && !is_shrunk())
+        spoke_time_ = now;
 }
 
 void Assistant::explain(const std::string& error)

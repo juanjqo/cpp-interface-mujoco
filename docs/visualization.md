@@ -61,8 +61,8 @@ or to compare their sizes. A model can start with it, also in the `simulate` pro
 `<visual><global orthographic="true"/></visual>`. The cameras of the model keep their own projection. In an environment with
 walls, such as the laboratory, what is behind the point of view is not drawn, as in perspective.
 
-The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`), `PREVIEW_ENVIRONMENT`, `WORLD_AXES`, `CAMERAS`, `LIGHTS` and `SENSORS` are kept when another
-model is loaded. The others start again with each model.
+The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`), `PREVIEW_ENVIRONMENT`, `WORLD_AXES`, `CAMERAS`, `LIGHTS`, `SENSORS` and
+`JOINT_AXES` are kept when another model is loaded. The others start again with each model.
 
 ### Lights
 
@@ -121,6 +121,24 @@ sim.set_view_option(VIEW_OPTION::SENSORS, false);  // without the sites of the s
 
 By default, a program draws those sites, and not the symbols. The symbols are not in the model or in its file, nor in the images of its cameras. The sensors that are not on a
 site, e.g., those of a joint, have none. The [layer](#layers) `sensors` shows or hides them too, and one of them can go to another layer.
+
+### The joints of the model
+
+`JOINT_AXES` draws a symbol on each joint, in any [view mode](#view-modes), also through the bodies:
+
+| Joint | Symbol |
+| --- | --- |
+| Hinge | Its axis, with an arrow around it, which turns with the body |
+| Slide | Its axis, with an arrow at its end, and a sleeve |
+| Ball | Three circles |
+
+```cpp
+sim.set_view_option(VIEW_OPTION::JOINT_AXES, true);   // also before load_model(). Off by default, also in the editor.
+```
+
+The arrows show where the position of the joint grows. The symbols are as large as their bodies, up to 20 cm, so those of a finger are small. The free joints have
+none, and those of a hidden body are not drawn. As the other symbols, they are not in the images of the cameras of the model. The joint that is
+selected in the GUI always has its symbol. `JOINTS` is something else: the cylinders of MuJoCo, which the robot often hides.
 
 ### The axes of the world
 

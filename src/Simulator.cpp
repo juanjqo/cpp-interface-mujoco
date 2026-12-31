@@ -12,6 +12,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <mujoco_stage/Simulator.h>
 #include "SceneBuilderImpl.h"
 #include "BodyLayers.h"
+#include "JointWires.h"
 #include "LightWires.h"
 #include "SensorWires.h"
 #include "Cameras.h"
@@ -898,6 +899,7 @@ public:
         operator bool() const { return shown; }
     };
     EditorOption preview_view_, world_axes_, cameras_view_, lights_view_, sensors_view_;
+    EditorOption joints_view_;  // not in an editor either: a robot would be covered by them
     bool large_tools_ = false;  // see set_large_tools_enabled()
     EditorOption* _editor_option(const VIEW_OPTION& option)
     {
@@ -908,6 +910,7 @@ public:
         case VIEW_OPTION::CAMERAS:             return &cameras_view_;
         case VIEW_OPTION::LIGHTS:              return &lights_view_;
         case VIEW_OPTION::SENSORS:             return &sensors_view_;
+        case VIEW_OPTION::JOINT_AXES:          return &joints_view_;
         default:                               return nullptr;
         }
     }
@@ -2738,9 +2741,8 @@ public:
         std::vector<float> points;  // x, y, z of each point
         std::array<float, 4> rgba;
         float line_width;
-        bool through = false;       // also seen, fainter, where a geometry hides it
+        float through = 0;          // the opacity of the part that a geometry hides
     };
-    static constexpr float HIDDEN_PART = 0.55f;  // the opacity of what Polyline::through shows
     // What is drawn while _replay_history() fills the trails again: they would blink. Protected by trajectories_mutex_
     std::optional<std::vector<Polyline>> polylines_before_;
 
@@ -2794,22 +2796,23 @@ public:
     }
 
     /**
-     * @brief _get_object_wires returns the lines of VIEW_OPTION::CAMERAS, LIGHTS and SENSORS, for the camera of scn_: those of the
-     *        cameras, lights and sensors of the model, except the hidden ones and the camera that the window looks from. The caller must hold
+     * @brief _get_object_wires returns the lines of VIEW_OPTION::CAMERAS, LIGHTS, SENSORS and JOINT_AXES, for the camera of scn_: those of
+     *        the cameras, lights, sensors and joints of the model, except the hidden ones and the camera that the window looks from. The caller must hold
      *        viewer_mutex_ and physics_mutex_.
      * @param hidden Those that are hidden on their own, by their type.
-     * @param hidden_bodies A sensor is not seen without its body.
+     * @param hidden_bodies A sensor or a joint is not seen without its body.
      */
     std::vector<Polyline> _get_object_wires(const std::map<mjtObj, std::vector<char>>& hidden, const HiddenBodies& hidden_bodies) const
     {
         std::vector<Polyline> lines;
         const mjvGLCamera eye = mjv_averageCamera(scn_.camera, scn_.camera + 1);
-        auto add = [&](const std::vector<WireStrip>& strips, const std::array<float, 4>& color, const bool& through = false) {
+        auto add = [&](const std::vector<WireStrip>& strips, const std::array<float, 4>& color, const float& through = 0,
+                       const float& width = 1.5f) {
             for (const WireStrip& strip : strips)
             {
                 Polyline& line = lines.emplace_back();
                 line.rgba = {color[0], color[1], color[2], color[3]};
-                line.line_width = 1.5f*pixel_scale_;
+                line.line_width = width*pixel_scale_;
                 line.through = through;
                 for (const auto& p : strip)
                     line.points.insert(line.points.end(), {static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2])});
@@ -2831,8 +2834,16 @@ public:
             for (int i = 0; i < m_->nsite; i++)
                 if (is_shown(mjOBJ_SITE, i) && !is_hidden(hidden_bodies, m_->site_bodyid[i]))
                     for (const SensorKind& kind : kinds[static_cast<std::size_t>(i)])
-                        add(sensor_wires(kind, d_->site_xpos + 3*i, d_->site_xmat + 9*i, eye), {0.37f, 0.75f, 0.43f, 1}, true);
+                        add(sensor_wires(kind, d_->site_xpos + 3*i, d_->site_xmat + 9*i, eye), {0.37f, 0.75f, 0.43f, 1}, 0.55f);
         }
+        for (int i = 0; joints_view_ && i < m_->njnt; i++)
+            if (const int body = m_->jnt_bodyid[i]; !is_hidden(hidden_bodies, body))
+            {
+                // Nearly all are inside a robot, of any color: with a dark border, and hardly fainter there
+                const std::vector<WireStrip> strips = joint_wires(m_, i, d_->xanchor + 3*i, d_->xaxis + 3*i, d_->xmat + 9*body, eye);
+                add(strips, {0.10f, 0.08f, 0.06f, 0.55f}, 0.8f, 4.0f);
+                add(strips, {1.0f, 0.58f, 0.25f, 1}, 0.85f, 2.0f);
+            }
         return lines;
     }
 
@@ -2875,11 +2886,11 @@ public:
             glLineWidth(polyline.line_width);
             glVertexPointer(3, GL_FLOAT, 0, polyline.points.data());
             const GLsizei points = static_cast<GLsizei>(polyline.points.size() / 3);
-            if (polyline.through)
+            if (polyline.through > 0)
             {
                 const auto& rgba = polyline.rgba;
                 glDisable(GL_DEPTH_TEST);
-                glColor4f(rgba[0], rgba[1], rgba[2], HIDDEN_PART*rgba[3]);
+                glColor4f(rgba[0], rgba[1], rgba[2], polyline.through*rgba[3]);
                 glDrawArrays(GL_LINE_STRIP, 0, points);
                 glEnable(GL_DEPTH_TEST);
             }
@@ -3200,8 +3211,8 @@ public:
             if (shot)
                 for (const Polyline& polyline : polylines)
                 {
-                    if (polyline.through)
-                        shot->lines.push_back({polyline.points, {polyline.rgba[0], polyline.rgba[1], polyline.rgba[2], HIDDEN_PART*polyline.rgba[3]},
+                    if (polyline.through > 0)
+                        shot->lines.push_back({polyline.points, {polyline.rgba[0], polyline.rgba[1], polyline.rgba[2], polyline.through*polyline.rgba[3]},
                                                polyline.line_width, true});
                     shot->lines.push_back({polyline.points, polyline.rgba, polyline.line_width});
                 }
@@ -3258,7 +3269,7 @@ public:
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
-                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, large_tools_,
+                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, large_tools_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT, camera_renderers_,
                                              thumbnails_.get()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
@@ -10152,17 +10163,17 @@ Simulator::VIEW_MODE Simulator::get_view_mode() const
  * @endcode
  *
  * It only changes the drawing. The effects of the rendering (SHADOWS, REFLECTIONS, SKYBOX, HAZE and FOG),
- * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS and SENSORS can be set before load_model(), and are kept when another model is loaded. The others start again with
- * each model. All of them are kept when the scene is edited.
+ * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS, SENSORS and JOINT_AXES can be set before load_model(), and are kept when another model is
+ * loaded. The others start again with each model. All of them are kept when the scene is edited.
  *
- * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS and SENSORS are off by default, except in an editor (see set_editor_enabled()). The floor of the first one
+ * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS and SENSORS are off by default, except in an editor (see set_editor_enabled()), and JOINT_AXES is always off. The floor of the first one
  * is at z = 0, or at the lowest point of the model if a good part of it is below. They are in the screenshots and videos of the
  * window, and not in the images of the cameras of the model.
  *
  * SENSORS also hides the sites of the sensors when it is turned off. By default, a program draws those sites, and not the sensors.
  *
- * @throws std::runtime_error If no model is loaded (except the effects of the rendering, PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS and
- *         SENSORS)
+ * @throws std::runtime_error If no model is loaded (except the effects of the rendering, PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS,
+ *         SENSORS and JOINT_AXES)
  */
 void Simulator::set_view_option(const VIEW_OPTION& option, const bool& flag)
 {
@@ -15224,10 +15235,11 @@ void Simulator::set_editor_enabled(const bool& flag)
 }
 
 /**
- * @brief Make the buttons of the Tools bar of the 3D view large, or as those of the other bars (the default)
+ * @brief Make the buttons of the three bars of the 3D view large, e.g., for a large screen, or small (the default)
  * @param flag true for the large ones. It can be called before load_model().
  *
- * If the 3D view is too low for them, they are smaller anyway. set_panel_visible() hides the bar, with PANEL::TOOLS.
+ * The bars are those of the tools, the view modes and the navigation. If they do not fit in the 3D view, they are smaller anyway.
+ * set_panel_visible() hides them.
  */
 void Simulator::set_large_tools_enabled(const bool& flag)
 {
@@ -15236,7 +15248,7 @@ void Simulator::set_large_tools_enabled(const bool& flag)
 }
 
 /**
- * @brief Whether the buttons of the Tools bar are large (see set_large_tools_enabled())
+ * @brief Whether the buttons of the bars of the 3D view are large (see set_large_tools_enabled())
  */
 bool Simulator::is_large_tools_enabled() const
 {

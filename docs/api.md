@@ -133,7 +133,7 @@ The documentation of each class and method, with all its details, is at
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show or hide the [GUI](gui.md) of the viewer (shown by default) / whether it is shown / (static) always `true`, kept for older programs |
 | `set_editor_enabled(flag)` / `is_editor_enabled()` | Make the GUI an [editor](gui.md#editor) of models, as `mujoco_stage_editor` (off by default) / whether it is one |
 | `set_panel_visible(panel, flag)` / `is_panel_visible(panel)` / `reset_panels()` | Show or hide a panel of the GUI / whether it is shown / put them in their places |
-| `set_large_tools_enabled(flag)` / `is_large_tools_enabled()` | Make the buttons of the [Tools bar](gui.md#the-bars-of-the-3d-view) large (by default, they are small) / whether they are |
+| `set_large_tools_enabled(flag)` / `is_large_tools_enabled()` | Make the buttons of the [bars of the 3D view](gui.md#the-bars-of-the-3d-view) large (by default, they are small) / whether they are |
 | `show_assistant_message(text, type)` / `show_assistant_message(text, type, cappy)` | Make [Cappy](gui.md#cappy-the-assistant), the assistant of the GUI, say something / with the capybara that you choose. It is also in the Messages panel |
 | `show_assistant_tip()` / `close_assistant_tip()` / `get_assistant_tip()` | Ask Cappy for a tip / close it / what it says now |
 | `log_message(text, type)` / `get_messages()` / `clear_messages()` | Write a message in the Messages panel of the GUI / those of the program, the window and MuJoCo (see [Messages](gui.md#messages)) / forget them |

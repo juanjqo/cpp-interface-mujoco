@@ -8,6 +8,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "Gui.h"
 #include "ScaleObject.h"
 #include "FitView.h"
+#include "JointWires.h"
 #include "LightWires.h"
 #include "SensorWires.h"
 #include "Cameras.h"
@@ -453,9 +454,10 @@ constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, SCALE, WORLD_AXES, LOCAL_AXES, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
                   BACK, FORWARD, UP, STAR, STAR_ON, EYE, EYE_CLOSED, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC,
-                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW, OBJECTS, SENSORS, RULER };
+                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW, OBJECTS, SENSORS, JOINTS, RULER };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
+constexpr float LARGE_TOOLS = 1.35f;       // the size of the large buttons of the bars of the 3D view
 
 void draw_star(const ImVec2& center, const float& radius, const ImU32& col, const bool& filled)
 {
@@ -801,6 +803,18 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
             draw->PathArcTo(corner, radius * r, -0.5f * IM_PI, 0);
             draw->PathStroke(col, std::max(1.0f, 0.24f * r));
         }
+        break;
+    }
+    case Icon::JOINTS:  // an axis with an arrow around it
+    {
+        const float t = std::max(1.0f, 0.2f * r), end = 1.72f * IM_PI;
+        const ImVec2 radius(1.1f * r, 0.5f * r);
+        draw->AddLine(c - ImVec2(0, 1.2f * r), c + ImVec2(0, 0.25f * r), col, t);
+        draw->AddLine(c + ImVec2(0, 0.75f * r), c + ImVec2(0, 1.2f * r), col, t);
+        draw->PathEllipticalArcTo(c, radius, 0.0f, -0.3f * IM_PI, 1.15f * IM_PI, 24);
+        draw->PathStroke(col, t);
+        const ImVec2 tip = c + ImVec2(radius.x * std::cos(end), radius.y * std::sin(end));
+        draw->AddTriangleFilled(tip + ImVec2(-0.6f * r, -0.1f * r), tip + ImVec2(0.05f * r, -0.4f * r), tip + ImVec2(0.05f * r, 0.45f * r), col);
         break;
     }
     case Icon::RULER:
@@ -2332,9 +2346,9 @@ void MujocoGui::_fit_view(const mjModel* m)
 
 void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
 {
-    // The tools of the gizmo, in the top-left corner of the 3D view. They can be larger than the other buttons, if they fit in it
+    // The tools of the gizmo, in the top-left corner of the 3D view. They can be larger, if they fit in it
     const float margin = 6.0f * content_scale_;
-    const float size = std::clamp((view_rect[3] - view_rect[1] - 2 * margin) / (9.5f * ImGui::GetFrameHeight()), 1.0f, frame.large_tools ? 1.35f : 1.0f);
+    const float size = std::clamp((view_rect[3] - view_rect[1] - 2 * margin) / (9.5f * ImGui::GetFrameHeight()), 1.0f, frame.large_tools ? LARGE_TOOLS : 1.0f);
     ImGui::SetNextWindowPos(ImVec2(view_rect[0] + margin, view_rect[1] + margin));
     ImGui::SetNextWindowBgAlpha(0.85f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
@@ -2355,7 +2369,7 @@ void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
                                      : "World axes: Move and Rotate follow those of the world.\nClick to use those of the object", true, false, size))
             gizmo_local_ = !gizmo_local_;
         ImGui::Separator();
-        if (icon_button("##scale", Icon::SCALE, "Scale (R)\nDrag an axis of an object or a site, or the center for all of them.\n"
+        if (icon_button("##scale", Icon::SCALE, "Scale (S)\nDrag an axis of an object or a site, or the center for all of them.\n"
                         "Not the robots, the floors nor the environments", true, tool_ == Tool::SCALE, size))
             _choose_tool(Tool::SCALE);
         ImGui::Separator();
@@ -2372,7 +2386,7 @@ void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
 }
 
 /**
- * @brief _view_mode_toolbar draws the buttons that show the cameras and the lights, and the sensors, in any mode, and those of
+ * @brief _view_mode_toolbar draws the buttons that show the cameras and the lights, the sensors, and the joints, in any mode, and those of
  *        Simulator::set_view_mode(), as those of Blender: a row in the
  *        top-right corner of the 3D view, beside the navigation gizmo, or below it if the view is narrow.
  */
@@ -2383,18 +2397,20 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
     const ImVec2 padding(2, 2);
     const float spacing = 1;
     const float gap = 7.0f * content_scale_;  // between those buttons and the modes
-    const float width = 7 * ICON_BUTTON_WIDTH * ImGui::GetFrameHeight() + 5 * spacing + gap + 2 * padding.x;
+    const float buttons = 8 * ICON_BUTTON_WIDTH * ImGui::GetFrameHeight(), others = 6 * spacing + gap + 2 * padding.x;
+    const float largest = frame.large_tools ? LARGE_TOOLS : 1.0f;
     ImVec2 corner(view_rect[2] - margin, view_rect[1] + margin);  // the top-right one of the row
+    const ImGuiWindow* tools = show_tools_ ? ImGui::FindWindowByName("##viewport_toolbar") : nullptr;
+    const float left = view_rect[0] + 2 * margin + (tools ? tools->Size.x : 0);
     if (show_navigation_ && frame.cam.type != mjCAMERA_FIXED)  // the navigation gizmo is there
     {
         const float navigation = 124.0f * content_scale_;
-        const ImGuiWindow* tools = show_tools_ ? ImGui::FindWindowByName("##viewport_toolbar") : nullptr;
-        const float tools_end = view_rect[0] + margin + (tools ? tools->Size.x : 0);
-        if (corner.x - navigation - width > tools_end + margin)
+        if (corner.x - navigation - buttons - others > left)
             corner.x -= navigation;
         else
             corner.y += navigation;
     }
+    const float size = std::clamp((corner.x - left - others) / buttons, 1.0f, largest);  // as large as it fits
     ImGui::SetNextWindowPos(corner, ImGuiCond_Always, ImVec2(1, 0));
     ImGui::SetNextWindowBgAlpha(0.85f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
@@ -2407,13 +2423,13 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
     {
         auto button = [&](const char* id, const Icon& icon, const VIEW_MODE& mode, const char* tooltip,
                           const bool& enabled = true) {
-            if (icon_button(id, icon, tooltip, enabled, frame.view_mode == mode))
+            if (icon_button(id, icon, tooltip, enabled, frame.view_mode == mode, size))
                 _call([mode](Simulator& sim) { sim.set_view_mode(mode); }, "The view mode was not changed");
         };
         const bool objects = frame.cameras_view || frame.lights_view;
         if (icon_button("##objects", Icon::OBJECTS,
                         objects ? "The cameras and the lights are drawn, in any mode\nClick: hide them, except the selected one"
-                                : "Draw the cameras and the lights, in any mode", true, objects))
+                                : "Draw the cameras and the lights, in any mode", true, objects, size))
             _call([objects](Simulator& sim) {
                 sim.set_view_option(Simulator::VIEW_OPTION::CAMERAS, !objects);
                 sim.set_view_option(Simulator::VIEW_OPTION::LIGHTS, !objects);
@@ -2422,8 +2438,14 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
         const bool sensors = frame.sensors_view;
         if (icon_button("##sensors", Icon::SENSORS,
                         sensors ? "The sensors are drawn, in any mode, also through the bodies\nClick: hide them and their sites, except the selected one"
-                                : "Draw the sensors and their sites, in any mode", true, sensors))
+                                : "Draw the sensors and their sites, in any mode", true, sensors, size))
             _call([sensors](Simulator& sim) { sim.set_view_option(Simulator::VIEW_OPTION::SENSORS, !sensors); });
+        ImGui::SameLine();
+        const bool joints = frame.joints_view;
+        if (icon_button("##joints", Icon::JOINTS,
+                        joints ? "The joints are drawn, in any mode, also through the bodies\nClick: hide them, except the selected one"
+                               : "Draw the axes of the joints, in any mode, also through the bodies", true, joints, size))
+            _call([joints](Simulator& sim) { sim.set_view_option(Simulator::VIEW_OPTION::JOINT_AXES, !joints); });
         ImGui::SameLine(0, gap);
         const float x = ImGui::GetItemRectMax().x + 0.5f * gap, y = ImGui::GetItemRectMin().y, height = ImGui::GetItemRectSize().y;
         ImGui::GetWindowDrawList()->AddLine(ImVec2(x, y + 0.2f * height), ImVec2(x, y + 0.8f * height), ImGui::GetColorU32(ImGuiCol_Separator));
@@ -2458,16 +2480,17 @@ void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4]
     VIEW_BUTTON held = VIEW_BUTTON::NONE;
     const float margin = 6.0f * content_scale_, spacing = 1;
     const ImVec2 padding(2, 2);
-    const float height = 5 * ImGui::GetFrameHeight() + 4 * spacing + 2 * padding.y;
+    const float buttons = 5 * ImGui::GetFrameHeight(), others = 4 * spacing + 2 * padding.y;
     // From a camera of the model, which does not move, only the last button is left. It stays in the same place, to click it again
     const bool from_camera = frame.cam.type == mjCAMERA_FIXED;
     ImVec2 corner(view_rect[2] - margin, view_rect[1] + margin + 124.0f * content_scale_);  // the top-right one of the column
     if (const ImGuiWindow* modes = ImGui::FindWindowByName("##view_mode_toolbar"); show_view_modes_ && modes && modes->Pos.y + 1 > corner.y)
         corner.y = modes->Pos.y + modes->Size.y + margin;  // they are below the gizmo, in a narrow view
-    if (show_navigation_ && corner.y + height + margin <= view_rect[3])
+    if (show_navigation_ && corner.y + buttons + others + margin <= view_rect[3])
     {
+        const float size = std::clamp((view_rect[3] - margin - corner.y - others) / buttons, 1.0f, frame.large_tools ? LARGE_TOOLS : 1.0f);
         if (from_camera)
-            corner.y += 4 * (ImGui::GetFrameHeight() + spacing);
+            corner.y += 4 * (size * ImGui::GetFrameHeight() + spacing);
         ImGui::SetNextWindowPos(corner, ImGuiCond_Always, ImVec2(1, 0));
         ImGui::SetNextWindowBgAlpha(0.85f);
         const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
@@ -2480,7 +2503,7 @@ void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4]
         {
             auto button = [&](const char* id, const Icon& icon, const VIEW_BUTTON& kind, const char* tooltip, const bool& enabled = true) {
                 auto is_held = [id]() { return ImGui::GetActiveID() == ImGui::GetID(id); };
-                icon_button(id, icon, is_held() ? nullptr : tooltip, enabled, is_held());
+                icon_button(id, icon, is_held() ? nullptr : tooltip, enabled, is_held(), size);
                 if (is_held())
                     held = kind;
             };
@@ -2499,10 +2522,10 @@ void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4]
                 if (icon_button("##projection", orthographic ? Icon::ORTHOGRAPHIC : Icon::PERSPECTIVE,
                                 orthographic ? "Orthographic view: what is far looks as large as what is near\nClick (or 5): in perspective"
                                              : "View in perspective\nClick (or 5): orthographic, to align objects or to compare their sizes",
-                                true, orthographic))
+                                true, orthographic, size))
                     _call([orthographic](Simulator& sim) { sim.set_orthographic_view(!orthographic); });
             }
-            _camera_button(frame);
+            _camera_button(frame, size);
         }
         ImGui::End();
         ImGui::PopStyleVar(3);
@@ -2514,7 +2537,7 @@ void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4]
  * @brief _camera_button draws the button that looks from a camera of the model, and goes back to the free view. With several cameras, it
  *        opens a list of them.
  */
-void MujocoGui::_camera_button(const Frame& frame)
+void MujocoGui::_camera_button(const Frame& frame, const float& size)
 {
     const mjModel* m = frame.m;
     const bool from_camera = frame.cam.type == mjCAMERA_FIXED;
@@ -2530,7 +2553,7 @@ void MujocoGui::_camera_button(const Frame& frame)
                                                     : "Look from a camera of the scene";
     auto look_from = [this](const std::string& name) { _call([name](Simulator& sim) { sim.set_view_camera(name); }); };
     if (icon_button("##camera_view", Icon::CAMERA_VIEW, ImGui::IsPopupOpen("##cameras") ? nullptr : tooltip.c_str(),
-                    from_camera || !names.empty(), from_camera))
+                    from_camera || !names.empty(), from_camera, size))
     {
         if (names.size() > 1)
             ImGui::OpenPopup("##cameras");
@@ -2674,7 +2697,7 @@ void MujocoGui::_shortcuts(const Frame& frame)
         else if (!measured_body_.empty())
             measured_body_.clear();
         else
-            _choose_tool(Tool::MOVE);
+            _choose_tool(Tool::SELECT);
     }
     if (!frame.capture_busy)
     {
@@ -2684,7 +2707,7 @@ void MujocoGui::_shortcuts(const Frame& frame)
             _request_capture(frame.recording ? CaptureRequest::Action::STOP_RECORDING
                                              : CaptureRequest::Action::RECORD_MP4);
     }
-    // Tools of the gizmo, as in Omniverse
+    // Tools of the gizmo, as in Omniverse, and S as in Blender
     if (!ImGui::GetIO().KeyCtrl)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_Q, false))
@@ -2693,7 +2716,7 @@ void MujocoGui::_shortcuts(const Frame& frame)
             _choose_tool(Tool::MOVE);
         if (ImGui::IsKeyPressed(ImGuiKey_E, false))
             _choose_tool(Tool::ROTATE);
-        if (ImGui::IsKeyPressed(ImGuiKey_R, false))
+        if (ImGui::IsKeyPressed(ImGuiKey_S, false))
             _choose_tool(Tool::SCALE);
         if (ImGui::IsKeyPressed(ImGuiKey_M, false))
             _choose_tool(Tool::MEASURE);
@@ -4468,7 +4491,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
                                                   std::tuple(Simulator::PANEL::STATUS_BAR, "Status bar", show_status_bar_)})
             if (ImGui::MenuItem(label, nullptr, shown))
                 _call([panel = panel, flag = !shown](Simulator& sim) { sim.set_panel_visible(panel, flag); });
-        if (ImGui::MenuItem("Large tools", nullptr, frame.large_tools, show_tools_))
+        if (ImGui::MenuItem("Large tools", nullptr, frame.large_tools, show_tools_ || show_view_modes_ || show_navigation_))
             _call([flag = !frame.large_tools](Simulator& sim) { sim.set_large_tools_enabled(flag); });
         if (ImGui::MenuItem("Cappy, the assistant", nullptr, show_assistant_))
             _call([flag = !show_assistant_](Simulator& sim) { sim.set_panel_visible(Simulator::PANEL::ASSISTANT, flag); });
@@ -6991,6 +7014,7 @@ void MujocoGui::pick_to_measure(const mjModel* m, const int& body, const mjtNum 
     for (int i = 2; std::find(measurement_names_.begin(), measurement_names_.end(), new_name) != measurement_names_.end(); i++)
         new_name = pair + " " + std::to_string(i);
     new_measurement_ = new_name;
+    _choose_tool(Tool::SELECT);  // the next click is for an object, not for another line
     _call([new_name, first, second = std::string(name)](Simulator& sim) {
         sim.add_measurement(new_name, first, second);
         sim.set_layer_visible(sim.get_layer(Simulator::LAYER_ELEMENT::MEASUREMENT, new_name), true);  // it was just asked for
@@ -7194,6 +7218,7 @@ void MujocoGui::_scale_gizmo(const Frame& frame, const float view_rect[4], const
         if (hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
             scaling_ = true;
+            scale_changed_ = false;
             scaled_name_ = name;
             scale_handle_ = hovered;
             scale_mouse_[0] = io.MousePos.x, scale_mouse_[1] = io.MousePos.y;
@@ -7238,8 +7263,11 @@ void MujocoGui::_scale_gizmo(const Frame& frame, const float view_rect[4], const
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
     {
         scaling_ = false;  // _finish_object_edit() asks for the change
+        if (scale_changed_)
+            _choose_tool(Tool::SELECT);  // the next click is for another object
         return;
     }
+    scale_changed_ = std::any_of(factors, factors + 3, [](const mjtNum& f) { return std::abs(f - 1) >= 1e-6; });
     if (is_site)
     {
         site_.new_shape = true;
@@ -7370,8 +7398,14 @@ void MujocoGui::_object_overlay(const Frame& frame, const float view_rect[4], co
             const double direction[3] = {mat[k], mat[3 + k], mat[6 + k]};
             axis(direction, 0, AXIS_COLORS[k]);
         }
+    else if (const int body = object_body(frame.m, object_.type, i); object_.type == mjOBJ_JOINT && 4 * body + 3 < static_cast<int>(s.xquat.size()))
+    {
+        mjtNum rotation[9];
+        mju_quat2Mat(rotation, s.xquat.data() + 4 * body);
+        draw_wires(joint_wires(frame.m, i, pos, dir, rotation, mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1)));
+    }
     else if (dir)
-        axis(dir, object_.type == mjOBJ_JOINT ? -length : 0, amber);
+        axis(dir, 0, amber);
     if (object_.type == mjOBJ_SITE)
     {
         const mjvGLCamera eye = mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1);
@@ -8231,6 +8265,9 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         ImGui::SetItemTooltip("Where the lights of the model are, and where they shine. The selected one is always drawn.");
         checkbox("Sensors", frame.sensors_view, VIEW_OPTION::SENSORS);
         ImGui::SetItemTooltip("Where the sensors of the model are, and their sites, also through the bodies. The selected one is always drawn.");
+        checkbox("Joint axes", frame.joints_view, VIEW_OPTION::JOINT_AXES);
+        ImGui::SetItemTooltip("The joints of the model, with an arrow towards where their positions grow, also through the bodies. The selected one is "
+                              "always drawn.\nThose of MuJoCo, below, are cylinders, that the bodies hide.");
         bool site_axes = opt.frame == mjFRAME_SITE;
         if (ImGui::Checkbox("Site axes", &site_axes))
             _call([site_axes](Simulator& sim) { sim.set_site_frame_view(site_axes); });
@@ -10352,6 +10389,7 @@ void MujocoGui::_update_assistant(const Frame& frame)
     if (!show_assistant_)
     {
         assistant_message_ = last_message;
+        last_near_assistant_ = ImGui::GetTime();  // it is awake when it is shown
         assistant_.close();
         return;
     }
@@ -10363,7 +10401,10 @@ void MujocoGui::_update_assistant(const Frame& frame)
     situation.busy = ImGui::IsAnyMouseDown() || ImGui::GetIO().WantTextInput || !library_drag_.object.empty()
                      || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) || frame.recording || frame.capture_busy;
     situation.reading = std::exchange(assistant_read_, false);
+    if (situation.reading)
+        last_near_assistant_ = situation.now;
     situation.idle = situation.now - last_input_;
+    situation.away = situation.now - last_near_assistant_;
     situation.running = frame.statistics.running;
     situation.replaying = frame.replay.active;
     situation.simulation_time = frame.state.time;
@@ -10445,6 +10486,10 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
     if (!library_drag_.object.empty())
         flags |= ImGuiWindowFlags_NoMouseInputs;  // what is dragged falls behind it
 
+    const ImVec2 around = ImVec2(60, 60) * content_scale_;
+    if (ImGui::IsMousePosValid() && ImRect(corner - around, corner + size + around).Contains(ImGui::GetIO().MousePos))
+        last_near_assistant_ = time;
+
     if (celebrating)  // the confetti begins before its body
         corner.x = std::max(corner.x, view_rect[0] + WIDE_LEFT * size.x / IMAGE_WIDTH);
     ImGui::SetNextWindowPos(corner - ImVec2(0, room));
@@ -10458,14 +10503,16 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
             assistant_.click();
         if (ImGui::IsItemHovered() && (tip.text.empty() || shrunk))
             ImGui::SetTooltip("%s", shrunk ? cloud_tooltip : "Cappy: click for a tip");
-        // It breathes, blinks (sometimes twice), and jumps when it begins to speak
+        // It breathes, blinks (sometimes twice), and jumps when it begins to speak, or changes its clothes
         const float breath = 0.012f * static_cast<float>(std::sin(time * (asleep ? 1.0 : 1.8)));
-        const double spoken = tip.text.empty() ? 1 : time - assistant_.tip_time();
+        double changed = 0;
+        const Assistant::CAPPY quiet = Assistant::quiet_cappy(time, changed);
+        const double spoken = !tip.text.empty() ? time - assistant_.tip_time() : asleep || changed == 0 ? 1 : time - changed;
         const float jump = spoken < 0.45 ? 0.9f * room * static_cast<float>(std::sin(IM_PI * spoken / 0.45)) : 0.0f;
         const float pixel = size.x / IMAGE_WIDTH;
         const float height = size.y * (0.985f + breath);
         const float top = corner.y + size.y - height - jump;
-        const Assistant::CAPPY cappy = tip.text.empty() ? Assistant::CAPPY::COFFEE : tip.cappy;
+        const Assistant::CAPPY cappy = tip.text.empty() ? quiet : tip.cappy;
         // CELEBRATING is not among the poses
         const int pose = std::clamp(static_cast<int>(cappy) - (cappy > Assistant::CAPPY::CELEBRATING ? 1 : 0), 0, POSES - 1);
         auto draw = [&](const int& first, const int& width, const float& x) {  // columns of the image
