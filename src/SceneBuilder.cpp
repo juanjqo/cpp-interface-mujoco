@@ -1420,6 +1420,72 @@ void SceneBuilder::Impl::edit_object(const std::string& name, const ObjectEdit& 
     }
 }
 
+std::vector<mjsBody*> SceneBuilder::Impl::bodies_of_object(const std::string& name, const std::string& function_name) const
+{
+    mjsBody* root = name.empty() || name == "world" ? nullptr : mjs_findBody(spec_, name.c_str());
+    if (!root)
+        throw std::invalid_argument(function_name + ". There is no body \"" + name + "\" in the scene.");
+    std::vector<mjsBody*> bodies = {root};
+    for (std::size_t i = 0; i < bodies.size(); i++)
+    {
+        mjsBody* body = bodies[i];
+        for (mjsElement* e = mjs_firstChild(body, mjOBJ_BODY, 0); e; e = mjs_nextChild(body, e, 0))
+            bodies.push_back(mjs_asBody(e));
+        for (mjsElement* e = mjs_firstChild(body, mjOBJ_JOINT, 0); e; e = mjs_nextChild(body, e, 0))
+            if (i > 0 || mjs_asJoint(e)->type != mjJNT_FREE)
+                throw std::invalid_argument(function_name + ". \"" + name + "\" has joints. Only the objects can be changed, not the robots.");
+        for (mjsElement* e = mjs_firstChild(body, mjOBJ_LIGHT, 0); e; e = mjs_nextChild(body, e, 0))
+            if (mjs_asLight(e)->type == mjLIGHT_IMAGE)
+                throw std::invalid_argument(function_name + ". \"" + name + "\" is an environment.");
+    }
+    return bodies;
+}
+
+void SceneBuilder::Impl::set_total_mass(const std::string& name, const double& mass, const std::string& function_name)
+{
+    const std::vector<mjsBody*> bodies = bodies_of_object(name, function_name);
+    const bool from_geoms = spec_->compiler.inertiafromgeom == mjINERTIAFROMGEOM_TRUE;
+    // Its mass now. That of a geometry can be given by its density: then MuJoCo has to compute it
+    double total = 0;
+    for (mjsBody* body : bodies)
+        if (body->explicitinertial && !from_geoms)
+            total += body->mass;
+        else
+            for (mjsElement* e = mjs_firstChild(body, mjOBJ_GEOM, 0); e; e = mjs_nextChild(body, e, 0))
+                total += mjs_asGeom(e)->mass;
+    if (!std::isfinite(total))
+    {
+        ScopedModel copy;
+        copy.spec = mj_copySpec(spec_);
+        ScopedVFS vfs;
+        for (const auto& [asset, content] : assets_)
+            if (!vfs.add(asset, content.data(), content.size()))
+                throw std::runtime_error(function_name + ". Failed to read the file \"" + asset + "\".");
+        copy.model = copy.spec ? mj_compile(copy.spec, &vfs.vfs) : nullptr;
+        if (!copy.model)
+            throw std::runtime_error(function_name + ". Invalid scene: " + (copy.spec ? mjs_getError(copy.spec) : "it was not copied"));
+        total = copy.model->body_subtreemass[mj_name2id(copy.model, mjOBJ_BODY, name.c_str())];
+    }
+    if (!(total > 0))
+        throw std::invalid_argument(function_name + ". None of the geometries of \"" + name + "\" has a mass.");
+    const double factor = mass/total;
+    for (mjsBody* body : bodies)
+    {
+        for (mjsElement* e = mjs_firstChild(body, mjOBJ_GEOM, 0); e; e = mjs_nextChild(body, e, 0))
+        {
+            mjs_asGeom(e)->mass *= factor;  // it is NaN if its density gives it
+            mjs_asGeom(e)->density *= factor;
+        }
+        if (!body->explicitinertial)
+            continue;
+        body->mass *= factor;
+        for (double& value : body->inertia)
+            value *= factor;
+        for (double& value : body->fullinertia)
+            value *= factor;
+    }
+}
+
 std::string SceneBuilder::Impl::scaled_mesh(const std::string& name, const Vector3d& factors)
 {
     const mjsMesh* old = mjs_asMesh(mjs_findElement(spec_, mjOBJ_MESH, name.c_str()));
@@ -1494,21 +1560,10 @@ void SceneBuilder::Impl::scale_object(const std::string& name, const Vector3d& f
         return Matrix(Quaterniond(q[0], q[1], q[2], q[3]).normalized().toRotationMatrix());
     };
 
-    std::vector<mjsBody*> bodies = {root};
     std::vector<mjsGeom*> geoms;
-    for (std::size_t i = 0; i < bodies.size(); i++)
-    {
-        for (mjsElement* e : children(bodies[i], mjOBJ_BODY))
-            bodies.push_back(mjs_asBody(e));
-        for (mjsElement* e : children(bodies[i], mjOBJ_JOINT))
-            if (i > 0 || mjs_asJoint(e)->type != mjJNT_FREE)
-                refuse("it has joints. Only the objects can, not the robots.");
-        for (mjsElement* e : children(bodies[i], mjOBJ_LIGHT))
-            if (mjs_asLight(e)->type == mjLIGHT_IMAGE)
-                refuse("it is an environment.");
-        for (mjsElement* e : children(bodies[i], mjOBJ_GEOM))
+    for (mjsBody* body : bodies_of_object(name, function_name))
+        for (mjsElement* e : children(body, mjOBJ_GEOM))
             geoms.push_back(mjs_asGeom(e));
-    }
     if (geoms.empty())
         refuse("it has no geometries.");
     for (const mjsGeom* geom : geoms)
@@ -3732,14 +3787,19 @@ void SceneBuilder::scale(const std::string& name, const double& factor, const EL
 
 /**
  * @brief Change the mass of an object. MuJoCo computes its inertia with its shape.
- * @param name Name of the object (see set_shape(), but it can also be a mesh).
- * @param mass In kg.
- * @throws std::invalid_argument If there is no such object, or the mass is not positive
+ * @param name Name of the object: a body with everything on it that is not a robot (it has no joints, except a free one) or an
+ *        environment.
+ * @param mass In kg. If the object has several geometries, e.g., those of add_asset(), it is that of all of them, and each one keeps its
+ *        part of the total. Its center of mass stays in the same place.
+ * @throws std::invalid_argument If there is no such object, it has several geometries and none of them has a mass, or the mass is not
+ *         positive
  */
 void SceneBuilder::set_mass(const std::string& name, const double& mass)
 {
     if (!std::isfinite(mass) || !(mass > 0))
         throw std::invalid_argument(error_msg_layout_ + "set_mass. The mass must be positive.");
+    if (!impl_->object_geom(name))
+        return impl_->set_total_mass(name, mass, error_msg_layout_ + "set_mass");
     Impl::ObjectEdit edit;
     edit.new_mass = true;
     edit.mass = mass;

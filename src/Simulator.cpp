@@ -5361,6 +5361,19 @@ public:
                 entry.object = values;
             break;
         }
+        case Action::SET_MASS:
+        {
+            entry.label = "change the mass of " + name;
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                const int body = mj_name2id(m_, mjOBJ_BODY, name.c_str());
+                if (body < 0)
+                    throw std::runtime_error("There is no object \"" + name + "\" in the scene.");
+                entry.undo.mass = m_->body_subtreemass[body];
+            }
+            _edit_scene([&](SceneBuilder& scene) { scene.set_mass(name, edit.mass); });
+            break;
+        }
         case Action::SCALE:
         {
             entry.label = "scale " + name;

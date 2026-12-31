@@ -94,7 +94,8 @@ int main()
     // Only the image: the menu View shows the panels again
     using PANEL = Simulator::PANEL;
     for (const PANEL& panel : {PANEL::SCENE, PANEL::PROPERTIES, PANEL::JOINTS, PANEL::SENSORS, PANEL::VISUALIZATION,
-                               PANEL::PROFILER, PANEL::PLOTS, PANEL::NAVIGATION_GIZMO, PANEL::MESSAGES})
+                               PANEL::PROFILER, PANEL::PLOTS, PANEL::NAVIGATION_GIZMO, PANEL::MESSAGES,
+                               PANEL::TOOLS, PANEL::VIEW_MODES})
         sim.set_panel_visible(panel, false);
     sim.set_site_frame_view(false);
     sim.set_camera_view({-0.55*i_ + 0.74*j_ + 1.05*k_, 1.25, 128, -9});

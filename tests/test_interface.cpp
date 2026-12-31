@@ -12529,6 +12529,36 @@ static void scale_objects()
         CHECK_NEAR(m->body_mass[body(m, "set")], 3.0);
         CHECK(std::abs(m->geom_rbound[geom(m, "set_mesh")] - volume) < 1e-5 && m->nmesh == 2);
     });
+    // The mass of an object with several geometries: each part keeps its share. Here, one is given by its density
+    auto set_mass = [&](const std::string& name, const double& mass) { mi.edit_scene([&](SceneBuilder& s) { s.set_mass(name, mass); }); };
+    std::array<double, 4> parts = {0, 0, 0, 0};  // mass and inertia of the body, mass and inertia of the child
+    auto parts_of_set = [&]() {
+        with_model([&](const mjModel* m) {
+            const int b = body(m, "set"), child = body(m, "child");
+            parts = {m->body_mass[b], m->body_inertia[3*b], m->body_mass[child], m->body_inertia[3*child]};
+        });
+        return parts;
+    };
+    const std::array<double, 4> old_parts = parts_of_set();
+    set_mass("set", 2*(old_parts[0] + old_parts[2]));
+    parts_of_set();
+    for (std::size_t k = 0; k < 4; k++)
+        CHECK(old_parts[k] > 0 && std::abs(parts[k]/old_parts[k] - 2) < 1e-4);
+    set_mass("turned", 5);
+    with_model([&](const mjModel* m) { CHECK(std::abs(m->body_mass[body(m, "turned")] - 5) < 1e-4); });
+    SceneBuilder densities("densities");
+    densities.add_model_from_file((folder / "scene.xml").string(), "x_");
+    densities.set_mass("x_turned", 5);  // before it is compiled
+    Simulator other(HEADLESS);
+    other.load_model(densities.build());
+    other.save_model((folder / "densities.xml").string());
+    char error[500] = "";
+    mjModel* compiled = mj_loadXML((folder / "densities.xml").string().c_str(), nullptr, error, sizeof(error));
+    CHECK(compiled && std::abs(compiled->body_mass[body(compiled, "x_turned")] - 5) < 1e-4);
+    mj_deleteModel(compiled);
+    for (const char* name : {"robot", "empty", "unknown", "world"})
+        CHECK_THROWS(std::invalid_argument, set_mass(name, 1));
+    CHECK_THROWS(std::invalid_argument, set_mass("set", 0));
     // A site
     scale("mark", {2, 2, 3});
     CHECK((mi.get_site_properties("mark").size.head(2) - Vector2d(0.2, 0.6)).norm() < 1e-6);
@@ -14404,9 +14434,28 @@ static void gui_functions_in_window()
         mi.set_panel_visible(panel, false);
         CHECK(!mi.is_panel_visible(panel));
     }
+    // The bars, which are shown at first. Without those of the window, there is more place for the 3D view
+    auto view_height = [&]() {
+        mi.save_screenshot((folder / "bars.png").string(), CAPTURE_AREA::VIEW_3D);
+        return png_size(folder / "bars.png")[1];
+    };
     show_for(mi, 0.1);
+    const auto with_bars = view_height();
+    for (const PANEL panel : {PANEL::TOOLS, PANEL::VIEW_MODES, PANEL::MENU_BAR, PANEL::STATUS_BAR})
+    {
+        CHECK(mi.is_panel_visible(panel));
+        const auto before_it = view_height();
+        mi.set_panel_visible(panel, false);
+        CHECK(!mi.is_panel_visible(panel));
+        show_for(mi, 0.1);
+        CHECK((view_height() > before_it) == (panel == PANEL::MENU_BAR || panel == PANEL::STATUS_BAR));
+    }
     mi.reset_panels();
     CHECK(mi.is_panel_visible(PANEL::SCENE));
+    for (const PANEL panel : {PANEL::TOOLS, PANEL::VIEW_MODES, PANEL::MENU_BAR, PANEL::STATUS_BAR})
+        CHECK(mi.is_panel_visible(panel));
+    show_for(mi, 0.1);
+    CHECK(view_height() < with_bars + 1);
     mi.select("box");
     CHECK(mi.get_selected_body() == "box");
     mi.edit_scene([](SceneBuilder& s) { s.rename("box", "cube"); });

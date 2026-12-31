@@ -603,12 +603,12 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         draw->AddTriangleFilled(tip, tip + ImVec2(-0.65f * r, 0), tip + ImVec2(0, 0.65f * r), col);
         break;
     }
-    case Icon::WORLD_AXES:  // three axes
-    case Icon::LOCAL_AXES:  // the same ones, out of a cube
+    case Icon::WORLD_AXES:  // three axes, and a small W
+    case Icon::LOCAL_AXES:  // the same ones, out of a cube, and a small L
     {
         const bool is_local = icon == Icon::LOCAL_AXES;
         const float t = std::max(1.5f, 0.18f * r), l = 1.35f * r;
-        const ImVec2 origin = c + ImVec2(0, is_local ? 0.0f : 0.25f * r);
+        const ImVec2 origin = c + ImVec2(-0.45f * r, is_local ? 0.0f : 0.25f * r);
         const ImVec2 directions[3] = {ImVec2(0, -1), ImVec2(0.87f, 0.5f), ImVec2(-0.87f, 0.5f)};
         for (const ImVec2& d : directions)
         {
@@ -623,6 +623,10 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
                 hexagon[k] = origin + ImVec2(std::sin(IM_PI * static_cast<float>(k) / 3), -std::cos(IM_PI * static_cast<float>(k) / 3)) * (0.7f * r);
             draw->AddConvexPolyFilled(hexagon, 6, col);
         }
+        const float font_size = 0.7f * ImGui::GetFontSize();
+        const char* letter = is_local ? "L" : "W";
+        const ImVec2 size = ImGui::GetFont()->CalcTextSizeA(font_size, FLT_MAX, 0, letter);
+        draw->AddText(ImGui::GetFont(), font_size, ImVec2(b.x - size.x - 0.06f * h, a.y + 0.02f * h), col, letter);
         break;
     }
     case Icon::FIT:  // an object inside the corners of a frame
@@ -692,9 +696,9 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
             draw->PathFillConvex(col);
         }
         break;
-    case Icon::VIEW_COLLISION:  // a ball in a convex hull
-        draw->AddNgon(c, 1.3f * r, col, 6, std::max(1.0f, 0.16f * r));
-        draw->AddCircleFilled(c, 0.65f * r, col);
+    case Icon::VIEW_COLLISION:  // a ball in what collides
+        draw->AddCircle(c, 1.15f * r, col, 0, std::max(1.0f, 0.16f * r));
+        draw->AddCircleFilled(c, 0.6f * r, col);
         break;
     case Icon::VIEW_REALISTIC:  // a shiny ball
         draw->AddCircle(c, 1.15f * r, col, 0, std::max(1.0f, 0.16f * r));
@@ -2434,7 +2438,7 @@ void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4]
     // From a camera of the model, which does not move, only the last button is left. It stays in the same place, to click it again
     const bool from_camera = frame.cam.type == mjCAMERA_FIXED;
     ImVec2 corner(view_rect[2] - margin, view_rect[1] + margin + 124.0f * content_scale_);  // the top-right one of the column
-    if (const ImGuiWindow* modes = ImGui::FindWindowByName("##view_mode_toolbar"); modes && modes->Pos.y + 1 > corner.y)
+    if (const ImGuiWindow* modes = ImGui::FindWindowByName("##view_mode_toolbar"); show_view_modes_ && modes && modes->Pos.y + 1 > corner.y)
         corner.y = modes->Pos.y + modes->Size.y + margin;  // they are below the gizmo, in a narrow view
     if (show_navigation_ && corner.y + height + margin <= view_rect[3])
     {
@@ -6032,6 +6036,23 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
             draft_.edit = edit;
             draft_.changed = true;
             draft_.sent = false;
+        }
+    }
+    // Of several geometries, as most of the objects of the library: only the mass of all of them
+    else if (added && can_scale(m, b) && m->body_subtreemass[b] > 0 && (has_free_joint(m, b) || m->body_parentid[b] != 0))
+    {
+        const bool editing = (draft_.changed || draft_.sent) && draft_.edit.action == SceneEdit::Action::SET_MASS && draft_.edit.name == name;
+        double mass = editing ? draft_.edit.mass : m->body_subtreemass[b];
+        const bool changed = scalar_row("Mass", &mass, 0.005f, "%.4g kg");
+        ImGui::SetItemTooltip("Of all its parts. Each one keeps its share");
+        if (changed)
+        {
+            draft_ = ObjectDraft();
+            draft_.edit.action = SceneEdit::Action::SET_MASS;
+            draft_.edit.type = mjOBJ_BODY;
+            draft_.edit.name = name;
+            draft_.edit.mass = std::max(mass, 1e-6);
+            draft_.changed = true;
         }
     }
     if (_can_duplicate(m, mjOBJ_BODY, b) && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))

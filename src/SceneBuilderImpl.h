@@ -185,6 +185,10 @@ public:
         DQ_robotics::DQ pose{1};  // of the body, if it changes to other type
     };
     void edit_object(const std::string& name, const ObjectEdit& edit);
+    // The body of an object and those that hang from it. Throws if it is a robot (it has joints) or an environment
+    std::vector<mjsBody*> bodies_of_object(const std::string& name, const std::string& function_name) const;
+    // SceneBuilder::set_mass() of an object with several geometries: each one keeps its part of the total
+    void set_total_mass(const std::string& name, const double& mass, const std::string& function_name);
     // SceneBuilder::scale() of a body. scaled_mesh() returns the name of a mesh with other factors, which it adds if needed
     void scale_object(const std::string& name, const Eigen::Vector3d& factors, const std::string& function_name);
     std::string scaled_mesh(const std::string& name, const Eigen::Vector3d& factors);

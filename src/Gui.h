@@ -375,7 +375,7 @@ public:
      */
     struct SceneEdit
     {
-        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, SCALE, ADD_MODEL, ADD_ASSET,
+        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, SCALE, SET_MASS, ADD_MODEL, ADD_ASSET,
                             SET_INTEGRATOR, SET_TIMESTEP, CHANGE_LAYERS, SET_PLUGIN_SETTING };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
@@ -397,7 +397,7 @@ public:
         // EDIT: what changes of an object with physics, and also its shape, size and rgba. mass is always its mass.
         bool new_shape = false, new_color = false, new_mass = false, new_friction = false, new_collisions = false,
              new_body = false;
-        double mass = 0;
+        double mass = 0;  // also of SET_MASS: that of an object with several geometries, all together
         double friction = 0;
         bool collides = true;
         Movable body = Movable::FIXED;

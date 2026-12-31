@@ -43,6 +43,19 @@ model, and the version and the author of the library (a click opens About), as f
 
 They do not add objects: the **Add** menu does.
 
+They are shown at first, and the **View** menu hides them, as well as the status bar. A program can also hide the menu bar, e.g., for a demo with only the 3D view and the plots,
+after `load_model()`:
+
+```cpp
+using PANEL = Simulator::PANEL;
+
+for (const PANEL& panel : {PANEL::TOOLS, PANEL::VIEW_MODES, PANEL::NAVIGATION_GIZMO, PANEL::MENU_BAR, PANEL::STATUS_BAR})
+    sim.set_panel_visible(panel, false);
+```
+
+Without the menu bar, only the program shows it again, with the same function or `reset_panels()`, but the keys, e.g., Space, still work. `set_gui_enabled(false)`
+hides the whole GUI.
+
 ## Several views
 
 **View > Layout** divides the 3D view, to see at the same time what some cameras of the scene see: side by side, stacked, one large view and
@@ -140,6 +153,7 @@ Scene panel: it stays where it is in the world. The program reads its pose with 
 The menu also adds **objects with physics**: a box, a sphere, a cylinder or a capsule. In the Properties panel, change their
 name, shape, size, color, mass and friction, whether they collide, and their type: free, fixed or kinematic (it moves and
 pushes the others, but nothing moves it). The mass stays the same when the size changes there, and not with the [Scale tool](#moving-bodies-with-the-mouse).
+The free objects with several parts, as most of those of the [Library](#library), only have the **Mass** of all of them there: each part keeps its share.
 
 **Material**, below them, is what the object looks made of: metal, gold, paint, plastic, rubber or crystal, or your own values of
 **Metallic** and **Roughness**. It keeps its color, except with **Gold**. It is only seen in the
@@ -454,8 +468,8 @@ gizmo or in the Properties panel, and save it with **File > Save** (Ctrl+S). The
 file, so that the original is not replaced by accident. Play the simulation to try the model, and reset it to go on.
 
 In the editor, the sites, cameras and lights of the model can also be changed, moved to another body and deleted, and the bodies of
-the world (e.g., an object or a whole robot) renamed and deleted, and the floor deleted. The shape, the mass, etc. can be changed only in objects with
-one geometry, without joints other than a free one. The material can be changed in any body with a name, also in those of a robot,
+the world (e.g., an object or a whole robot) renamed and deleted, and the floor deleted. The shape, the friction, etc. can be changed only in objects with
+one geometry, and the mass also in those with several, without joints other than a free one. The material can be changed in any body with a name, also in those of a robot,
 and in the floor: select the world in the Scene panel, and then the floor in the Properties panel. The **File** menu can also open another model or make a
 new scene, and the window asks before it loses changes that are not saved. You can also drop an XML file on the
 window, which asks whether to add it to the scene or to open it, or a mesh to add it, or use **File > Open recent**.
