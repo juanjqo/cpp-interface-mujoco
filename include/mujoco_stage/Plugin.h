@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #pragma once
+#include <mujoco_stage/PluginItem.h>
 #include <mujoco_stage/PluginSetting.h>
 #include <mujoco_stage/Simulator.h>
 #include <cstddef>
@@ -93,6 +94,12 @@ public:
      */
     virtual void setting_changed(Simulator&, const std::string& /*name*/) {}
 
+    /**
+     * @brief A button was pressed (see add_button()): in the window, or with Simulator::press_plugin_button(). The scene can be edited
+     *        here, as in update(). If it throws, the window shows the message, and the plugin stays.
+     */
+    virtual void button_pressed(Simulator&, const std::string& /*name*/) {}
+
 protected:
     /**
      * @brief Add a setting, which the user can change in the Plugins panel and with Simulator::set_plugin_setting(). It is
@@ -137,6 +144,35 @@ protected:
     void add_file_setting(const std::string& name, const std::string& value, const std::vector<std::string>& extensions = {},
                           const std::string& description = "");
 
+    /**
+     * @brief Add a button to the Plugins panel, e.g., to connect to a robot. button_pressed() is called when it is pressed
+     * @param name Its text. It also tells it from the other buttons, values and drawings of this plugin.
+     * @param description What it does, for the user.
+     *
+     * Call it in the constructor of the plugin or in start(), from the main thread.
+     * @throws std::invalid_argument If the name is empty or already used
+     */
+    void add_button(const std::string& name, const std::string& description = "");
+
+    /**
+     * @brief Show a value in the Plugins panel, which the user cannot change, e.g., the battery of a robot. Call it again with the same
+     *        name to show another one
+     * @param name What it is. The user sees it.
+     * @param value True or false, a number or a text.
+     * @param description For the user. It is enough to give it once.
+     *
+     * It can be called from any thread, also in before_step(). It is not saved with the scene.
+     *
+     * @code
+     * show_value("battery", 87, "Of the robot (%)");
+     * @endcode
+     * @throws std::invalid_argument If the name is empty, or it is that of a button or a drawing
+     */
+    void show_value(const std::string& name, const PluginValue& value, const std::string& description = "");
+
+    /// As show_value(), for a drawing, e.g., a gamepad with its buttons. The window draws it, with its own colors
+    void show_drawing(const std::string& name, const PluginDrawing& drawing, const std::string& description = "");
+
     /// The value of a setting now. It can be called from any thread. @throws std::runtime_error if it does not exist
     PluginValue get_setting(const std::string& name) const;
 
@@ -144,10 +180,12 @@ private:
     friend class PluginList;
     mutable std::mutex settings_mutex_;  // no other lock is taken while holding it
     std::vector<PluginSetting> settings_;
+    std::vector<PluginItem> items_;      // with settings_mutex_ too
     std::map<std::string, std::string> saved_settings_;  // those of the scene that the plugin does not have, at least yet
-    std::size_t own_settings_ = 0;  // those that it had before start()
+    std::size_t own_settings_ = 0, own_items_ = 0;  // those that it had before start()
 
     void _add_setting(PluginSetting setting);
+    void _show_item(PluginItem item, const char* function_name);
     std::string _use_saved(PluginSetting& setting);
 };
 

@@ -42,13 +42,14 @@ while (!sim.should_close_window())
 | `model_changed(sim)` | After it, also if the change failed. Names that the plugin uses may have disappeared |
 | `update(sim)` | In each `should_close_window()`, also in headless mode |
 | `setting_changed(sim, name)` | When one of its [settings](#settings) changed |
+| `button_pressed(sim, name)` | When one of its [buttons](#buttons-values-and-drawings) was pressed |
 | `before_step(sim)` | [Before each step](#controllers-before-each-step) of the simulation, if `has_before_step()` returns `true` |
 
-All of them are optional, and are called from the main thread, except `before_step()`. The scene can be edited in `start()`, `update()` and `stop()`, but not
-in `before_model_change()`, `model_changed()` nor `setting_changed()`. Moving an object, or changing its color in the window, may not change the model: then
+All of them are optional, and are called from the main thread, except `before_step()`. The scene can be edited in `start()`, `update()`, `button_pressed()` and
+`stop()`, but not in `before_model_change()`, `model_changed()` nor `setting_changed()`. Moving an object, or changing its color in the window, may not change the model: then
 the plugins are not told.
 
-If one of them throws an exception (except `start()` and `setting_changed()`), a warning tells it, in the terminal and in the Messages panel, the plugin is
+If one of them throws an exception (except `start()`, `setting_changed()` and `button_pressed()`), a warning tells it, in the terminal and in the Messages panel, the plugin is
 stopped and removed, and the program continues.
 
 ## Settings
@@ -103,6 +104,50 @@ const double gain = sim.get_plugin_setting("controller", "gain").as_double();
 - **When another scene is loaded**, a plugin gets the values of that scene. The settings that the scene does not have stay as they are.
 
 Do not use a setting for a password: anyone with the file can read it.
+
+## Buttons, values and drawings
+
+A plugin can also have these in the **Plugins** panel, above its settings:
+
+```cpp
+class RobotDriver : public mujoco_stage::Plugin
+{
+public:
+    RobotDriver()
+    {
+        add_button("Connect", "To the robot of the setting address");
+        add_setting("address", "192.168.1.10");
+    }
+    void button_pressed(mujoco_stage::Simulator& sim, const std::string& name) override
+    {
+        // connect to get_setting("address")
+    }
+    void update(mujoco_stage::Simulator& sim) override
+    {
+        show_value("battery", battery_, "Of the robot (%)");
+
+        using COLOR = mujoco_stage::PluginDrawing::COLOR;
+        mujoco_stage::PluginDrawing drawing(100, 20);
+        drawing.add_rectangle(0, 0, battery_, 20, battery_ > 20 ? COLOR::GREEN : COLOR::RED, true);
+        drawing.add_rectangle(0, 0, 100, 20);
+        show_drawing("charge", drawing);
+    }
+
+private:
+    int battery_ = 100;
+};
+```
+
+- **The plugin only tells what it has.** The window draws it, with its own colors and size, so a plugin does not need Dear ImGui.
+- **`add_button()`** is for the constructor or `start()`. If `button_pressed()` throws an exception, the window shows the message, and the plugin
+  stays. From your code: `sim.press_plugin_button("driver", "Connect")`.
+- **`show_value()` and `show_drawing()`** can be called at any time and from any thread. With the same name, the new one replaces the previous one. They
+  are not saved with the scene. To see how a value changes, use `sim.plot()`.
+- **A `PluginDrawing`** has lines, circles, rectangles and texts. Its size is in the units that you want, and the panel scales it. `x` goes to the
+  right, and `y` goes down.
+- **`sim.get_plugin_items("driver")`** gives them all, also in headless mode.
+
+The [gamepad](https://github.com/juanjqo/mujoco_stage_plugins/tree/main/gamepad) of mujoco_stage_plugins draws its buttons like this.
 
 ## Plugins in a library
 

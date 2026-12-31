@@ -181,6 +181,7 @@ set(TESTS
     mujoco_plugins_in_a_library
     mujoco_plugins_of_the_program
     plugin_values
+    plugin_items
     plugin_settings
     plugin_settings_in_the_scene
     plugin_settings_and_steps

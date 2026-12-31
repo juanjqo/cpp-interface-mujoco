@@ -126,6 +126,7 @@ The documentation of each class and method, with all its details, is at
 | `load_plugin(name, file)` | Load a plugin from its own library and add it (see [Plugins in a library](plugins.md#plugins-in-a-library)). It runs the code of that file |
 | `load_mujoco_plugins(path)` | Load the [plugins of MuJoCo](plugins.md#the-plugins-of-mujoco) of a library, or of a folder, for the models that need them. Those that come with MuJoCo do not need it |
 | `set_plugin_setting(plugin, setting, value)` / `get_plugin_setting(plugin, setting)` / `get_plugin_settings(plugin)` | Change a setting of a plugin, which is saved with the scene (see [Settings](plugins.md#settings)) / its value / all of them, with their descriptions and limits |
+| `press_plugin_button(plugin, button)` / `get_plugin_items(plugin)` | Press a button of a plugin / its buttons, and the values and the drawings that it shows (see [Buttons, values and drawings](plugins.md#buttons-values-and-drawings)) |
 | `get_recent_plugins()` / `clear_recent_plugins()` | The files of the plugins that were loaded last / forget them |
 | `set_view_mode(mode)` / `get_view_mode()` | How the window draws the scene: `WIREFRAME`, `NORMAL`, `DYNAMIC`, `COLLISION` or `REALISTIC` (see [View modes](visualization.md#view-modes)) / the current mode, also if it was chosen in the GUI |
 | `set_view_option(option, flag)` / `get_view_option(option)` | Show or hide shadows, joints, contact points, lights, ... (see [What is shown](visualization.md#what-is-shown)) / whether it is shown |

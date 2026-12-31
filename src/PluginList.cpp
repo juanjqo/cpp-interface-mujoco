@@ -82,6 +82,7 @@ void PluginList::add(const std::string& name, const std::shared_ptr<Plugin>& plu
         const std::lock_guard<std::mutex> lock(plugin->settings_mutex_);
         plugin->saved_settings_ = saved != saved_settings_.end() ? saved->second : SavedSettings();
         plugin->own_settings_ = plugin->settings_.size();
+        plugin->own_items_ = plugin->items_.size();
         for (PluginSetting& setting : plugin->settings_)
             if (std::string warning = plugin->_use_saved(setting); !warning.empty())
                 warnings.push_back(std::move(warning));
@@ -96,6 +97,7 @@ void PluginList::add(const std::string& name, const std::shared_ptr<Plugin>& plu
     {
         const std::lock_guard<std::mutex> lock(plugin->settings_mutex_);
         plugin->settings_.resize(plugin->own_settings_);
+        plugin->items_.resize(plugin->own_items_);
         throw;
     }
     saved_settings_.erase(name);
@@ -139,6 +141,7 @@ void PluginList::remove(const std::string& name, Simulator& simulator)
         saved_settings_[removed_name] = std::move(settings);
     const std::lock_guard<std::mutex> lock(plugin->settings_mutex_);
     plugin->settings_.resize(plugin->own_settings_);
+    plugin->items_.resize(plugin->own_items_);
 }
 
 std::shared_ptr<Plugin> PluginList::_find(const std::string& name) const
@@ -154,6 +157,28 @@ std::vector<PluginSetting> PluginList::settings(const std::string& name) const
         return {};
     const std::lock_guard<std::mutex> lock(plugin->settings_mutex_);
     return plugin->settings_;
+}
+
+std::vector<PluginItem> PluginList::items(const std::string& name) const
+{
+    const std::shared_ptr<Plugin> plugin = _find(name);
+    if (!plugin)
+        return {};
+    const std::lock_guard<std::mutex> lock(plugin->settings_mutex_);
+    return plugin->items_;
+}
+
+void PluginList::press_button(const std::string& name, const std::string& button, Simulator& simulator)
+{
+    const std::shared_ptr<Plugin> plugin = _find(name);
+    if (!plugin)
+        throw std::invalid_argument("The plugin \"" + name + "\" does not exist");
+    const std::vector<PluginItem> all = items(name);
+    if (std::none_of(all.begin(), all.end(), [&](const PluginItem& item) { return item.type == PluginItem::TYPE::BUTTON && item.name == button; }))
+        throw std::invalid_argument("There is no button \"" + button + "\"");
+    const CallScope scope(this, CALL::UPDATE);
+    if (const std::string error = error_of([&]() { plugin->button_pressed(simulator, button); }); !error.empty())
+        throw std::runtime_error(error);
 }
 
 SavedSettings PluginList::_settings_to_save(const Plugin& plugin)

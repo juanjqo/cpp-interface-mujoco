@@ -289,6 +289,7 @@ public:
         std::string file;  // empty: the program added it
         std::vector<PluginSetting> settings;
         std::vector<std::string> mujoco_names;  // if it is a library with plugins of MuJoCo (see Simulator::load_mujoco_plugins())
+        std::vector<PluginItem> items;          // its buttons, values and drawings
     };
     struct Document
     {
@@ -828,7 +829,7 @@ private:
     bool show_visualization_ = true;
     bool show_profiler_ = true;
     bool show_physics_ = false;
-    bool show_plugins_ = true;  // while a plugin has settings
+    bool show_plugins_ = true;  // while a plugin has something in the panel
     // The setting that is being dragged or written in the Plugins panel. It changes when that ends
     struct EditedSetting
     {
@@ -1123,6 +1124,8 @@ private:
     void _profiler_panel(const Frame& frame);
     void _physics_panel(const Frame& frame);
     void _plugins_panel();
+    void _plugin_items(const LoadedPlugin& plugin, const float& label_width);
+    void _plugin_drawing(const PluginItem& item);
     void _setting_row(const std::string& plugin, const PluginSetting& setting, const float& label_width);
     void _layers_panel(const Frame& frame);
     void _layer_row(const mjModel* m, const LayerList& list, const LayerElement& element, const bool& visible);

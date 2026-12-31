@@ -3947,10 +3947,10 @@ public:
         for (const std::string& name : plugins_.names())
         {
             const auto file = plugin_files_.find(name);
-            plugins.push_back({name, file != plugin_files_.end() ? file->second : "", plugins_.settings(name), {}});
+            plugins.push_back({name, file != plugin_files_.end() ? file->second : "", plugins_.settings(name), {}, plugins_.items(name)});
         }
         for (const auto& [file, names] : mujoco_plugin_files_)
-            plugins.push_back({plugin_name(file), file, {}, names});
+            plugins.push_back({plugin_name(file), file, {}, names, {}});
         return plugins;
     }
 
@@ -16084,6 +16084,46 @@ std::vector<PluginSetting> Simulator::get_plugin_settings(const std::string& plu
     if (!impl_->plugins_.has(plugin))
         throw std::invalid_argument("Bad call in Simulator::get_plugin_settings. The plugin \"" + plugin + "\" does not exist.");
     return impl_->plugins_.settings(plugin);
+}
+
+/**
+ * @brief Press a button of a plugin, as the Plugins panel does (see Plugin::add_button()). Call it from the main thread
+ * @param plugin The name of the plugin.
+ * @param button The name of the button.
+ * @throws std::invalid_argument If there is no such plugin or button
+ * @throws std::runtime_error If the plugin fails. It stays
+ */
+void Simulator::press_plugin_button(const std::string& plugin, const std::string& button)
+{
+    impl_->plugins_.check_model_can_change("press_plugin_button");
+    const std::string function_name = "Bad call in Simulator::press_plugin_button. ";
+    const MessageScope scope(impl_->messages_);
+    impl_->plugins_.remove_failed(*this);
+    try
+    {
+        impl_->plugins_.press_button(plugin, button, *this);
+    }
+    catch (const std::invalid_argument& e)
+    {
+        throw std::invalid_argument(function_name + e.what() + ".");
+    }
+    catch (const std::runtime_error& e)
+    {
+        throw std::runtime_error(function_name + "The button \"" + button + "\" of the plugin \"" + plugin + "\" failed: " + e.what());
+    }
+}
+
+/**
+ * @brief What a plugin shows in the Plugins panel besides its settings: its buttons, values and drawings, in the order in which it added
+ *        them. Call it from the main thread
+ * @throws std::invalid_argument If there is no such plugin
+ */
+std::vector<PluginItem> Simulator::get_plugin_items(const std::string& plugin) const
+{
+    impl_->plugins_.check_not_in_before_step("get_plugin_items");
+    if (!impl_->plugins_.has(plugin))
+        throw std::invalid_argument("Bad call in Simulator::get_plugin_items. The plugin \"" + plugin + "\" does not exist.");
+    return impl_->plugins_.items(plugin);
 }
 
 } // namespace mujoco_stage

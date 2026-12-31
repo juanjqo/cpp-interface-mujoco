@@ -9,6 +9,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #pragma once
 #include <dqrobotics/DQ.h>
 #include <mujoco_stage/Model.h>
+#include <mujoco_stage/PluginItem.h>
 #include <mujoco_stage/PluginSetting.h>
 #include <mujoco_stage/SceneBuilder.h>
 #include <cstdint>
@@ -1156,6 +1157,9 @@ public:
     void set_plugin_setting(const std::string& plugin, const std::string& setting, const PluginValue& value);
     PluginValue get_plugin_setting(const std::string& plugin, const std::string& setting) const;
     std::vector<PluginSetting> get_plugin_settings(const std::string& plugin) const;
+    // The buttons, the values and the drawings that they have in the Plugins panel (see Plugin::add_button())
+    void press_plugin_button(const std::string& plugin, const std::string& button);
+    std::vector<PluginItem> get_plugin_items(const std::string& plugin) const;
     std::vector<std::string> get_recent_plugins() const;  // the files loaded last
     void clear_recent_plugins();
 

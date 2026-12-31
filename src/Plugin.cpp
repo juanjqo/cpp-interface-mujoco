@@ -65,6 +65,41 @@ void Plugin::add_file_setting(const std::string& name, const std::string& value,
     _add_setting(std::move(setting));
 }
 
+void Plugin::add_button(const std::string& name, const std::string& description)
+{
+    _show_item({PluginItem::TYPE::BUTTON, name, description, {}, {}}, "add_button");
+}
+
+void Plugin::show_value(const std::string& name, const PluginValue& value, const std::string& description)
+{
+    _show_item({PluginItem::TYPE::VALUE, name, description, value, {}}, "show_value");
+}
+
+void Plugin::show_drawing(const std::string& name, const PluginDrawing& drawing, const std::string& description)
+{
+    _show_item({PluginItem::TYPE::DRAWING, name, description, {}, drawing}, "show_drawing");
+}
+
+// Adds it, or changes the one with its name
+void Plugin::_show_item(PluginItem item, const char* function_name)
+{
+    const std::string error = std::string("Bad call in Plugin::") + function_name + ". ";
+    if (item.name.empty())
+        throw std::invalid_argument(error + "The name cannot be empty.");
+    const std::lock_guard<std::mutex> lock(settings_mutex_);
+    const auto other = std::find_if(items_.begin(), items_.end(), [&](const PluginItem& other) { return other.name == item.name; });
+    if (other == items_.end())
+    {
+        items_.push_back(std::move(item));
+        return;
+    }
+    if (item.type == PluginItem::TYPE::BUTTON || other->type != item.type)
+        throw std::invalid_argument(error + "\"" + item.name + "\" already exists.");
+    if (item.description.empty())
+        item.description = std::move(other->description);
+    *other = std::move(item);
+}
+
 PluginValue Plugin::get_setting(const std::string& name) const
 {
     const std::lock_guard<std::mutex> lock(settings_mutex_);

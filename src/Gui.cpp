@@ -1023,7 +1023,7 @@ void edit_row(const char* label, mjtNum* values, const int& n, const char* const
 template <typename Plugins>
 bool has_settings(const Plugins& plugins)
 {
-    return std::any_of(plugins.begin(), plugins.end(), [](const auto& plugin) { return !plugin.settings.empty(); });
+    return std::any_of(plugins.begin(), plugins.end(), [](const auto& plugin) { return !plugin.settings.empty() || !plugin.items.empty(); });
 }
 
 /**
@@ -9028,7 +9028,8 @@ void MujocoGui::_physics_panel(const Frame& frame)
 }
 
 /**
- * @brief _plugins_panel shows the settings of the plugins, to change them. It is only there while a plugin has some.
+ * @brief _plugins_panel shows the settings of the plugins, to change them, below their drawings, values and buttons. It is only there while
+ *        a plugin has some. The plugins only tell what they have: everything is drawn here.
  */
 void MujocoGui::_plugins_panel()
 {
@@ -9041,21 +9042,138 @@ void MujocoGui::_plugins_panel()
     {
         float label_width = 4 * ImGui::GetFontSize();
         for (const LoadedPlugin& plugin : plugins)
+        {
             for (const PluginSetting& setting : plugin.settings)
                 label_width = std::max(label_width, ImGui::CalcTextSize(setting.name.c_str()).x);
+            for (const PluginItem& item : plugin.items)
+                if (item.type == PluginItem::TYPE::VALUE)
+                    label_width = std::max(label_width, ImGui::CalcTextSize(item.name.c_str()).x);
+        }
         label_width = std::min(label_width + ImGui::GetStyle().ItemSpacing.x, 0.5f * ImGui::GetContentRegionAvail().x);
         for (const LoadedPlugin& plugin : plugins)
         {
-            if (plugin.settings.empty())
+            if (plugin.settings.empty() && plugin.items.empty())
                 continue;
             ImGui::PushID(plugin.name.c_str());
             ImGui::SeparatorText(plugin.name.c_str());
+            _plugin_items(plugin, label_width);
             for (const PluginSetting& setting : plugin.settings)
                 _setting_row(plugin.name, setting, label_width);
             ImGui::PopID();
         }
     }
     ImGui::End();
+}
+
+/**
+ * @brief _plugin_items draws what a plugin has besides its settings. The buttons that are together share the rows.
+ */
+void MujocoGui::_plugin_items(const LoadedPlugin& plugin, const float& label_width)
+{
+    const ImGuiStyle& style = ImGui::GetStyle();
+    bool after_button = false;
+    ImGui::PushID("items");  // a setting can have the same name
+    for (const PluginItem& item : plugin.items)
+    {
+        ImGui::PushID(item.name.c_str());
+        if (item.type == PluginItem::TYPE::BUTTON)
+        {
+            const float width = ImGui::CalcTextSize(item.name.c_str()).x + 2 * style.FramePadding.x;
+            const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            if (after_button && ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right)
+                ImGui::SameLine();
+            // Its name is not an ID of ImGui, which would hide what is after ##
+            const bool pressed = ImGui::Button("##button", ImVec2(width, 0));
+            const ImVec2 corner = ImGui::GetItemRectMin();
+            ImGui::GetWindowDrawList()->AddText(corner + style.FramePadding, ImGui::GetColorU32(ImGuiCol_Text), item.name.c_str());
+            if (pressed)
+                _call([name = plugin.name, button = item.name](Simulator& sim) { sim.press_plugin_button(name, button); },
+                      "The button \"" + item.name + "\" failed");
+            if (!item.description.empty())
+                ImGui::SetItemTooltip("%s", item.description.c_str());
+        }
+        else if (item.type == PluginItem::TYPE::DRAWING)
+            _plugin_drawing(item);
+        else
+        {
+            const float left = ImGui::GetCursorPosX();
+            ImGui::TextUnformatted(item.name.c_str());
+            if (!item.description.empty())
+                ImGui::SetItemTooltip("%s", item.description.c_str());
+            ImGui::SameLine(left + label_width);
+            const PluginValue::TYPE type = item.value.type();
+            if (type == PluginValue::TYPE::BOOLEAN)
+                ImGui::TextUnformatted(item.value.as_bool() ? "Yes" : "No");
+            else if (type == PluginValue::TYPE::NUMBER)
+                ImGui::Text("%.6g", item.value.as_double());
+            else if (type == PluginValue::TYPE::INTEGER)
+                ImGui::Text("%d", item.value.as_int());
+            else
+                ImGui::TextWrapped("%s", item.value.as_text().c_str());
+            if (!item.description.empty())
+                ImGui::SetItemTooltip("%s", item.description.c_str());
+        }
+        after_button = item.type == PluginItem::TYPE::BUTTON;
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+}
+
+/**
+ * @brief _plugin_drawing draws the shapes of a plugin, as large as the panel allows, up to a height.
+ */
+void MujocoGui::_plugin_drawing(const PluginItem& item)
+{
+    using SHAPE = PluginDrawing::SHAPE;
+    const PluginDrawing& drawing = item.drawing;
+    const float available = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+    const float scale = static_cast<float>(std::min(available / drawing.get_width(), 14.0 * ImGui::GetFontSize() / drawing.get_height()));
+    const ImVec2 size(static_cast<float>(drawing.get_width()) * scale, static_cast<float>(drawing.get_height()) * scale);
+    const ImVec2 origin = ImGui::GetCursorScreenPos() + ImVec2(std::floor(0.5f * (available - size.x)), 0);
+    ImGui::Dummy(ImVec2(available, size.y));
+    if (!ImGui::IsItemVisible())
+        return;
+    if (!item.description.empty())
+        ImGui::SetItemTooltip("%s", item.description.c_str());
+
+    const auto tone = [](const PluginDrawing::COLOR& name) {
+        switch (name)
+        {
+        case PluginDrawing::COLOR::DIM:    return ImGui::GetColorU32(ImGuiCol_TextDisabled);
+        case PluginDrawing::COLOR::ACCENT: return ImGui::GetColorU32(color(ACCENT));
+        case PluginDrawing::COLOR::RED:    return TOOL_AXIS_COLORS[0];
+        case PluginDrawing::COLOR::GREEN:  return TOOL_AXIS_COLORS[1];
+        case PluginDrawing::COLOR::BLUE:   return TOOL_AXIS_COLORS[2];
+        case PluginDrawing::COLOR::YELLOW: return ImGui::GetColorU32(color(SELECTION));
+        default:                           return ImGui::GetColorU32(ImGuiCol_Text);
+        }
+    };
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(origin, origin + size, true);
+    const float thickness = 1.5f * content_scale_;
+    for (const PluginDrawing::Shape& shape : drawing.get_shapes())
+    {
+        const ImU32 col = tone(shape.color);
+        const ImVec2 p = origin + ImVec2(static_cast<float>(shape.x), static_cast<float>(shape.y)) * scale;
+        const ImVec2 end = p + ImVec2(static_cast<float>(shape.width), static_cast<float>(shape.height)) * scale;
+        const float length = static_cast<float>(shape.size) * scale;
+        if (shape.type == SHAPE::LINE)
+            draw->AddLine(p, end, col, thickness);
+        else if (shape.type == SHAPE::CIRCLE && shape.filled)
+            draw->AddCircleFilled(p, length, col);
+        else if (shape.type == SHAPE::CIRCLE)
+            draw->AddCircle(p, length, col, 0, thickness);
+        else if (shape.type == SHAPE::RECTANGLE && shape.filled)
+            draw->AddRectFilled(p, end, col, length);
+        else if (shape.type == SHAPE::RECTANGLE)
+            draw->AddRect(p, end, col, length, thickness);
+        else if (length >= 1)
+        {
+            const ImVec2 text = ImGui::GetFont()->CalcTextSizeA(length, FLT_MAX, 0, shape.text.c_str());
+            draw->AddText(ImGui::GetFont(), length, p - text * 0.5f, col, shape.text.c_str());
+        }
+    }
+    draw->PopClipRect();
 }
 
 /**

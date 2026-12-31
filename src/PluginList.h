@@ -51,6 +51,10 @@ public:
     PluginValue set_setting(const std::string& name, const std::string& setting, const PluginValue& value, Simulator& simulator);
     /// As set_setting(), to undo and redo: if the plugin was removed, it is for when it is added again
     void restore_setting(const std::string& name, const std::string& setting, const PluginValue& value, Simulator& simulator);
+    /// The buttons, the values and the drawings of a plugin
+    std::vector<PluginItem> items(const std::string& name) const;
+    /// @throws std::invalid_argument if there is no such plugin or button. Otherwise, what the plugin throws, as std::runtime_error
+    void press_button(const std::string& name, const std::string& button, Simulator& simulator);
     /// Those of the plugins, and those of the scene for others that were not added
     PluginSettings all_settings() const;
 

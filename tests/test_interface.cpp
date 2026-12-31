@@ -3042,6 +3042,110 @@ static void plugin_settings_and_steps()
     CHECK(controller->errors == 0);
 }
 
+// A plugin with buttons, values and drawings
+class ShowingPlugin : public Plugin
+{
+public:
+    std::string pressed;
+    std::function<void(Simulator&)> on_button;
+    ShowingPlugin()
+    {
+        add_setting("speed", 1.0);
+        add_button("Connect", "To the robot");
+        add_button("Go ##home");
+        show_value("speed", 0.0, "Of the robot (m/s)");  // a setting can have the same name
+    }
+    void start(Simulator&) override { add_button("Add a ball"); }
+    void button_pressed(Simulator& sim, const std::string& name) override
+    {
+        pressed += name + " ";
+        if (on_button)
+            on_button(sim);
+    }
+    bool has_before_step() const override { return true; }
+    void before_step(Simulator& sim) override
+    {
+        show_value("speed", sim.get_simulation_time());
+        PluginDrawing drawing(100, 60);
+        drawing.add_rectangle(0, 0, 100, 60, PluginDrawing::COLOR::DIM, false, 5);
+        drawing.add_circle(50, 30, 10 + 10*std::sin(sim.get_simulation_time()), PluginDrawing::COLOR::ACCENT, true);
+        drawing.add_line(-50, 30, 150, 30, PluginDrawing::COLOR::RED);  // it goes out
+        drawing.add_text(50, 30, "A", 12);
+        show_drawing("robot", drawing, "The robot");
+    }
+    void button(const std::string& name) { add_button(name); }
+    void value(const std::string& name, const PluginValue& value) { show_value(name, value); }
+    void drawing(const std::string& name, const PluginDrawing& drawing) { show_drawing(name, drawing); }
+};
+
+static void plugin_items()
+{
+    using TYPE = PluginItem::TYPE;
+    const double nan = std::nan("");
+    CHECK_THROWS(std::invalid_argument, PluginDrawing(0, 10));
+    CHECK_THROWS(std::invalid_argument, PluginDrawing(10, nan));
+    PluginDrawing drawing(20, 10);
+    CHECK_THROWS(std::invalid_argument, drawing.add_line(0, 0, nan, 1));
+    CHECK_THROWS(std::invalid_argument, drawing.add_circle(0, 0, -1));
+    CHECK_THROWS(std::invalid_argument, drawing.add_rectangle(0, 0, -1, 1));
+    CHECK_THROWS(std::invalid_argument, drawing.add_text(0, 0, "A", -1));
+    CHECK(drawing.get_shapes().empty());
+    drawing.add_line(1, 2, 4, 6, PluginDrawing::COLOR::RED);
+    CHECK(drawing.get_shapes().size() == 1 && drawing.get_shapes()[0].width == 3 && drawing.get_shapes()[0].height == 4);
+    CHECK(drawing.get_width() == 20 && drawing.get_height() == 10);
+
+    const auto plugin = std::make_shared<ShowingPlugin>();
+    CHECK_THROWS(std::invalid_argument, plugin->button(""));
+    CHECK_THROWS(std::invalid_argument, plugin->button("Connect"));
+    CHECK_THROWS(std::invalid_argument, plugin->value("Connect", 1));
+    CHECK_THROWS(std::invalid_argument, plugin->drawing("speed", drawing));
+
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_balls(1));
+    CHECK_THROWS(std::invalid_argument, mi.get_plugin_items("showing"));
+    CHECK_THROWS(std::invalid_argument, mi.press_plugin_button("showing", "Connect"));
+    mi.add_plugin("showing", plugin);
+    CHECK(mi.get_plugin_items("showing").size() == 4);
+    mi.trigger_next_simulation_step();
+    mi.trigger_next_simulation_step();
+    const std::vector<PluginItem> items = mi.get_plugin_items("showing");
+    CHECK(items.size() == 5 && items[0].type == TYPE::BUTTON && items[0].name == "Connect" && items[0].description == "To the robot");
+    CHECK(items[2].type == TYPE::VALUE && items[2].value.as_double() > 0 && items[2].description == "Of the robot (m/s)");
+    CHECK(items[4].type == TYPE::DRAWING && items[4].drawing.get_shapes().size() == 4 && items[4].description == "The robot");
+    CHECK(mi.get_plugin_setting("showing", "speed") == 1.0);
+
+    mi.press_plugin_button("showing", "Connect");
+    mi.press_plugin_button("showing", "Go ##home");
+    CHECK(plugin->pressed == "Connect Go ##home ");
+    CHECK_THROWS(std::invalid_argument, mi.press_plugin_button("showing", "speed"));  // it is not a button
+    // It can edit the scene, and fail
+    plugin->on_button = [](Simulator& sim) { sim.edit_scene([](SceneBuilder& s) { s.add_sphere("new", 1 + 0.5*E_*(3*k_), 0.1, SceneBuilder::BODY::FREE); }); };
+    mi.press_plugin_button("showing", "Add a ball");
+    CHECK(mi.get_joint_names().size() == 2);
+    plugin->on_button = [](Simulator&) { throw std::runtime_error("no robot"); };
+    CHECK(message_of([&]() { mi.press_plugin_button("showing", "Connect"); }).find("no robot") != std::string::npos);
+    CHECK(mi.get_plugin_names().size() == 1);
+    // Or remove itself. Then only what it had in its constructor stays, and it can be added again
+    plugin->on_button = [](Simulator& sim) { sim.remove_plugin("showing"); };
+    mi.press_plugin_button("showing", "Connect");
+    CHECK(mi.get_plugin_names().empty());
+    plugin->on_button = nullptr;
+    mi.add_plugin("showing", plugin);
+    CHECK(mi.get_plugin_items("showing").size() == 4);
+
+    // From another thread, while they are read
+    std::atomic<bool> done{false};
+    std::thread thread([&]() {
+        for (int i = 0; i < 2000; i++)
+            plugin->value("counter", i);
+        done = true;
+    });
+    while (!done)
+        mi.get_plugin_items("showing");
+    thread.join();
+    CHECK(mi.get_plugin_items("showing").back().value == 1999);
+}
+
 static void plugins_panel_in_window()
 {
     using PANEL = Simulator::PANEL;
@@ -3071,6 +3175,21 @@ static void plugins_panel_in_window()
     show_for(mi, 0.05);
     mi.remove_plugin("tuned");
     mi.remove_plugin("second");
+    show_for(mi, 0.05);
+    // Buttons, values and drawings, which change while it runs
+    const auto showing = std::make_shared<ShowingPlugin>();
+    mi.add_plugin("showing", showing);
+    showing->value("a long one", std::string(500, 'a'));
+    showing->value("connected", true);
+    showing->value("count", 3);
+    PluginDrawing tiny(1, 1000);
+    tiny.add_text(0, 0, "tiny", 0.001);
+    showing->drawing("tiny", tiny);
+    mi.start_simulation();
+    show_for(mi, 0.3);
+    mi.press_plugin_button("showing", "Connect");
+    CHECK(showing->pressed == "Connect ");
+    mi.remove_plugin("showing");
     show_for(mi, 0.05);
     CHECK(glfw_errors == 0);
 }
@@ -16465,6 +16584,7 @@ int main(int argc, char** argv)
         {"plugin_settings", plugin_settings},
         {"plugin_settings_in_the_scene", plugin_settings_in_the_scene},
         {"plugin_settings_and_steps", plugin_settings_and_steps},
+        {"plugin_items", plugin_items},
         {"plugins_panel_in_window", plugins_panel_in_window},
         {"plugin_with_a_thread", plugin_with_a_thread},
         {"plugin_before_step", plugin_before_step},
