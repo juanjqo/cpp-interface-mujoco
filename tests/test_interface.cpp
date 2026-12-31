@@ -9329,6 +9329,72 @@ static void shape_of_lights()
     mj_deleteModel(m);
 }
 
+// A camera that is added with the view of the window sees the same
+static void camera_with_the_view()
+{
+    const TestDirectory directory("mujoco_stage_test_camera_with_the_view");
+    for (const bool orthographic : {false, true})
+        for (const double fovy : {45.0, 20.0})
+        {
+            char error[500] = "";
+            const std::string xml = "<mujoco><visual><global fovy=\"" + std::to_string(fovy) + "\"/></visual><worldbody>"
+                                    "<geom size=\"0.1\"/><camera name=\"c\" pos=\"1 2 3\"/></worldbody></mujoco>";
+            mjModel* m = mj_loadXML(directory.write("scene.xml", xml).c_str(), nullptr, error, sizeof(error));
+            CHECK(m != nullptr);
+            mjData* d = mj_makeData(m);
+            mjvScene scn;
+            mjv_defaultScene(&scn);
+            mjv_makeScene(m, &scn, 100);
+            mjvOption options;
+            mjv_defaultOption(&options);
+            // What the window sees, and then what the camera of the model sees
+            auto eye = [&](mjvCamera& cam) {
+                mj_forward(m, d);
+                mjv_updateScene(m, d, &options, nullptr, &cam, mjCAT_ALL, &scn);
+                return mjv_averageCamera(scn.camera, scn.camera + 1);
+            };
+            mjvCamera view;
+            mjv_defaultFreeCamera(m, &view);
+            view.lookat[0] = 0.3;
+            view.lookat[2] = 0.5;
+            view.distance = 2.5;
+            view.azimuth = 130;
+            view.elevation = -35;
+            view.orthographic = orthographic;
+            const mjvGLCamera window = eye(view);
+            const ViewCamera camera = camera_of_view(window, view, 1000, 500);
+            CHECK(camera.width == 640 && camera.height == 320);
+            mju_copy3(m->cam_pos, camera.pos);
+            mju_copy4(m->cam_quat, camera.quat);
+            m->cam_fovy[0] = static_cast<mjtNum>(camera.fovy);
+            mjvCamera fixed;
+            mjv_defaultCamera(&fixed);
+            fixed.type = mjCAMERA_FIXED;
+            fixed.fixedcamid = 0;
+            const mjvGLCamera seen = eye(fixed);
+            // Where they are, and the height of the image at the point that the view looks at
+            auto height = [&view](const mjvGLCamera& e) {
+                return (e.frustum_top - e.frustum_bottom)*(e.orthographic ? 1.0 : view.distance/e.frustum_near);
+            };
+            auto near = [](const double& a, const double& b) { return std::abs(a - b) < 1e-4; };  // MuJoCo has them as float
+            CHECK(near(height(seen), height(window)));
+            mjtNum center[3];
+            for (int k = 0; k < 3; k++)
+            {
+                CHECK(near(seen.forward[k], window.forward[k]) && near(seen.up[k], window.up[k]));
+                CHECK(orthographic || near(seen.pos[k], window.pos[k]));
+                center[k] = seen.pos[k] + view.distance*seen.forward[k];
+                CHECK(near(center[k], view.lookat[k]));
+            }
+            if (!orthographic)
+                CHECK(near(camera.fovy, fovy));
+            CHECK(camera_of_view(window, view, 300, 400).width == 480 && camera_of_view(window, view, 300, 400).height == 640);
+            mjv_freeScene(&scn);
+            mj_deleteData(d);
+            mj_deleteModel(m);
+        }
+}
+
 // How a camera of the model is drawn
 static void shape_of_cameras()
 {
@@ -13509,6 +13575,25 @@ static void gui_functions_in_window()
     CHECK(mi.should_close_window());
 }
 
+// It opens maximized, and changes later. Only the desktop knows whether it did: there is none in the CI
+static void maximized_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    Simulator headless(HEADLESS);
+    headless.set_window_maximized(true);  // without a window
+    headless.load_model("test_scene.xml");
+    Simulator mi;
+    mi.set_window_maximized(true);
+    mi.load_model("test_scene.xml");
+    show_for(mi, 0.2);
+    mi.set_window_maximized(false);
+    show_for(mi, 0.2);
+    mi.set_window_maximized(true);
+    show_for(mi, 0.2);
+    CHECK(!mi.should_close_window());
+    CHECK(glfw_errors == 0);
+}
+
 // The Library panel, whose images are rendered in their own thread while the scene is drawn and changed
 static void library_panel_in_window()
 {
@@ -14396,6 +14481,7 @@ int main(int argc, char** argv)
         {"shape_of_lights", shape_of_lights},
         {"lights_in_window", lights_in_window},
         {"shape_of_cameras", shape_of_cameras},
+        {"camera_with_the_view", camera_with_the_view},
         {"cameras_in_window", cameras_in_window},
         {"body_layer_changes", body_layer_changes},
         {"body_layers_in_cameras", body_layers_in_cameras},
@@ -14593,6 +14679,7 @@ int main(int argc, char** argv)
         {"large_scene_in_window", large_scene_in_window},
         {"window_functions_without_window", window_functions_without_window},
         {"gui_functions_in_window", gui_functions_in_window},
+        {"maximized_window", maximized_window},
         {"library_panel_in_window", library_panel_in_window},
         {"library_has_collection", library_has_collection},
         {"assistant_tips", assistant_tips},

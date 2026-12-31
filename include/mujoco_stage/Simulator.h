@@ -548,6 +548,7 @@ public:
 
     // Processes the window events: call it regularly from the main thread (e.g., as the loop condition)
     bool should_close_window() const;
+    void set_window_maximized(const bool& flag);  // before load_model(): it opens maximized
     void close_window();  // as its close button: should_close_window() is then true
 
     //Visualization tools

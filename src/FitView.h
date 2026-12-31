@@ -68,4 +68,24 @@ double fit_distance(const std::vector<std::array<mjtNum, 3>>& points, const mjvC
 double stay_inside(const mjModel* m, const ScenePoses& poses, const mjvCamera& camera, const mjtNum lookat[3],
                    const double& distance);
 
+/**
+ * @brief A camera of the model that sees the same as a view: its pose in the world (it looks along its -z axis), its vertical field of view
+ *        in degrees, and the size of its images in pixels.
+ */
+struct ViewCamera
+{
+    mjtNum pos[3], quat[4];
+    double fovy;
+    int width, height;
+};
+
+/**
+ * @brief camera_of_view returns the camera that sees the same as the window. The one of an orthographic view is in perspective, and sees the
+ *        same height at the point that the view looks at: MuJoCo puts the eye of that view behind the whole model.
+ * @param eye That of the view (see mjv_averageCamera()).
+ * @param view The camera of the window.
+ * @param width, height The size of the view, in any unit. The images of the camera have its shape, with 640 pixels on their longest side.
+ */
+ViewCamera camera_of_view(const mjvGLCamera& eye, const mjvCamera& view, const double& width, const double& height);
+
 }  // namespace mujoco_stage

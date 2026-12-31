@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "Gui.h"
+#include "FitView.h"
 #include "LightWires.h"
 #include "Cameras.h"
 #include "Logo.h"
@@ -446,7 +447,7 @@ constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
                   BACK, FORWARD, UP, STAR, STAR_ON, EYE, EYE_CLOSED, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC,
-                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW, OBJECTS };
+                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW, CAMERA_ADD, OBJECTS };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
 
@@ -721,6 +722,17 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         draw->AddRectFilled(c + ImVec2(-1.15f * r, -0.68f * r), c + ImVec2(0.4f * r, 0.68f * r), col, 0.22f * r);
         draw->AddTriangleFilled(c + ImVec2(0.5f * r, 0), c + ImVec2(1.15f * r, -0.65f * r), c + ImVec2(1.15f * r, 0.65f * r), col);
         break;
+    case Icon::CAMERA_ADD:  // the same, with a plus
+    {
+        const ImVec2 b = c + ImVec2(-0.15f * r, -0.35f * r), plus = c + ImVec2(0.75f * r, 0.75f * r);
+        const float t = std::max(1.0f, 0.24f * r);
+        draw->AddRectFilled(b + ImVec2(-1.0f * r, -0.6f * r), b + ImVec2(0.35f * r, 0.6f * r), col, 0.2f * r);
+        draw->AddTriangleFilled(b + ImVec2(0.43f * r, 0), b + ImVec2(1.0f * r, -0.56f * r), b + ImVec2(1.0f * r, 0.56f * r), col);
+        draw->AddCircleFilled(plus, 0.72f * r, ImGui::GetColorU32(color(BACKGROUND)));
+        draw->AddLine(plus - ImVec2(0.5f * r, 0), plus + ImVec2(0.5f * r, 0), col, t);
+        draw->AddLine(plus - ImVec2(0, 0.5f * r), plus + ImVec2(0, 0.5f * r), col, t);
+        break;
+    }
     }
     if (hovered && tooltip)
         ImGui::SetTooltip("%s", tooltip);
@@ -1674,6 +1686,9 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     }
     has_selection_ = selected_body_ > 0;
 
+    view_size_[0] = view_rect.GetWidth();
+    view_size_[1] = view_rect.GetHeight();
+
     // In pixels, for mjr_render(). OpenGL counts the rows from the bottom.
     mjrRect view = {static_cast<int>(view_rect.Min.x * scale_x),
                     frame.framebuffer_height - static_cast<int>(view_rect.Max.y * scale_y),
@@ -2274,8 +2289,9 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
 }
 
 /**
- * @brief _navigation_buttons draws the buttons that zoom, move and rotate the camera while they are held, that of its projection and the
- *        one that looks from the cameras of the model, below the navigation gizmo, as those of Blender. The main thread moves the camera (see Simulator::Impl::mouse_move()), as with a drag in the 3D view.
+ * @brief _navigation_buttons draws the buttons that zoom, move and rotate the camera while they are held, that of its projection, the
+ *        one that looks from the cameras of the model and the one that adds a camera, below the navigation gizmo, as those of Blender.
+ *        The main thread moves the camera (see Simulator::Impl::mouse_move()), as with a drag in the 3D view.
  */
 void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4])
 {
@@ -2283,7 +2299,7 @@ void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4]
     const float margin = 6.0f * content_scale_, spacing = 1;
     const ImVec2 padding(2, 2);
     const float height = 5 * ImGui::GetFrameHeight() + 4 * spacing + 2 * padding.y;
-    // From a camera of the model, which does not move, only the last button is left. It stays in the same place, to click it again
+    // From a camera of the model, which does not move, only the button to leave it is left. It stays in the same place, to click it again
     const bool from_camera = frame.cam.type == mjCAMERA_FIXED;
     ImVec2 corner(view_rect[2] - margin, view_rect[1] + margin + 124.0f * content_scale_);  // the top-right one of the column
     if (const ImGuiWindow* modes = ImGui::FindWindowByName("##view_mode_toolbar"); modes && modes->Pos.y + 1 > corner.y)
@@ -2327,6 +2343,10 @@ void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4]
                     _call([orthographic](Simulator& sim) { sim.set_orthographic_view(!orthographic); });
             }
             _camera_button(frame);
+            // The first one to go if they do not fit
+            if (!from_camera && corner.y + height + ImGui::GetFrameHeight() + spacing + margin <= view_rect[3]
+                && icon_button("##add_camera", Icon::CAMERA_ADD, "Add a camera to the scene that sees exactly this view"))
+                _add_camera_of_view(frame);
         }
         ImGui::End();
         ImGui::PopStyleVar(3);
@@ -4261,6 +4281,10 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (ImGui::MenuItem("Orthographic", "5", cam.orthographic && cam.type != mjCAMERA_FIXED, cam.type != mjCAMERA_FIXED))
             _call([flag = !cam.orthographic](Simulator& sim) { sim.set_orthographic_view(flag); });
         ImGui::SetItemTooltip("What is far looks as large as what is near, instead of in perspective");
+        ImGui::Separator();
+        if (ImGui::MenuItem("Add a camera with this view", nullptr, false, cam.type != mjCAMERA_FIXED))
+            _add_camera_of_view(frame);
+        ImGui::SetItemTooltip("A camera of the scene, in the world, that sees exactly what the 3D view shows now");
         if (m->ncam > 0)
         {
             ImGui::SeparatorText("Cameras of the model");
@@ -4758,36 +4782,6 @@ void draw_object_icon(ImDrawList* draw, const mjModel* m, const int& type, const
 }
 }  // namespace
 
-namespace
-{
-/**
- * @brief view_pose gives the pose of a camera of the model that sees the same as the 3D view: it looks along its -z axis.
- *        MuJoCo puts the eye of an orthographic view behind the whole model: the pose is that of the same view in perspective.
- */
-void view_pose(const mjvScene& scn, const mjvCamera& view, mjtNum pos[3], mjtNum quat[4])
-{
-    const mjvGLCamera cam = mjv_averageCamera(scn.camera, scn.camera + 1);
-    mjtNum x[3], y[3], z[3], mat[9];
-    for (int k = 0; k < 3; k++)
-    {
-        pos[k] = view.orthographic && view.type != mjCAMERA_FIXED ? view.lookat[k] - view.distance*cam.forward[k] : cam.pos[k];
-        y[k] = cam.up[k];
-        z[k] = -cam.forward[k];
-    }
-    mju_normalize3(z);
-    mju_cross(x, y, z);
-    mju_normalize3(x);
-    mju_cross(y, z, x);
-    for (int k = 0; k < 3; k++)
-    {
-        mat[3 * k] = x[k];
-        mat[3 * k + 1] = y[k];
-        mat[3 * k + 2] = z[k];
-    }
-    mju_mat2Quat(quat, mat);
-}
-}  // namespace
-
 bool MujocoGui::_was_added(const mjModel* m, const int& type, const int& id) const
 {
     const char* name = id >= 0 && id < object_count(m, type) ? mj_id2name(m, type, id) : nullptr;
@@ -4916,7 +4910,9 @@ void MujocoGui::_add_sensor_menu(const Frame& frame, const int& body)
         if (body == 0)
         {
             // Halfway to where the view looks: at its eye, the camera would not be seen
-            view_pose(frame.scn, frame.cam, edit.pos, edit.quat);
+            const ViewCamera camera = camera_of_view(mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1), frame.cam, 1, 1);
+            mju_copy3(edit.pos, camera.pos);
+            mju_copy4(edit.quat, camera.quat);
             for (int k = 0; k < 3 && frame.cam.type != mjCAMERA_FIXED; k++)
                 edit.pos[k] = 0.5 * (edit.pos[k] + frame.cam.lookat[k]);
         }
@@ -4929,8 +4925,27 @@ void MujocoGui::_add_sensor_menu(const Frame& frame, const int& body)
         _request_edit(edit);
     }
     ImGui::SetItemTooltip("%s", body == 0 ? "In front of the 3D view, looking in the same direction.\n"
-                                              "Align with the view (Properties panel): to see exactly what the 3D view shows"
+                                              "Camera > Add a camera with this view: to see exactly what the 3D view shows"
                                             : "It looks along the x axis of the body");
+}
+
+/**
+ * @brief _add_camera_of_view adds a camera to the world that sees the same as the 3D view: with its pose, its field of view and its shape.
+ */
+void MujocoGui::_add_camera_of_view(const Frame& frame)
+{
+    const ViewCamera camera = camera_of_view(mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1), frame.cam,
+                                             view_size_[0], view_size_[1]);
+    SceneEdit edit;
+    edit.type = mjOBJ_CAMERA;
+    edit.name = "camera";
+    edit.parent = "world";
+    mju_copy3(edit.pos, camera.pos);
+    mju_copy4(edit.quat, camera.quat);
+    edit.fovy = camera.fovy;
+    edit.resolution[0] = camera.width;
+    edit.resolution[1] = camera.height;
+    _request_edit(edit);
 }
 
 /**
@@ -6311,8 +6326,8 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
         ImGui::BeginDisabled(frame.cam.type == mjCAMERA_FIXED);
         if (ImGui::Button("Align with the view", ImVec2(-FLT_MIN, 0)))
         {
-            view_pose(frame.scn, frame.cam, pos, quat);
-            mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, pos, quat);
+            const ViewCamera camera = camera_of_view(mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1), frame.cam, 1, 1);
+            mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, camera.pos, camera.quat);
             site_.moved = true;
             site_.type = static_cast<mjtObj>(type);
             site_.id = i;

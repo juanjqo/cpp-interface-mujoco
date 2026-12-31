@@ -237,4 +237,38 @@ double stay_inside(const mjModel* m, const ScenePoses& poses, const mjvCamera& c
     return wall - WALL_GAP >= 0.5*distance ? wall - WALL_GAP : distance;
 }
 
+ViewCamera camera_of_view(const mjvGLCamera& eye, const mjvCamera& view, const double& width, const double& height)
+{
+    ViewCamera camera{};
+    const bool orthographic = view.orthographic && view.type != mjCAMERA_FIXED;
+    mjtNum x[3], y[3], z[3], mat[9];
+    for (int k = 0; k < 3; k++)
+    {
+        camera.pos[k] = orthographic ? view.lookat[k] - view.distance*eye.forward[k] : eye.pos[k];
+        y[k] = eye.up[k];
+        z[k] = -eye.forward[k];
+    }
+    mju_normalize3(z);
+    mju_cross(x, y, z);
+    mju_normalize3(x);
+    mju_cross(y, z, x);
+    for (int k = 0; k < 3; k++)
+    {
+        mat[3*k] = x[k];
+        mat[3*k + 1] = y[k];
+        mat[3*k + 2] = z[k];
+    }
+    mju_mat2Quat(camera.quat, mat);
+
+    const double half_height = 0.5*(eye.frustum_top - eye.frustum_bottom), distance = orthographic ? view.distance : eye.frustum_near;
+    camera.fovy = std::clamp(2*std::atan2(half_height, distance)*180/mjPI, 1.0, 170.0);
+
+    constexpr int LONGEST_SIDE = 640;
+    const double longest = std::max({width, height, 1.0});
+    auto pixels = [&longest](const double& side) { return std::max(16, 2*static_cast<int>(std::lround(0.5*LONGEST_SIDE*side/longest))); };  // even
+    camera.width = pixels(width);
+    camera.height = pixels(height);
+    return camera;
+}
+
 }  // namespace mujoco_stage

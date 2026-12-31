@@ -48,16 +48,21 @@ the objects. Hold one, and drag:
 | Two curved arrows | Rotates the camera |
 
 The drag can go out of the 3D view, and when the cursor arrives at a side of the window it goes on from the other one (not on Wayland).
-The hand is disabled while the camera follows a body. With a camera of the model, which does not move, only the last button is shown. There is none if the
+The hand is disabled while the camera follows a body. With a camera of the model, which does not move, only the button that leaves it is shown. There is none if the
 3D view is too low for them. **View > Navigation gizmo and buttons** hides them, with the gizmo.
 
 **5**, or the button with a grid, changes between the view in perspective and the **orthographic** one, in which what is far
 looks as large as what is near, e.g., to align objects or to compare their sizes. It is also in the Camera menu, and
 `sim.set_orthographic_view(true)` in the code. It is not saved with the scene.
 
-The last button, a **camera**, looks from a camera of the scene, and another click goes back to the free view. If there are several, it opens
+The button with a **camera** looks from a camera of the scene, and another click goes back to the free view. If there are several, it opens
 a list to choose one. In the code, it is `sim.set_view_camera("name")`. The cameras are drawn as pyramids in the editor, and in other programs with
 **Visualization > Cameras**; the selected one is always drawn (see [The cameras and the lights of the model](visualization.md#the-cameras-and-the-lights-of-the-model)).
+
+The button with a **camera and a plus**, or **Camera > Add a camera with this view**, adds a camera to the scene that sees exactly what the 3D view
+shows: move the view until you like it, and click. The camera is in the world, with the pose and the field of view of the 3D view, and its images
+have the shape of the 3D view, with 640 pixels on their longest side. The view stays where it is, so move it to see the new camera. With an
+orthographic view, the camera is in perspective, and sees the same height at the point that the view looks at.
 
 **F**, or the last button of the toolbar of the 3D view, moves the camera to see the selected object whole, with all that hangs
 from it (e.g., the base of a robot is the whole robot). If nothing is selected, it is the whole scene, without its floor. The
@@ -150,7 +155,7 @@ copy is placed beside the original one, and the names of what it has end in a nu
 **Add > Sensor** adds an IMU, a force/torque sensor, a touch sensor, a rangefinder or a camera, as the
 [scene builder](sensors_and_cameras.md#sensors) does, and they are placed and moved to another body in the same way. The Properties panel shows
 what a sensor measures (right click: plot it). A camera added in the world is in front of the 3D view, and looks in the same
-direction; with **Align with the view**, it sees exactly what the 3D view shows. Its field of view can be changed. The program reads them by their names, e.g., with
+direction. To see exactly what the 3D view shows, use **Camera > Add a camera with this view** instead, or **Align with the view** to move a camera there. Its field of view can be changed. The program reads them by their names, e.g., with
 `get_wrench()` or `start_camera()`.
 
 **Add > Light** adds a **spot** light (a cone, as a lamp) or a **sun** (a directional light, from far away). In the world, it shines down on what
@@ -376,7 +381,8 @@ mujoco_stage_editor experiment.mjrec   # to replay a recording
 On Linux and macOS, it is also in the menu of applications, as **mujoco_stage editor** (macOS: `mujoco_stage_editor`, in the folder of
 applications). A double click on a recording (`.mjrec`) opens it with the editor. For a model, right-click its XML file and choose the
 editor in **Open with**: the program that opens your XML files does not change.
-See [The editor as an application](installation.md#the-editor-as-an-application).
+See [The editor as an application](installation.md#the-editor-as-an-application). Its window opens maximized; `sim.set_window_maximized(true)` does
+the same in your programs.
 
 The simulation is paused, so the model is edited as it starts. Add what you need (see [above](#adding-and-changing-objects)), place it with the
 gizmo or in the Properties panel, and save it with **File > Save** (Ctrl+S). The first time, it asks for the name of a new

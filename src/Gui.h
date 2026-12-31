@@ -366,6 +366,8 @@ public:
         mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_BODY: an object with physics, or mjOBJ_GEOM: the floor
         int id = -1;               // RENAME: finds a light without a name
         bool directional = false;  // the added light
+        double fovy = 45;          // of the added camera, in degrees
+        int resolution[2] = {640, 480};
         Sensor sensor = Sensor::NONE;  // of the added site
         std::string name;          // ADD: the wanted one, which gets a number if it is used
         std::string new_name;      // RENAME
@@ -619,6 +621,7 @@ private:
     std::vector<Event> events_;
     std::atomic<bool> wants_mouse_{false};
     std::atomic<VIEW_BUTTON> held_view_button_{VIEW_BUTTON::NONE};
+    float view_size_[2] = {4, 3};  // of the 3D view: its shape is that of the images of a camera added with it
     std::atomic<bool> view_rotated_{false}, view_moved_{false};  // the user already knows how: Cappy does not tell it
     std::atomic<bool> has_selection_{false};
 
@@ -1027,6 +1030,7 @@ private:
     void _request_edit(const SceneEdit& edit);
     void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);
     void _add_sensor_menu(const Frame& frame, const int& body);
+    void _add_camera_of_view(const Frame& frame);
     void _add_light_menu(const Frame& frame, const int& body);
     void _add_asset_menu(const mjvCamera& cam, const bool& environments = false);  // or all but them
     void _add_asset(const mjvCamera& cam, const std::string& asset, const mjtNum* pos = nullptr);

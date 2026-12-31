@@ -115,6 +115,7 @@ set(TESTS
     light_layers
     shape_of_lights
     shape_of_cameras
+    camera_with_the_view
     cameras_in_window
     lights_in_window
     body_layer_changes
@@ -309,6 +310,7 @@ set(TESTS
     library_has_collection
     assistant_tips
     assistant_explains_errors
+    maximized_window
     library_panel_in_window
     assistant_in_window
     open_file_in_window
@@ -392,6 +394,7 @@ set_tests_properties(
     plugins_panel_in_window
     plugins_in_window
     plugin_before_step_in_window
+    maximized_window
     library_panel_in_window
     assistant_in_window
     open_file_in_window

@@ -22,6 +22,7 @@ The documentation of each class and method, with all its details, is at
 | `set_integrator(integrator)` / `get_integrator()` | [How MuJoCo computes each step](simulation.md#integrator): `SceneBuilder::INTEGRATOR::EULER`, `RK4`, `IMPLICIT` or `IMPLICITFAST` |
 | `set_timestep(dt)` / `get_timestep()` | [The simulated time of each step](simulation.md#timestep), in seconds |
 | `should_close_window()` | Process the window events and check whether the window was closed (`false` when headless). It updates the [plugins](plugins.md) too |
+| `set_window_maximized(flag)` | Maximize the window, or give it its previous size back. Before `load_model()`, it opens maximized (by default it does not) |
 | `close_window()` | Close the window, as its close button |
 | `undo()` / `redo()` | Undo or redo the last change of the scene made in the GUI; `false` if there is none (see [Undo and redo](gui.md#undo-and-redo)) |
 | `reset_simulation()` / `reset_simulation(keyframe)` | Reset the state to the model's initial configuration or to a keyframe |

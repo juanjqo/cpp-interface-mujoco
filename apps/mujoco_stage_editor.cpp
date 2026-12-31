@@ -113,6 +113,7 @@ int main(int argc, char** argv)
 #endif
         Simulator sim(Simulator::DISPLAY::WINDOW, "mujoco_stage_editor");
         sim.set_editor_enabled(true);
+        sim.set_window_maximized(true);
         sim.set_file_history(history_file());
 #ifdef HAS_GENERIC_ROBOTS
         sim.add_library_robot("Generic manipulator", robots::GenericManipulatorRobot::description(), "An arm with 6 joints");

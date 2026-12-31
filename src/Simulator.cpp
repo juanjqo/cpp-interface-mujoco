@@ -443,6 +443,7 @@ public:
 
     // Physics thread
     std::unique_ptr<ThreadManager> physics_thread_;
+    bool starts_maximized_{false};  // the window (see set_window_maximized())
     std::atomic<bool> simulation_running_{false};
     // The program steps the simulation with trigger_next_simulation_step() (until it calls
     // start_simulation()): the GUI must not start the real-time simulation, which would make the
@@ -1519,7 +1520,9 @@ public:
         {
             _acquire_glfw();
             set_window_class_hints(editor_enabled_ ? EDITOR_WINDOW_CLASS : WINDOW_CLASS);
+            glfwWindowHint(GLFW_MAXIMIZED, starts_maximized_ ? GLFW_TRUE : GLFW_FALSE);
             window_ =  glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
+            glfwWindowHint(GLFW_MAXIMIZED, GLFW_FALSE);
             set_window_class_hints("");  // the program can create its own windows
             if (window_ == nullptr)
                 throw std::runtime_error("Error in window()");
@@ -4932,7 +4935,7 @@ public:
             const Vector3d size(edit.size[0], edit.size[1], edit.size[2]);
             _edit_scene([&](SceneBuilder& scene) {
                 if (edit.type == mjOBJ_CAMERA)
-                    scene.add_camera(name, pose, edit.parent);
+                    scene.add_camera(name, pose, edit.parent, edit.fovy, edit.resolution[0], edit.resolution[1]);
                 else if (edit.type == mjOBJ_LIGHT)
                 {
                     scene.add_light(name, translation(pose), _light_direction(pose), edit.directional, edit.parent);
@@ -9356,6 +9359,24 @@ bool Simulator::should_close_window() const
         impl_->plugins_.update(*impl_->interface_);
     }
     return impl_->window_ && glfwWindowShouldClose(impl_->window_);
+}
+
+/**
+ * @brief Maximize the window, or give it its previous size back, as the button of its title bar
+ * @param flag true to maximize it.
+ *
+ * Call it before load_model(), which opens the window, to open it maximized: by default it is not. Call it from the main thread. The
+ * program mujoco_stage_editor calls it. It has no effect in HEADLESS mode, nor if the desktop does not maximize windows.
+ */
+void Simulator::set_window_maximized(const bool& flag)
+{
+    impl_->starts_maximized_ = flag;
+    if (!impl_->window_)
+        return;
+    if (flag)
+        glfwMaximizeWindow(impl_->window_);
+    else
+        glfwRestoreWindow(impl_->window_);
 }
 
 /**
