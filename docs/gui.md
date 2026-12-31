@@ -49,7 +49,8 @@ They do not add objects: the **Add** menu does.
 sim.set_large_tools_enabled(true);   // also before load_model()
 ```
 
-They are shown at first, and the **View** menu hides them, as well as the status bar. A program can also hide the menu bar, e.g., for a demo with only the 3D view and the plots,
+They are shown at first, and the **View** menu hides them, as well as the status bar: then, the name of the library and its author are in a
+corner of the 3D view. A program can also hide the menu bar, e.g., for a demo with only the 3D view and the plots,
 after `load_model()`:
 
 ```cpp
@@ -166,7 +167,7 @@ The free objects with several parts, as most of those of the [Library](#library)
 **Material**, below them, is what the object looks made of: metal, gold, paint, plastic, rubber or crystal, or your own values of
 **Metallic** and **Roughness**. It keeps its color, except with **Gold**. It is only seen in the
 [view mode](visualization.md#view-modes) `REALISTIC` and in the [realistic images](#realistic-images), except the color of **Gold** and the transparency of
-**Crystal**, for glass or clear acrylic: the last value of the color changes how much it is seen.
+**Glass, crystal**, also for clear acrylic: the last value of the color changes how much it is seen.
 
 **Image** puts a PNG image on the object, e.g., of wood, and **Repeat** sets how many times it is repeated along each side. It is seen
 in all the views. The object becomes white, to see the image as it is, and its color tints it. The floor can have one too.
@@ -312,7 +313,8 @@ them. The new one is selected: the line of the selected one has a yellow outline
 
 - **From** and **To**, the two objects. A click selects them.
 - **Between**, what is measured:
-  - **Surfaces** is the shortest distance between the two, i.e., the free space. It is negative if they overlap. An object includes what is attached
+  - **Surfaces** is the shortest distance between the two, i.e., the free space. It is negative if they overlap. Between two
+    parallel faces, the line is in the middle of what is in front of each other. An object includes what is attached
     to it: from the base of a robot, it is that of the whole robot.
   - **Origins** goes from the origin of one to that of the other, e.g., between the centers of two boxes.
 - **Color**, of the line and its text, with its opacity.

@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 
@@ -131,6 +132,124 @@ mjtNum geom_distance(const mjModel* m, mjData* d, const int& a, const int& b, co
         }
     return mj_geomDistance(m, d, a, b, max_distance, points);
 }
+
+/// The size of the smallest of two geometries. A plane has none
+mjtNum smallest_size(const mjModel* m, const std::array<int, 2>& geoms)
+{
+    mjtNum size = std::numeric_limits<mjtNum>::infinity();
+    for (const int& g : geoms)
+        if (m->geom_type[g] != mjGEOM_PLANE)
+            size = std::min(size, m->geom_rbound[g]);
+    return size;
+}
+
+constexpr mjtNum TOLERANCE = 0.02;   // of the distance, relative to the size of the smallest geometry: what is as close as the closest points
+
+/**
+ * @brief center_points moves the closest points of two geometries to the middle of all those that are almost as close.
+ *
+ * One of the geometries is tilted a little to several sides, which gives the corners of that region. Each one weighs less the farther it is
+ * without the tilt, down to nothing, so the points move smoothly.
+ */
+void center_points(const mjModel* m, mjData* d, BodyDistance& closest)
+{
+    using Eigen::Vector3d;
+    using RowMatrix3d = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>;
+    constexpr int TILTS = 8;
+    constexpr double TILT = 0.06;  // in radians. The corners that it gives without being almost as close have no weight
+    constexpr double GAP = 0.1;    // relative to the size
+
+    for (const int& g : closest.geoms)
+        if (m->geom_type[g] == mjGEOM_SPHERE || m->geom_type[g] == mjGEOM_ELLIPSOID)
+            return;  // they have only one closest point
+    const double size = smallest_size(m, closest.geoms), tolerance = TOLERANCE * size;
+    if (closest.distance < -GAP * size)
+        return;  // what is inside is not so clear
+    // The one that is moved: the smallest one, never a plane
+    const int moved = m->geom_type[closest.geoms[0]] != mjGEOM_PLANE && m->geom_rbound[closest.geoms[0]] == size ? 0 : 1;
+    const double side = moved == 0 ? 1 : -1;
+    const int g = closest.geoms[moved];
+    Eigen::Map<Vector3d> position(d->geom_xpos + 3 * g);
+    Eigen::Map<RowMatrix3d> rotation(d->geom_xmat + 9 * g);
+    const Vector3d real_position = position;
+    const RowMatrix3d real_rotation = rotation;
+    const Eigen::Map<const Vector3d> first(closest.points[0].data()), second(closest.points[1].data());
+    const Eigen::Map<const Vector3d> other_position(d->geom_xpos + 3 * closest.geoms[1 - moved]);
+
+    // From the first one to the second one. If they touch each other, that of the points when they are apart
+    Vector3d normal;
+    mjtNum points[6];
+    const Eigen::Map<const Vector3d> a(points), b(points + 3);
+    if (std::abs(closest.distance) > 1e-3 * size)
+        normal = (second - first) / closest.distance;
+    else
+    {
+        // The more it goes along the normal, the farther they are: away from the center of the other one, or along the axes of any of them
+        const Eigen::Map<const RowMatrix3d> other_rotation(d->geom_xmat + 9 * closest.geoms[1 - moved]);
+        double farthest = 1e-3 * size;
+        for (int i = 0; i < 13; i++)
+        {
+            Vector3d axis = (real_position - other_position).normalized();
+            if (i < 12)
+                axis = (i % 2 ? -1 : 1) * (i < 6 ? Vector3d(other_rotation.col(i / 2)) : Vector3d(real_rotation.col(i / 2 - 3)));
+            position = real_position + GAP * size * axis;
+            const double distance = mj_geomDistance(m, d, closest.geoms[0], closest.geoms[1], MAX_DISTANCE, points);
+            if (distance <= farthest || distance >= MAX_DISTANCE)
+                continue;
+            farthest = distance;
+            normal = (b - a) / distance;
+        }
+        position = real_position;
+        if (farthest <= 1e-3 * size)
+            return;
+    }
+    normal.normalize();
+
+    // The closest points are the same if it goes nearer or farther along the normal
+    const Vector3d pivot = moved == 0 ? first : second;
+    const Vector3d shift = side * (closest.distance - GAP * size) * normal;
+    const Vector3d u = normal.unitOrthogonal(), v = normal.cross(u);
+    struct Corner { Vector3d points[2]; double weight; };
+    std::array<Corner, TILTS> corners;
+    int count = 0;
+    for (int i = 0; i < TILTS; i++)
+    {
+        const double angle = 2 * std::numbers::pi * i / TILTS + 0.2;  // not along the edges, which would give any of their points
+        const Eigen::AngleAxisd tilt(TILT, std::cos(angle) * u + std::sin(angle) * v);
+        position = pivot + tilt * (real_position - pivot) + shift;
+        rotation = tilt.toRotationMatrix() * real_rotation;
+        const double distance = mj_geomDistance(m, d, closest.geoms[0], closest.geoms[1], MAX_DISTANCE, points);
+        if (distance >= MAX_DISTANCE)
+            continue;
+        // Where they are without the tilt
+        Vector3d real[2] = {a, b};
+        real[moved] = pivot + tilt.inverse() * (real[moved] - pivot - shift);
+        const double weight = 1 - ((real[1] - real[0]).dot(normal) - closest.distance) / tolerance;
+        if (weight <= 0)
+            continue;
+        corners[count++] = {{real[0], real[1]}, weight};
+    }
+    position = real_position;
+    rotation = real_rotation;
+
+    // Their mean. Several tilts can give the same corner, which counts as one
+    Vector3d sum[2] = {Vector3d::Zero(), Vector3d::Zero()};
+    double weights = 0;
+    for (int i = 0; i < count; i++)
+    {
+        double same = 0;
+        for (int j = 0; j < count; j++)
+            same += corners[j].weight * std::max(0.0, 1 - (corners[i].points[0] - corners[j].points[0]).norm() / (0.2 * size));
+        const double weight = corners[i].weight * corners[i].weight / same;
+        for (int k = 0; k < 2; k++)
+            sum[k] += weight * corners[i].points[k];
+        weights += weight;
+    }
+    if (weights < 1e-3)
+        return;
+    for (int k = 0; k < 2; k++)
+        Eigen::Map<Vector3d>(closest.points[k].data()) = sum[k] / weights;
+}
 }  // namespace
 
 std::vector<int> distance_geoms(const mjModel* m, const int& body, const bool& with_attached, const bool& only_seen)
@@ -195,9 +314,35 @@ BodyDistance find_distance(const mjModel* m, mjData* d, const std::vector<int>& 
             continue;
         closest.distance = distance;
         closest.bodies = {m->geom_bodyid[pair.a], m->geom_bodyid[pair.b]};
+        closest.geoms = {pair.a, pair.b};
         mju_copy3(closest.points[0].data(), points);
         mju_copy3(closest.points[1].data(), points + 3);
     }
+    return closest;
+}
+
+BodyDistance find_steady_distance(const mjModel* m, mjData* d, const std::vector<int>& geoms,
+                                  const std::vector<int>& other_geoms, std::array<int, 2>& last)
+{
+    BodyDistance closest = find_distance(m, d, geoms, other_geoms);
+    auto has = [](const std::vector<int>& list, const int& g) { return std::find(list.begin(), list.end(), g) != list.end(); };
+    if (last != closest.geoms && has(geoms, last[0]) && has(other_geoms, last[1]))
+    {
+        mjtNum points[6];
+        const mjtNum limit = closest.distance + TOLERANCE * smallest_size(m, last);
+        if (geom_distance(m, d, last[0], last[1], limit, points) < limit)
+        {
+            const mjtNum distance = closest.distance;
+            closest = {mju_dist3(points, points + 3) * (distance < 0 ? -1 : 1), {m->geom_bodyid[last[0]], m->geom_bodyid[last[1]]}, {}, last};
+            mju_copy3(closest.points[0].data(), points);
+            mju_copy3(closest.points[1].data(), points + 3);
+            center_points(m, d, closest);
+            closest.distance = distance;
+            return closest;
+        }
+    }
+    last = closest.geoms;
+    center_points(m, d, closest);
     return closest;
 }
 

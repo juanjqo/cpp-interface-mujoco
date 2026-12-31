@@ -20,6 +20,7 @@ struct BodyDistance
     mjtNum distance;            // negative: penetration
     std::array<int, 2> bodies;  // those of the closest geometries
     std::array<Point, 2> points;
+    std::array<int, 2> geoms = {-1, -1};
 };
 
 /**
@@ -41,5 +42,15 @@ void update_geom_poses(const mjModel* m, mjData* d, const std::vector<int>& geom
  */
 BodyDistance find_distance(const mjModel* m, mjData* d, const std::vector<int>& geoms,
                            const std::vector<int>& other_geoms);
+
+/**
+ * @brief find_steady_distance does the same for a line that is drawn between the two points, which must not jump. The distance is the same, but
+ *        between two parallel faces, where any place is as close as the others and the smallest rotation changes the closest one, the points are
+ *        in the middle of what is in front of each other. As one of the faces tilts, they go smoothly to its closest corner.
+ * @param d The poses of some geometries are changed, and restored.
+ * @param last The two geometries of the last time, or -1. They are kept while they are almost as close as others, e.g., two legs of a table.
+ */
+BodyDistance find_steady_distance(const mjModel* m, mjData* d, const std::vector<int>& geoms,
+                                  const std::vector<int>& other_geoms, std::array<int, 2>& last);
 
 }  // namespace mujoco_stage

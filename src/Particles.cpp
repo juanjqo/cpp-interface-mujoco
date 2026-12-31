@@ -44,6 +44,7 @@ constexpr double KEPT = 0.5;                  // seconds that what vanished is k
 constexpr float FLASH_DURATION = 0.04f;
 constexpr float PI = 3.14159265f;
 constexpr float MIN_TEXT_SIZE = 0.013f;       // of the capital letters, for each meter to the camera, so that they can be read
+constexpr float BEAM_PIXEL = 0.0012f;           // about the size of a pixel of the window, at 1 m
 constexpr float MEASUREMENT_TEXT_SIZE = 0.018f;  // the same, always
 constexpr int BEAM_PARTS = 24;                // a laser is as thin as a pixel at least, so its width changes along it
 
@@ -149,7 +150,7 @@ void add_beam(std::vector<Vertex>& vertices, const Vector& start, const Vector& 
         const float t = 2.0f*i/BEAM_PARTS - 1;
         return t < 0 ? nearest*(1 - t*t) : nearest + (1 - nearest)*t*t;
     };
-    auto width_at = [&](const Vector& p) { return std::max(width, pixels*0.0012f*norm(eye - p)); };
+    auto width_at = [&](const Vector& p) { return std::max(width, pixels*BEAM_PIXEL*norm(eye - p)); };
     for (int i = 0; i < BEAM_PARTS; i++)
     {
         const Vector a = start + point(i)*along, b = start + point(i + 1)*along;
@@ -2448,9 +2449,18 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
     if (!measurements.empty())
     {
         glDisable(GL_DEPTH_TEST);
+        // In a small image, e.g., that of a camera, the lines are wider, so that they are not lost between two pixels
+        GLint viewport[4];
+        float projection[16];
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        glGetFloatv(GL_PROJECTION_MATRIX, projection);
+        const float pixel = projection[15] == 0 && viewport[3] > 0 ? 2/(projection[5]*viewport[3]) : 0;  // at 1 m. 0: orthographic
+        const float wider = std::max(1.0f, 1.2f*pixel/(3.5f*BEAM_PIXEL));
         for (const ParticleSnapshot::Measurement& s : measurements)
         {
             const auto& [start, end] = s.points;
+            // The line is drawn twice, since it fades to its sides: otherwise, it is faint if its middle is between two pixels
+            const std::array<float, 4> half = {s.rgba[0], s.rgba[1], s.rgba[2], 1 - std::sqrt(1 - std::clamp(s.rgba[3], 0.0f, 1.0f))};
             const std::array<float, 4> black = {0, 0, 0, 0.7f*s.rgba[3]};
             std::vector<Vertex> shapes;
             const bool is_line = norm(end - start) > 1e-6f;
@@ -2458,8 +2468,8 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
             const float apart = std::hypot(dot(end - start, right), dot(end - start, up));
             for (const bool outline : {true, false})
             {
-                if (is_line)
-                    add_beam(shapes, start, end, eye, right, 0, outline ? 6.0f : 3.5f, false, outline ? black : s.rgba);
+                for (int i = 0; i < (outline ? 1 : 2) && is_line; i++)
+                    add_beam(shapes, start, end, eye, right, 0, wider*(outline ? 6.0f : 3.5f), false, outline ? black : half);
                 for (const Vector& p : s.points)
                 {
                     const float size = std::clamp(0.35f*apart, 0.005f*norm(eye - p), 0.014f*norm(eye - p));
@@ -2486,11 +2496,12 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
             float half_width = 0;
             for (const TextQuad& q : quads)
                 half_width = std::max(half_width, q.x1);
-            // Above the line, or on its right side if it is vertical
+            // Above the line, or on its right side if it is vertical. Above its ends if they are together: their direction changes all the time
             float x = -dot(end - start, up), y = dot(end - start, right);
             const float length = std::hypot(x, y);
-            x = length > 1e-6f ? x/length : 0;
-            y = length > 1e-6f ? y/length : 1;
+            const bool together = length < 0.005f*distance;
+            x = together ? 0 : x/length;
+            y = together ? 1 : y/length;
             const float side = y < 0 || (y < 0.05f && x < 0) ? -1.0f : 1.0f;
             const float away = std::abs(x)*half_width + std::abs(y)*0.5f + 1.0f;
             const Vector position = middle + size*side*away*x*right + size*(side*away*y - 0.5f)*up;

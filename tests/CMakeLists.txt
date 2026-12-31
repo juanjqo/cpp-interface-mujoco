@@ -118,6 +118,7 @@ set(TESTS
     texts
     measurements
     measurements_in_cameras
+    steady_measurements
     zones
     ghosts
     point_clouds

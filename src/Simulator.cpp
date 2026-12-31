@@ -2544,24 +2544,28 @@ public:
         return contacts;
     }
 
+    // The last geometries of each measurement, by its bodies. If the model changed, those that are not of the bodies are ignored
+    mutable std::mutex measured_geoms_mutex_;
+    mutable std::map<std::pair<int, int>, std::array<int, 2>> measured_geoms_;
+
     /**
      * @brief _get_distance returns the distance between two bodies, with the data that read_state() gives.
-     * @param only_seen If a body has nothing that collides, what is only seen counts.
+     * @param for_measurement If a body has nothing that collides, what is only seen counts, and the points are those of find_steady_distance().
      */
     BodyDistance _get_distance(const mjData* d, const int& body, const int& other_body,
-                               const std::string& function_name, const bool& only_seen = false) const
+                               const std::string& function_name, const bool& for_measurement = false) const
     {
         // If one is attached below the other, only the geometries of the upper one itself
         std::vector<int> geoms = distance_geoms(m_, body, !is_attached_to(m_, other_body, body));
         std::vector<int> other_geoms = distance_geoms(m_, other_body, !is_attached_to(m_, body, other_body));
-        if (only_seen && geoms.empty())
+        if (for_measurement && geoms.empty())
             geoms = distance_geoms(m_, body, !is_attached_to(m_, other_body, body), true);
-        if (only_seen && other_geoms.empty())
+        if (for_measurement && other_geoms.empty())
             other_geoms = distance_geoms(m_, other_body, !is_attached_to(m_, body, other_body), true);
         for (const auto& [id, list] : {std::pair(body, &geoms), std::pair(other_body, &other_geoms)})
             if (list->empty())
                 throw std::runtime_error(function_name + ". The body \"" + mj_id2name(m_, mjOBJ_BODY, id)
-                                         + (only_seen ? "\" has no geometries." : "\" has no geometries that collide."));
+                                         + (for_measurement ? "\" has no geometries." : "\" has no geometries that collide."));
         // MuJoCo writes in the stack of the data, which the lock of read_state() also protects
         mjData* data = d == snapshot_ ? snapshot_ : d_;
         if (data == snapshot_)  // it has only the poses of the bodies
@@ -2571,7 +2575,10 @@ public:
         }
         try
         {
-            return find_distance(m_, data, geoms, other_geoms);
+            if (!for_measurement)
+                return find_distance(m_, data, geoms, other_geoms);
+            const std::lock_guard<std::mutex> lock(measured_geoms_mutex_);
+            return find_steady_distance(m_, data, geoms, other_geoms, measured_geoms_.try_emplace({body, other_body}, std::array<int, 2>{-1, -1}).first->second);
         }
         catch (const std::runtime_error& e)
         {
@@ -12626,8 +12633,9 @@ std::vector<std::string> Simulator::get_text_names() const
  * const double gap = sim.get_measurement("gap").distance;  // the one that is seen
  * @endcode
  *
- * @note With SURFACES, only the geometries that can collide count, unless a body has none. When the bodies turn, their closest points can jump
- *       from one place to another.
+ * @note With SURFACES, only the geometries that can collide count, unless a body has none. The line does not jump from one place to another when
+ *       several ones are almost as close: between two parallel faces, it is in the middle of what is in front of each other. So its points can be
+ *       a little farther than those of get_distance(), but the distance is the same.
  * @throws std::invalid_argument if the name is empty or used, the color is out of range, or both are the same body.
  * @throws std::runtime_error if a body does not exist, or the distance cannot be measured: see get_distance().
  */

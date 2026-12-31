@@ -1723,6 +1723,8 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _view_cells(frame, overlay_rect);
     view_rect = ImRect(overlay_rect[0], overlay_rect[1], overlay_rect[2], overlay_rect[3]);
     _viewport_overlay(frame, overlay_rect);
+    if (!show_status_bar_)
+        _credit(overlay_rect);
     if (show_tools_)
         _viewport_toolbar(frame, overlay_rect);
     if (show_view_modes_)
@@ -4765,6 +4767,29 @@ static const char* integrator_name(const int& integrator)
     }
 }
 
+namespace
+{
+constexpr const char* AUTHOR = "\u00A9 Juan Jose Quiroz Omana";
+}
+
+/**
+ * @brief _credit writes the name of this library and its author in a corner of the 3D view, when there is no status bar, which has them.
+ */
+void MujocoGui::_credit(const float view_rect[4]) const
+{
+    const std::string whole = std::string("mujoco_stage ") + AUTHOR;
+    const float margin = 0.6f * ImGui::GetFontSize(), width = view_rect[2] - view_rect[0] - 2 * margin;
+    const char* text = ImGui::CalcTextSize(whole.c_str()).x <= width ? whole.c_str() : AUTHOR;
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    const ImVec2 corner(std::floor(view_rect[2] - margin - size.x), std::floor(view_rect[3] - margin - size.y));
+    ImDrawList* draw = ImGui::GetBackgroundDrawList();  // below the panels and the windows
+    draw->PushClipRect(ImVec2(view_rect[0], view_rect[1]), ImVec2(view_rect[2], view_rect[3]));
+    const float shadow = std::max(1.0f, content_scale_);
+    draw->AddText(corner + ImVec2(shadow, shadow), IM_COL32(0, 0, 0, 190), text);  // also seen over something white
+    draw->AddText(corner, IM_COL32(255, 255, 255, 215), text);
+    draw->PopClipRect();
+}
+
 void MujocoGui::_status_bar(const Frame& frame)
 {
     const Statistics& s = frame.statistics;
@@ -4870,7 +4895,7 @@ void MujocoGui::_status_bar(const Frame& frame)
             // blink when the numbers change.
             const char* model = frame.m->names;  // the first name is the model's
             const char* library = "mujoco_stage v" MUJOCO_STAGE_VERSION;
-            const char* author = "\u00A9 Juan Jose Quiroz Omana";
+            const char* author = AUTHOR;
             const char* author_version = "\u00A9 Juan Jose Quiroz Omana v" MUJOCO_STAGE_VERSION;
             std::vector<const char*> texts;
             const std::vector<std::vector<const char*>> options = {
@@ -6225,7 +6250,7 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
         {"Polished metal", MATERIAL::POLISHED_METAL}, {"Brushed metal", MATERIAL::BRUSHED_METAL},
         {"Gold", MATERIAL::GOLD},                     {"Metallic paint", MATERIAL::METALLIC_PAINT},
         {"Glossy plastic", MATERIAL::GLOSSY_PLASTIC}, {"Matte plastic", MATERIAL::MATTE_PLASTIC},
-        {"Rubber", MATERIAL::RUBBER},                 {"Crystal", MATERIAL::CRYSTAL}};
+        {"Rubber", MATERIAL::RUBBER},                 {"Glass, crystal", MATERIAL::CRYSTAL}};
     const mjModel* m = frame.m;
     SceneEdit edit;
     edit.action = SceneEdit::Action::SET_MATERIAL;
@@ -6294,6 +6319,7 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
     if (ImGui::BeginCombo("##material", look))
     {
         for (const auto& [name, material] : materials)
+        {
             if (ImGui::Selectable(name, is_like(material)))
             {
                 edit.metallic = material_values(material).metallic;
@@ -6301,6 +6327,9 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
                 edit.material = material;
                 changed = true;
             }
+            if (material == MATERIAL::CRYSTAL)
+                ImGui::SetItemTooltip("Also makes it transparent, in all the views. The opacity of its color changes how much");
+        }
         ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("It keeps its color, except with gold. Crystal is transparent: the last value of the color is how much\n"

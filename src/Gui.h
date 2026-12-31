@@ -1185,6 +1185,7 @@ private:
     void _measure_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _choose_tool(const Tool& tool);
     void _viewport_overlay(const Frame& frame, const float view_rect[4]);
+    void _credit(const float view_rect[4]) const;
     void _viewport_toolbar(const Frame& frame, const float view_rect[4]);
     void _fit_view(const mjModel* m);  // to the selection, or to the whole scene
     bool _has_fit_target(const mjModel* m) const;

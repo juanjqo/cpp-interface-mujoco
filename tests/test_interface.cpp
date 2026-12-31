@@ -9028,6 +9028,67 @@ static SceneBuilder measured_scene()
     return scene;
 }
 
+// The line does not jump between the corners of two parallel faces, nor between the legs of a table, when they hardly turn
+static void steady_measurements()
+{
+    const TestDirectory folder("mujoco_stage_test_steady_measurements");
+    const std::string file = (folder.path / "table.xml").string();
+    std::ofstream(file) << R"(<mujoco><worldbody><body name="table" mocap="true"><geom type="box" size="0.4 0.3 0.02" pos="0 0 0.52"/>
+        <geom type="box" size="0.02 0.02 0.25" pos="0.35 0.25 0.25"/><geom type="box" size="0.02 0.02 0.25" pos="-0.35 0.25 0.25"/>
+        <geom type="box" size="0.02 0.02 0.25" pos="0.35 -0.25 0.25"/><geom type="box" size="0.02 0.02 0.25" pos="-0.35 -0.25 0.25"/>
+        </body></worldbody></mujoco>)";
+    SceneBuilder scene;
+    scene.add_floor();
+    scene.add_box("big", 1 + 0.5*E_*(0.2*k_), {0.2, 0.2, 0.2}, SceneBuilder::BODY::KINEMATIC);
+    scene.add_box("small", 1 + 0.5*E_*(0.05*i_ + 0.03*j_ + 1.0*k_), {0.1, 0.1, 0.1}, SceneBuilder::BODY::KINEMATIC);
+    scene.add_model_from_file(file, "a_", 1 + 0.5*E_*(3.0*i_));
+    Simulator mi(HEADLESS);
+    mi.load_model(scene.build());
+    mi.add_measurement("m", "small", "big");
+    // Tilted to each side, as the noise of a simulation does
+    auto pose = [](const double& x, const double& y, const double& z, const int& side, const double& tilt) {
+        const double angle = 0.7 + side*M_PI/2;
+        const DQ r = std::cos(tilt/2) + std::sin(tilt/2)*(std::cos(angle)*i_ + std::sin(angle)*j_);
+        return r + 0.5*E_*(x*i_ + y*j_ + z*k_)*r;
+    };
+    for (const double& z : {1.0, 0.5, 0.499})  // far, touching it, and a little inside
+        for (int side = 0; side < 8; side++)
+        {
+            mi.set_body_pose("small", pose(0.05, 0.03, z, side, 1e-5));
+            const auto m = mi.get_measurement("m");
+            CHECK((vec3(m.point) - Vector3d(0.05, 0.03, z - 0.1)).norm() < 1e-3);
+            CHECK((vec3(m.other_point) - Vector3d(0.05, 0.03, 0.4)).norm() < 1e-3);
+            CHECK_NEAR(m.distance, mi.get_distance("small", "big").distance);
+        }
+    // Only what is in front of each other counts, and if it tilts, it goes to the closest corner
+    mi.set_body_pose("small", pose(0.2, 0, 1, 0, 0));
+    CHECK((vec3(mi.get_measurement("m").point) - Vector3d(0.15, 0, 0.9)).norm() < 1e-3);
+    mi.set_body_pose("small", pose(0.05, 0.03, 1, 0, 0.1));
+    CHECK((vec3(mi.get_measurement("m").point) - vec3(mi.get_distance("small", "big").point)).norm() < 1e-3);
+    // From one to the other, little by little
+    Vector3d last = vec3(mi.get_measurement("m").point);
+    for (int i = 1; i <= 200; i++)
+    {
+        mi.set_body_pose("small", pose(0.05, 0.03, 1, 0, 0.1 - 0.001*i));
+        const Vector3d point = vec3(mi.get_measurement("m").point);
+        CHECK((point - last).norm() < 0.02);
+        last = point;
+    }
+
+    mi.set_measurement_type("m", Simulator::MEASUREMENT::ORIGINS);
+    mi.add_measurement("table", "a_table", "world");
+    mi.set_body_pose("a_table", pose(3, 0, 0.3, 0, 1e-5));
+    const Vector3d leg = vec3(mi.get_measurement("table").point);
+    CHECK(std::abs(std::abs(leg(0) - 3) - 0.35) < 1e-3 && std::abs(std::abs(leg(1)) - 0.25) < 1e-3);
+    for (int side = 0; side < 4; side++)
+    {
+        mi.set_body_pose("a_table", pose(3, 0, 0.3, side, 1e-5));
+        CHECK((vec3(mi.get_measurement("table").point) - leg).norm() < 1e-3);
+    }
+    mi.set_body_pose("a_table", pose(3, 0, 0.3, 2, 0.1));  // that leg is no longer the closest one
+    CHECK((vec3(mi.get_measurement("table").point) - leg).norm() > 0.3);
+}
+
 static void measurements()
 {
     using Names = std::vector<std::string>;
@@ -16254,6 +16315,7 @@ int main(int argc, char** argv)
         {"texts", texts},
         {"measurements", measurements},
         {"measurements_in_cameras", measurements_in_cameras},
+        {"steady_measurements", steady_measurements},
         {"zones", zones},
         {"layers", layers},
         {"layer_changes", layer_changes},

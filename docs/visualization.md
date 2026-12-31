@@ -676,8 +676,9 @@ A measurement is a line between two bodies with its length, in meters, which fol
 the [ruler](gui.md#measuring-distances) adds them with two clicks.
 
 - `SURFACES` joins the closest points of the bodies, those of [`get_distance()`](#distances), with the same rules: each body includes what is attached below it,
-  and it is negative if they overlap. But if a body has nothing that collides, what is only seen counts. When the bodies turn, their closest points can jump from one place
-  to another, and between two parallel faces the line can be at any place of them.
+  and it is negative if they overlap. But if a body has nothing that collides, what is only seen counts. The distance is always the
+  shortest one, but the line does not jump when several places are almost as close: between two parallel faces, it is in the middle of what is in front of each
+  other, and goes smoothly to the closest corner if one of them tilts.
 - `ORIGINS` joins the origins of their frames, e.g., the centers of two boxes.
 - `"world"` is the floor, and whatever else is fixed in the world without a body.
 - They are at first in the [layer](#layers) `measurements`, which exists while there are some.
