@@ -337,7 +337,10 @@ public:
         NOTES,    ///< with a notebook
         WARNING,  ///< with a warning sign
         NEWTON,   ///< dressed as Isaac Newton: about physics
-        CELEBRATING  ///< with its arms up, and confetti: for good news
+        CELEBRATING,  ///< with its arms up, and confetti: for good news
+        GAUSS,        ///< dressed as Carl Friedrich Gauss: about mathematics
+        MOZART,       ///< dressed as Wolfgang Amadeus Mozart: about music
+        BEETHOVEN     ///< dressed as Ludwig van Beethoven, with a musical note
     };
 
     /**

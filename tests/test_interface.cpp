@@ -14900,14 +14900,15 @@ static void assistant_in_window()
         CHECK(count("100% close to the wall") == 21);
         // The program can choose the capybara, and it changes with the same text
         for (const auto cappy : {Simulator::CAPPY::COFFEE, Simulator::CAPPY::TIPS, Simulator::CAPPY::NOTES, Simulator::CAPPY::WARNING,
-                                 Simulator::CAPPY::NEWTON, Simulator::CAPPY::CELEBRATING})
+                                 Simulator::CAPPY::NEWTON, Simulator::CAPPY::CELEBRATING, Simulator::CAPPY::GAUSS,
+                                 Simulator::CAPPY::MOZART, Simulator::CAPPY::BEETHOVEN})
         {
             mi.show_assistant_message("The energy is conserved", Simulator::MESSAGE::INFO, cappy);
             show_for(mi, 0.1);
             CHECK(mi.get_assistant_tip() == "The energy is conserved");
             mi.close_assistant_tip();
         }
-        CHECK(count("The energy is conserved") == 6);
+        CHECK(count("The energy is conserved") == 9);
         CHECK(mi.get_messages().back().type == Simulator::MESSAGE::INFO);
         CHECK_THROWS(std::invalid_argument, mi.show_assistant_message("", Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON));
         // Those of the panel are not for it

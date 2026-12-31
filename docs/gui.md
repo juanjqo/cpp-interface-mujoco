@@ -560,7 +560,7 @@ if (distance < 0.05)
 ```
 
 The type chooses the capybara: with a notebook for `INFO`, and with a warning sign for the others. You can also choose it, among `COFFEE`,
-`TIPS`, `NOTES`, `WARNING`, `NEWTON` and `CELEBRATING`, with its arms up and confetti, for good news:
+`TIPS`, `NOTES`, `WARNING`, `NEWTON`, `GAUSS`, `MOZART`, `BEETHOVEN` and `CELEBRATING`, with its arms up and confetti, for good news:
 
 ```cpp
 sim.show_assistant_message("The energy is conserved", Simulator::MESSAGE::INFO, Simulator::CAPPY::NEWTON);
@@ -568,6 +568,8 @@ sim.show_assistant_message("The robot reached the target", Simulator::MESSAGE::I
 ```
 
 ![Cappy celebrates, with its arms up and confetti, that the robot reached the target, and sleeps](images/assistant_poses.jpg)
+
+![Cappy dressed as Gauss, as Mozart, and as Beethoven, with a musical note](images/assistant_composers.jpg)
 
 Among the [examples](examples.md), `solar_system`, `sun_earth_moon`, `tennis_racket`, `free_flying_robot` and `gui` use it.
 

@@ -696,10 +696,19 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
             draw->PathFillConvex(col);
         }
         break;
-    case Icon::VIEW_COLLISION:  // a ball in what collides
-        draw->AddCircle(c, 1.15f * r, col, 0, std::max(1.0f, 0.16f * r));
-        draw->AddCircleFilled(c, 0.6f * r, col);
+    case Icon::VIEW_COLLISION:  // a ball in a box, which is what collides
+    {
+        const float t = std::max(1.0f, 0.16f * r);
+        const ImVec2 low = c + ImVec2(-1.2f * r, -0.62f * r), high = c + ImVec2(0.62f * r, 1.2f * r);  // its front face
+        const ImVec2 depth(0.58f * r, -0.58f * r);
+        const ImVec2 top_right(high.x, low.y);
+        draw->AddRect(low, high, col, 0.0f, 0, t);
+        const ImVec2 back[] = {low, low + depth, top_right + depth, high + depth, high};
+        draw->AddPolyline(back, 5, col, 0, t);
+        draw->AddLine(top_right, top_right + depth, col, t);
+        draw->AddCircleFilled((low + high) * 0.5f, 0.52f * r, col);
         break;
+    }
     case Icon::VIEW_REALISTIC:  // a shiny ball
         draw->AddCircle(c, 1.15f * r, col, 0, std::max(1.0f, 0.16f * r));
         draw->PathArcTo(c, 1.15f * r, -IM_PI * 0.15f, IM_PI * 0.85f);
@@ -10386,7 +10395,7 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
 {
     // mujoco_stage_assistant has the poses, the closed eyes, and two wider drawings: the one that celebrates, whose body begins after
     // WIDE_LEFT pixels, and the one that sleeps
-    constexpr int IMAGE_WIDTH = 120, IMAGE_HEIGHT = 200, POSES = 5, WIDE = 192, WIDE_LEFT = 32;
+    constexpr int IMAGE_WIDTH = 120, IMAGE_HEIGHT = 200, POSES = 8, WIDE = 192, WIDE_LEFT = 32;
     const float margin = 12 * content_scale_;
     const ImVec2 size = ImVec2(60, 100) * content_scale_;
     const ImVec2 view(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
@@ -10431,7 +10440,9 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
         const float pixel = size.x / IMAGE_WIDTH;
         const float height = size.y * (0.985f + breath);
         const float top = corner.y + size.y - height - jump;
-        const int pose = std::min(static_cast<int>(tip.text.empty() ? Assistant::CAPPY::COFFEE : tip.cappy), POSES - 1);
+        const Assistant::CAPPY cappy = tip.text.empty() ? Assistant::CAPPY::COFFEE : tip.cappy;
+        // CELEBRATING is not among the poses
+        const int pose = std::clamp(static_cast<int>(cappy) - (cappy > Assistant::CAPPY::CELEBRATING ? 1 : 0), 0, POSES - 1);
         auto draw = [&](const int& first, const int& width, const float& x) {  // columns of the image
             const float part[4] = {first + 0.5f, 0, first + width - 0.5f, IMAGE_HEIGHT};
             const float place[2] = {x, top}, drawn[2] = {width * pixel, height};

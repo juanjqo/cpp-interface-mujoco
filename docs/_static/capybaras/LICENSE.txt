@@ -13,6 +13,8 @@ They are the drawings of this folder, tools/logo/capybara.webp and tools/assista
 from them: the logo (docs/images/logo*.png, resources/logo_*.rgba, apps/macos/mujoco_stage.icns and
 apps/linux/mujoco_stage.png, also on examples/models/coffee_cup/lid.png) and the assistant of the GUI (resources/assistant.rgba).
 
+Changes: the musical note of beethoven.webp was added to the drawing.
+
 The text of the license:
 
 =======================================================================

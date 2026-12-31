@@ -14842,7 +14842,7 @@ void Simulator::show_assistant_message(const std::string& text, const MESSAGE& t
  * @brief Make Cappy, the assistant of the GUI, say something, with the capybara that the program chooses
  * @param text The message.
  * @param type INFO, WARNING or FAILURE: its color in the Messages panel, and the small cloud has a "!" if it is not INFO.
- * @param cappy The capybara, e.g., NEWTON for a message about physics, or CELEBRATING for good news.
+ * @param cappy The capybara, e.g., NEWTON for a message about physics, GAUSS for one about mathematics, or CELEBRATING for good news.
  *
  * Example usage:
  * @code
