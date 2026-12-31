@@ -345,8 +345,7 @@ install(FILES cmake/third_party/roboto/NOTICE DESTINATION ${CMAKE_INSTALL_DOCDIR
 # The icon of the windows in the docks of Linux desktops
 if(UNIX AND NOT APPLE)
     install(FILES resources/mujoco_stage.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-    install(FILES docs/images/logo.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps
-            RENAME mujoco_stage.png)
+    install(FILES apps/linux/mujoco_stage.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps)
 endif()
 
 # Generic robots library: mujoco_stage::generic_robots (same export set)

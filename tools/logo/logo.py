@@ -8,9 +8,10 @@ curtains of a stage.
 The drawing and the logo are licensed under CC BY 4.0: see docs/_static/capybaras/LICENSE.txt.
 It writes these files. Run it after changing the drawing or the curtains:
 
-    docs/images/logo.png        512 x 512: the icon of the Linux desktops, and the lid of tools/coffee_cup
+    docs/images/logo.png        512 x 512: the lid of tools/coffee_cup
     docs/images/logo_small.png  192 x 192, closer to the face, for small sizes: the web page
-    apps/macos/mujoco_stage.icns   the icon of the editor on macOS
+    apps/macos/mujoco_stage.icns   the icon of the editor on macOS, which is square
+    apps/linux/mujoco_stage.png    512 x 512: that of the Linux desktops, with a smaller margin
     resources/logo_192.rgba     the pixels that CMakeLists.txt embeds in the library (rows from top to bottom, 4 bytes per pixel)
     resources/logo_96.rgba      those of the small one
 
@@ -53,7 +54,7 @@ def paint(image, color, mask):
     image.alpha_composite(layer)
 
 
-def logo(drawing, center, size, curtain, valance, folds):
+def stage(drawing, center, size, curtain, valance, folds):
     """The square of the drawing with that center and size, between two curtains of that width, under a valance of that height."""
     (cx, cy), half = center, size//2
     image = Image.new('RGBA', (N, N), LIGHT)
@@ -69,7 +70,12 @@ def logo(drawing, center, size, curtain, valance, folds):
             paint(image, RED if k % 2 else DARK_RED, shape('polygon', outline, fill=255))
     for k in range(6):
         paint(image, RED if k % 2 else DARK_RED, shape('ellipse', [(k*N/6 - 8, -valance), ((k + 1)*N/6 + 8, valance)], fill=255))
+    return image
 
+
+def logo(*options):
+    """The stage in a circle, with a golden border."""
+    image = stage(*options)
     circle = [(3, 3), (N - 3, N - 3)]
     paint(image, GOLD, shape('ellipse', circle, outline=255, width=72))
     image.putalpha(shape('ellipse', circle, fill=255))
@@ -82,16 +88,21 @@ def save(image, size, png, rgba, rgba_size):
         file.write(image.resize((rgba_size, rgba_size), Image.LANCZOS).tobytes())
 
 
-def save_icns(image, icns):
-    """The icons of macOS have a margin around them."""
+def square_icon(image, size):
+    """The stage in a square of that size with round corners, with a margin around it."""
+    image = image.copy()
+    image.putalpha(shape('rounded_rectangle', [(0, 0), (N - 0.5, N - 0.5)], fill=255, radius=2*230))
     icon = Image.new('RGBA', (N, N))
-    icon.paste(image.resize((864, 864), Image.LANCZOS), (80, 80))
-    icon.save(os.path.join(ROOT, icns))
+    icon.paste(image.resize((size, size), Image.LANCZOS), ((N - size)//2, (N - size)//2))
+    return icon
 
 
 if __name__ == '__main__':
     capybara = load(os.path.join(HERE, 'capybara.webp'))
     large = logo(capybara, (1062, 520), 1250, 222, 110, 3)
-    save_icns(large, 'apps/macos/mujoco_stage.icns')
+    square = stage(capybara, (1062, 490), 1080, 185, 100, 3)
+    # The icons of macOS have this size. It makes those with another shape smaller, on a gray square
+    square_icon(square, 824).save(os.path.join(ROOT, 'apps/macos/mujoco_stage.icns'))
+    square_icon(square, 928).resize((512, 512), Image.LANCZOS).save(os.path.join(ROOT, 'apps/linux/mujoco_stage.png'), optimize=True)
     save(large, 512, 'docs/images/logo.png', 'resources/logo_192.rgba', 192)
     save(logo(capybara, (1062, 480), 1010, 185, 85, 2), 192, 'docs/images/logo_small.png', 'resources/logo_96.rgba', 96)
