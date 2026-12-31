@@ -1686,6 +1686,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _scene_panel(frame);
     _properties_panel(frame);
     _joints_panel(frame);
+    _finish_joint_slider();
     _sensors_panel(frame);
     _visualization_panel(frame);
     _profiler_panel(frame);
@@ -5892,8 +5893,15 @@ void MujocoGui::_object_properties(const Frame& frame)
             body_row("Moves", m->jnt_bodyid[j]);
             if (has_single_dof(m, j) && qadr < static_cast<int>(s.qpos.size()) && dof < static_cast<int>(s.qvel.size()))
             {
-                row("Position", "%.4f %s", s.qpos[qadr], unit);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("Position (%s)", unit);
+                ImGui::SetItemTooltip("The exact one of the simulation (qpos): it needs no sensor.\nDrag its value to move the joint");
+                ImGui::TableNextColumn();
+                _joint_slider(m, j, s.qpos[qadr]);
                 row("Velocity", "%.4f %s/s", s.qvel[dof], unit);
+                ImGui::SetItemTooltip("The exact one of the simulation (qvel): it needs no sensor");
                 if (m->jnt_limited[j])
                     row("Limits", "[%.4f, %.4f] %s", m->jnt_range[2 * j], m->jnt_range[2 * j + 1], unit);
                 else
@@ -5919,6 +5927,7 @@ void MujocoGui::_object_properties(const Frame& frame)
                 ImGui::EndPopup();
             }
         }
+        _sensors_section(m, s, mjOBJ_JOINT, j);
     }
     else if (type == mjOBJ_SITE || type == mjOBJ_CAMERA || type == mjOBJ_LIGHT)
         _site_properties(frame, type, i);
@@ -6653,44 +6662,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
         return;
     }
 
-    // What its sensors measure
-    bool has_sensors = false;
-    for (int k = 0; k < m->nsensor; k++)
-    {
-        if (m->sensor_objtype[k] != mjOBJ_SITE || m->sensor_objid[k] != i
-            || m->sensor_adr[k] + m->sensor_dim[k] > static_cast<int>(s.sensordata.size()))
-            continue;
-        if (!has_sensors)
-            ImGui::SeparatorText("Sensors");
-        has_sensors = true;
-        ImGui::PushID(k);
-        // Named after the site: the end of the name is enough
-        std::string sensor = object_label(m, mjOBJ_SENSOR, k, "sensor");
-        if (name && sensor.rfind(std::string(name) + "_", 0) == 0)
-            sensor = sensor.substr(std::strlen(name) + 1);
-        std::replace(sensor.begin(), sensor.end(), '_', ' ');
-        sensor[0] = static_cast<char>(std::toupper(sensor[0]));
-        std::string values;
-        for (int d = 0; d < m->sensor_dim[k]; d++)
-        {
-            char value[32];
-            std::snprintf(value, sizeof(value), "%s%.3f", d > 0 ? "  " : "", s.sensordata[m->sensor_adr[k] + d]);
-            values += value;
-        }
-        if (m->sensor_type[k] == mjSENS_RANGEFINDER && m->sensor_dim[k] == 1 && s.sensordata[m->sensor_adr[k]] < 0)
-            values = "nothing in sight";
-        ImGui::TextDisabled("%s", sensor.c_str());
-        ImGui::SameLine(ImGui::GetFontSize() * 10.0f);
-        ImGui::TextUnformatted(values.c_str());
-        if (ImGui::BeginPopupContextItem("##plot"))
-        {
-            if (ImGui::MenuItem("Plot"))
-                add_plot(m, PlotSource::Kind::SENSOR, k);
-            ImGui::EndPopup();
-        }
-        ImGui::SetItemTooltip("Right click: plot it");
-        ImGui::PopID();
-    }
+    _sensors_section(m, s, mjOBJ_SITE, i);
 
     ImGui::SeparatorText("Shape");
     const int types[] = {mjGEOM_SPHERE, mjGEOM_CAPSULE, mjGEOM_CYLINDER, mjGEOM_ELLIPSOID, mjGEOM_BOX};
@@ -7941,15 +7913,112 @@ bool MujocoGui::_light_pose_fields(const int& id, const mjtNum p[3], const mjtNu
     return true;
 }
 
-void MujocoGui::_joints_panel(const Frame& frame)
+/**
+ * @brief _sensors_section lists the sensors of a site or a joint, with what they measure. A click on one selects it. Nothing if it has none.
+ */
+void MujocoGui::_sensors_section(const mjModel* m, const State& s, const int& type, const int& id)
 {
-    // A slider being dragged when the panel is closed, or the model changed: release its joint
-    if (joint_holding_ >= 0 && (!show_joints_ || joint_holding_ >= frame.m->njnt))
+    std::vector<int> sensors;
+    for (int k = 0; k < m->nsensor; k++)
+        if (m->sensor_objtype[k] == type && m->sensor_objid[k] == id
+            && m->sensor_adr[k] + m->sensor_dim[k] <= static_cast<int>(s.sensordata.size()))
+            sensors.push_back(k);
+    if (sensors.empty())
+        return;
+    ImGui::SeparatorText("Sensors");
+    ImGui::SetItemTooltip("Those that the model has on this %s, and what they measure now", type == mjOBJ_JOINT ? "joint" : "site");
+    if (!ImGui::BeginTable("##sensors", 2, ImGuiTableFlags_SizingStretchProp))
+        return;
+    const char* name = mj_id2name(m, type, id);
+    const std::string prefix = name ? std::string(name) + "_" : "";
+    for (const int& k : sensors)
+    {
+        ImGui::PushID(k);
+        // If it is named after the site or the joint, the end of the name is enough
+        std::string sensor = object_label(m, mjOBJ_SENSOR, k, "sensor");
+        if (!prefix.empty() && sensor.size() > prefix.size() && sensor.rfind(prefix, 0) == 0)
+        {
+            sensor = sensor.substr(prefix.size());
+            std::replace(sensor.begin(), sensor.end(), '_', ' ');
+            sensor[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(sensor[0])));
+        }
+        std::string values;
+        for (int d = 0; d < m->sensor_dim[k]; d++)
+        {
+            char value[32];
+            std::snprintf(value, sizeof(value), "%s%.3f", d > 0 ? "  " : "", s.sensordata[m->sensor_adr[k] + d]);
+            values += value;
+        }
+        if (m->sensor_type[k] == mjSENS_RANGEFINDER && m->sensor_dim[k] == 1 && s.sensordata[m->sensor_adr[k]] < 0)
+            values = "nothing in sight";
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        if (ImGui::TextLink(sensor.c_str()))
+        {
+            _select(m, mjOBJ_SENSOR, k);
+            reveal_selection_ = true;
+        }
+        ImGui::SetItemTooltip("%s\nClick: select it", object_label(m, mjOBJ_SENSOR, k, "sensor").c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(values.c_str());
+        if (ImGui::BeginPopupContextItem("##plot"))
+        {
+            if (ImGui::MenuItem("Plot"))
+                add_plot(m, PlotSource::Kind::SENSOR, k);
+            ImGui::EndPopup();
+        }
+        ImGui::SetItemTooltip("What the sensor measures\nRight click: plot it");
+        ImGui::PopID();
+    }
+    ImGui::EndTable();
+}
+
+/**
+ * @brief _joint_slider is the slider of a hinge or slide joint, within its limits, which moves it as set_joint_positions() does. It is in the Joints
+ *        panel, and in the Properties one: both can show the same joint. See _finish_joint_slider().
+ */
+void MujocoGui::_joint_slider(const mjModel* m, const int& j, const mjtNum& q)
+{
+    const bool hinge = m->jnt_type[j] == mjJNT_HINGE;
+    const char* unit = hinge ? "rad" : "m";
+    const mjtNum low = m->jnt_range[2 * j], high = m->jnt_range[2 * j + 1];
+    const bool limited = m->jnt_limited[j] && high > low;
+    mjtNum value = q;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const bool changed = limited ? ImGui::SliderScalar("##position", ImGuiDataType_Double, &value, &low, &high, "%.3f", ImGuiSliderFlags_NoRoundToFormat)
+                                 : ImGui::DragScalar("##position", ImGuiDataType_Double, &value, hinge ? 0.005f : 0.001f, nullptr, nullptr, "%.3f",
+                                                     ImGuiSliderFlags_NoRoundToFormat);
+    if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
+    {
+        if (limited)
+            ImGui::SetTooltip("%.4f %s, limits [%.4f, %.4f]\nDrag, or double-click to type a value", q, unit, low, high);
+        else
+            ImGui::SetTooltip("%.4f %s (no limits)\nDrag, or double-click to type a value", q, unit);
+    }
+    if (changed)
+    {
+        joint_.moved = true;
+        joint_.joint = j;
+        joint_.value = value;
+        joint_holding_ = j;
+    }
+    joint_dragged_ = joint_dragged_ || (joint_holding_ == j && ImGui::IsItemActive());
+}
+
+/**
+ * @brief _finish_joint_slider releases the joint when its slider is not dragged any more, or not drawn, e.g., if its panel was closed.
+ */
+void MujocoGui::_finish_joint_slider()
+{
+    if (!std::exchange(joint_dragged_, false) && joint_holding_ >= 0)
     {
         joint_.end = true;
-        joint_.joint = joint_holding_;
-        joint_holding_ = -1;
+        joint_.joint = std::exchange(joint_holding_, -1);
     }
+}
+
+void MujocoGui::_joints_panel(const Frame& frame)
+{
     if (!show_joints_)
         return;
     if (ImGui::Begin("Joints", &show_joints_))
@@ -7960,7 +8029,6 @@ void MujocoGui::_joints_panel(const Frame& frame)
                                       | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
         // Free and ball joints are not listed: see the pose of their body
         const std::vector<Robot> robots = joints_by_robot(m);
-        bool holding_drawn = false;
         if (robots.empty())
             ImGui::TextDisabled("The model has no hinge or slide joints.");
         else if (ImGui::BeginTable("##joints", 3, flags))
@@ -7981,13 +8049,11 @@ void MujocoGui::_joints_panel(const Frame& frame)
                                          "%s (%zu)", label.c_str(), joints);
             };
             auto joint_row = [&](const int& j) {
-                const int type = m->jnt_type[j];
                 const int qadr = m->jnt_qposadr[j];
                 const int vadr = m->jnt_dofadr[j];
                 if (qadr >= static_cast<int>(s.qpos.size()) || vadr >= static_cast<int>(s.qvel.size()))
                     return;
                 const double q = s.qpos[qadr];
-                const char* unit = type == mjJNT_HINGE ? "rad" : "m";
 
                 ImGui::PushID(j);
                 ImGui::TableNextRow();
@@ -8008,43 +8074,7 @@ void MujocoGui::_joints_panel(const Frame& frame)
                 ImGui::SetItemTooltip("Right click: plot it");
                 ImGui::TableNextColumn();
 
-                // The slider of the joint (within its limits): moves it (as set_joint_positions())
-                mjtNum value = q;
-                bool changed;
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                const bool limited = m->jnt_limited[j] && m->jnt_range[2 * j + 1] > m->jnt_range[2 * j];
-                if (limited)
-                {
-                    const mjtNum low = m->jnt_range[2 * j], high = m->jnt_range[2 * j + 1];
-                    changed = ImGui::SliderScalar("##position", ImGuiDataType_Double, &value, &low, &high, "%.3f",
-                                                  ImGuiSliderFlags_NoRoundToFormat);
-                    if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
-                        ImGui::SetTooltip("%.4f %s, limits [%.4f, %.4f]\nDrag, or double-click to type a value",
-                                          q, unit, low, high);
-                }
-                else
-                {
-                    changed = ImGui::DragScalar("##position", ImGuiDataType_Double, &value,
-                                                type == mjJNT_HINGE ? 0.005f : 0.001f, nullptr, nullptr, "%.3f",
-                                                ImGuiSliderFlags_NoRoundToFormat);
-                    if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
-                        ImGui::SetTooltip("%.4f %s (no limits)\nDrag, or double-click to type a value", q, unit);
-                }
-                if (changed)
-                {
-                    joint_.moved = true;
-                    joint_.joint = j;
-                    joint_.value = value;
-                    joint_holding_ = j;
-                }
-                if (joint_holding_ == j && !ImGui::IsItemActive())
-                {
-                    joint_.end = true;
-                    joint_.joint = j;
-                    joint_holding_ = -1;
-                }
-                if (joint_holding_ == j)
-                    holding_drawn = true;
+                _joint_slider(m, j, q);
                 ImGui::TableNextColumn();
                 ImGui::Text("%.3f", s.qvel[vadr]);
                 ImGui::PopID();
@@ -8082,14 +8112,6 @@ void MujocoGui::_joints_panel(const Frame& frame)
             }
             ImGui::PopStyleVar();
             ImGui::EndTable();
-        }
-
-        // The joint of a slider being dragged is hidden (its robot or limb was closed): release it
-        if (joint_holding_ >= 0 && !holding_drawn)
-        {
-            joint_.end = true;
-            joint_.joint = joint_holding_;
-            joint_holding_ = -1;
         }
     }
     ImGui::End();

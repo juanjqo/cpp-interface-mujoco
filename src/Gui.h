@@ -441,7 +441,7 @@ public:
     };
 
     /**
-     * @brief The position given to a joint with its slider (Joints panel) in the last frame. While
+     * @brief The position given to a joint with its slider (Joints and Properties panels) in the last frame. While
      *        the slider is dragged, the joint is held at that position.
      */
     struct JointInput
@@ -811,6 +811,7 @@ private:
     // The joint sliders of the Joints panel
     JointInput joint_;
     int joint_holding_ = -1;  // the joint held by its slider (-1: none)
+    bool joint_dragged_ = false;  // that slider is being dragged, in this frame
     // The harness edited in the Properties panel
     HarnessInput harness_;
 
@@ -1111,6 +1112,9 @@ private:
     void _selection_mark(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _object_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _joints_panel(const Frame& frame);
+    void _joint_slider(const mjModel* m, const int& j, const mjtNum& q);
+    void _finish_joint_slider();
+    void _sensors_section(const mjModel* m, const State& s, const int& type, const int& id);
     void _sensors_panel(const Frame& frame);
     void _visualization_panel(const Frame& frame);
     void _update_profiler(const State& state);

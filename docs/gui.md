@@ -331,9 +331,13 @@ If the program adds [smoke](visualization.md#smoke-and-sparks), **Visualization 
 For exact values, the **Pose** fields of the Properties panel set the position (m) and the rotation of those bodies,
 as in Blender, CoppeliaSim and Omniverse: drag a value, or double-click it to type one. The rotation is shown as Euler
 XYZ angles in degrees (about the world X, then Y, then Z axes: roll, pitch and yaw, as Blender's and Omniverse's
-default) or as a quaternion. The **Joints** panel has a slider per hinge and slide joint, within its limits: it moves
+default) or as a quaternion. The **Joints** panel has a slider per hinge and slide joint, within its limits, which is also in
+the **Properties** of the joint: click it in the Scene panel. It moves
 the joint as `set_joint_positions()` does, holds it there while dragged, and then its actuator (and the program) move
 it again.
+
+The Properties of a joint also list its sensors, as those of a site, with what they measure: click one to select it, or right-click its values
+to plot them. The position and the velocity above them are those of the simulation, and need no sensor.
 
 ## Layers
 
@@ -396,7 +400,7 @@ window does the same as the function in each frame.
 | Gizmo and Pose fields: fixed bodies | `set_initial_pose()` |
 | Pose and values of a site, a camera or a light | `set_site_properties()`, `set_camera_properties()`, `set_light_properties()`, `set_light_intensity()` |
 | Ctrl + drag while the simulation runs | `set_external_wrench()`, with the force that you compute, expressed in the body frame |
-| Joints panel | `set_joint_positions()` |
+| Joints panel, position of a joint in Properties | `set_joint_positions()` |
 | Physics panel, only in an editor | `set_integrator()`, `set_timestep()` |
 | Harness | `set_harness()` |
 | Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
