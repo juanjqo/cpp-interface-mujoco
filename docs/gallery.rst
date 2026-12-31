@@ -59,6 +59,12 @@ They are built with the library, in ``build/examples``. These are some of them: 
 
       An arm draws roses with a marker on a disc that turns.
 
+   .. grid-item-card:: slicing
+      :img-top: _static/slicing.jpg
+      :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/slicing.cpp
+
+      An arm cuts a watermelon in slices, and each one is another object.
+
    .. grid-item-card:: free_flying_robot
       :img-top: _static/free_flying_robot.jpg
       :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/free_flying_robot.cpp

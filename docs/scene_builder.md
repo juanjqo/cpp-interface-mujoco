@@ -268,6 +268,36 @@ scene.set_body("crate", BODY::KINEMATIC);                   // in edit_scene(), 
 - To move or change a site, a camera or a light of a loaded scene, `sim.set_site_properties()`, `sim.set_camera_properties()` and
   `sim.set_light_properties()` are faster: they do not recompile it.
 
+## Cutting an object
+
+![An arm cuts a watermelon in slices with a knife](_static/slicing.jpg)
+
+`cut_object()` divides an object of the loaded scene with a plane, as a knife or a saw, also while the simulation runs:
+
+```cpp
+// The plane that a blade has as the x and y axes of its pose: its normal n, and the distance to the origin along it
+const DQ x = sim.get_site_pose("blade");
+const DQ n = rotation(x)*k_*conj(rotation(x));
+const std::string slice = sim.cut_object("bread", n + E_*dot(translation(x), n));  // "bread_2"
+sim.cut_object("melon", i_ + E_*0.5, {0.9, 0.2, 0.2, 1});                          // the plane x = 0.5 m, and the color of the inside
+```
+
+- The part to which the normal points is a new object, whose name it returns, and which is free also if the object is fixed. The rest keeps
+  the name. Both can be cut again.
+- They share the mass by their volumes, and go on with the velocity that they had. They also keep the material, the layer, and what the
+  [pens](visualization.md#pens) drew on them.
+- It returns an empty string if the plane does not cross the object, or only takes a crumb, too small to be simulated.
+- **What can be cut:** the bodies without joints, made of boxes, spheres, capsules, cylinders, ellipsoids and meshes, one or several, as those
+  of `add_asset()`. Not the robots, the floor, the terrains nor the SDF.
+- **The contacts** of each piece are those of its convex hull, as with any mesh: half a cup collides as if it were full.
+- **There is no force** when it cuts: call it when the blade has crossed the object. The blade must not collide with it (`set_collisions()`).
+- `reset_simulation()` makes the object whole again and removes the pieces. `save_model()` saves them, as meshes in the XML file, that the
+  `simulate` of MuJoCo also opens.
+- A [recording](simulation.md#record-and-replay-a-simulation) goes on after a cut. Each one adds the model to the file again.
+- As an edit, it recompiles the scene: some tens of milliseconds in a simple scene. Call it from the main thread.
+
+The example [`slicing`](examples.md) cuts a watermelon in slices with an arm.
+
 ## Editing a scene while it runs
 
 `edit_scene()` edits the loaded scene with the same methods, also while the simulation runs in real time. The state is

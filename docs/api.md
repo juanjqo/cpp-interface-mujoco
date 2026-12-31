@@ -8,6 +8,7 @@ The documentation of each class and method, with all its details, is at
 | `Simulator(rendering, title, width, height)` | All arguments are optional (default: a 1280x920 window titled with the model name and the version of the library) |
 | `load_model(xml)` | Load an MJCF file and open the viewer window (unless headless). Can be called again to switch models |
 | `load_model(model)` | Same, from a `Model` held in memory (e.g., `GenericQuadrupedRobot::description().model` or `SceneBuilder::build()`) |
+| `cut_object(name, plane)` / `cut_object(name, plane, inside_rgba)` | [Cut an object](scene_builder.md#cutting-an-object) in two with a plane, also while the simulation runs. It returns the name of the new piece |
 | `edit_scene(edit)` | Edit the loaded scene with a `SceneBuilder` (add/remove objects, lights, sites, robots), also while it runs; the state is kept |
 | `save_model(file)` | Save the loaded scene, with its changes, in an MJCF file, and its meshes and textures next to it (see [Editor](gui.md#editor)) |
 | `open_file(file)` | In an editor, open a model or a recording as **File > Open** does: it asks before it loses changes that are not saved |
@@ -132,7 +133,7 @@ The documentation of each class and method, with all its details, is at
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show or hide the [GUI](gui.md) of the viewer (shown by default) / whether it is shown / (static) always `true`, kept for older programs |
 | `set_editor_enabled(flag)` / `is_editor_enabled()` | Make the GUI an [editor](gui.md#editor) of models, as `mujoco_stage_editor` (off by default) / whether it is one |
 | `set_panel_visible(panel, flag)` / `is_panel_visible(panel)` / `reset_panels()` | Show or hide a panel of the GUI / whether it is shown / put them in their places |
-| `set_large_tools_enabled(flag)` / `is_large_tools_enabled()` | Make the buttons of the [Tools bar](gui.md#the-bars-of-the-3d-view) large (by default, only in an editor) / whether they are |
+| `set_large_tools_enabled(flag)` / `is_large_tools_enabled()` | Make the buttons of the [Tools bar](gui.md#the-bars-of-the-3d-view) large (by default, they are small) / whether they are |
 | `show_assistant_message(text, type)` / `show_assistant_message(text, type, cappy)` | Make [Cappy](gui.md#cappy-the-assistant), the assistant of the GUI, say something / with the capybara that you choose. It is also in the Messages panel |
 | `show_assistant_tip()` / `close_assistant_tip()` / `get_assistant_tip()` | Ask Cappy for a tip / close it / what it says now |
 | `log_message(text, type)` / `get_messages()` / `clear_messages()` | Write a message in the Messages panel of the GUI / those of the program, the window and MuJoCo (see [Messages](gui.md#messages)) / forget them |

@@ -111,6 +111,9 @@ set(TESTS
     flames_in_window
     lasers
     pens
+    cut_objects
+    cut_objects_in_recordings
+    cut_shapes
     arrows
     texts
     measurements

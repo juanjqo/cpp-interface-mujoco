@@ -43,7 +43,7 @@ model, and the version and the author of the library (a click opens About), as f
 
 They do not add objects: the **Add** menu does.
 
-The buttons of the **Tools** bar are large in the editor, and as small as the others in your own programs. **View > Large tools** changes it, as well as:
+The buttons of the **Tools** bar are as small as the others. **View > Large tools** makes them larger, as well as:
 
 ```cpp
 sim.set_large_tools_enabled(true);   // also before load_model()

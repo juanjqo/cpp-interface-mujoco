@@ -38,6 +38,7 @@ set(ROBOT_EXAMPLES
     candles
     laser_cutting
     marker
+    slicing
     realistic_images
     gui
 )

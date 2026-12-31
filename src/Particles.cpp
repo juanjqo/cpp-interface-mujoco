@@ -833,6 +833,14 @@ std::map<std::string, InkDrawing::News> Particles::take_drawing_news()
     return all;
 }
 
+void Particles::cut_drawn_body(const std::string& name, const std::string& piece, const std::array<double, 3>& normal,
+                               const double& distance, const std::array<double, 3>& position)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& [pen, drawing] : drawings_)
+        drawing.cut_body(name, piece, normal, distance, position);
+}
+
 void Particles::update_drawn_bodies(const std::function<int(const std::string&)>& id_of)
 {
     std::lock_guard<std::mutex> lock(mutex_);

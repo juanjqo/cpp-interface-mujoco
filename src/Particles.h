@@ -320,6 +320,8 @@ public:
     void follow_drawings(const bool& flag);  // for take_news() of all of them, also those that are added later
     std::map<std::string, InkDrawing::News> take_drawing_news();  // of those that have some
     /// The bodies have other ids, or were removed: see InkDrawing::update_bodies()
+    void cut_drawn_body(const std::string& name, const std::string& piece, const std::array<double, 3>& normal, const double& distance,
+                        const std::array<double, 3>& position);  // see InkDrawing::cut_body()
     void update_drawn_bodies(const std::function<int(const std::string&)>& id_of);
     // The arrows: from any thread
     bool add_arrow(const std::string& name, const Arrow& arrow);           // false if the name is used

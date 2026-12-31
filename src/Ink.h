@@ -62,6 +62,10 @@ public:
     void clear();
     /// Gives each body its id from the name that it had (-1: it was removed, with its strokes)
     void update_bodies(const std::function<int(const std::string&)>& id_of);
+    /// A plane cut a body: what is in front of it, where the normal points, is now on another one, which is at that position of the first
+    /// one, with the same axes. update_bodies() gives it its id.
+    void cut_body(const std::string& name, const std::string& piece, const std::array<double, 3>& normal, const double& distance,
+                  const std::array<double, 3>& position);
 
     bool is_touching() const { return last_.body >= 0; }
     const std::vector<Stroke>& strokes() const { return strokes_; }

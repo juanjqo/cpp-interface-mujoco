@@ -140,7 +140,8 @@ forgot to read, with the same functions as in a simulation.
 - **If the disk is too slow**, a simulation in real time does not wait: after about 10 s of delay, steps are left out, and the **Messages**
   panel says how many. In stepped mode, the program waits, so that nothing is lost.
 - **`edit_scene()`, `set_timestep()` and `load_model()` end the recording**, with a warning. What was recorded until then can be
-  replayed, also if the program crashes.
+  replayed, also if the program crashes. [`cut_object()`](scene_builder.md#cutting-an-object) does not end it: the replay changes the scene at
+  that instant, in the main thread, so call `should_close_window()` in its loop. The versions before 2.34.0 cannot replay a file with cuts.
 - After a jump, the plots and the trails show the last 10 s before that instant.
 - After `end_replay()`, the wrenches of `set_external_wrench()` are not applied any more: give them again.
 - The exact values need the same version of MuJoCo. With another one, the replay is similar.

@@ -12,6 +12,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <mujoco_stage/SceneBuilder.h>
 #include "mujoco/mujoco.h"
 #include "BodyLayers.h"
+#include "CutMesh.h"
 #include <array>
 #include <filesystem>
 #include <functional>
@@ -201,6 +202,54 @@ public:
     ObjectValues object_values(const std::string& name) const;
     void set_object_values(const std::string& name, const ObjectValues& values);
     static void set_inertia(const mjsBody& from, mjsBody* to);
+
+    // A geometry as it is written, to copy it
+    struct GeomValues
+    {
+        mjsGeom values;  // except its texts
+        std::string name, material, mesh;
+        std::vector<double> userdata;
+    };
+    static GeomValues geom_values(const mjsGeom* geom);
+    static void set_geom_values(const GeomValues& saved, mjsGeom* geom);  // except its name
+    // An object before its first cut, for restore_object()
+    struct WholeObject
+    {
+        std::vector<GeomValues> geoms;
+        mjsBody inertia;
+    };
+    // What a plane does to each geometry of an object. The plane is in the frame of its body
+    struct ObjectCut
+    {
+        struct Part
+        {
+            CutMesh mesh;  // before the cut
+            CutPieces pieces;
+            bool is_cut = false;  // otherwise it is all at one side
+        };
+        Eigen::Vector3d normal;
+        double distance;
+        std::vector<Part> parts;
+    };
+    // Without a value, if the plane does not cross it, or takes a part too small for MuJoCo. It throws if it cannot be cut
+    static std::optional<ObjectCut> prepare_cut(const mjModel* m, const std::string& name, const Eigen::Vector3d& normal,
+                                                const double& distance, const std::string& function_name);
+    // Cuts an object of the scene, compiled into m. The part in front of the plane is a new FREE object, and the other one keeps the name.
+    // inside: the color of the section, or that of the object. whole gets how it was, if it is given. Returns the name of the new object
+    std::string cut_object(const std::string& name, const ObjectCut& cut, const mjModel* m,
+                           const std::optional<Eigen::Vector4d>& inside, WholeObject* whole);
+    void restore_object(const std::string& name, const WholeObject& whole);
+    static constexpr const char* cut_mesh_suffix_ = "_cut_";
+    void remove_cut_meshes(const std::set<std::string>& names);
+    // The new objects of cut_object(), by their name: edit_scene() puts them where the part was, with its velocity
+    struct CutPiece
+    {
+        std::string from;
+        Eigen::Vector3d position;        // in the frame of that object
+        Eigen::Vector3d normal;
+        double distance;
+    };
+    std::map<std::string, CutPiece> cut_pieces_;
 
     // Adds the site of a sensor to the body parent_body (or the world), checking that its name, and
     // the names of its sensors (name + each suffix), are free

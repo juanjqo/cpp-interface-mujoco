@@ -6838,17 +6838,15 @@ static void gui_api()
         mi.set_editor_enabled(true);
         CHECK(!mi.get_view_option(option));
     }
-    // The tools are large in an editor, unless the program chooses
-    mi.set_editor_enabled(false);
-    CHECK(!mi.is_large_tools_enabled());
-    mi.set_editor_enabled(true);
-    CHECK(mi.is_large_tools_enabled());
-    mi.set_large_tools_enabled(false);
-    mi.set_editor_enabled(true);
+    // The tools are small, also in an editor, unless the program chooses
     CHECK(!mi.is_large_tools_enabled());
     mi.set_large_tools_enabled(true);
     mi.set_editor_enabled(false);
+    mi.set_editor_enabled(true);
     CHECK(mi.is_large_tools_enabled());
+    mi.set_large_tools_enabled(false);
+    CHECK(!mi.is_large_tools_enabled());
+    mi.set_editor_enabled(false);
     // The axes of the sites are drawn in a program, and not in an editor, which keeps what is chosen with other models
     using FRAMES = Simulator::VIEW_FRAMES;
     {
@@ -8263,6 +8261,318 @@ static void lasers()
     CHECK(b[1] > a[1] + 50);
     mi.set_particles_in_cameras(false);
     CHECK(same_colors(image(), clean));
+}
+
+static void cut_objects()
+{
+    const TestDirectory folder("mujoco_stage_test_cut_objects");
+    using BODY = SceneBuilder::BODY;
+    auto plane = [](const DQ& n, const DQ& point) { return n + E_*DQ(static_cast<double>(vec4(n).dot(vec4(point)))); };
+    // The bodies of the scene, as MuJoCo reads its file
+    struct Body { double mass; Eigen::Vector3d pos, center, size; int geoms, joints; };
+    auto saved = [&folder](Simulator& mi) {
+        const std::string file = (folder.path / "scene.xml").string();
+        mi.save_model(file);
+        char error[1000] = "";
+        mjModel* m = mj_loadXML(file.c_str(), nullptr, error, sizeof(error));
+        if (!m)
+            throw std::runtime_error(error);
+        std::map<std::string, Body> bodies;
+        for (int i = 1; i < m->nbody; i++)
+        {
+            const mjtNum *p = m->body_pos + 3*i, *c = m->body_ipos + 3*i, *size = m->geom_size + 3*m->body_geomadr[i];
+            bodies[mj_id2name(m, mjOBJ_BODY, i)] = {m->body_mass[i], {p[0], p[1], p[2]}, {c[0], c[1], c[2]}, {size[0], size[1], size[2]},
+                                                    m->body_geomnum[i], m->body_jntnum[i]};
+        }
+        mj_deleteModel(m);
+        return bodies;
+    };
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.cut_object("box", plane(k_, DQ(0))));  // no model
+    SceneBuilder scene("cuts");
+    scene.add_floor("floor");
+    scene.add_box("box", 1 + 0.5*E_*(1.0*k_), {0.2, 0.1, 0.1}, BODY::FREE, {0.9, 0.5, 0.1, 1}, 2.0);
+    scene.add_box("table", 1 + 0.5*E_*(2.0*i_ + 0.5*k_), {0.2, 0.2, 0.1}, BODY::FIXED, {0.5, 0.5, 0.5, 1});
+    scene.add_robot(GenericManipulatorRobot::description(), "arm_", 1 + 0.5*E_*(-3.0*i_));
+    mi.load_model(scene.build());
+    const std::map<std::string, Body> before = saved(mi);
+
+    CHECK_THROWS(std::invalid_argument, mi.cut_object("unknown", plane(k_, DQ(0))));
+    CHECK_THROWS(std::invalid_argument, mi.cut_object("floor", plane(k_, DQ(0))));
+    CHECK_THROWS(std::invalid_argument, mi.cut_object("box", 2*k_ + E_*0.1));
+    CHECK_THROWS(std::invalid_argument, mi.cut_object("box", plane(k_, 1.0*k_), {0, 0, 0, 2}));
+    CHECK_THROWS(std::invalid_argument, mi.cut_object("arm_link_1", plane(k_, DQ(0))));
+    CHECK(mi.cut_object("box", plane(k_, 1.2*k_)).empty() && mi.cut_object("box", plane(k_, 0.9*k_)).empty());  // it only touches a face
+    CHECK(saved(mi).size() == before.size());
+
+    // A quarter of the box, while it flies and turns
+    mi.set_base_twist("box", (0.3*i_ + 2.0*k_) + E_*(0.5*i_ - 0.2*j_ + 1.0*k_), Simulator::REFERENCE_FRAME::WORLD_FRAME);
+    for (int k = 0; k < 100; k++)
+        mi.trigger_next_simulation_step();
+    const DQ x = mi.get_body_pose("box");
+    const DQ r = rotation(x), n = r*i_*conj(r);
+    const DQ twist = mi.get_base_twist("box", Simulator::REFERENCE_FRAME::WORLD_FRAME);
+    const double time = mi.get_simulation_time();
+    CHECK(mi.cut_object("box", plane(n, translation(x) + 0.1*n), {1, 1, 1, 1}) == "box_2");
+    CHECK(mi.get_simulation_time() == time && error_of(mi.get_body_pose("box") - x) < 0.01);  // up to a step
+    CHECK(error_of(mi.get_body_pose("box_2") - mi.get_body_pose("box")*(1 + 0.5*E_*(0.15*i_))) < 1e-6);
+    // Both go on as one: the twist in the world is the same
+    CHECK(error_of(mi.get_base_twist("box", Simulator::REFERENCE_FRAME::WORLD_FRAME) - twist) < 1e-9);
+    CHECK(error_of(mi.get_base_twist("box_2", Simulator::REFERENCE_FRAME::WORLD_FRAME) - twist) < 1e-6);
+    CHECK(mi.cut_object("box_2", plane(n, translation(x) + 0.05*n)).empty());  // that is in the other one
+    std::map<std::string, Body> now = saved(mi);
+    CHECK(now.size() == before.size() + 1 && std::abs(now["box"].mass - 1.5) < 1e-5 && std::abs(now["box_2"].mass - 0.5) < 1e-5);
+    CHECK(now["box"].geoms == 2 && now["box_2"].geoms == 2 && now["box_2"].joints == 1);  // with the section, in its own color
+    CHECK((now["box"].center - Eigen::Vector3d(-0.05, 0, 0)).norm() < 1e-5 && now["box_2"].center.norm() < 1e-5);
+    CHECK((now["box_2"].pos - Eigen::Vector3d(0.15, 0, 1)).norm() < 1e-6);  // where it was when the simulation started
+    CHECK((now["box_2"].size - Eigen::Vector3d(0.05, 0.1, 0.1)).cwiseAbs().maxCoeff() < 1e-5
+          || std::abs(now["box_2"].size.sum() - 0.25) < 1e-5);  // MuJoCo can turn its axes
+
+    // Slices of slices, and of a fixed object, which stays there
+    CHECK(mi.cut_object("box_2", plane(n, translation(x) + 0.15*n)) == "box_3");
+    CHECK(mi.cut_object("box", plane(n, translation(x))) == "box_4");
+    CHECK(mi.cut_object("table", plane(i_, 1.95*i_)) == "table_2");
+    now = saved(mi);
+    CHECK(std::abs(now["box"].mass + now["box_2"].mass + now["box_3"].mass + now["box_4"].mass - 2) < 1e-4);
+    CHECK(now["table"].joints == 0 && now["table_2"].joints == 1 && std::abs(now["table_2"].mass/now["table"].mass - 5.0/3) < 1e-4);
+    for (int k = 0; k < 1500; k++)
+        mi.trigger_next_simulation_step();
+    CHECK(translation(mi.get_body_pose("table_2")).q(3) < 0.2 && error_of(mi.get_body_pose("table") - (1 + 0.5*E_*(2.0*i_ + 0.5*k_))) < 1e-9);
+    for (const std::string piece : {"box", "box_2", "box_3", "box_4", "table_2"})
+        CHECK(translation(mi.get_body_pose(piece)).q(3) > 0.02);  // on the floor
+
+    // What the edits do to the pieces does not matter: the reset makes them whole again
+    mi.edit_scene([](SceneBuilder& s) {
+        s.rename("box_2", "slice");
+        s.rename("box", "bread");
+        s.remove("box_3");
+    });
+    mi.reset_simulation();
+    now = saved(mi);
+    CHECK(now.size() == before.size() && now.count("bread") && !now.count("slice") && !now.count("table_2"));
+    CHECK(now["bread"].geoms == 1 && std::abs(now["bread"].mass - 2) < 1e-9 && now["bread"].center.norm() < 1e-9);
+    CHECK((now["bread"].size - Eigen::Vector3d(0.2, 0.1, 0.1)).norm() < 1e-9);  // a box, not a mesh
+    CHECK(mi.get_simulation_time() == 0 && error_of(mi.get_body_pose("bread") - (1 + 0.5*E_*(1.0*k_))) < 1e-9);
+    CHECK(error_of(mi.get_base_twist("bread")) < 1e-9);
+    // From another thread, the main one does it
+    CHECK(mi.cut_object("bread", plane(k_, 1.0*k_)) == "bread_2");
+    std::thread([&mi] { mi.reset_simulation(); }).join();
+    CHECK(saved(mi).count("bread_2") == 1);
+    mi.should_close_window();
+    CHECK(saved(mi).count("bread_2") == 0 && error_of(mi.get_body_pose("bread") - (1 + 0.5*E_*(1.0*k_))) < 1e-9);
+
+    // What a pen drew goes with each piece
+    mi.add_reference_frame("tip", 0.001, 0.0005, 0, false);
+    mi.add_pen("pen", "tip", TRAIL::REFERENCE_FRAME, {0, 0, 0, 1}, 0.005, 0.5);
+    for (int k = 0; k <= 100; k++)
+    {
+        mi.set_reference_frame_pose("tip", (1 + 0.5*E_*((2.0 - 0.1 + 0.002*k)*i_ + 0.7*k_))*i_);
+        mi.trigger_next_simulation_step();
+    }
+    CHECK(mi.get_pen_strokes("pen").size() == 1);
+    mi.set_pen_enabled("pen", false);
+    CHECK(mi.cut_object("table", plane(i_, 2.0*i_)) == "table_2");
+    const auto strokes = mi.get_pen_strokes("pen");
+    CHECK(strokes.size() == 2);
+    CHECK(error_of(strokes[0].back() - (2.0*i_ + 0.6*k_)) < 1e-3 && error_of(strokes[1].front() - (2.0*i_ + 0.6*k_)) < 1e-3);
+    mi.set_base_twist("table_2", E_*(1.0*i_));
+    for (int k = 0; k < 50; k++)
+        mi.trigger_next_simulation_step();
+    CHECK(mi.get_pen_strokes("pen")[1].front().q(1) > 2.05 && std::abs(mi.get_pen_strokes("pen")[0].back().q(1) - 2) < 1e-3);
+}
+
+// A recording goes on when an object is cut, and its replay has the pieces at the same instants
+static void cut_objects_in_recordings()
+{
+    const TestDirectory folder("mujoco_stage_test_cut_objects_in_recordings");
+    const std::string file = (folder.path / "cut.mjrec").string();
+    using BODY = SceneBuilder::BODY;
+    SceneBuilder scene("cuts");
+    scene.add_floor("floor");
+    scene.add_box("table", 1 + 0.5*E_*(0.1*k_), {0.3, 0.3, 0.1}, BODY::FIXED, {0.5, 0.5, 0.5, 1});
+    scene.add_box("bread", 1 + 0.5*E_*(0.26*k_), {0.2, 0.05, 0.05}, BODY::FREE, {0.9, 0.5, 0.1, 1}, 1.0);
+    scene.add_robot(GenericManipulatorRobot::description(), "arm_", 1 + 0.5*E_*(-1.0*i_));
+    Simulator mi(HEADLESS);
+    mi.load_model(scene.build());
+    mi.add_reference_frame("tip", 0.001, 0.0005, 0, false);
+    mi.add_pen("pen", "tip", TRAIL::REFERENCE_FRAME, {0, 0, 0, 1}, 0.005, 0.5);
+
+    using State = std::map<std::string, DQ>;
+    std::vector<State> states;
+    std::vector<std::size_t> strokes;
+    int steps = 0;
+    auto state = [&mi]() {
+        State now;
+        for (const std::string name : {"bread", "bread_2", "bread_3"})
+            try { now[name] = mi.get_body_pose(name); } catch (const std::exception&) {}
+        return now;
+    };
+    auto run = [&](const int& n) {
+        for (int k = 0; k < n; k++, steps++)
+        {
+            mi.set_reference_frame_pose("tip", (1 + 0.5*E_*((0.001*(steps % 200) - 0.1)*i_ + 0.4*k_))*i_);
+            mi.plot("steps", static_cast<double>(steps));
+            mi.trigger_next_simulation_step();
+            states.push_back(state());
+            strokes.push_back(mi.get_pen_strokes("pen").size());
+        }
+    };
+    mi.start_state_recording(file);
+    run(100);
+    CHECK(mi.cut_object("bread", i_ + E_*0.05, {1, 1, 1, 1}) == "bread_2");
+    mi.set_base_twist("bread_2", E_*(0.5*i_));
+    run(100);
+    CHECK(mi.cut_object("bread", i_ - E_*0.05) == "bread_3");
+    CHECK(mi.cut_object("bread_3", i_ + E_*0.0) == "bread_4");  // without a step in between
+    run(100);
+    mi.reset_simulation();
+    run(50);
+    CHECK(mi.is_state_recording());
+    CHECK(mi.cut_object("bread", i_ + E_*0.0) == "bread_2");  // no step has this one
+    mi.stop_state_recording();
+    CHECK(states[99].size() == 1 && states[100].size() == 2 && states[200].size() == 3 && states[300].size() == 1);
+
+    Simulator replay(HEADLESS);
+    replay.load_state_recording(file);
+    const double timestep = replay.get_replay_duration()/350;
+    CHECK(std::abs(replay.get_replay_duration() - 350*mi.get_timestep()) < 1e-9);
+    auto same = [&](const int& after) {
+        const State& expected = states[static_cast<std::size_t>(after - 1)];
+        for (const auto& [name, pose] : expected)
+            if (error_of(replay.get_body_pose(name) - pose) > 1e-9)
+                return false;
+        return replay.get_pen_strokes("pen").size() == strokes[static_cast<std::size_t>(after - 1)];
+    };
+    // At the instant of a cut, the replay already has the pieces, whose state is that after the cut
+    auto is_cut = [](const int& after) { return after == 100 || after == 200 || after == 300; };
+    auto has = [&](const std::string& name) {
+        try { replay.get_body_pose(name); return true; } catch (const std::exception&) { return false; }
+    };
+    for (int k = 1; k <= 350; k++)
+    {
+        replay.trigger_next_simulation_step();
+        CHECK(std::abs(replay.get_replay_time() - k*timestep) < 1e-9);
+        CHECK(is_cut(k) || same(k));
+        CHECK(has("bread_2") == (k >= 100 && k < 300) && has("bread_4") == (k >= 200 && k < 300));
+    }
+    for (const int& k : {250, 199, 200, 99, 101, 300, 299, 350, 1, 150})
+    {
+        replay.set_replay_time(k*timestep);
+        CHECK(is_cut(k) || same(k));
+        CHECK(has("bread_2") == (k >= 100 && k < 300) && has("bread_4") == (k >= 200 && k < 300));
+    }
+    // In real time, the main thread changes the scene, forwards and backwards
+    auto play = [&](const double& speed, const double& until) {
+        replay.set_replay_speed(speed);
+        replay.start_simulation();
+        for (int k = 0; k < 500 && std::abs(replay.get_replay_time() - until) > 1e-9; k++)
+        {
+            replay.should_close_window();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        replay.stop_simulation();
+        return std::abs(replay.get_replay_time() - until) < 1e-9;
+    };
+    replay.reset_simulation();
+    CHECK(replay.get_replay_time() == 0 && !has("bread_2"));
+    CHECK(play(4, replay.get_replay_duration()) && same(350));
+    CHECK(play(-4, 0) && !has("bread_2"));
+    // From another thread, it waits for the main one
+    std::thread([&] { replay.set_replay_time(150*timestep); }).join();
+    CHECK(!has("bread_2"));
+    replay.should_close_window();
+    CHECK(has("bread_2") && same(150));
+    // The simulation goes on from there, and the scene can be edited
+    replay.end_replay();
+    replay.trigger_next_simulation_step();
+    CHECK(error_of(replay.get_body_pose("bread_2") - states[150].at("bread_2")) < 1e-9);
+    replay.edit_scene([](SceneBuilder& s) { s.remove("bread_2"); });
+
+    // The signals have a column for each piece, which is empty while there is none
+    const std::string csv = (folder.path / "cut.csv").string();
+    Simulator::RecordedSignals signals;
+    signals.bodies = {"bread", "bread_2"};
+    signals.plots = {"steps"};
+    Simulator::export_state_recording(file, csv, signals);
+    std::ifstream in(csv);
+    std::string line;
+    std::getline(in, line);
+    CHECK(line.find("\"bread_2.x\"") != std::string::npos);
+    int rows = 0, with_piece = 0;
+    for (; std::getline(in, line); rows++)
+    {
+        CHECK(std::count(line.begin(), line.end(), ',') == 15);
+        with_piece += line.find(",,,,,,,") == std::string::npos ? 1 : 0;
+        CHECK(std::stod(line.substr(line.rfind(',') + 1)) == rows);
+    }
+    CHECK(rows == 350 && with_piece == 200);
+    signals.bodies = {"bread_9"};
+    CHECK_THROWS(std::invalid_argument, Simulator::export_state_recording(file, csv, signals));
+}
+
+// Every shape, by planes in any direction, also several times: the pieces have the mass and the center of mass of the object
+static void cut_shapes()
+{
+    const TestDirectory folder("mujoco_stage_test_cut_shapes");
+    // A block with the shape of a U, whose section can have two parts, and a torus, whose section can have a hole
+    const std::string file = (folder.path / "shapes.xml").string();
+    std::ofstream(file) << R"(<mujoco><option gravity="0 0 0"/><asset>
+      <mesh name="u" inertia="exact" vertex="0 0 0  3 0 0  3 3 0  2 3 0  2 1 0  1 1 0  1 3 0  0 3 0  0 0 1  3 0 1  3 3 1  2 3 1  2 1 1  1 1 1  1 3 1  0 3 1"
+            face="0 5 1  1 5 4  1 4 2  2 4 3  0 7 5  5 7 6  8 9 13  9 12 13  9 10 12  10 11 12  8 13 15  13 14 15
+                  0 1 9 0 9 8  1 2 10 1 10 9  2 3 11 2 11 10  3 4 12 3 12 11  4 5 13 4 13 12  5 6 14 5 14 13  6 7 15 6 15 14  7 0 8 7 8 15"/>
+      <mesh name="torus" builtin="supertorus" params="24 0.4 1 1"/></asset><worldbody>
+      <body name="box"><freejoint/><geom type="box" size=".1 .2 .3" euler="20 30 0"/></body>
+      <body name="sphere" pos="10 0 0"><freejoint/><geom size=".2"/></body>
+      <body name="ellipsoid" pos="20 0 0"><freejoint/><geom type="ellipsoid" size=".1 .2 .3"/></body>
+      <body name="cylinder" pos="30 0 0"><freejoint/><geom type="cylinder" size=".1 .3" pos="0.1 0 0" mass="3"/></body>
+      <body name="capsule" pos="40 0 0"><freejoint/><geom type="capsule" fromto="0 0 0 0.3 0.4 0" size=".1"/></body>
+      <body name="u" pos="50 0 0"><freejoint/><geom type="mesh" mesh="u"/></body>
+      <body name="torus" pos="60 0 0"><freejoint/><geom type="mesh" mesh="torus"/></body>
+      <body name="several" pos="70 0 0"><freejoint/><geom name="several" type="box" size=".2 .2 .02"/>
+        <frame pos="0 0 .2" euler="0 90 0"><geom type="cylinder" size=".03 .15" rgba="1 0 0 1"/></frame><geom pos="0 0 -.3" size=".05"/></body>
+      <body name="plane"><geom type="plane" size="1 1 .1"/></body>
+      </worldbody></mujoco>)";
+    Simulator mi(HEADLESS);
+    mi.load_model(file);
+    CHECK_THROWS(std::invalid_argument, mi.cut_object("plane", k_));
+    std::mt19937 random(3);
+    std::uniform_real_distribution<double> number(-1, 1);
+    for (const std::string name : {"box", "sphere", "ellipsoid", "cylinder", "capsule", "u", "torus", "several"})
+    {
+        const DQ center = mi.get_center_of_mass(name);
+        std::vector<std::string> pieces = {name};
+        for (int k = 0; k < 8; k++)
+        {
+            const DQ n = normalize(number(random)*i_ + number(random)*j_ + number(random)*k_);
+            const DQ point = mi.get_center_of_mass(pieces[random() % pieces.size()]);
+            const std::string from = pieces[random() % pieces.size()];
+            if (const std::string piece = mi.cut_object(from, n + E_*DQ(static_cast<double>(vec4(n).dot(vec4(point))))); !piece.empty())
+                pieces.push_back(piece);
+        }
+        CHECK(pieces.size() >= 4);
+        const std::string saved = (folder.path / "saved.xml").string();
+        mi.save_model(saved);
+        char error[1000] = "";
+        mjModel* m = mj_loadXML(saved.c_str(), nullptr, error, sizeof(error));
+        CHECK(m);
+        CHECK(std::all_of(m->mesh_texcoord, m->mesh_texcoord + 2*m->nmeshtexcoord, [](const float& x) { return std::abs(x) < 10; }));
+        double mass = 0;
+        DQ sum(0);
+        for (const std::string& piece : pieces)
+        {
+            const double part = m->body_mass[mj_name2id(m, mjOBJ_BODY, piece.c_str())];
+            mass += part;
+            sum = sum + part*mi.get_center_of_mass(piece);
+        }
+        mj_deleteModel(m);
+        // The round ones have a little less inside, as polyhedrons, but in the same place
+        if (name == "cylinder")
+            CHECK(std::abs(mass - 3) < 1e-4);
+        CHECK(error_of((1/mass)*sum - center) < (name == "u" || name == "torus" ? 0.2 : 1e-3));  // MuJoCo takes their convex hull
+        mi.reset_simulation();
+        CHECK(error_of(mi.get_center_of_mass(name) - center) < 1e-9);
+        CHECK_THROWS(std::exception, mi.get_body_pose(name + "_2"));
+    }
 }
 
 static void pens()
@@ -13587,7 +13897,7 @@ static void recordings_say_their_version()
     CHECK(error(position, other_version).empty());  // only the version: it can be replayed
     const std::size_t arrays = content.find("ARRY");
     CHECK(arrays != std::string::npos);
-    for (const std::string& message : {error(7, "2"),                                            // the format
+    for (const std::string& message : {error(7, "3"),                                            // the format
                                        error(content.find("<mujoco"), "<nothing"),               // the text of the model
                                        error(content.find("robot_pelvis", arrays), "ROBOT")})    // its elements
     {
@@ -15784,6 +16094,9 @@ int main(int argc, char** argv)
         {"flames_in_window", flames_in_window},
         {"lasers", lasers},
         {"pens", pens},
+        {"cut_objects", cut_objects},
+        {"cut_objects_in_recordings", cut_objects_in_recordings},
+        {"cut_shapes", cut_shapes},
         {"arrows", arrows},
         {"texts", texts},
         {"measurements", measurements},

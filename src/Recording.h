@@ -191,6 +191,9 @@ struct RecordedEvent
  * The file has blocks, each one with its type and its size. A program that crashes leaves a file that can be replayed until
  * its last complete block (about a second before).
  *
+ * If an object is cut, the file goes on with the new model: a block NEXT, and those of the model again. The format is then the version 2,
+ * which the versions before 2.34.0 do not read.
+ *
  * The first block, HEAD, says which version of the library wrote it. It must stay like this in any other format (add what is
  * new at its end), so that all the versions can say which one to use. tests/recordings has files of other versions.
  */
@@ -205,6 +208,10 @@ public:
     ~StateRecorder();
     StateRecorder(const StateRecorder&) = delete;
     StateRecorder& operator=(const StateRecorder&) = delete;
+
+    /// The simulation goes on with another model, with the same timestep. No step can be added meanwhile. It waits until what was
+    /// recorded is written. The arguments are those of the constructor.
+    void change_model(const mjModel* reference, std::function<Model()> model);
 
     const RowLayout& layout() const { return layout_; }
     const std::string& file() const { return file_; }
@@ -261,6 +268,8 @@ private:
     std::atomic<long> lost_{0};
     std::atomic<bool> finishing_{false}, failed_{false}, model_written_{false};
     bool finished_ = false;
+    bool changing_model_ = false;  // the thread ends, but not the recording
+    bool is_first_model_ = true;
     std::string error_;
 
     struct Drawings { long step; std::vector<char> bytes; };
@@ -277,9 +286,10 @@ private:
 
     std::thread thread_;
 
+    void _set_model(const mjModel* reference, std::function<Model()> model);
     void _run();
     void _write_model();
-    void _write_steps(const bool& all);
+    void _write_steps(const bool& all, const bool& is_end = false);
     void _write_block(const char* type, const std::vector<char>& bytes);
     std::vector<char> last_frames_;     // of the blocks before
     std::vector<RecordedEvent> waiting_;  // events of the steps that are not written yet
@@ -298,10 +308,14 @@ public:
     double timestep() const { return timestep_; }
     const std::vector<std::string>& plots() const { return plots_; }
 
-    /// Compiles the recorded model, with the exact values that it had
-    void compile(CompiledModel& compiled) const;
-    /// The recorded model: its text and its files
-    Model model() const;
+    /// The model of the state after `step` steps: it has several ones if objects were cut
+    int model_index(const long& step) const;
+    int models() const { return static_cast<int>(models_.size()); }
+    long first_step(const int& model) const { return models_[model].first; }
+    /// Compiles a recorded model, with the exact values that it had
+    void compile(CompiledModel& compiled, const int& index) const;
+    /// A recorded model: its text and its files
+    Model model(const int& index) const;
 
     /// The values of a step, until the next call
     const double* row(const long& step);
@@ -349,17 +363,23 @@ private:
     {
         std::uint64_t offset, size;
         long first, count;  // of steps
+        int row_size;
     };
+    struct RecordedModel
+    {
+        long first;  // step
+        int row_size;
+        std::uint64_t offset = 0, size = 0, arrays_offset = 0, arrays_size = 0;
+    };
+    std::vector<RecordedModel> models_;
     struct DrawingsBlock { std::uint64_t offset, size; long step; };
 
     std::string file_;
     mutable std::ifstream in_;
-    std::uint64_t model_offset_ = 0, model_size_ = 0, arrays_offset_ = 0, arrays_size_ = 0;
     int mujoco_version_ = 0;
     std::string library_version_, library_commit_;  // empty in the files of 1.10.4 and before
     [[noreturn]] void _throw_other_version(const std::string& reason) const;
     double timestep_ = 0;
-    int row_size_ = 0;
     long steps_ = 0;
     std::vector<Block> blocks_;
     std::vector<DrawingsBlock> drawings_, smokes_, vectors_, texts_, zones_, ghosts_, layers_;

@@ -336,7 +336,7 @@ sim.remove_pen("marker");                      // and the pen too
 
 - The tip draws from **the range** to 5 mm inside of the object, so it does not need to touch it exactly.
 - It is only drawn: it pushes nothing, and it does not cut the object. For a marker that presses, give it a geometry and control its
-  force. To cut a piece, see `laser_cutting`.
+  force. To cut an object, see [`cut_object()`](scene_builder.md#cutting-an-object).
 - It draws neither on its own body nor on those that are fixed to it, nor on what is not seen by default (the groups 3 to 5 of
   geometries).
 - It draws at each step, where its tip is then. Each stroke is on one object: it ends at the edges, and when the pen is lifted.

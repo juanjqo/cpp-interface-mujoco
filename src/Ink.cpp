@@ -251,6 +251,52 @@ void InkDrawing::_follow_last_part()
     }
 }
 
+void InkDrawing::cut_body(const std::string& name, const std::string& piece, const std::array<double, 3>& normal,
+                          const double& distance, const std::array<double, 3>& position)
+{
+    std::vector<Stroke> strokes;
+    marks_ = 0;
+    for (Stroke& stroke : strokes_)
+    {
+        if (stroke.body_name != name)
+        {
+            marks_ += stroke.marks.size();
+            strokes.push_back(std::move(stroke));
+            continue;
+        }
+        auto height = [&](const Mark& mark) {
+            return normal[0]*mark.position[0] + normal[1]*mark.position[1] + normal[2]*mark.position[2] - distance;
+        };
+        auto add = [&](const bool& front, Mark mark, const bool& is_new) {
+            if (is_new)
+                strokes.push_back({stroke.body, front ? piece : name, stroke.rgba, {}, nullptr});
+            for (int k = 0; front && k < 3; k++)
+                mark.position[k] -= static_cast<float>(position[k]);
+            strokes.back().marks.push_back(mark);
+            marks_++;
+        };
+        for (std::size_t i = 0; i < stroke.marks.size(); i++)
+        {
+            const Mark& mark = stroke.marks[i];
+            const double d = height(mark);
+            const double before = i > 0 ? height(stroke.marks[i - 1]) : d;
+            const bool crosses = (d >= 0) != (before >= 0);
+            if (crosses)
+            {
+                // Both parts have the point of the plane
+                const float t = static_cast<float>(before/(before - d));
+                Mark middle = mark;
+                for (int k = 0; k < 3; k++)
+                    middle.position[k] = stroke.marks[i - 1].position[k] + t*(mark.position[k] - stroke.marks[i - 1].position[k]);
+                add(before >= 0, middle, false);
+                add(d >= 0, middle, true);
+            }
+            add(d >= 0, mark, i == 0);
+        }
+    }
+    strokes_ = std::move(strokes);
+}
+
 void InkDrawing::restore(const std::vector<InkTouch>& marks, const std::function<const char*(const int&)>& name_of_body)
 {
     clear();

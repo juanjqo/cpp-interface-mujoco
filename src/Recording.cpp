@@ -17,6 +17,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <cmath>
 #include <filesystem>
 #include <limits>
+#include <set>
 
 namespace mujoco_stage
 {
@@ -25,6 +26,7 @@ namespace
 {
 constexpr char MAGIC[8] = {'D', 'Q', 'M', 'J', 'R', 'E', 'C', '1'};
 constexpr std::size_t MAGIC_NAME = sizeof(MAGIC) - 1;  // the last character is the version of the format
+constexpr char MAGIC_SEVERAL_MODELS = '2';
 constexpr std::size_t BLOCK_HEADER = 4 + sizeof(std::uint64_t);  // the type and the size
 
 // The positions of the points take 16 bits per axis, of the box that has them, if the error is less than half a millimeter
@@ -255,8 +257,7 @@ void apply_row(mjModel* m, mjData* d, const RowLayout& layout, const double* row
 //--------------------------------------------------------------------------------------------------
 
 StateRecorder::StateRecorder(const std::string& file, const mjModel* reference, std::function<Model()> model)
-    : file_(file), layout_(reference), timestep_(reference->opt.timestep), model_(std::move(model)),
-      names_(names_of(reference))
+    : file_(file), layout_(reference), timestep_(reference->opt.timestep)
 {
     out_.open(file, std::ios::binary);
     if (!out_)
@@ -269,7 +270,16 @@ StateRecorder::StateRecorder(const std::string& file, const mjModel* reference, 
     header.text(MUJOCO_STAGE_VERSION);
     header.text(MUJOCO_STAGE_COMMIT);
     header_ = std::move(header.bytes);
+    _set_model(reference, std::move(model));
+    thread_ = std::thread([this]() { _run(); });
+}
 
+void StateRecorder::_set_model(const mjModel* reference, std::function<Model()> model)
+{
+    layout_ = RowLayout(reference);
+    names_ = names_of(reference);
+    model_ = std::move(model);
+    model_written_ = false;
     ByteWriter arrays;
     arrays.value(static_cast<std::int32_t>(mj_version()));
     arrays.text(names_);
@@ -286,6 +296,22 @@ StateRecorder::StateRecorder(const std::string& file, const mjModel* reference, 
     const double rows = std::min(10 / timestep_, 256E6 / (sizeof(double) * layout_.size));
     capacity_ = static_cast<std::size_t>(std::max(16.0, rows));
     rows_ = std::make_unique<double[]>(capacity_ * layout_.size);
+}
+
+void StateRecorder::change_model(const mjModel* reference, std::function<Model()> model)
+{
+    if (finished_)
+        return;
+    changing_model_ = finishing_ = true;
+    wake_up_.notify_one();
+    thread_.join();
+    if (failed_)
+    {
+        finished_ = true;
+        return;
+    }
+    changing_model_ = finishing_ = is_first_model_ = false;
+    _set_model(reference, std::move(model));
     thread_ = std::thread([this]() { _run(); });
 }
 
@@ -432,8 +458,22 @@ void StateRecorder::_run()
     };
     try
     {
-        out_.write(MAGIC, sizeof(MAGIC));
-        _write_block("HEAD", header_);
+        if (is_first_model_)
+        {
+            out_.write(MAGIC, sizeof(MAGIC));
+            _write_block("HEAD", header_);
+        }
+        else
+        {
+            const auto end = out_.tellp();
+            out_.seekp(MAGIC_NAME);
+            out_.put(MAGIC_SEVERAL_MODELS);
+            out_.seekp(end);
+            ByteWriter bytes;
+            bytes.value(static_cast<std::int64_t>(tail_));
+            bytes.value(static_cast<std::int32_t>(layout_.size));
+            _write_block("NEXT", bytes.bytes);
+        }
         _write_model();
         release_model();
         while (!finishing_)
@@ -444,7 +484,9 @@ void StateRecorder::_run()
             }
             _write_steps(false);
         }
-        _write_steps(true);
+        _write_steps(true, !changing_model_);
+        if (changing_model_)
+            return;
         out_.close();
         if (!out_)
             throw std::runtime_error("the disk is full, or it cannot be written.");
@@ -499,7 +541,7 @@ void StateRecorder::_write_model()
     arrays_ = {};
 }
 
-void StateRecorder::_write_steps(const bool& all)
+void StateRecorder::_write_steps(const bool& all, const bool& is_end)
 {
     static constexpr double MAX_BLOCK_BYTES = 4E6, MAX_BLOCK_ROWS = 256;
     const std::size_t n = static_cast<std::size_t>(layout_.size);
@@ -570,11 +612,11 @@ void StateRecorder::_write_steps(const bool& all)
     std::vector<double> before(n);
     std::vector<unsigned char> changed((n + 7) / 8);
     bool written = false;
-    while (head - tail_ >= enough || (all && !waiting_.empty()))
+    while (head - tail_ >= enough || (is_end && !waiting_.empty()))
     {
         const long first = tail_;
         const long count = std::min(block_rows, head - first);
-        const bool last = all && first + count == head;
+        const bool last = is_end && first + count == head;
         ByteWriter bytes;
         bytes.value(static_cast<std::int64_t>(first));
         bytes.value(static_cast<std::int64_t>(count));
@@ -640,6 +682,16 @@ StateRecording::StateRecording(const std::string& file) : file_(file)
         throw std::runtime_error("The file \"" + file + "\" is not a recording of a simulation (see "
                                  "start_state_recording()).");
 
+    // How much there is of each thing before a model that has no steps
+    auto sizes = [this]() {
+        std::vector<std::size_t> sizes;
+        for (const auto* list : {&drawings_, &smokes_, &vectors_, &texts_, &zones_, &ghosts_, &layers_})
+            sizes.push_back(list->size());
+        sizes.push_back(inks_.size());
+        return sizes;
+    };
+    std::vector<std::vector<std::size_t>> sizes_before;  // of each model
+
     // Where the blocks are. An incomplete one at the end is ignored.
     for (std::uint64_t offset = sizeof(MAGIC); offset + BLOCK_HEADER <= end;)
     {
@@ -656,24 +708,37 @@ StateRecording::StateRecording(const std::string& file) : file_(file)
             ByteReader reader(bytes);
             mujoco_version_ = reader.value<std::int32_t>();
             timestep_ = reader.value<double>();
-            row_size_ = reader.value<std::int32_t>();
+            models_ = {{0, reader.value<std::int32_t>()}};
+            sizes_before = {sizes()};
             if (!reader.at_end())
             {
                 library_version_ = reader.text();
                 library_commit_ = reader.text();
             }
-            if (magic[MAGIC_NAME] != MAGIC[MAGIC_NAME])
+            if (magic[MAGIC_NAME] != MAGIC[MAGIC_NAME] && magic[MAGIC_NAME] != MAGIC_SEVERAL_MODELS)
                 _throw_other_version("the format of the file is another one");
+        }
+        else if (models_.empty())
+            break;
+        else if (type == "NEXT")
+        {
+            const std::vector<char> bytes = _read(offset, size);
+            ByteReader reader(bytes);
+            const long first = static_cast<long>(reader.value<std::int64_t>());
+            if (first != steps_)
+                throw std::runtime_error("The recording \"" + file + "\" is damaged.");
+            models_.push_back({first, reader.value<std::int32_t>()});
+            sizes_before.push_back(sizes());
         }
         else if (type == "MODL")
         {
-            model_offset_ = offset;
-            model_size_ = size;
+            models_.back().offset = offset;
+            models_.back().size = size;
         }
         else if (type == "ARRY")
         {
-            arrays_offset_ = offset;
-            arrays_size_ = size;
+            models_.back().arrays_offset = offset;
+            models_.back().arrays_size = size;
         }
         else if (type == "NAME")
         {
@@ -732,12 +797,24 @@ StateRecording::StateRecording(const std::string& file) : file_(file)
             const long count = static_cast<long>(reader.value<std::int64_t>());
             if (first != steps_ || count < 0)
                 throw std::runtime_error("The recording \"" + file + "\" is damaged.");
-            blocks_.push_back({offset, size, first, count});
+            blocks_.push_back({offset, size, first, count, models_.back().row_size});
             steps_ += count;
         }
         offset += size;
     }
-    if (arrays_size_ == 0 || row_size_ <= 0 || !(timestep_ > 0))
+    // An object was cut after the last step: what was drawn then is of a model that is never shown
+    while (models_.size() > 1 && models_.back().first >= steps_)
+    {
+        std::size_t k = 0;
+        for (auto* list : {&drawings_, &smokes_, &vectors_, &texts_, &zones_, &ghosts_, &layers_})
+            list->resize(sizes_before.back()[k++]);
+        inks_.resize(sizes_before.back()[k]);
+        models_.pop_back();
+        sizes_before.pop_back();
+    }
+    const bool is_complete = !models_.empty() && std::all_of(models_.begin(), models_.end(), [](const RecordedModel& m) {
+        return m.arrays_size > 0 && m.row_size > 0; });
+    if (!is_complete || !(timestep_ > 0))
         throw std::runtime_error("The recording \"" + file + "\" is not complete: it does not have its model.");
     if (steps_ == 0)
         throw std::runtime_error("The recording \"" + file + "\" has no steps.");
@@ -765,9 +842,16 @@ std::vector<char> StateRecording::_read(const std::uint64_t& offset, const std::
     return bytes;
 }
 
-Model StateRecording::model() const
+int StateRecording::model_index(const long& step) const
 {
-    const std::vector<char> bytes = _read(model_offset_, model_size_);
+    const auto next = std::upper_bound(models_.begin(), models_.end(), step,
+                                       [](const long& s, const RecordedModel& m) { return s < m.first; });
+    return static_cast<int>(next - models_.begin()) - 1;
+}
+
+Model StateRecording::model(const int& index) const
+{
+    const std::vector<char> bytes = _read(models_[index].offset, models_[index].size);
     ByteReader reader(bytes);
     Model model;
     model.name = reader.text();
@@ -783,24 +867,24 @@ Model StateRecording::model() const
     return model;
 }
 
-void StateRecording::compile(CompiledModel& compiled) const
+void StateRecording::compile(CompiledModel& compiled, const int& index) const
 {
     try
     {
-        compile_model(model(), compiled);
+        compile_model(model(index), compiled);
     }
     catch (const std::exception& e)
     {
         _throw_other_version(e.what());
     }
-    const std::vector<char> bytes = _read(arrays_offset_, arrays_size_);
+    const std::vector<char> bytes = _read(models_[index].arrays_offset, models_[index].arrays_size);
     ByteReader reader(bytes);
     reader.value<std::int32_t>();
     const std::string names = reader.text();
     std::array<long, 7> sizes;
     for (long& size : sizes)
         size = static_cast<long>(reader.value<std::int64_t>());
-    if (!same_elements(compiled.model, names, sizes) || RowLayout(compiled.model).size != row_size_)
+    if (!same_elements(compiled.model, names, sizes) || RowLayout(compiled.model).size != models_[index].row_size)
         _throw_other_version("its model has other elements");
     if (mujoco_version_ != mj_version())
         return;  // the arrays can have another meaning
@@ -842,7 +926,7 @@ const StateRecording::Decoded& StateRecording::_block_of(const long& step)
     decoded.frames.assign(frames, frames + frames_size);
     decoded.has_frames = frames_size > 0;
 
-    const std::size_t n = static_cast<std::size_t>(row_size_);
+    const std::size_t n = static_cast<std::size_t>(block.row_size);
     decoded.rows.assign(n * static_cast<std::size_t>(block.count), 0);
     for (long k = 0; k < block.count; k++)
     {
@@ -871,7 +955,8 @@ const StateRecording::Decoded& StateRecording::_block_of(const long& step)
 const double* StateRecording::row(const long& step)
 {
     const Decoded& decoded = _block_of(step);
-    return decoded.rows.data() + static_cast<std::size_t>(row_size_) * static_cast<std::size_t>(step - blocks_[decoded.block].first);
+    const Block& block = blocks_[decoded.block];
+    return decoded.rows.data() + static_cast<std::size_t>(block.row_size) * static_cast<std::size_t>(step - block.first);
 }
 
 std::vector<const RecordedEvent*> StateRecording::events(const long& step)
@@ -1053,109 +1138,139 @@ void export_recording(const std::string& recording, const std::string& file,
     if (signals.every < 1)
         throw std::invalid_argument("The steps between rows (every) must be at least 1.");
     StateRecording source(recording);
-    CompiledModel compiled;
-    source.compile(compiled);
-    mjModel* m = compiled.model;
-    const RowLayout layout(m);
-    const std::unique_ptr<mjData, void (*)(mjData*)> data(mj_makeData(m), mj_deleteData);
-    mjData* d = data.get();
-    if (!d)
-        throw std::runtime_error("Failed to allocate the data of the model.");
 
-    // The columns, and where their values are after each step
-    struct Column { std::string name; const double* value; };
-    std::vector<Column> columns;
-    bool compute = false;  // something that is not in the state
-    auto add = [&](const std::string& name, const std::vector<const char*>& parts, const double* values) {
-        for (std::size_t i = 0; i < parts.size(); i++)
-            columns.push_back({name + parts[i], values + i});
+    // The columns of each model (it has several ones if an object was cut), and where their values are after each step
+    struct Part
+    {
+        CompiledModel compiled;
+        std::unique_ptr<RowLayout> layout;
+        std::unique_ptr<mjData, void (*)(mjData*)> data{nullptr, mj_deleteData};
+        std::vector<std::string> names;
+        std::map<std::string, const double*> columns;
+        std::vector<std::pair<int, std::array<double, 4>>> site_quats;  // MuJoCo gives a matrix
+        bool compute = false;  // something that is not in the state
     };
+    const bool everything = signals.joints.empty() && signals.sensors.empty() && signals.bodies.empty()
+                            && signals.sites.empty() && signals.plots.empty();
+    std::set<std::pair<std::string, std::string>> found;  // what was asked and exists, with its type
+    auto read_part = [&](Part& part, const int& index) {
+        source.compile(part.compiled, index);
+        mjModel* m = part.compiled.model;
+        part.layout = std::make_unique<RowLayout>(m);
+        part.data.reset(mj_makeData(m));
+        mjData* d = part.data.get();
+        if (!d)
+            throw std::runtime_error("Failed to allocate the data of the model.");
+        auto add_value = [&](const std::string& name, const double* value) {
+            part.names.push_back(name);
+            part.columns.emplace(name, value);
+        };
+        auto add = [&](const std::string& name, const std::vector<const char*>& parts, const double* values) {
+            for (std::size_t i = 0; i < parts.size(); i++)
+                add_value(name + parts[i], values + i);
+        };
+
+        // A free joint has rarely a name: then it has that of its body
+        std::vector<std::string> joint_names;
+        for (int j = 0; j < m->njnt; j++)
+        {
+            std::string name = name_of(m, mjOBJ_JOINT, j);
+            if (name.empty() && m->jnt_type[j] == mjJNT_FREE)
+                name = name_of(m, mjOBJ_BODY, m->jnt_bodyid[j]);
+            joint_names.push_back(name.empty() ? "joint " + std::to_string(j) : name);
+        }
+        for (const std::string& name : everything ? joint_names : signals.joints)
+        {
+            const auto it = std::find(joint_names.begin(), joint_names.end(), name);
+            if (it == joint_names.end())
+                continue;
+            found.emplace("joint", name);
+            const int j = static_cast<int>(it - joint_names.begin());
+            const double* q = d->qpos + m->jnt_qposadr[j];
+            const double* q_dot = d->qvel + m->jnt_dofadr[j];
+            if (m->jnt_type[j] == mjJNT_FREE)
+            {
+                add(name, {".x", ".y", ".z", ".qw", ".qx", ".qy", ".qz"}, q);
+                add(name, {".vx", ".vy", ".vz", ".wx", ".wy", ".wz"}, q_dot);
+                continue;
+            }
+            if (m->jnt_type[j] == mjJNT_BALL)
+            {
+                add(name, {".qw", ".qx", ".qy", ".qz"}, q);
+                add(name, {".wx", ".wy", ".wz"}, q_dot);
+                continue;
+            }
+            add(name, {".position"}, q);
+            add(name, {".velocity"}, q_dot);
+            for (int a = 0; a < m->nu; a++)
+                if ((m->actuator_trntype[a] == mjTRN_JOINT || m->actuator_trntype[a] == mjTRN_JOINTINPARENT)
+                    && m->actuator_trnid[2 * a] == j)
+                {
+                    add(name, {".command"}, d->ctrl + a);
+                    add(name, {".force"}, d->qfrc_actuator + m->jnt_dofadr[j]);
+                    part.compute = true;
+                    break;
+                }
+        }
+        std::vector<std::string> sensor_names;
+        for (int s = 0; s < m->nsensor; s++)
+        {
+            const std::string name = name_of(m, mjOBJ_SENSOR, s);
+            sensor_names.push_back(name.empty() ? "sensor " + std::to_string(s) : name);
+        }
+        for (const std::string& name : everything ? sensor_names : signals.sensors)
+        {
+            const auto it = std::find(sensor_names.begin(), sensor_names.end(), name);
+            if (it == sensor_names.end())
+                continue;
+            found.emplace("sensor", name);
+            const int s = static_cast<int>(it - sensor_names.begin());
+            for (int i = 0; i < m->sensor_dim[s]; i++)
+                add_value(m->sensor_dim[s] == 1 ? name : name + "[" + std::to_string(i) + "]", d->sensordata + m->sensor_adr[s] + i);
+            part.compute = true;
+        }
+        const std::vector<const char*> position = {".x", ".y", ".z"}, rotation = {".qw", ".qx", ".qy", ".qz"};
+        for (const std::string& name : signals.bodies)
+        {
+            const int body = mj_name2id(m, mjOBJ_BODY, name.c_str());
+            if (body < 0)
+                continue;
+            found.emplace("body", name);
+            add(name, position, d->xpos + 3 * body);
+            add(name, rotation, d->xquat + 4 * body);
+            part.compute = true;
+        }
+        part.site_quats.reserve(signals.sites.size());
+        for (const std::string& name : signals.sites)
+        {
+            const int site = mj_name2id(m, mjOBJ_SITE, name.c_str());
+            if (site < 0)
+                continue;
+            found.emplace("site", name);
+            part.site_quats.push_back({site, {}});
+            add(name, position, d->site_xpos + 3 * site);
+            add(name, rotation, part.site_quats.back().second.data());
+            part.compute = true;
+        }
+    };
+    std::vector<Part> parts(static_cast<std::size_t>(source.models()));
+    std::vector<std::string> columns;  // of all of them, in the order in which they appear
+    std::set<std::string> known;
+    for (int index = source.model_index(0); index < source.models(); index++)
+    {
+        read_part(parts[index], index);
+        for (const std::string& name : parts[index].names)
+            if (known.insert(name).second || source.models() == 1)
+                columns.push_back(name);
+    }
     auto unknown = [](const std::string& what, const std::string& name) {
         return std::invalid_argument("There is no " + what + " \"" + name + "\" in the recording.");
     };
-
-    const bool everything = signals.joints.empty() && signals.sensors.empty() && signals.bodies.empty()
-                            && signals.sites.empty() && signals.plots.empty();
-    // A free joint has rarely a name: then it has that of its body
-    std::vector<std::string> joint_names;
-    for (int j = 0; j < m->njnt; j++)
-    {
-        std::string name = name_of(m, mjOBJ_JOINT, j);
-        if (name.empty() && m->jnt_type[j] == mjJNT_FREE)
-            name = name_of(m, mjOBJ_BODY, m->jnt_bodyid[j]);
-        joint_names.push_back(name.empty() ? "joint " + std::to_string(j) : name);
-    }
-    for (const std::string& name : everything ? joint_names : signals.joints)
-    {
-        const auto it = std::find(joint_names.begin(), joint_names.end(), name);
-        if (it == joint_names.end())
-            throw unknown("joint", name);
-        const int j = static_cast<int>(it - joint_names.begin());
-        const double* q = d->qpos + m->jnt_qposadr[j];
-        const double* q_dot = d->qvel + m->jnt_dofadr[j];
-        if (m->jnt_type[j] == mjJNT_FREE)
-        {
-            add(name, {".x", ".y", ".z", ".qw", ".qx", ".qy", ".qz"}, q);
-            add(name, {".vx", ".vy", ".vz", ".wx", ".wy", ".wz"}, q_dot);
-            continue;
-        }
-        if (m->jnt_type[j] == mjJNT_BALL)
-        {
-            add(name, {".qw", ".qx", ".qy", ".qz"}, q);
-            add(name, {".wx", ".wy", ".wz"}, q_dot);
-            continue;
-        }
-        add(name, {".position"}, q);
-        add(name, {".velocity"}, q_dot);
-        for (int a = 0; a < m->nu; a++)
-            if ((m->actuator_trntype[a] == mjTRN_JOINT || m->actuator_trntype[a] == mjTRN_JOINTINPARENT)
-                && m->actuator_trnid[2 * a] == j)
-            {
-                add(name, {".command"}, d->ctrl + a);
-                add(name, {".force"}, d->qfrc_actuator + m->jnt_dofadr[j]);
-                compute = true;
-                break;
-            }
-    }
-    std::vector<std::string> sensor_names;
-    for (int s = 0; s < m->nsensor; s++)
-    {
-        const std::string name = name_of(m, mjOBJ_SENSOR, s);
-        sensor_names.push_back(name.empty() ? "sensor " + std::to_string(s) : name);
-    }
-    for (const std::string& name : everything ? sensor_names : signals.sensors)
-    {
-        const auto it = std::find(sensor_names.begin(), sensor_names.end(), name);
-        if (it == sensor_names.end())
-            throw unknown("sensor", name);
-        const int s = static_cast<int>(it - sensor_names.begin());
-        for (int i = 0; i < m->sensor_dim[s]; i++)
-            columns.push_back({m->sensor_dim[s] == 1 ? name : name + "[" + std::to_string(i) + "]",
-                               d->sensordata + m->sensor_adr[s] + i});
-        compute = true;
-    }
-    const std::vector<const char*> position = {".x", ".y", ".z"}, rotation = {".qw", ".qx", ".qy", ".qz"};
-    for (const std::string& name : signals.bodies)
-    {
-        const int body = mj_name2id(m, mjOBJ_BODY, name.c_str());
-        if (body < 0)
-            throw unknown("body", name);
-        add(name, position, d->xpos + 3 * body);
-        add(name, rotation, d->xquat + 4 * body);
-        compute = true;
-    }
-    std::vector<std::pair<int, std::array<double, 4>>> site_quats;  // MuJoCo gives a matrix
-    site_quats.reserve(signals.sites.size());
-    for (const std::string& name : signals.sites)
-    {
-        const int site = mj_name2id(m, mjOBJ_SITE, name.c_str());
-        if (site < 0)
-            throw unknown("site", name);
-        site_quats.push_back({site, {}});
-        add(name, position, d->site_xpos + 3 * site);
-        add(name, rotation, site_quats.back().second.data());
-        compute = true;
-    }
+    for (const auto& [what, names] : {std::pair("joint", &signals.joints), std::pair("sensor", &signals.sensors),
+                                      std::pair("body", &signals.bodies), std::pair("site", &signals.sites)})
+        for (const std::string& name : *names)
+            if (!found.count({what, name}))
+                throw unknown(what, name);
 
     // The signals of the program: their last value at each step. How many values they have is only known from the first one.
     std::vector<std::vector<double>> plots(source.plots().size());
@@ -1196,30 +1311,47 @@ void export_recording(const std::string& recording, const std::string& file,
     };
     for (long step = 0; step <= source.steps() && missing > 0; step++)
         read_plots(step, true);
-    for (std::size_t id = 0; id < plots.size(); id++)
-        for (std::size_t i = 0; i < plots[id].size(); i++)
-            columns.push_back({plots[id].size() == 1 ? source.plots()[id]
-                                                     : source.plots()[id] + "[" + std::to_string(i) + "]", &plots[id][i]});
 
     CsvFile csv(file);
     csv.text("time");
-    for (const Column& column : columns)
-        csv.text(column.name);
+    for (const std::string& column : columns)
+        csv.text(column);
+    for (std::size_t id = 0; id < plots.size(); id++)
+        for (std::size_t i = 0; i < plots[id].size(); i++)
+            csv.text(plots[id].size() == 1 ? source.plots()[id] : source.plots()[id] + "[" + std::to_string(i) + "]");
     csv.end_line();
+    const Part* current = nullptr;
+    std::vector<const double*> values;  // of the columns, or null if they are not in this model
     for (long step = 0; step < source.steps(); step++)
     {
         if (!plots.empty())
             read_plots(step, false);
         if (step % signals.every != 0)
             continue;
-        apply_row(m, d, layout, source.row(step));
-        if (compute)
+        Part& part = parts[source.model_index(step)];
+        if (&part != current)
+        {
+            current = &part;
+            values.clear();
+            for (const std::string& column : columns)
+            {
+                const auto it = part.columns.find(column);
+                values.push_back(it == part.columns.end() ? nullptr : it->second);
+            }
+        }
+        mjModel* m = part.compiled.model;
+        mjData* d = part.data.get();
+        apply_row(m, d, *part.layout, source.row(step));
+        if (part.compute)
             mj_forward(m, d);  // the forces, the sensors and the poses of this state
-        for (auto& [site, quat] : site_quats)
+        for (auto& [site, quat] : part.site_quats)
             mju_mat2Quat(quat.data(), d->site_xmat + 9 * site);
         csv.number(d->time);
-        for (const Column& column : columns)
-            csv.number(*column.value);
+        for (const double* value : values)
+            csv.number(value ? *value : std::numeric_limits<double>::quiet_NaN());
+        for (const std::vector<double>& plot : plots)
+            for (const double& value : plot)
+                csv.number(value);
         csv.end_line();
     }
     csv.close();

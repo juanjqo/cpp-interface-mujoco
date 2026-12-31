@@ -536,6 +536,10 @@ public:
     std::unique_ptr<StateRecording> replay_;
     std::unique_ptr<RowLayout> replay_layout_;
     mjData* replay_data_ = nullptr;     // where the plots and the trails of the last seconds are computed
+    int replay_model_ = 0;              // the index of m_ in the recording: it has several models if an object was cut
+    // The step to show when the main thread changes the model, or -1. The replay waits for it (see _change_replay_model())
+    std::atomic<long> replay_jump_{-1};
+    bool replay_jump_goes_on_ = false;  // it is the next one of those that are shown
     double anchor_replay_step_ = 0;     // as anchor_simulation_time_
     int replay_drawings_ = -1;          // the ones shown
     int replay_smokes_ = -1;           // the same with the smokes, the lasers, the arrows, the texts, the zones and the ghosts
@@ -770,6 +774,17 @@ public:
     std::vector<mjtNum> site_quat0_;
     std::vector<mjtByte> site_sameframe0_;
 
+    // The objects cut with cut_object(), by their name, as they were, and the pieces to remove. Main thread only
+    struct CutObject
+    {
+        SceneBuilder::Impl::WholeObject whole;
+        std::set<std::string> pieces;
+    };
+    std::map<std::string, CutObject> cut_objects_;
+    std::atomic<bool> has_cut_objects_{false};
+    std::atomic<bool> restore_cut_objects_{false};  // reset from another thread: they are whole again in should_close_window()
+    std::thread::id main_thread_;  // the one that loaded the model
+
     // Mouse state
     bool button_left_ = false;
     bool button_middle_ = false;
@@ -883,7 +898,7 @@ public:
         operator bool() const { return shown; }
     };
     EditorOption preview_view_, world_axes_, cameras_view_, lights_view_, sensors_view_;
-    EditorOption large_tools_;  // see set_large_tools_enabled()
+    bool large_tools_ = false;  // see set_large_tools_enabled()
     EditorOption* _editor_option(const VIEW_OPTION& option)
     {
         switch (option)
@@ -1254,6 +1269,9 @@ public:
         }
 
         _forget_replay();
+        cut_objects_.clear();
+        has_cut_objects_ = restore_cut_objects_ = false;
+        main_thread_ = std::this_thread::get_id();
         m_ = std::exchange(compiled.model, nullptr);
         d_ = d;
         snapshot_ = snapshot;
@@ -2040,6 +2058,9 @@ public:
                 return mj_name2id(m_, type, source.source_name.c_str()) >= 0 && !scene.was_removed(type, source.source_name);
             });
             particles_.release_confetti();
+            for (const auto& [name, piece] : scene.cut_pieces_)
+                particles_.cut_drawn_body(piece.from, name, {piece.normal[0], piece.normal[1], piece.normal[2]}, piece.distance,
+                                          {piece.position[0], piece.position[1], piece.position[2]});
             particles_.update_drawn_bodies([&](const std::string& old_name) {
                 const std::string name = new_name_of(scene.renamed_bodies_, old_name);
                 return scene.was_removed(mjOBJ_BODY, name) ? -1 : mj_name2id(m_, mjOBJ_BODY, name.c_str());
@@ -2112,7 +2133,11 @@ public:
                     d_->ctrl[a] = m_->key_ctrl[home * m_->nu + a];
             }
         }
+        for (const auto& [name, piece] : scene.cut_pieces_)
+            _place_piece(name, piece);
         mj_forward(m_, d_);
+        if (state_recorder_)
+            _continue_state_recording();
         if (simulation_running_)
             _publish_state();
         _update_sensor_layer();
@@ -2171,6 +2196,163 @@ public:
                     return new_id(mjOBJ_BODY, m_->nbody, old_body_names, body);
                 });
         }
+    }
+
+    /**
+     * @brief _place_piece puts a piece of an object, which was just cut, where it was in the object, and with its velocity. The caller
+     *        must hold physics_mutex_.
+     */
+    void _place_piece(const std::string& name, const SceneBuilder::Impl::CutPiece& piece)
+    {
+        const int id = mj_name2id(m_, mjOBJ_BODY, name.c_str());
+        const int from = mj_name2id(m_, mjOBJ_BODY, piece.from.c_str());
+        if (id < 0 || from < 0 || m_->body_jntnum[id] != 1 || m_->jnt_type[m_->body_jntadr[id]] != mjJNT_FREE)
+            return;
+        mj_kinematics(m_, d_);
+        mj_comPos(m_, d_);
+        mj_comVel(m_, d_);
+        mjtNum offset[3], velocity[6];  // angular, linear
+        mju_mulMatVec3(offset, d_->xmat + 9 * from, piece.position.data());
+        mj_objectVelocity(m_, d_, mjOBJ_XBODY, from, velocity, 0);
+        mjtNum* qpos = d_->qpos + m_->jnt_qposadr[m_->body_jntadr[id]];
+        mjtNum* qvel = d_->qvel + m_->jnt_dofadr[m_->body_jntadr[id]];
+        mju_add3(qpos, d_->xpos + 3 * from, offset);
+        mju_copy4(qpos + 3, d_->xquat + 4 * from);
+        mju_cross(qvel, velocity, offset);
+        mju_addTo3(qvel, velocity + 3);
+        mju_mulMatTVec3(qvel + 3, d_->xmat + 9 * from, velocity);  // the angular one is in the frame of the body
+    }
+
+    /**
+     * @brief _cut_object cuts an object with a plane of the world (see Simulator::cut_object()). Main thread only.
+     */
+    std::string _cut_object(const std::string& name, const DQ& plane, const std::optional<Eigen::Vector4d>& inside)
+    {
+        const std::string function_name = "Bad call in Simulator::cut_object";
+        if (!is_plane(plane))
+            throw std::invalid_argument(function_name + ". The plane must be n + E_*d, with a unit normal n!");
+        _check_not_replaying("cut_object");
+        Eigen::Vector3d normal = plane.P().vec3();
+        double distance = plane.D().q(0);
+        {
+            // The plane in the frame of the object, where get_body_pose() says that it is
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            const int id = mj_name2id(m_, mjOBJ_BODY, name.c_str());
+            if (id <= 0)
+                throw std::invalid_argument(function_name + ". There is no object \"" + name + "\" in the scene.");
+            distance -= mju_dot3(normal.data(), d_->xpos + 3 * id);
+            const Eigen::Vector3d in_world = normal;
+            mju_mulMatTVec3(normal.data(), d_->xmat + 9 * id, in_world.data());
+        }
+        const auto cut = SceneBuilder::Impl::prepare_cut(m_, name, normal, distance, function_name);
+        if (!cut)
+            return "";
+
+        // A piece can be cut again: it belongs to the same object
+        const auto object = std::find_if(cut_objects_.begin(), cut_objects_.end(),
+                                         [&](const auto& x) { return x.first == name || x.second.pieces.count(name); });
+        const bool is_new = object == cut_objects_.end();
+        const std::string whole_name = is_new ? name : object->first;
+        SceneBuilder::Impl::WholeObject whole;
+        std::string piece;
+        _edit_scene([&](SceneBuilder& scene) {
+            const int id = mj_name2id(m_, mjOBJ_BODY, name.c_str());
+            piece = scene.impl_->cut_object(name, *cut, m_, inside, is_new ? &whole : nullptr);
+            // Where it starts: in the place of the object that has it now
+            mjtNum pos[3], quat[4];
+            mju_copy3(pos, m_->body_pos + 3 * id);
+            mju_copy4(quat, m_->body_quat + 4 * id);
+            if (const auto home = scene.impl_->home_free_pose_.find(name); home != scene.impl_->home_free_pose_.end())
+            {
+                std::copy(home->second.begin(), home->second.begin() + 3, pos);
+                std::copy(home->second.begin() + 3, home->second.end(), quat);
+            }
+            else if (m_->body_parentid[id] != 0)
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                mju_copy3(pos, d_->xpos + 3 * id);
+                mju_copy4(quat, d_->xquat + 4 * id);
+            }
+            mjsBody* body = mjs_findBody(spec_, piece.c_str());
+            mjtNum offset[3];
+            mju_rotVecQuat(offset, scene.impl_->cut_pieces_.at(piece).position.data(), quat);
+            mju_add3(body->pos, pos, offset);
+            mju_copy4(body->quat, quat);
+        }, nullptr, false);
+        if (is_new)
+            cut_objects_.insert_or_assign(name, CutObject{std::move(whole), {}});
+        cut_objects_[whole_name].pieces.insert(piece);
+        has_cut_objects_ = true;
+        _forget_history();
+        return piece;
+    }
+
+    /**
+     * @brief _follow_cut_objects gives the objects that were cut, and their pieces, the names that an edit gave them.
+     */
+    void _follow_cut_objects(const SceneBuilder::Impl& scene)
+    {
+        if (cut_objects_.empty())
+            return;
+        auto new_name_of = [&scene](const std::string& name) {
+            for (const auto& [new_name, old_name] : scene.renamed_bodies_)
+                if (old_name == name)
+                    return new_name;
+            return name;
+        };
+        // Another object can have the name of one that was removed. The others stay, since undoing it brings them back
+        auto is_another = [&](const std::string& name) {
+            return scene.was_removed(mjOBJ_BODY, name) && mj_name2id(m_, mjOBJ_BODY, name.c_str()) > 0;
+        };
+        std::map<std::string, CutObject> objects;
+        for (auto& [name, object] : cut_objects_)
+        {
+            CutObject renamed{std::move(object.whole), {}};
+            for (const std::string& piece : object.pieces)
+                if (const std::string now = new_name_of(piece); !is_another(now))
+                    renamed.pieces.insert(now);
+            if (const std::string now = new_name_of(name); !is_another(now))
+                objects.insert_or_assign(now, std::move(renamed));
+        }
+        cut_objects_ = std::move(objects);
+        has_cut_objects_ = !cut_objects_.empty();
+    }
+
+    /**
+     * @brief _restore_cut_objects makes whole again the objects that were cut, for a reset. It changes the scene, so the main thread
+     *        does it: if it is called from another one, or by a plugin, it is done later, in should_close_window(). The caller cannot
+     *        hold use_model().
+     */
+    void _restore_cut_objects()
+    {
+        if (!has_cut_objects_ || replaying_)
+            return;
+        if (std::this_thread::get_id() != main_thread_ || plugins_.is_in_a_call())
+        {
+            restore_cut_objects_ = true;
+            return;
+        }
+        restore_cut_objects_ = false;
+        std::map<std::string, CutObject> objects = std::exchange(cut_objects_, {});
+        has_cut_objects_ = false;
+        try
+        {
+            _edit_scene([&](SceneBuilder& scene) {
+                for (const auto& [name, object] : objects)
+                {
+                    for (const std::string& piece : object.pieces)
+                        if (mjs_findBody(spec_, piece.c_str()))
+                            scene.impl_->remove(mjOBJ_BODY, piece);
+                    scene.impl_->restore_object(name, object.whole);
+                }
+            }, nullptr, false);
+        }
+        catch (const std::exception& e)
+        {
+            // E.g., the program removed its material. The simulation starts again anyway
+            report_warning(std::string("The objects that were cut could not be made whole again: ") + e.what());
+        }
+        _forget_history();
     }
 
     void update_fps()
@@ -4864,14 +5046,16 @@ public:
     /**
      * @brief _edit_scene edits the scene (see Simulator::edit_scene()). Main thread only.
      * @param previous If given, it gets the scene before the edit. The caller then owns it.
+     * @param ends_recording False: the recording of the simulation goes on with the new scene.
      */
-    void _edit_scene(const std::function<void(SceneBuilder&)>& edit, mjSpec** previous = nullptr)
+    void _edit_scene(const std::function<void(SceneBuilder&)>& edit, mjSpec** previous = nullptr, const bool& ends_recording = true)
     {
         Impl& impl = *this;
         _check_not_replaying("edit_scene");
         const MessageScope plugin_scope(messages_);
         std::optional<PluginList::Change> plugin_change;  // it ends when the scene is complete, or as it was
-        _end_state_recording("the scene was edited");
+        if (ends_recording)
+            _end_state_recording("the scene was edited");
         const MessageScope scope(messages_, true);  // it compiles again what was already loaded
         _keep_changes();  // what was moved in the GUI, or with set_initial_pose(), etc., stays where it is
 
@@ -4961,6 +5145,7 @@ public:
             impl.recompile(*scene.impl_, change.rebuild_gpu_context);
             if (scene.impl_->new_body_types_)
                 _set_named_keyframes(keyframes);
+            _follow_cut_objects(*scene.impl_);
             impl.memory_files_.insert(scene.impl_->assets_.begin(), scene.impl_->assets_.end());
         }
         catch (...)
@@ -6079,7 +6264,13 @@ public:
             if (requests.step && !simulation_running_ && !stepped_by_program_)
                 step_simulation();
             if (requests.reset)
-                reset(requests.reset_keyframe);
+            {
+                // The ids of the keyframes can change
+                const char* key = requests.reset_keyframe < 0 ? nullptr : mj_id2name(m_, mjOBJ_KEY, requests.reset_keyframe);
+                const std::string keyframe = key ? key : "";
+                _restore_cut_objects();
+                reset(keyframe.empty() ? requests.reset_keyframe : mj_name2id(m_, mjOBJ_KEY, keyframe.c_str()));
+            }
             if (requests.replay_time && replaying_)
                 interface_->set_replay_time(*requests.replay_time);
             for (const MujocoGui::Call& call : gui_->take_calls())
@@ -7134,19 +7325,8 @@ public:
             throw std::runtime_error(function_name + ". The simulation is already being recorded.");
         _keep_changes();
 
-        // The model is written by the thread of the recorder, from a copy, as save_model() does. All its files are included.
-        std::string name = fs::path(xml_model_).filename().string();
-        const std::shared_ptr<mjSpec> spec(mj_copySpec(spec_), [](mjSpec* s) { if (s) mj_deleteSpec(s); });
-        if (!spec)
-            throw std::runtime_error(function_name + ". Failed to copy the scene.");
-        auto model = [spec, name, files = memory_files_, folder = model_folder_]() {
-            SceneBuilder::Impl::SavedScene scene =
-                SceneBuilder::Impl::save(spec.get(), files, folder, fs::path());
-            return Model{name, std::move(scene.xml), std::move(scene.files)};
-        };
-
         std::lock_guard<std::mutex> lock(physics_mutex_);
-        auto recorder = std::make_shared<StateRecorder>(file, m_, std::move(model));
+        auto recorder = std::make_shared<StateRecorder>(file, m_, _model_to_record());
         recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = recorded_vectors_ = recorded_words_ = recorded_looks_ = recorded_postures_
             = recorded_points_version_ = -1;
         recorded_points_.clear();
@@ -7156,6 +7336,36 @@ public:
         std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
         state_recorder_ = std::move(recorder);
         state_recording_error_.clear();
+    }
+
+    /**
+     * @brief _model_to_record gives the scene to the recorder, whose thread writes it from a copy, as save_model() does. All its files
+     *        are included. Main thread only.
+     */
+    std::function<Model()> _model_to_record()
+    {
+        namespace fs = std::filesystem;
+        std::string name = fs::path(xml_model_).filename().string();
+        const std::shared_ptr<mjSpec> spec(mj_copySpec(spec_), [](mjSpec* s) { if (s) mj_deleteSpec(s); });
+        if (!spec)
+            throw std::runtime_error("Failed to copy the scene, to record it.");
+        return [spec, name, files = memory_files_, folder = model_folder_]() {
+            SceneBuilder::Impl::SavedScene scene =
+                SceneBuilder::Impl::save(spec.get(), files, folder, fs::path());
+            return Model{name, std::move(scene.xml), std::move(scene.files)};
+        };
+    }
+
+    /**
+     * @brief _continue_state_recording goes on with the recording after the scene changed. What is drawn is recorded again, since it can
+     *        be on other bodies. Main thread only, with physics_mutex_, and there must be a recorder.
+     */
+    void _continue_state_recording()
+    {
+        state_recorder_->change_model(m_, _model_to_record());
+        recorded_drawings_ = recorded_frame_poses_ = recorded_smokes_ = recorded_vectors_ = recorded_words_ = recorded_looks_
+            = recorded_postures_ = recorded_points_version_ = -1;
+        recorded_layers_version_.fill(-1);
     }
 
     /**
@@ -7655,8 +7865,9 @@ public:
         const MessageScope scope(messages_);
         auto recording = std::make_unique<StateRecording>(file);
         CompiledModel compiled;
-        recording->compile(compiled);
-        Model model = recording->model();
+        const int first_model = recording->model_index(0);
+        recording->compile(compiled, first_model);
+        Model model = recording->model(first_model);
         // Of the simulation that was running here: what the user sees stays as it is
         const bool same_model = model_loaded_ && m_->nnames == compiled.model->nnames
                                 && std::equal(m_->names, m_->names + m_->nnames, compiled.model->names);
@@ -7706,6 +7917,7 @@ public:
         layers_.set_replay(true);
         replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;
         replay_ = std::move(recording);
+        replay_model_ = first_model;
         replay_layout_ = std::make_unique<RowLayout>(m_);
         replay_steps_ = replay_->steps();
         replay_timestep_ = replay_->timestep();
@@ -7723,6 +7935,8 @@ public:
     void _forget_replay()
     {
         replaying_ = false;
+        replay_jump_ = -1;
+        replay_model_ = 0;
         replay_.reset();
         replay_layout_.reset();
         if (replay_data_)
@@ -7829,6 +8043,8 @@ public:
         mju_zero(d_->xfrc_applied, 6 * m_->nbody);  // they are of the step, as in _remove_wrenches()
         _finish_step();
         replay_step_++;
+        if (_needs_other_model(replay_step_, true))
+            return;
         _apply_replay_layers(replay_step_);
         _apply_replay_drawings(replay_step_);
         _apply_replay_smokes(replay_step_);
@@ -7840,6 +8056,83 @@ public:
         _apply_replay_inks(replay_step_, false);
         _finish_replay_layers();
         _apply_replay_events(replay_step_, true);
+    }
+
+    /**
+     * @brief _needs_other_model whether an object was cut between the step that is shown and another one. Then the replay waits until
+     *        _change_replay_model() shows it. The caller must hold physics_mutex_.
+     * @param goes_on It is the next step of those that are shown: the plots and the trails go on.
+     */
+    bool _needs_other_model(const long& step, const bool& goes_on)
+    {
+        if (replay_->model_index(step) == replay_model_)
+            return false;
+        replay_jump_goes_on_ = goes_on;
+        replay_jump_ = step;
+        return true;
+    }
+
+    /**
+     * @brief _change_replay_model shows the step that waits for another model, if any. The main thread changes it: if it is called from
+     *        another one, or by a plugin, it is done later, in should_close_window(). The caller cannot hold use_model().
+     */
+    void _change_replay_model()
+    {
+        if (replay_jump_ < 0 || std::this_thread::get_id() != main_thread_ || plugins_.is_in_a_call())
+            return;
+        const MessageScope scope(messages_, true);
+        try
+        {
+            CompiledModel compiled;
+            Model model;
+            int index;
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                if (!replaying_ || replay_jump_ < 0)
+                    return;
+                index = replay_->model_index(replay_jump_);
+                if (index != replay_model_)
+                {
+                    replay_->compile(compiled, index);
+                    model = replay_->model(index);
+                }
+            }
+            std::optional<PluginList::Change> plugin_change;
+            if (compiled.model)
+            {
+                plugin_change.emplace(plugins_, *interface_);
+                const SceneChange change(*this, compiled.model);
+                const SceneBuilder::Impl scene(compiled.spec, compiled.model);
+                recompile(scene, change.rebuild_gpu_context, std::exchange(compiled.model, nullptr));
+                mj_deleteSpec(std::exchange(spec_, std::exchange(compiled.spec, nullptr)));
+                vfs_ = std::move(compiled.vfs);
+                memory_files_ = std::move(model.assets);
+            }
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            if (!replaying_)
+                return;
+            replay_layout_ = std::make_unique<RowLayout>(m_);
+            if (replay_data_)
+                mj_deleteData(replay_data_);
+            replay_data_ = mj_makeData(m_);
+            if (!replay_data_)
+                throw std::runtime_error("Failed to allocate the data of the recording.");
+            replay_model_ = index;
+            const long step = replay_jump_;
+            if (replay_->model_index(step) != index)
+                return;  // another thread asked for another step meanwhile
+            _show_replay(step, !replay_jump_goes_on_);
+            if (replay_jump_goes_on_)
+                _apply_replay_events(step, true);
+            replay_jump_ = -1;
+        }
+        catch (const std::exception& e)
+        {
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            replay_steps_ = replay_step_.load();
+            replay_jump_ = -1;
+            _report(MESSAGE::FAILURE, e.what());
+        }
     }
 
     // The time of the simulation after some steps of the recording: the state starts with it
@@ -8485,9 +8778,11 @@ public:
         _apply_replay_points(step);
         _apply_replay_inks(step, true);
         _finish_replay_layers();
-        _apply_replay_row(d_, replay_->row(std::max(0L, step - 1)));
+        // The first state of a model is only in its own step: the previous one has another model
+        const bool is_first = step == replay_->first_step(replay_model_);
+        _apply_replay_row(d_, replay_->row(is_first ? step : step - 1));
         messages_.set_simulation_time(d_->time);
-        if (step > 0)
+        if (!is_first)
             mj_step(m_, d_);
         else
             mj_forward(m_, d_);
@@ -8523,7 +8818,7 @@ public:
         } keep_drawing(*this);
         signals_.clear();
         _clear_trails();
-        const long first = std::max(0L, step - std::lround(SECONDS / replay_->timestep()));
+        const long first = std::max(replay_->first_step(replay_model_), step - std::lround(SECONDS / replay_->timestep()));
         particles_.clear(_replay_time(first));
         _apply_replay_smokes(first);
         bool sampled = replay_has_particles_ || !particles_.smokes().empty();
@@ -8616,9 +8911,19 @@ public:
 
     void _set_replay_step(const long& step)
     {
-        std::lock_guard<std::mutex> lock(physics_mutex_);
-        if (replaying_)
-            _show_replay(std::clamp(step, 0L, replay_steps_.load()), true);
+        {
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            if (!replaying_)
+                return;
+            const long shown = std::clamp(step, 0L, replay_steps_.load());
+            if (!_needs_other_model(shown, false))
+            {
+                replay_jump_ = -1;
+                _show_replay(shown, true);
+                return;
+            }
+        }
+        _change_replay_model();
     }
 
     /**
@@ -8639,7 +8944,7 @@ public:
             {
                 std::lock_guard<std::mutex> lock(physics_mutex_);
                 const long step = std::max(0L, static_cast<long>(std::ceil(target())));
-                if (!replaying_ || step >= replay_step_)
+                if (!replaying_ || replay_jump_ >= 0 || step >= replay_step_ || _needs_other_model(step, false))
                     return;
                 // Each jump computes one step, but the plots and the trails take longer
                 const long steps = replay_step_ - step;
@@ -8656,7 +8961,7 @@ public:
             for (int steps = 0;; steps++)
             {
                 std::lock_guard<std::mutex> lock(physics_mutex_);
-                if (!replaying_ || replay_step_ >= replay_steps_ || static_cast<double>(replay_step_ + 1) > target())
+                if (!replaying_ || replay_jump_ >= 0 || replay_step_ >= replay_steps_ || static_cast<double>(replay_step_ + 1) > target())
                     return;
                 if (steps == max_steps)
                 {
@@ -8791,11 +9096,15 @@ public:
             const MessageScope scope(messages_);
             plugins_.before_step(*interface_);
         }
-        std::lock_guard<std::mutex> lock(physics_mutex_);
-        if (!replaying_)
-            _step();
-        else if (replay_step_ < replay_steps_)
-            _replay_step();
+        _change_replay_model();
+        {
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            if (!replaying_)
+                _step();
+            else if (replay_step_ < replay_steps_ && replay_jump_ < 0)
+                _replay_step();
+        }
+        _change_replay_model();
     }
 
     int _get_handle_from_map(const std::string& objectname)
@@ -9753,6 +10062,9 @@ bool Simulator::should_close_window() const
     // A plugin that calls it only asks: what the window does could change the model again
     if (!impl_->plugins_.is_in_a_call())
     {
+        if (impl_->restore_cut_objects_)
+            impl_->_restore_cut_objects();
+        impl_->_change_replay_model();
         impl_->poll_events();
         const MessageScope scope(impl_->messages_);
         impl_->plugins_.update(*impl_->interface_);
@@ -13704,7 +14016,8 @@ std::vector<std::string> Simulator::get_joint_names(const bool& only_single_dof)
  *
  * Resets all simulation state variables (joint positions, velocities, actuator states,
  * contact forces, and simulation time) to the initial conditions defined in the XML model.
- * Site poses modified with set_site_pose() are also restored.
+ * Site poses modified with set_site_pose() are also restored, and the objects cut with cut_object() are whole again (if it is
+ * called from a thread that is not the main one, in the next call of should_close_window()).
  *
  * @throws std::runtime_error If no model is loaded
  *
@@ -13715,6 +14028,12 @@ std::vector<std::string> Simulator::get_joint_names(const bool& only_single_dof)
  * @see set_joint_positions() for teleporting to specific configurations
  */
 void Simulator::reset_simulation() {
+    if (impl_->replaying_)
+    {
+        impl_->_set_replay_step(0);
+        return;
+    }
+    impl_->_restore_cut_objects();
     const auto model = impl_->use_model();
     impl_->reset();
 }
@@ -13733,12 +14052,25 @@ void Simulator::reset_simulation() {
  */
 void Simulator::reset_simulation(const std::string& keyframe)
 {
+    auto find_keyframe = [&]() {
+        const int id = mj_name2id(impl_->m_, mjOBJ_KEY, keyframe.c_str());
+        if (id == -1)
+            throw std::runtime_error(error_msg_layout_ + "reset_simulation. The keyframe \"" + keyframe
+                                     + "\" does not exist in the XML model.");
+        return id;
+    };
+    {
+        const auto model = impl_->use_model();
+        find_keyframe();
+    }
+    if (impl_->replaying_)
+    {
+        impl_->_set_replay_step(0);
+        return;
+    }
+    impl_->_restore_cut_objects();
     const auto model = impl_->use_model();
-    const int keyframe_id = mj_name2id(impl_->m_, mjOBJ_KEY, keyframe.c_str());
-    if (keyframe_id == -1)
-        throw std::runtime_error(error_msg_layout_ + "reset_simulation. The keyframe \"" + keyframe
-                                 + "\" does not exist in the XML model.");
-    impl_->reset(keyframe_id);
+    impl_->reset(find_keyframe());
 }
 
 struct Simulator::SimulationState::Data
@@ -13801,8 +14133,8 @@ void Simulator::set_state(const SimulationState& state)
  * and another thread writes them. In real time, if the disk cannot keep up for about 10 s, the steps that do not fit are not
  * recorded, and a message tells how many. With trigger_next_simulation_step(), the simulation waits for the disk instead.
  *
- * The recording ends with stop_state_recording(), when the scene is edited (edit_scene()), or when another model is
- * loaded. If the program crashes, the file can be replayed until about a second before.
+ * The recording ends with stop_state_recording(), when the scene is edited (edit_scene(), but not cut_object()), or when another
+ * model is loaded. If the program crashes, the file can be replayed until about a second before.
  *
  * Call it from the main thread.
  *
@@ -14873,7 +15205,7 @@ bool Simulator::is_gui_enabled() const
  * should_close_window(). A program that controls a robot can save its scene with File > Save, or with save_model(),
  * without it.
  *
- * An editor also shows the Library panel at first, has the Physics panel (see PANEL), and its tools are large (see set_large_tools_enabled()).
+ * An editor also shows the Library panel at first, and has the Physics panel (see PANEL).
  */
 void Simulator::set_editor_enabled(const bool& flag)
 {
@@ -14882,7 +15214,7 @@ void Simulator::set_editor_enabled(const bool& flag)
     impl_->editor_enabled_ = flag;
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     for (Impl::EditorOption* option : {&impl_->preview_view_, &impl_->world_axes_, &impl_->cameras_view_, &impl_->lights_view_,
-                                       &impl_->sensors_view_, &impl_->large_tools_})
+                                       &impl_->sensors_view_})
         if (!option->chosen)
             option->shown = flag;
     if (!impl_->frames_chosen_)
@@ -14892,16 +15224,15 @@ void Simulator::set_editor_enabled(const bool& flag)
 }
 
 /**
- * @brief Make the buttons of the Tools bar of the 3D view large, or as those of the other bars
- * @param flag true for the large ones. By default, they are large only in an editor (see set_editor_enabled()). What this function chooses
- *        stays, also if it is called before load_model().
+ * @brief Make the buttons of the Tools bar of the 3D view large, or as those of the other bars (the default)
+ * @param flag true for the large ones. It can be called before load_model().
  *
  * If the 3D view is too low for them, they are smaller anyway. set_panel_visible() hides the bar, with PANEL::TOOLS.
  */
 void Simulator::set_large_tools_enabled(const bool& flag)
 {
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    impl_->large_tools_ = {flag, true};
+    impl_->large_tools_ = flag;
 }
 
 /**
@@ -15344,6 +15675,61 @@ void Simulator::edit_scene(const std::function<void(SceneBuilder&)>& edit)
     impl_->plugins_.check_model_can_change("edit_scene");
     impl_->_edit_scene(edit);
     impl_->_forget_history();  // undoing what was changed in the window before would undo this too
+}
+
+/**
+ * @brief Cut an object in two with a plane, as a knife or a saw, also while the simulation runs
+ * @param objectname Name of the object: one that has no joints, of any type of body, made of boxes, spheres, capsules, cylinders,
+ *        ellipsoids and meshes.
+ * @param plane The plane, in the world: n + E_*d, where n is its unit normal, and d the dot product of n and any point of the plane.
+ *        It is a dual quaternion, e.g., for the plane that a blade has as the x and y axes of its pose x:
+ * @code
+ * const DQ n = rotation(x)*k_*conj(rotation(x));
+ * const std::string slice = sim.cut_object("bread", n + E_*dot(translation(x), n));
+ * @endcode
+ * @return The name of the new object, or an empty string if the plane does not cross the object (or only a crumb of it, too small to be
+ *         simulated), which then stays as it is.
+ *
+ * The part where the normal points becomes a new object, FREE also if the object is FIXED, with the next free number after the name
+ * (bread_2, bread_3, ...), and the rest keeps the name and the type of body. Both can be cut again. They share the mass by their volumes,
+ * have the velocity that they had in the object, and what the pens drew on them. The cut takes no material nor makes any force:
+ * to see what a robot feels when it cuts, use set_external_wrench().
+ *
+ * The pieces are meshes, which save_model() writes in the XML file. As with any mesh, what they collide with is their convex
+ * hull. reset_simulation() makes the object whole again, and removes its pieces.
+ *
+ * A recording of start_state_recording() goes on after the cut. When it is replayed, the main thread changes the scene at the instant of the
+ * cut, in should_close_window() or trigger_next_simulation_step().
+ *
+ * As edit_scene(), it compiles the scene again, which takes some milliseconds (more with large meshes), and it is for the main thread.
+ *
+ * @throws std::invalid_argument If there is no such object, it cannot be cut (e.g., a robot, a plane or a terrain), or plane is not one
+ * @throws std::runtime_error If no model is loaded, or a recording is replayed
+ */
+std::string Simulator::cut_object(const std::string& objectname, const DQ_robotics::DQ& plane)
+{
+    _check_model();
+    impl_->plugins_.check_model_can_change("cut_object");
+    return impl_->_cut_object(objectname, plane, std::nullopt);
+}
+
+/**
+ * @brief Cut an object in two with a plane, and give the section another color, e.g., that of the inside of a fruit
+ * @param objectname Name of the object.
+ * @param plane The plane, in the world.
+ * @param inside_rgba Color of the section. Otherwise, it is the color of the object.
+ * @return The name of the new object, or an empty string.
+ *
+ * @throws std::invalid_argument If the object cannot be cut, or a value of the color is not between 0 and 1
+ * @throws std::runtime_error If no model is loaded, or a recording is replayed
+ */
+std::string Simulator::cut_object(const std::string& objectname, const DQ_robotics::DQ& plane, const Eigen::Vector4d& inside_rgba)
+{
+    _check_model();
+    impl_->plugins_.check_model_can_change("cut_object");
+    if (!(inside_rgba.minCoeff() >= 0 && inside_rgba.maxCoeff() <= 1))
+        throw std::invalid_argument(error_msg_layout_ + "cut_object. The values of the color must be between 0 and 1!");
+    return impl_->_cut_object(objectname, plane, inside_rgba);
 }
 
 /**

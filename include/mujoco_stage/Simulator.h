@@ -561,6 +561,10 @@ public:
     // Each edit stalls the simulation while it is recompiled (longer with meshes): prefer building
     // the scene before the control loop starts.
     void edit_scene(const std::function<void(SceneBuilder&)>& edit);
+    // Cut an object in two with a plane, also while the simulation runs. The part where its normal points is a new object, whose name it
+    // returns ("" if the plane does not cross the object); the rest keeps the name. reset_simulation() makes the object whole again.
+    std::string cut_object(const std::string& objectname, const DQ_robotics::DQ& plane);
+    std::string cut_object(const std::string& objectname, const DQ_robotics::DQ& plane, const Eigen::Vector4d& inside_rgba);
     // Undo and redo the changes of the scene made in the GUI, as its Edit menu. False if there is nothing to undo or redo
     bool undo();
     bool redo();
@@ -658,7 +662,7 @@ public:
     void set_panel_visible(const PANEL& panel, const bool& flag);
     bool is_panel_visible(const PANEL& panel) const;
     void reset_panels();  // to their places
-    void set_large_tools_enabled(const bool& flag);  // the buttons of PANEL::TOOLS. By default, only in an editor
+    void set_large_tools_enabled(const bool& flag);  // the buttons of PANEL::TOOLS. By default, small
     bool is_large_tools_enabled() const;
     // What Cappy says (see PANEL::ASSISTANT)
     void show_assistant_message(const std::string& text, const MESSAGE& type = MESSAGE::INFO);  // of the program, from any thread
