@@ -933,6 +933,22 @@ public:
     // Where it ends now, in the world (a pure quaternion), and the distance to what it hits (-1: nothing)
     DQ_robotics::DQ get_laser_point(const std::string& name) const;
     double get_laser_distance(const std::string& name) const;
+    // Pens: they draw on the surface that they touch along the z axis of a body, a site or a reference frame, as a marker or, with a long
+    // range, the cut of a laser. What they draw stays on that body, and moves with it. Only drawn: they push nothing
+    void add_pen(const std::string& name,
+                 const std::string& source_name,
+                 const TRAIL_SOURCE& source,
+                 const Eigen::Vector4d& rgba = Eigen::Vector4d(0.03, 0.03, 0.03, 1),
+                 const double& width = 0.004,
+                 const double& range = 0.01);
+    void set_pen_enabled(const std::string& name, const bool& flag);  // whether it draws
+    bool is_pen_enabled(const std::string& name) const;
+    void set_pen_color(const std::string& name, const Eigen::Vector4d& rgba);  // of what it draws next
+    bool is_pen_drawing(const std::string& name) const;  // it touches something now
+    std::vector<std::vector<DQ_robotics::DQ>> get_pen_strokes(const std::string& name) const;  // their points, in the world
+    void clear_pen(const std::string& name);  // removes what it drew
+    void remove_pen(const std::string& name);
+    std::vector<std::string> get_pen_names() const;
     // Arrows: a vector that starts at a body, a site or a reference frame, e.g., a force. Only drawn. The vector is a
     // pure quaternion, in the world, and the scale, the meters per unit of the vector
     void add_arrow(const std::string& name,
@@ -1044,7 +1060,7 @@ public:
     // depth never does
     void set_annotations_in_cameras(const bool& flag);
     bool are_annotations_in_cameras() const;
-    // Whether the images of the cameras have the smoke, the flames, the sparks, the confetti and the lasers (the default). The depth never does
+    // Whether the images of the cameras have the smoke, the flames, the sparks, the confetti, the lasers and the ink of the pens (the default). The depth never does
     void set_particles_in_cameras(const bool& flag);
     bool are_particles_in_cameras() const;
 

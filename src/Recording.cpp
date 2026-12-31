@@ -392,6 +392,12 @@ void StateRecorder::add_ghosts(std::vector<char> bytes)
     ghosts_.push_back({head_, std::move(bytes)});
 }
 
+void StateRecorder::add_inks(std::vector<char> bytes)
+{
+    std::lock_guard<std::mutex> lock(events_mutex_);
+    inks_.push_back({head_, std::move(bytes)});
+}
+
 void StateRecorder::add_layers(std::vector<char> bytes)
 {
     std::lock_guard<std::mutex> lock(events_mutex_);
@@ -503,7 +509,7 @@ void StateRecorder::_write_steps(const bool& all)
 
     // First the steps and then the events: those of the steps read here are already in the list
     const long head = head_.load(std::memory_order_acquire);
-    std::vector<Drawings> drawings, smokes, vectors, texts, zones, ghosts, layers;
+    std::vector<Drawings> drawings, smokes, vectors, texts, zones, ghosts, layers, inks;
     std::vector<Points> clouds;
     std::vector<std::string> plots;
     {
@@ -519,6 +525,7 @@ void StateRecorder::_write_steps(const bool& all)
         zones.swap(zones_);
         ghosts.swap(ghosts_);
         layers.swap(layers_);
+        inks.swap(inks_);
         clouds.swap(points_);
         plots.swap(new_plots_);
     }
@@ -530,7 +537,8 @@ void StateRecorder::_write_steps(const bool& all)
         _write_block("DRAW", bytes.bytes);
     }
     for (const auto& [type, list] : {std::pair("SMOK", &smokes), std::pair("VECT", &vectors), std::pair("TEXT", &texts),
-                                     std::pair("ZONE", &zones), std::pair("GHST", &ghosts), std::pair("LAYR", &layers)})
+                                     std::pair("ZONE", &zones), std::pair("GHST", &ghosts), std::pair("LAYR", &layers),
+                                     std::pair("INKS", &inks)})
     {
         // Together, as they can change at every step
         ByteWriter bytes;
@@ -703,6 +711,17 @@ StateRecording::StateRecording(const std::string& file) : file_(file)
                  : type == "GHST" ? ghosts_ : layers_)
                     .push_back({offset + size - reader.left(), length, step});
                 reader.raw(length);
+            }
+        }
+        else if (type == "INKS")
+        {
+            const std::vector<char> bytes = _read(offset, size);
+            for (ByteReader reader(bytes); !reader.at_end();)
+            {
+                const long step = static_cast<long>(reader.value<std::int64_t>());
+                const std::uint64_t length = reader.value<std::uint64_t>();
+                const char* ink = reader.raw(length);
+                inks_.push_back({step, std::vector<char>(ink, ink + length)});
             }
         }
         else if (type == "STEP")
@@ -893,6 +912,11 @@ int StateRecording::vectors_index(const long& step) const { return _index_of(vec
 int StateRecording::texts_index(const long& step) const { return _index_of(texts_, step); }
 int StateRecording::zones_index(const long& step) const { return _index_of(zones_, step); }
 int StateRecording::ghosts_index(const long& step) const { return _index_of(ghosts_, step); }
+int StateRecording::inks_index(const long& step) const
+{
+    const auto next = std::upper_bound(inks_.begin(), inks_.end(), step, [](const long& s, const InkBlock& b) { return s < b.step; });
+    return static_cast<int>(next - inks_.begin()) - 1;
+}
 int StateRecording::layers_index(const long& step) const { return _index_of(layers_, step); }
 
 int StateRecording::points_index(const std::string& name, const long& step) const

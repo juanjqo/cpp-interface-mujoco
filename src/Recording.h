@@ -229,6 +229,8 @@ public:
     void add_zones(std::vector<char> bytes);
     /// And with the joints, the poses and the colors of the ghosts
     void add_ghosts(std::vector<char> bytes);
+    /// And what the pens drew since the last call
+    void add_inks(std::vector<char> bytes);
     /// And with all the layers, and what each one has, when something of them changes
     void add_layers(std::vector<char> bytes);
     /// And with the points of a cloud, which are written in the thread of the file
@@ -266,7 +268,7 @@ private:
     std::condition_variable wake_up_;
     std::vector<RecordedEvent> events_;
     std::size_t events_size_ = 0;
-    std::vector<Drawings> drawings_, smokes_, vectors_, texts_, zones_, ghosts_, layers_;
+    std::vector<Drawings> drawings_, smokes_, vectors_, texts_, zones_, ghosts_, layers_, inks_;
     struct Points { long step; std::string name; PointDataPtr points; };
     std::vector<Points> points_;
     bool has_smokes_ = false;  // something was added to smokes_
@@ -327,6 +329,9 @@ public:
     /// And with the layers (-1 in the files of the versions that did not record them)
     int layers_index(const long& step) const;
     std::vector<char> layers(const int& index) const;
+    /// What the pens drew, in memory: a replay that goes backwards needs all of it again
+    int inks_index(const long& step) const;
+    const std::vector<char>& inks(const int& index) const { return inks_[index].bytes; }
     /// The points of a cloud at a step: the index, or -1, and the points
     int points_index(const std::string& name, const long& step) const;
     PointDataPtr points(const std::string& name, const int& index) const;
@@ -358,6 +363,8 @@ private:
     long steps_ = 0;
     std::vector<Block> blocks_;
     std::vector<DrawingsBlock> drawings_, smokes_, vectors_, texts_, zones_, ghosts_, layers_;
+    struct InkBlock { long step; std::vector<char> bytes; };
+    std::vector<InkBlock> inks_;
     std::map<std::string, std::vector<DrawingsBlock>> points_;
     static int _index_of(const std::vector<DrawingsBlock>& blocks, const long& step);
     std::vector<std::string> plots_;

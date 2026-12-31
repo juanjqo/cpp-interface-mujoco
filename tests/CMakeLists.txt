@@ -110,6 +110,7 @@ set(TESTS
     flames
     flames_in_window
     lasers
+    pens
     arrows
     texts
     measurements
@@ -352,6 +353,7 @@ if(NOT MUJOCO_STAGE_HAS_EGL)
         confetti_in_recordings
         flames
         lasers
+        pens
         arrows
         texts
         measurements_in_cameras

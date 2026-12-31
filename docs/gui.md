@@ -322,7 +322,7 @@ same with [`add_measurement()`](visualization.md#measurements).
 ## What the program draws
 
 If the program adds [smoke](visualization.md#smoke-and-sparks), **Visualization > Smoke** turns it on and off, and changes its intensity.
-**Visualization > Flames** and **Lasers** do the same with its [flames](visualization.md#flames) and its [lasers](visualization.md#lasers), and **Arrows**, **Texts**, **Zones**, **Ghosts** and **Point clouds**, in the same panel, show and hide its [arrows](visualization.md#arrows), its [texts](visualization.md#texts), its [zones](visualization.md#zones), its [ghosts](visualization.md#ghosts) and its [point clouds](visualization.md#point-clouds).
+**Visualization > Pens** chooses which [pens](visualization.md#pens) draw, and **Clear the drawings** removes what they drew. **Visualization > Flames** and **Lasers** do the same with its [flames](visualization.md#flames) and its [lasers](visualization.md#lasers), and **Arrows**, **Texts**, **Zones**, **Ghosts** and **Point clouds**, in the same panel, show and hide its [arrows](visualization.md#arrows), its [texts](visualization.md#texts), its [zones](visualization.md#zones), its [ghosts](visualization.md#ghosts) and its [point clouds](visualization.md#point-clouds).
 
 ## Exact poses and joint positions
 
@@ -399,6 +399,7 @@ window does the same as the function in each frame.
 | Harness | `set_harness()` |
 | Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
 | Smoke, flames, lasers | `set_smoke_enabled()`, `set_smoke_intensity()`, `set_flame_enabled()`, `set_flame_intensity()`, `set_laser_enabled()`, `set_laser_intensity()` |
+| Pens | `set_pen_enabled()`, `clear_pen()` |
 | Arrows | `set_arrow_visible()` |
 | Texts | `set_text_visible()` |
 | Ruler, Measurements | `add_measurement()`, `set_measurement_type()`, `set_measurement_color()`, `set_measurement_visible()`, `remove_measurement()` |

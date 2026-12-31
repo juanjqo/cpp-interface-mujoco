@@ -219,6 +219,7 @@ public:
         const std::vector<Effect>& smokes;
         const std::vector<Effect>& flames;
         const std::vector<Effect>& lasers;
+        const std::vector<Effect>& pens;
         const std::vector<Effect>& arrows;  // without intensity
         const std::vector<Effect>& texts;   // the same
         const std::vector<Effect>& zones;

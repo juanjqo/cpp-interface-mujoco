@@ -79,6 +79,9 @@ The documentation of each class and method, with all its details, is at
 | `add_laser(name, source_name, source, intensity, rgb, width, range)` / `remove_laser(name)` | A [laser](visualization.md#lasers) along the z axis of a `BODY`, a `SITE` or a `REFERENCE_FRAME`, only drawn / remove it |
 | `get_/set_laser_intensity(name)` / `set_laser_enabled(name, flag)` / `is_laser_enabled(name)` / `get_laser_names()` | How bright a laser is, from 0 to 1 / turn it on or off / whether it is on / the names of all |
 | `get_laser_point(name)` / `get_laser_distance(name)` | Where a laser ends, in the world (a pure quaternion) / the distance to what it hits (m, -1: nothing) |
+| `add_pen(name, source_name, source, rgba, width, range)` / `remove_pen(name)` | A [pen](visualization.md#pens) that draws on the surface that it touches, along the z axis of a `BODY`, a `SITE` or a `REFERENCE_FRAME` / remove it, with what it drew |
+| `set_pen_enabled(name, flag)` / `is_pen_enabled(name)` / `is_pen_drawing(name)` / `set_pen_color(name, rgba)` / `get_pen_names()` | Whether a pen draws / whether it touches something now / the color of what it draws next / the names of all |
+| `get_pen_strokes(name)` / `clear_pen(name)` | The points of what a pen drew, in the world (pure quaternions) / remove it |
 | `add_arrow(name, source_name, source, vector, scale, rgba, width)` / `remove_arrow(name)` | An [arrow](visualization.md#arrows), e.g., a force, that starts at a `BODY`, a `SITE` or a `REFERENCE_FRAME`, only drawn / remove it |
 | `set_arrow(name, vector)` / `get_arrow(name)` / `get_arrow_names()` | The vector of an arrow, in the world (a pure quaternion) / the names of all |
 | `set_arrow_visible(name, flag)` / `is_arrow_visible(name)` | Show or hide an arrow / whether it is shown |
@@ -107,7 +110,7 @@ The documentation of each class and method, with all its details, is at
 | `set_layer_visible(layer, flag)` / `is_layer_visible(layer)` | Show or hide everything in a layer at once / whether it is shown |
 | `add_layer(layer)` / `remove_layer(layer)` / `get_layer_names()` | Add an empty layer (`set_layer()` also creates them) / remove a layer: what it has goes to `"default"` / the names of all |
 | `set_annotations_in_cameras(flag)` / `are_annotations_in_cameras()` | Whether the images of the cameras have the arrows, the texts, the measurements, the zones, the ghosts and the point clouds (the default) |
-| `set_particles_in_cameras(flag)` / `are_particles_in_cameras()` | Whether the images of the cameras have the smoke, the flames, the sparks, the confetti and the lasers (the default) |
+| `set_particles_in_cameras(flag)` / `are_particles_in_cameras()` | Whether the images of the cameras have the smoke, the flames, the sparks, the confetti, the lasers and the ink of the pens (the default) |
 | `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
 | `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |
 | `get_contacts(body)` | Contact points of a body and everything attached below it: the other body, the point, the normal, the force and the distance |

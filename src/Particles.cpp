@@ -558,6 +558,47 @@ GLuint make_text_texture()
     return texture;
 }
 
+/**
+ * @brief draw_inks draws the strokes of the pens on the surfaces of the bodies. They are moved towards the camera, as the zones, and
+ *        only what faces it is drawn: the other side of a thin object would show them.
+ */
+void draw_inks(const std::vector<ParticleSnapshot::Ink>& inks, const Eye& eye)
+{
+    constexpr float NEARER = 0.0005f;
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    if (eye.orthographic)
+        glTranslatef(NEARER*eye.position[0], NEARER*eye.position[1], NEARER*eye.position[2]);
+    else
+    {
+        glTranslatef(eye.position[0], eye.position[1], eye.position[2]);
+        glScalef(1 - NEARER, 1 - NEARER, 1 - NEARER);
+        glTranslatef(-eye.position[0], -eye.position[1], -eye.position[2]);
+    }
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    glFrontFace(GL_CCW);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    for (const ParticleSnapshot::Ink& ink : inks)
+    {
+        if (ink.triangles->empty())
+            continue;
+        glPushMatrix();
+        glMultMatrixf(ink.pose.data());
+        glVertexPointer(3, GL_FLOAT, sizeof(InkVertex), ink.triangles->data()->position);
+        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(InkVertex), ink.triangles->data()->rgba);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(ink.triangles->size()));
+        glPopMatrix();
+    }
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_TEXTURE_2D);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glPopMatrix();
+    glMatrixMode(GL_TEXTURE);
+}
+
 // The halves of the texture, without the pixels of the other one
 void use_half(std::vector<Vertex>& vertices, const std::size_t& first, const bool& glow)
 {
@@ -640,6 +681,12 @@ void Particles::update_sources(const std::function<bool(Source&)>& update)
     std::erase_if(ghosts_, [&update](auto& g) { return !update(g.second); });
     std::erase_if(clouds_, [&update](auto& c) { return !update(c.second); });
     std::erase_if(flames_, [&update](auto& f) { return !update(f.second); });
+    std::erase_if(pens_, [&](auto& p) {
+        if (update(p.second))
+            return false;
+        drawings_.erase(p.first);
+        return true;
+    });
     std::erase_if(measurements_, [&update](auto& item) {
         Measurement& measurement = item.second;
         Source other = measurement;
@@ -692,6 +739,105 @@ void Particles::replace_lasers(const std::set<std::string>& removed, const std::
         lasers_.erase(name);
     for (const auto& [name, laser] : lasers)
         lasers_[name] = laser;
+}
+
+bool Particles::add_pen(const std::string& name, const Pen& pen)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    if (!pens_.try_emplace(name, pen).second)
+        return false;
+    drawings_.try_emplace(name, pen.width).first->second.follow(drawings_followed_);
+    return true;
+}
+
+bool Particles::change_pen(const std::string& name, const std::function<void(Pen&)>& change)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = pens_.find(name);
+    if (it == pens_.end())
+        return false;
+    const auto [rgba, enabled] = std::pair(it->second.rgba, it->second.enabled);
+    change(it->second);
+    if (it->second.rgba != rgba || it->second.enabled != enabled)
+        version_++;
+    return true;
+}
+
+bool Particles::remove_pen(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    drawings_.erase(name);
+    return pens_.erase(name) > 0;
+}
+
+std::map<std::string, Particles::Pen> Particles::pens()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return pens_;
+}
+
+void Particles::replace_pens(const std::set<std::string>& removed, const std::map<std::string, Pen>& pens)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    for (const std::string& name : removed)
+        if (!pens.count(name))
+        {
+            pens_.erase(name);
+            drawings_.erase(name);
+        }
+    for (const auto& [name, pen] : pens)
+    {
+        const auto it = pens_.find(name);
+        if (it == pens_.end() || it->second.width != pen.width || !it->second.replayed)
+            drawings_.insert_or_assign(name, InkDrawing(pen.width));
+        pens_[name] = pen;
+        pens_[name].replayed = true;
+    }
+}
+
+void Particles::end_replay_of_pens()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& [name, pen] : pens_)
+        pen.replayed = false;
+}
+
+bool Particles::use_drawing(const std::string& name, const std::function<void(InkDrawing&)>& use)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = drawings_.find(name);
+    if (it == drawings_.end())
+        return false;
+    use(it->second);
+    return true;
+}
+
+void Particles::follow_drawings(const bool& flag)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    drawings_followed_ = flag;
+    for (auto& [name, drawing] : drawings_)
+        drawing.follow(flag);
+}
+
+std::map<std::string, InkDrawing::News> Particles::take_drawing_news()
+{
+    std::map<std::string, InkDrawing::News> all;
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& [name, drawing] : drawings_)
+        if (InkDrawing::News news = drawing.take_news(); news.restarts || !news.touches.empty())
+            all.emplace(name, std::move(news));
+    return all;
+}
+
+void Particles::update_drawn_bodies(const std::function<int(const std::string&)>& id_of)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& [name, drawing] : drawings_)
+        drawing.update_bodies(id_of);
 }
 
 bool Particles::add_arrow(const std::string& name, const Arrow& arrow)
@@ -1332,6 +1478,47 @@ bool Particles::beam(const Laser& laser, const mjModel* m, const mjData* d, Part
     return true;
 }
 
+InkTouch Particles::touch(const Pen& pen, const mjModel* m, const mjData* d) const
+{
+    static constexpr double PRESSED = 0.005;  // how much the tip can be inside of the object, since the contacts are not rigid
+    static constexpr mjtByte GROUPS[mjNGROUP] = {1, 1, 1, 0, 0, 0};  // those that are seen by default
+    InkTouch result;
+    Place place;
+    if (!place_of_(pen, d, place))
+        return result;
+    const double behind = std::min<double>(PRESSED, pen.range);
+    double start = -behind;
+    for (int i = 0; i < 16; i++)
+    {
+        mjtNum from[3], normal[3] = {0, 0, 0};
+        int geom = -1;
+        mju_addScl3(from, place.position.data(), place.z.data(), start);
+        const mjtNum distance = mj_ray(m, d, from, place.z.data(), GROUPS, 1, place.body > 0 ? place.body : -1, &geom, normal);
+        if (distance < 0 || geom < 0 || start + distance > pen.range)
+            return result;
+        const int body = m->geom_bodyid[geom];
+        // What it leaves behind, or what holds it, does not stop it
+        const bool is_its_own = place.body > 0 && m->body_weldid[place.body] > 0 && m->body_weldid[body] == m->body_weldid[place.body];
+        if (mju_dot3(normal, place.z.data()) >= 0 || is_its_own)
+        {
+            start += distance + 1e-5;
+            continue;
+        }
+        mjtNum point[3], local[3];
+        mju_addScl3(point, from, place.z.data(), distance);
+        mju_subFrom3(point, d->xpos + 3*body);
+        const mjtNum* R = d->xmat + 9*body;
+        mju_mulMatTVec3(local, R, point);
+        for (int k = 0; k < 3; k++)
+            result.position[k] = static_cast<float>(local[k]);
+        result.normal = to_body(R, {static_cast<float>(normal[0]), static_cast<float>(normal[1]), static_cast<float>(normal[2])});
+        result.body = body;
+        result.rgba = pen.rgba;
+        return result;
+    }
+    return result;
+}
+
 void Particles::replace_smokes(const std::set<std::string>& removed, const std::map<std::string, Smoke>& smokes)
 {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -1395,6 +1582,9 @@ void Particles::clear(const double& time)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     _clear(time);
+    for (auto& [name, drawing] : drawings_)
+        if (!pens_.at(name).replayed)
+            drawing.clear();
 }
 
 void Particles::_clear(const double& time)
@@ -1412,6 +1602,12 @@ void Particles::step(const mjModel* m, const mjData* d, const double& max_elapse
 {
     std::lock_guard<std::mutex> lock(mutex_);
     const double time = d->time;
+    for (const auto& [name, pen] : pens_)
+        if (!pen.replayed)
+        {
+            const InkTouch place = pen.enabled ? touch(pen, m, d) : InkTouch();
+            drawings_.at(name).touch(place, place.body >= 0 ? mj_id2name(m, mjOBJ_BODY, place.body) : nullptr);
+        }
     if (smokes_.empty() && puffs_.empty() && sparks_.empty() && flashes_.empty() && papers_.empty())
     {
         time_ = time;
@@ -1743,6 +1939,21 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
     }
     if (!with_particles)
         return snapshot;
+    for (const auto& [name, drawing] : drawings_)
+        for (const InkDrawing::Stroke& stroke : drawing.strokes())
+        {
+            if (stroke.body >= m->nbody)
+                continue;
+            ParticleSnapshot::Ink ink{drawing.triangles(stroke), stroke.body, {}};
+            for (int k = 0; k < 3; k++)
+            {
+                for (int axis = 0; axis < 3; axis++)
+                    ink.pose[4*axis + k] = static_cast<float>(d->xmat[9*stroke.body + 3*k + axis]);
+                ink.pose[12 + k] = static_cast<float>(d->xpos[3*stroke.body + k]);
+            }
+            ink.pose[15] = 1;
+            snapshot.inks.push_back(std::move(ink));
+        }
     for (const auto& [name, laser] : lasers_)
     {
         ParticleSnapshot::Beam b;
@@ -1850,10 +2061,10 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
 
 void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds, tongues, papers, measurements] = snapshot;
+    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds, tongues, papers, measurements, inks] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
     if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty() && zones.empty()
-         && ghosts.empty() && clouds.empty() && tongues.empty() && papers.empty() && measurements.empty())
+         && ghosts.empty() && clouds.empty() && tongues.empty() && papers.empty() && measurements.empty() && inks.empty())
         || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
@@ -1904,6 +2115,10 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
 
     Vector light = 0.7f*up - forward + 0.3f*right;
     light = (1/norm(light))*light;
+
+    // What the pens drew, which is on the surfaces
+    if (!inks.empty())
+        draw_inks(inks, eye);
 
     // The arrows, first, as they are solid: from the farthest one, for those that are not opaque
     if (!arrows.empty())

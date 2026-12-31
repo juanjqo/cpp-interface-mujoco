@@ -542,6 +542,7 @@ public:
     int replay_vectors_ = -1;          // and with the vectors of the arrows
     int replay_words_ = -1;            // and with what the texts say
     int replay_looks_ = -1;            // and with the sizes and the colors of the zones
+    int replay_inks_ = -1;             // and with what the pens drew until then
     int replay_postures_ = -1;         // and with the joints, the poses and the colors of the ghosts
     // The layers of the recording at the step that is shown, and before it. The view can have others, that the user changed.
     struct RecordedLayers
@@ -564,7 +565,7 @@ public:
     std::atomic<double> replay_timestep_{0};
     // The names that are of the recording: those of the program are ignored
     std::map<std::string, int> replay_clouds_;  // the index of the points of each cloud of replay_smokes_
-    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements; };
+    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens; };
     ReplayNames replay_names_;
     std::mutex replay_names_mutex_;  // a leaf
 
@@ -2039,6 +2040,10 @@ public:
                 return mj_name2id(m_, type, source.source_name.c_str()) >= 0 && !scene.was_removed(type, source.source_name);
             });
             particles_.release_confetti();
+            particles_.update_drawn_bodies([&](const std::string& old_name) {
+                const std::string name = new_name_of(scene.renamed_bodies_, old_name);
+                return scene.was_removed(mjOBJ_BODY, name) ? -1 : mj_name2id(m_, mjOBJ_BODY, name.c_str());
+            });
             // Those of the GUI are edited with their body: they are removed with it
             std::erase_if(trajectories_, [](const auto& t) { return !t.second.has_source && is_gui_trail(t.first); });
         }
@@ -2978,6 +2983,7 @@ public:
 #endif
                 simulation_time = d_->time;
                 particles = particles_.snapshot(m_, d_);
+                std::erase_if(particles.inks, [&hidden](const ParticleSnapshot::Ink& ink) { return is_hidden(hidden, ink.body); });
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
                         _harness_point(harnesses[i].second, harness_points.data() + 3 * i);
@@ -3066,7 +3072,7 @@ public:
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _gui_effects(particles_.smokes()), _gui_effects(particles_.flames()),
-                                             _gui_effects(particles_.lasers()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
+                                             _gui_effects(particles_.lasers()), _gui_annotations(particles_.pens()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
@@ -6832,6 +6838,15 @@ public:
         return it->second;
     }
 
+    Particles::Pen _pen(const std::string& name, const std::string& function_name)
+    {
+        const auto pens = particles_.pens();
+        const auto it = pens.find(name);
+        if (it == pens.end())
+            throw std::runtime_error(function_name + ". The pen \"" + name + "\" does not exist.");
+        return it->second;
+    }
+
     ParticleSnapshot::Beam _beam(const std::string& name, const std::string& function_name)
     {
         const Particles::Laser laser = _laser(name, function_name);
@@ -7137,6 +7152,7 @@ public:
         recorded_points_.clear();
         recorded_layers_version_.fill(-1);
         recorded_layers_.clear();
+        particles_.follow_drawings(true);
         std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
         state_recorder_ = std::move(recorder);
         state_recording_error_.clear();
@@ -7153,6 +7169,7 @@ public:
             std::lock_guard<std::mutex> lock(physics_mutex_);
             if (state_recorder_)
                 _record_drawings();  // what changed after the last step
+            particles_.follow_drawings(false);
             std::lock_guard<std::mutex> recorder_lock(state_recorder_mutex_);
             recorder.swap(state_recorder_);
         }
@@ -7233,6 +7250,7 @@ public:
                 _report(MESSAGE::FAILURE, state_recording_error_);
             }
             state_recorder_.reset();
+            particles_.follow_drawings(false);
             return;
         }
         _record_drawings();
@@ -7301,7 +7319,8 @@ public:
             const std::map<std::string, Particles::Cloud> clouds = particles_.clouds();
             const std::map<std::string, Particles::Flame> flames = particles_.flames();
             const std::map<std::string, Particles::Measurement> measurements = particles_.measurements();
-            if (!smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || !zones.empty() || !ghosts.empty()
+            const std::map<std::string, Particles::Pen> pens = particles_.pens();
+            if (!pens.empty() || !smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || !zones.empty() || !ghosts.empty()
                 || !clouds.empty() || !flames.empty() || !measurements.empty() || recorded_smokes_ >= 0)
             {
                 ByteWriter w;
@@ -7413,6 +7432,17 @@ public:
                     w.value(measurement.rgba);
                     w.value(static_cast<std::uint8_t>(measurement.enabled));
                 }
+                w.value(static_cast<std::uint64_t>(pens.size()));
+                for (const auto& [name, pen] : pens)
+                {
+                    w.text(name);
+                    w.value(static_cast<std::int32_t>(pen.source));
+                    w.text(pen.source_name);
+                    w.value(pen.rgba);
+                    w.value(pen.width);
+                    w.value(pen.range);
+                    w.value(static_cast<std::uint8_t>(pen.enabled));
+                }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
                 recorded_vectors_ = vectors_version;
@@ -7420,6 +7450,18 @@ public:
                 recorded_looks_ = looks_version;
                 recorded_postures_ = postures_version;
             }
+        }
+        if (const auto news = particles_.take_drawing_news(); !news.empty())
+        {
+            ByteWriter w;
+            for (const auto& [name, ink] : news)
+            {
+                w.text(name);
+                w.value(static_cast<std::uint8_t>(ink.restarts));
+                w.value(static_cast<std::uint64_t>(ink.touches.size()));
+                w.raw(ink.touches.data(), ink.touches.size()*sizeof(InkTouch));
+            }
+            state_recorder_->add_inks(std::move(w.bytes));
         }
         if (recorded_smokes_ >= 0 && recorded_postures_ != postures_version)
         {
@@ -7636,7 +7678,7 @@ public:
             // Of the whole recording: those of the program with the same names do not appear before their time
             for (int i = recording->smokes_index(recording->steps()); i >= 0; i--)
             {
-                const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements] = _read_smokes(*recording, i);
+                const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens] = _read_smokes(*recording, i);
                 for (const auto& [name, smoke] : smokes)
                     replay_names_.smokes.insert(name);
                 for (const auto& [name, laser] : lasers)
@@ -7655,6 +7697,8 @@ public:
                     replay_names_.flames.insert(name);
                 for (const auto& [name, measurement] : measurements)
                     replay_names_.measurements.insert(name);
+                for (const auto& [name, pen] : pens)
+                    replay_names_.pens.insert(name);
             }
         }
         replay_smokes_ = -2;  // none was applied yet
@@ -7685,7 +7729,8 @@ public:
             mj_deleteData(replay_data_);
         replay_data_ = nullptr;
         replay_step_ = replay_steps_ = 0;
-        replay_drawings_ = replay_smokes_ = replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;
+        particles_.end_replay_of_pens();
+        replay_drawings_ = replay_smokes_ = replay_inks_ = replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;
         layers_.set_replay(false);
         replay_layers_index_ = -1;
         replay_layers_ = RecordedLayers();
@@ -7792,6 +7837,7 @@ public:
         _apply_replay_looks(replay_step_);
         _apply_replay_postures(replay_step_);
         _apply_replay_points(replay_step_);
+        _apply_replay_inks(replay_step_, false);
         _finish_replay_layers();
         _apply_replay_events(replay_step_, true);
     }
@@ -7903,7 +7949,7 @@ public:
             return;
         replay_smokes_ = index;
         replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;  // they have those of that moment
-        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names, ghost_names, cloud_names, flame_names, measurement_names;
+        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names, ghost_names, cloud_names, flame_names, measurement_names, pen_names;
         {
             std::lock_guard<std::mutex> lock(replay_names_mutex_);
             smoke_names = replay_names_.smokes;
@@ -7915,8 +7961,9 @@ public:
             cloud_names = replay_names_.clouds;
             flame_names = replay_names_.flames;
             measurement_names = replay_names_.measurements;
+            pen_names = replay_names_.pens;
         }
-        auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements] = _read_smokes(*replay_, index);
+        auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens] = _read_smokes(*replay_, index);
         auto set_layers = [this](const LAYER_ELEMENT& type, auto& elements) {
             for (auto& [name, element] : elements)
                 element.layer = _replay_layer(type, name);
@@ -7951,6 +7998,7 @@ public:
             replay_clouds_[name] = -1;
         particles_.replace_flames(flame_names, flames);
         particles_.replace_measurements(measurement_names, measurements);
+        particles_.replace_pens(pen_names, pens);
     }
 
     /**
@@ -8055,12 +8103,53 @@ public:
             }
     }
 
-    // The smokes, the lasers, the arrows, the texts, the zones, the ghosts, the point clouds, the flames and the measurements of a recording
+    /**
+     * @brief _apply_replay_inks draws what the pens drew until some steps, when _apply_replay_smokes() already put the pens. The caller
+     *        must hold physics_mutex_.
+     * @param all It draws everything again: the time jumped.
+     */
+    void _apply_replay_inks(const long& step, const bool& all)
+    {
+        const int last = replay_->inks_index(step);
+        if (all)
+        {
+            replay_inks_ = -1;
+            for (const auto& [name, pen] : particles_.pens())
+                if (pen.replayed)
+                    particles_.use_drawing(name, [](InkDrawing& drawing) { drawing.clear(); });
+        }
+        auto name_of_body = [this](const int& body) { return body < m_->nbody ? mj_id2name(m_, mjOBJ_BODY, body) : nullptr; };
+        while (replay_inks_ < last)
+        {
+            ByteReader r(replay_->inks(++replay_inks_));
+            while (!r.at_end())
+            {
+                const std::string name = r.text();
+                const bool restarts = r.value<std::uint8_t>() != 0;
+                const std::uint64_t size = r.value<std::uint64_t>();
+                if (size > r.left()/sizeof(InkTouch))
+                    throw std::runtime_error("The recording is damaged.");
+                std::vector<InkTouch> touches(size);
+                std::memcpy(static_cast<void*>(touches.data()), r.raw(size*sizeof(InkTouch)), size*sizeof(InkTouch));
+                if (!_is_replayed(&ReplayNames::pens, name))
+                    continue;
+                particles_.use_drawing(name, [&](InkDrawing& drawing) {
+                    if (restarts)
+                        drawing.restore(touches, name_of_body);
+                    else
+                        for (const InkTouch& touch : touches)
+                            drawing.touch(touch, touch.body >= 0 ? name_of_body(touch.body) : nullptr);
+                });
+            }
+        }
+    }
+
+    // The smokes, the lasers, the arrows, the texts, the zones, the ghosts, the point clouds, the flames, the measurements and the pens of a recording
     static std::tuple<std::map<std::string, Particles::Smoke>, std::map<std::string, Particles::Laser>,
                       std::map<std::string, Particles::Arrow>, std::map<std::string, Particles::Text>,
                       std::map<std::string, Particles::Zone>, std::map<std::string, Particles::Ghost>,
                       std::map<std::string, Particles::Cloud>, std::map<std::string, Particles::Flame>,
-                      std::map<std::string, Particles::Measurement>>
+                      std::map<std::string, Particles::Measurement>, std::map<std::string, Particles::Pen>>
     _read_smokes(const StateRecording& recording, const int& index)
     {
         std::map<std::string, Particles::Smoke> smokes;
@@ -8072,8 +8161,9 @@ public:
         std::map<std::string, Particles::Cloud> clouds;
         std::map<std::string, Particles::Flame> flames;
         std::map<std::string, Particles::Measurement> measurements;
+        std::map<std::string, Particles::Pen> pens;
         if (index < 0)
-            return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements};
+            return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens};
         const std::vector<char> bytes = recording.smokes(index);
         ByteReader r(bytes);
         for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -8176,7 +8266,17 @@ public:
             measurement.rgba = r.value<std::array<float, 4>>();
             measurement.enabled = r.value<std::uint8_t>() != 0;
         }
-        return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements};
+        for (std::uint64_t n = r.at_end() ? 0 : r.value<std::uint64_t>(); n > 0; n--)
+        {
+            Particles::Pen& pen = pens[r.text()];
+            pen.source = static_cast<TRAIL_SOURCE>(r.value<std::int32_t>());
+            pen.source_name = r.text();
+            pen.rgba = r.value<std::array<float, 4>>();
+            pen.width = r.value<float>();
+            pen.range = r.value<float>();
+            pen.enabled = r.value<std::uint8_t>() != 0;
+        }
+        return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens};
     }
 
     /**
@@ -8291,17 +8391,9 @@ public:
             std::lock_guard<std::mutex> lock(replay_names_mutex_);
             before = replay_names_;
         }
-        ReplayNames now;
-        now.plots = before.plots;
-        now.smokes = before.smokes;
-        now.lasers = before.lasers;
-        now.arrows = before.arrows;
-        now.texts = before.texts;
-        now.zones = before.zones;
-        now.ghosts = before.ghosts;
-        now.clouds = before.clouds;
-        now.flames = before.flames;
-        now.measurements = before.measurements;
+        ReplayNames now = before;
+        now.frames.clear();
+        now.trajectories.clear();
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -8391,6 +8483,7 @@ public:
         _apply_replay_looks(step);
         _apply_replay_postures(step);
         _apply_replay_points(step);
+        _apply_replay_inks(step, true);
         _finish_replay_layers();
         _apply_replay_row(d_, replay_->row(std::max(0L, step - 1)));
         messages_.set_simulation_time(d_->time);
@@ -11789,6 +11882,164 @@ double Simulator::get_laser_distance(const std::string& name) const
 }
 
 /**
+ * @brief Add a pen: it draws on the surface that it touches, as the ink of a marker or the cut of a laser
+ * @param name Unique name of the pen.
+ * @param source_name Name of the body, site or reference frame of its tip. It draws along its z axis.
+ * @param source What source_name is.
+ * @param rgba Color and opacity, between 0 and 1. See set_pen_color().
+ * @param width That of the line, in meters, up to 1.
+ * @param range How far from the tip it draws, in meters, up to 1000: some millimeters for a marker, and more for a laser, which draws
+ *        what add_laser() hits.
+ *
+ * What it draws stays on the body that it touches, and moves with it. It draws at each step, while it is enabled (see
+ * set_pen_enabled()), on the objects that are seen by default, but not on its own body, nor on those that are fixed to it. It pushes
+ * nothing: a marker that is pressed on a board needs its own geometry. If the tip is up to 5 mm inside of the object, it draws too.
+ *
+ * reset_simulation() and clear_pen() remove what it drew. It is removed with its pen, and also with the body where it is. A pen is removed
+ * with its source, as the smoke.
+ *
+ * Example usage:
+ * @code
+ * sim.add_pen("marker", "marker_tip", Simulator::TRAIL_SOURCE::SITE, {0.1, 0.2, 0.8, 1}, 0.004);
+ * sim.set_pen_enabled("marker", false);  // it touches the board, but it does not draw
+ * @endcode
+ *
+ * @throws std::invalid_argument if an argument is out of range, or the name is used.
+ * @throws std::runtime_error if the source does not exist.
+ */
+void Simulator::add_pen(const std::string& name,
+                        const std::string& source_name,
+                        const TRAIL_SOURCE& source,
+                        const Vector4d& rgba,
+                        const double& width,
+                        const double& range)
+{
+    const std::string function_name = error_msg_layout_ + "add_pen";
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    if (!(width > 0 && width <= 1) || !(range > 0 && range <= 1000))
+        throw std::invalid_argument(function_name + ". The width must be up to 1 m, and the range up to 1000 m, both positive.");
+    Particles::Pen pen;
+    pen.rgba = Impl::_color(rgba, function_name);
+    impl_->_check_source(source_name, source, function_name);
+    pen.source_name = source_name;
+    pen.source = source;
+    pen.width = static_cast<float>(width);
+    pen.range = static_cast<float>(range);
+    if (impl_->_is_replayed(&Impl::ReplayNames::pens, name))
+        return;
+    if (!impl_->particles_.add_pen(name, pen))
+        throw std::invalid_argument(function_name + ". The pen \"" + name + "\" already exists.");
+}
+
+/**
+ * @brief Choose whether a pen draws, e.g., to move it to another place without a line. What it drew stays
+ * @throws std::runtime_error if the pen does not exist.
+ */
+void Simulator::set_pen_enabled(const std::string& name, const bool& flag)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::pens, name))
+        return;
+    if (!impl_->particles_.change_pen(name, [&](Particles::Pen& pen) { pen.enabled = flag; }))
+        throw std::runtime_error(error_msg_layout_ + "set_pen_enabled. The pen \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the pen does not exist.
+ */
+bool Simulator::is_pen_enabled(const std::string& name) const
+{
+    return impl_->_pen(name, error_msg_layout_ + "is_pen_enabled").enabled;
+}
+
+/**
+ * @brief Change the color and the opacity of what a pen draws from now on. What it drew does not change
+ * @throws std::invalid_argument if a value is not between 0 and 1.
+ * @throws std::runtime_error if the pen does not exist.
+ */
+void Simulator::set_pen_color(const std::string& name, const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "set_pen_color";
+    const std::array<float, 4> color = Impl::_color(rgba, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::pens, name))
+        return;
+    if (!impl_->particles_.change_pen(name, [&](Particles::Pen& pen) { pen.rgba = color; }))
+        throw std::runtime_error(function_name + ". The pen \"" + name + "\" does not exist.");
+}
+
+/**
+ * @brief Whether a pen drew in the last step: it is enabled, and it touches an object
+ * @throws std::runtime_error if the pen does not exist.
+ */
+bool Simulator::is_pen_drawing(const std::string& name) const
+{
+    bool is_touching = false;
+    if (!impl_->particles_.use_drawing(name, [&](const InkDrawing& drawing) { is_touching = drawing.is_touching(); }))
+        throw std::runtime_error(error_msg_layout_ + "is_pen_drawing. The pen \"" + name + "\" does not exist.");
+    return is_touching;
+}
+
+/**
+ * @brief Get what a pen drew, where it is now
+ * @return The points of each stroke, in the world (pure quaternions). A straight line only has its ends, and long strokes are divided.
+ * @throws std::runtime_error if the pen does not exist.
+ */
+std::vector<std::vector<DQ>> Simulator::get_pen_strokes(const std::string& name) const
+{
+    std::vector<std::vector<DQ>> strokes;
+    std::lock_guard<std::mutex> lock(impl_->physics_mutex_);
+    const auto get = [&](const InkDrawing& drawing) {
+        for (const InkDrawing::Stroke& stroke : drawing.strokes())
+        {
+            std::vector<DQ>& points = strokes.emplace_back();
+            for (const InkDrawing::Mark& mark : stroke.marks)
+            {
+                const mjtNum local[3] = {mark.position[0], mark.position[1], mark.position[2]};
+                mjtNum p[3];
+                mju_mulMatVec3(p, impl_->d_->xmat + 9 * stroke.body, local);
+                mju_addTo3(p, impl_->d_->xpos + 3 * stroke.body);
+                points.push_back(DQ(0, p[0], p[1], p[2]));
+            }
+        }
+    };
+    if (!impl_->particles_.use_drawing(name, get))
+        throw std::runtime_error(error_msg_layout_ + "get_pen_strokes. The pen \"" + name + "\" does not exist.");
+    return strokes;
+}
+
+/**
+ * @brief Remove what a pen drew. It can draw again
+ * @throws std::runtime_error if the pen does not exist.
+ */
+void Simulator::clear_pen(const std::string& name)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::pens, name))
+        return;
+    if (!impl_->particles_.use_drawing(name, [](InkDrawing& drawing) { drawing.clear(); }))
+        throw std::runtime_error(error_msg_layout_ + "clear_pen. The pen \"" + name + "\" does not exist.");
+}
+
+/**
+ * @brief Remove a pen, and what it drew
+ * @throws std::runtime_error if the pen does not exist.
+ */
+void Simulator::remove_pen(const std::string& name)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::pens, name))
+        return;
+    if (!impl_->particles_.remove_pen(name))
+        throw std::runtime_error(error_msg_layout_ + "remove_pen. The pen \"" + name + "\" does not exist.");
+}
+
+std::vector<std::string> Simulator::get_pen_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, pen] : impl_->particles_.pens())
+        names.push_back(name);
+    return names;
+}
+
+/**
  * @brief Add an arrow: a vector that starts at a body, a site or a reference frame, e.g., a force or a velocity, only drawn
  * @param name Unique name of the arrow.
  * @param source_name Name of the body, site or reference frame where it starts.
@@ -12875,8 +13126,8 @@ bool Simulator::are_annotations_in_cameras() const
 }
 
 /**
- * @brief Choose whether the images of the cameras have the smoke, the flames, the sparks, the confetti and the lasers (the default), as
- *        those of a real camera
+ * @brief Choose whether the images of the cameras have the smoke, the flames, the sparks, the confetti, the lasers and what the pens
+ *        drew (the default), as those of a real camera
  *
  * The depth never has them, nor the images rendered with Filament (set_image_renderer()).
  */

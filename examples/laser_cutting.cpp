@@ -11,7 +11,8 @@ Laser cutting example
 A manipulator (GenericManipulatorRobot) cuts a square out of a plate with a laser (add_laser()). The smoke and the sparks come out
 where the laser hits (get_laser_point()), and the piece falls when the square is closed.
 
-The laser is only drawn. The piece was apart from the start: a weld holds it, and the program releases it. The black line is a trail.
+The laser is only drawn. The piece was apart from the start: a weld holds it, and the program releases it. A pen (add_pen()) draws the
+cut on the plate.
 
 No model file is needed.
 */
@@ -73,7 +74,7 @@ int main()
     constexpr double THICKNESS = 0.004;
     constexpr double PLATE = 0.17;        // half of its side
     constexpr double PIECE = 0.07;        // half of the side of the piece
-    constexpr double CUT = PIECE + 0.001; // the line is on the plate, not on the piece
+    constexpr double CUT = PIECE + 0.0015; // the line is on the plate, not on the piece
     constexpr double PIECE_MASS = 0.3;
     constexpr double HEAD_LENGTH = 0.13;
     constexpr double GAP = 0.07;          // between the head and the plate
@@ -115,7 +116,7 @@ int main()
     sim.add_laser("laser", "head_tip", TRAIL_SOURCE::SITE, 0.6);
     sim.add_reference_frame("cut", 0.001, 0.0005, 0, false);
     sim.add_smoke("fumes", "cut", TRAIL_SOURCE::REFERENCE_FRAME, 0.25, 0.015, 1.8);
-    sim.add_trail_trajectory("cold cut", "cut", TRAIL_SOURCE::REFERENCE_FRAME, 2000, 0.002, {0.03, 0.03, 0.03, 1}, 4);
+    sim.add_pen("cold cut", "head_tip", TRAIL_SOURCE::SITE, {0.03, 0.03, 0.03, 1}, 0.003, 2*GAP);
     sim.add_trail_trajectory("hot cut", "cut", TRAIL_SOURCE::REFERENCE_FRAME, 12, 0.002, {1.0, 0.45, 0.1, 1}, 4);
 
     // The kinematics of the arm, up to the tip of the head
@@ -130,6 +131,7 @@ int main()
     double next_sparks = 0;
     auto start = [&]() {
         sim.set_laser_enabled("laser", false);
+        sim.set_pen_enabled("cold cut", false);
         sim.set_smoke_enabled("fumes", false);
         sim.reset_simulation("home");
         sim.clear_trails();
@@ -188,6 +190,7 @@ int main()
         if (cutting != was_cutting)
         {
             sim.set_laser_enabled("laser", cutting);
+            sim.set_pen_enabled("cold cut", cutting);
             sim.set_smoke_enabled("fumes", cutting);
             if (cutting)
                 sim.clear_trails();  // without a line from the last place

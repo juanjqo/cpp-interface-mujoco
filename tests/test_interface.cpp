@@ -8265,6 +8265,208 @@ static void lasers()
     CHECK(same_colors(image(), clean));
 }
 
+static void pens()
+{
+    using Names = std::vector<std::string>;
+    using Strokes = std::vector<std::vector<DQ>>;
+    const TestDirectory folder("mujoco_stage_test_pens");
+    const std::string file = (folder.path / "a.mjrec").string();
+    auto at = [](const DQ& p) { return (1 + 0.5*E_*p)*i_; };  // looking down
+    auto same = [](const Strokes& a, const Strokes& b, const double& tolerance = 1e-5) {
+        if (a.size() != b.size())
+            return false;
+        for (std::size_t s = 0; s < a.size(); s++)
+        {
+            if (a[s].size() != b[s].size())
+                return false;
+            for (std::size_t k = 0; k < a[s].size(); k++)
+                if (error_of(a[s][k] - b[s][k]) > tolerance)
+                    return false;
+        }
+        return true;
+    };
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.add_pen("1", "tip", TRAIL::REFERENCE_FRAME));  // no model
+    SceneBuilder scene("drawing");
+    scene.add_floor("floor");
+    scene.add_box("box", 1 + 0.5*E_*(0.2*k_), {0.2, 0.2, 0.2}, SceneBuilder::BODY::KINEMATIC, {0.9, 0.9, 0.9, 1});  // its top is at 0.4 m
+    scene.add_sphere("a", 1 + 0.5*E_*(1.0*i_ + 1.0*k_), 0.05, SceneBuilder::BODY::KINEMATIC);
+    scene.add_site("nose", at(1.0*i_ + 1.0*k_), 0.01, {1, 0, 0, 1}, "");
+    scene.add_camera("cam", SceneBuilder::look_at(0.7*i_ + 1.0*k_, 0.4*k_), "", 60, 160, 120);
+    mi.load_model(scene.build());
+    mi.add_reference_frame("tip", 0.001, 0.0005, 0, false);
+
+    // The pen goes to a place in a straight line, at 1 m/s. Each step draws where it is then
+    DQ now = 0.5*k_;
+    auto go = [&](const DQ& to) {
+        const DQ from = now;
+        const int steps = std::max(1, static_cast<int>(std::lround((to - from).q.norm()/0.002)));
+        for (int k = 1; k <= steps; k++)
+        {
+            now = from + (static_cast<double>(k)/steps)*(to - from);
+            mi.set_reference_frame_pose("tip", at(now));
+            mi.trigger_next_simulation_step();
+        }
+    };
+    go(now);
+    mi.add_pen("1", "tip", TRAIL::REFERENCE_FRAME, {0, 0, 1, 1}, 0.02, 0.01);
+    CHECK(mi.get_pen_names() == Names{"1"} && mi.is_pen_enabled("1") && !mi.is_pen_drawing("1"));
+    go(-0.1*i_ + 0.5*k_);  // too far
+    CHECK(mi.get_pen_strokes("1").empty() && !mi.is_pen_drawing("1"));
+    go(-0.1*i_ + 0.405*k_);
+    CHECK(mi.is_pen_drawing("1") && mi.get_pen_strokes("1").size() == 1);  // a dot
+    go(0.1*i_ + 0.405*k_);
+    go(0.1*i_ + 0.1*j_ + 0.397*k_);  // pressed, 3 mm inside
+    Strokes strokes = mi.get_pen_strokes("1");
+    CHECK(strokes.size() == 1 && strokes[0].size() >= 3 && strokes[0].size() < 10);  // only the corners
+    CHECK(error_of(strokes[0].front() - (-0.1*i_ + 0.4*k_)) < 1e-3 && error_of(strokes[0].back() - (0.1*i_ + 0.1*j_ + 0.4*k_)) < 1e-3);
+    for (const DQ& p : strokes[0])
+        CHECK(std::abs(p.q(3) - 0.4) < 1e-6 && (std::abs(p.q(2)) < 1e-3 || std::abs(p.q(1) - 0.1) < 1e-3));
+
+    // Off, it moves without a line. The drawing goes with the box
+    mi.set_pen_enabled("1", false);
+    go(-0.15*i_ - 0.1*j_ + 0.405*k_);
+    CHECK(!mi.is_pen_enabled("1") && !mi.is_pen_drawing("1") && same(mi.get_pen_strokes("1"), strokes));
+    const DQ turn = 1 + 0.5*E_*(0.3*j_ + 0.2*k_);
+    const DQ r = std::cos(M_PI/4) + std::sin(M_PI/4)*k_;
+    mi.set_body_pose("box", turn*r);
+    mi.trigger_next_simulation_step();
+    CHECK(error_of(mi.get_pen_strokes("1")[0].front() - (0.2*j_ + 0.4*k_)) < 2e-3);  // (-0.1, 0) turned 90 degrees, and moved
+    mi.set_body_pose("box", 1 + 0.5*E_*(0.2*k_));
+    mi.trigger_next_simulation_step();
+    CHECK(same(mi.get_pen_strokes("1"), strokes));
+
+    // Another color, or another body, is another stroke. Beyond the box, the floor is out of its range
+    mi.set_pen_enabled("1", true);
+    mi.set_pen_color("1", {1, 0, 0, 0.5});
+    go(-0.15*i_ + 0.1*j_ + 0.405*k_);
+    CHECK(mi.get_pen_strokes("1").size() == 2);
+    go(-0.3*i_ + 0.1*j_ + 0.405*k_);
+    CHECK(!mi.is_pen_drawing("1") && mi.get_pen_strokes("1").size() == 2);
+    // As the cut of a laser, it goes from the box to the floor without a line between them
+    mi.add_pen("2", "tip", TRAIL::REFERENCE_FRAME, {0, 0, 0, 1}, 0.003, 100);
+    go(0.3*i_ + 0.1*j_ + 0.405*k_);
+    strokes = mi.get_pen_strokes("2");
+    CHECK(strokes.size() == 3);
+    CHECK(strokes.size() == 3 && std::abs(strokes[0].back().q(3)) < 1e-6 && std::abs(strokes[1].front().q(3) - 0.4) < 1e-6
+          && std::abs(strokes[2].back().q(3)) < 1e-6);
+    mi.clear_pen("2");
+    CHECK(mi.get_pen_strokes("2").empty() && mi.get_pen_strokes("1").size() == 3);
+    // Around a circle, there are enough points, and they are near it, also when a long stroke is divided
+    mi.set_pen_enabled("2", false);
+    go(0.1*i_ + 0.405*k_);
+    mi.set_pen_enabled("2", true);
+    for (int k = 0; k < 1500; k++)
+        go(0.1*std::cos(0.01*k)*i_ + 0.1*std::sin(0.01*k)*j_ + 0.405*k_);
+    strokes = mi.get_pen_strokes("2");
+    std::size_t points = 0;
+    for (const std::vector<DQ>& stroke : strokes)
+    {
+        points += stroke.size();
+        for (std::size_t k = 0; k + 1 < stroke.size(); k++)
+            CHECK(std::abs((0.5*(stroke[k] + stroke[k + 1]) - 0.4*k_).q.norm() - 0.1) < 2e-4);
+    }
+    CHECK(points > 100 && points < 1000);
+    mi.remove_pen("2");
+    CHECK(mi.get_pen_names() == Names{"1"});
+
+    // On its own body it does not draw
+    mi.add_pen("nose", "a", TRAIL::BODY, {0, 0, 0, 1}, 0.01, 0.2);
+    mi.trigger_next_simulation_step();
+    CHECK(!mi.is_pen_drawing("nose"));
+
+    CHECK_THROWS(std::invalid_argument, mi.add_pen("1", "tip", TRAIL::REFERENCE_FRAME));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_pen("", "tip", TRAIL::REFERENCE_FRAME));
+    CHECK_THROWS(std::runtime_error, mi.add_pen("5", "unknown", TRAIL::SITE));
+    CHECK_THROWS(std::invalid_argument, mi.add_pen("5", "a", TRAIL::BODY, {0, 0, 0, 1.1}));
+    for (const double& bad : {0.0, -0.1, 1000.1, std::nan("")})
+    {
+        CHECK_THROWS(std::invalid_argument, mi.add_pen("5", "a", TRAIL::BODY, {0, 0, 0, 1}, bad));
+        CHECK_THROWS(std::invalid_argument, mi.add_pen("5", "a", TRAIL::BODY, {0, 0, 0, 1}, 0.01, bad));
+    }
+    CHECK_THROWS(std::invalid_argument, mi.set_pen_color("1", {0, 0, 0, -1}));
+    CHECK_THROWS(std::runtime_error, mi.set_pen_color("5", {0, 0, 0, 1}));
+    CHECK_THROWS(std::runtime_error, mi.set_pen_enabled("5", true));
+    CHECK_THROWS(std::runtime_error, mi.is_pen_enabled("5"));
+    CHECK_THROWS(std::runtime_error, mi.is_pen_drawing("5"));
+    CHECK_THROWS(std::runtime_error, mi.get_pen_strokes("5"));
+    CHECK_THROWS(std::runtime_error, mi.clear_pen("5"));
+    CHECK_THROWS(std::runtime_error, mi.remove_pen("5"));
+
+    // In an edit of the scene, the drawing follows the body that has it, and is removed with it. The pen is removed with its source
+    strokes = mi.get_pen_strokes("1");
+    mi.edit_scene([](SceneBuilder& s) {
+        s.remove("a");
+        s.rename("box", "table");
+    });
+    CHECK(mi.get_pen_names() == Names{"1"} && same(mi.get_pen_strokes("1"), strokes));
+    mi.reset_simulation();
+    CHECK(mi.get_pen_strokes("1").empty());
+
+    // In a recording that starts with a drawing, which is removed at 0.4 s of it
+    mi.set_pen_enabled("1", false);
+    go(-0.1*i_ - 0.1*j_ + 0.405*k_);
+    mi.set_pen_color("1", {0, 0, 1, 1});
+    mi.set_pen_enabled("1", true);
+    go(0.15*i_ - 0.1*j_ + 0.405*k_);  // a line that is longer than what the pen can jump
+    mi.start_state_recording(file);
+    const double start = mi.get_simulation_time();
+    std::map<double, Strokes> recorded;
+    auto record = [&](const DQ& to) {
+        go(to);
+        recorded[mi.get_simulation_time() - start] = mi.get_pen_strokes("1");
+    };
+    record(0.15*i_ + 0.405*k_);
+    record(0.1*j_ + 0.405*k_);
+    record(-0.15*i_ + 0.405*k_);
+    mi.clear_pen("1");  // at the time of the last one
+    recorded.rbegin()->second.clear();
+    record(0.05*i_ + 0.405*k_);
+    record(0.05*i_ + 0.6*k_);
+    mi.stop_state_recording();
+    CHECK(recorded.size() == 5 && mi.get_simulation_time() > start + 0.2);
+    mi.load_state_recording(file);
+    CHECK(mi.get_pen_names() == Names{"1"});
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    mi.clear_pen("1");  // it does nothing: it is of the recording
+    for (const bool backwards : {false, true})
+    {
+        std::vector<double> times;
+        for (const auto& [time, drawing] : recorded)
+            times.push_back(time);
+        if (backwards)
+            std::reverse(times.begin(), times.end());
+        for (const double& time : times)
+        {
+            mi.set_replay_time(time);
+            CHECK(same(mi.get_pen_strokes("1"), recorded[time], 1e-4));
+        }
+    }
+    // Step by step it is the same
+    mi.set_replay_time(recorded.begin()->first);
+    while (mi.get_replay_time() < recorded.rbegin()->first - 0.001)
+        mi.trigger_next_simulation_step();
+    CHECK(same(mi.get_pen_strokes("1"), recorded.rbegin()->second, 1e-4));
+    // It is seen in the images of the cameras, but not in the depth
+    const auto drawn = image();
+    mi.set_particles_in_cameras(false);
+    const auto clean = image();
+    CHECK(!same_colors(drawn, clean) && drawn.depth == clean.depth);
+    int blue = 0;
+    for (int row = 0; row < 120; row++)
+        for (int column = 0; column < 160; column++)
+        {
+            const auto a = pixel(drawn, row, column), b = pixel(clean, row, column);
+            blue += a[2] > a[0] + 100 && b[2] < b[0] + 60;
+        }
+    CHECK(blue > 20);
+    mi.end_replay();
+    CHECK(mi.get_pen_names() == Names{"1"});
+    mi.edit_scene([](SceneBuilder& s) { s.remove("table"); });
+    CHECK(mi.get_pen_strokes("1").empty());
+}
+
 static void arrows()
 {
     using Names = std::vector<std::string>;
@@ -15581,6 +15783,7 @@ int main(int argc, char** argv)
         {"flames", flames},
         {"flames_in_window", flames_in_window},
         {"lasers", lasers},
+        {"pens", pens},
         {"arrows", arrows},
         {"texts", texts},
         {"measurements", measurements},

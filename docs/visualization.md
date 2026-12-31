@@ -312,8 +312,42 @@ sim.remove_laser("laser");
 - It is seen where the [smoke](#smoke-and-sparks) is: in the window, in the images of the cameras (unless
   `set_particles_in_cameras(false)`) and in the recordings, but not in the images rendered with Filament.
 
-The example [`laser_cutting`](examples.md) makes smoke and sparks at `get_laser_point()`. The piece that falls was apart from the
-start: a [weld](scene_builder.md) holds it until the program releases it.
+The example [`laser_cutting`](examples.md) makes smoke and sparks at `get_laser_point()`, and a [pen](#pens) draws the cut. The piece
+that falls was apart from the start: a [weld](scene_builder.md) holds it until the program releases it.
+
+## Pens
+
+![An arm draws roses of three colors with a marker on a disc that turns](_static/marker.jpg)
+
+A pen draws on the surface that it touches along the z axis of a body, a site or a reference frame: the ink of a marker or, with a
+longer range, the cut of a laser. What it draws stays on that object, and moves with it.
+
+```cpp
+//          name      source        what that is        color                  width (m)  range (m)
+sim.add_pen("marker", "marker_tip", TRAIL_SOURCE::SITE, {0.03, 0.03, 0.03, 1}, 0.004,     0.01);  // the defaults
+sim.add_pen("cut",    "head_tip",   TRAIL_SOURCE::SITE, {0.03, 0.03, 0.03, 1}, 0.002,     100);   // what a laser hits
+sim.set_pen_enabled("marker", false);          // it moves without a line
+sim.set_pen_color("marker", {0.8, 0, 0, 1});   // of what it draws from now on
+bool b = sim.is_pen_drawing("marker");         // whether it touches something now
+std::vector<std::vector<DQ>> strokes = sim.get_pen_strokes("marker");  // their points, in the world, e.g., to measure an error
+sim.clear_pen("marker");                       // removes what it drew
+sim.remove_pen("marker");                      // and the pen too
+```
+
+- The tip draws from **the range** to 5 mm inside of the object, so it does not need to touch it exactly.
+- It is only drawn: it pushes nothing, and it does not cut the object. For a marker that presses, give it a geometry and control its
+  force. To cut a piece, see `laser_cutting`.
+- It draws neither on its own body nor on those that are fixed to it, nor on what is not seen by default (the groups 3 to 5 of
+  geometries).
+- It draws at each step, where its tip is then. Each stroke is on one object: it ends at the edges, and when the pen is lifted.
+- `reset_simulation()` removes the drawings. With `edit_scene()`, they stay, except those of the objects that were removed. The pen is
+  removed with its source. Neither the pens nor the drawings are in the [XML](scene_builder.md).
+- A pen keeps up to 200000 points, and straight lines only need their ends. Then, the oldest strokes vanish.
+- They are seen where the [smoke](#smoke-and-sparks) is: in the window, in the images of the cameras (unless
+  `set_particles_in_cameras(false)`) and in the recordings, but not in the images rendered with Filament.
+
+A [trail](#trajectories) is a line in the air, that stays there when the objects move. The example [`marker`](examples.md) draws on a
+disc that turns.
 
 ## Arrows
 

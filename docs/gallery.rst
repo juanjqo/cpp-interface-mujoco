@@ -53,6 +53,12 @@ They are built with the library, in ``build/examples``. These are some of them: 
 
       An arm follows a square with a laser that is only drawn, and the piece falls.
 
+   .. grid-item-card:: marker
+      :img-top: _static/marker.jpg
+      :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/marker.cpp
+
+      An arm draws roses with a marker on a disc that turns.
+
    .. grid-item-card:: free_flying_robot
       :img-top: _static/free_flying_robot.jpg
       :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/free_flying_robot.cpp

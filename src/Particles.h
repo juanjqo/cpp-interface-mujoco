@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #pragma once
 #include "mujoco_stage/Simulator.h"
 #include "mujoco/mujoco.h"
+#include "Ink.h"
 #include "Layers.h"
 #include "PointData.h"
 #include <array>
@@ -127,6 +128,13 @@ struct ParticleSnapshot
         std::array<float, 4> rgba;
     };
     std::vector<Measurement> measurements;
+    struct Ink  // a stroke of a pen
+    {
+        InkTriangles triangles;
+        int body;
+        std::array<float, 16> pose;  // of the body, as OpenGL reads it
+    };
+    std::vector<Ink> inks;
 };
 
 /**
@@ -199,6 +207,16 @@ public:
         float width = 0.004f;
         float range = 100;
         bool enabled = true;
+    };
+
+    // The same ray, which leaves ink where it hits. What it drew is in its InkDrawing
+    struct Pen : Source
+    {
+        std::array<float, 4> rgba{};
+        float width = 0.004f;
+        float range = 0.01f;
+        bool enabled = true;
+        bool replayed = false;  // what it draws is that of a recording
     };
 
     // A vector that starts at its source. It has no state either
@@ -290,6 +308,19 @@ public:
     bool remove_laser(const std::string& name);
     std::map<std::string, Laser> lasers();
     void replace_lasers(const std::set<std::string>& removed, const std::map<std::string, Laser>& lasers);
+    // The pens: from any thread
+    bool add_pen(const std::string& name, const Pen& pen);            // false if the name is used
+    bool change_pen(const std::string& name, const std::function<void(Pen&)>& change);  // false if it does not exist
+    bool remove_pen(const std::string& name);
+    std::map<std::string, Pen> pens();
+    void replace_pens(const std::set<std::string>& removed, const std::map<std::string, Pen>& pens);
+    void end_replay_of_pens();  // they draw again
+    /// Calls a function with what a pen drew. False if the pen does not exist
+    bool use_drawing(const std::string& name, const std::function<void(InkDrawing&)>& use);
+    void follow_drawings(const bool& flag);  // for take_news() of all of them, also those that are added later
+    std::map<std::string, InkDrawing::News> take_drawing_news();  // of those that have some
+    /// The bodies have other ids, or were removed: see InkDrawing::update_bodies()
+    void update_drawn_bodies(const std::function<int(const std::string&)>& id_of);
     // The arrows: from any thread
     bool add_arrow(const std::string& name, const Arrow& arrow);           // false if the name is used
     bool set_arrow(const std::string& name, const std::array<double, 3>& vector);  // false if it does not exist
@@ -369,6 +400,8 @@ public:
 
     /// Where a laser goes, although it is disabled. False if its source does not exist. The caller must hold the physics lock
     bool beam(const Laser& laser, const mjModel* m, const mjData* d, ParticleSnapshot::Beam& beam) const;
+    /// Where a pen touches a body, in the frame of the body, although it is disabled. The caller must hold the physics lock
+    InkTouch touch(const Pen& pen, const mjModel* m, const mjData* d) const;
 
     /**
      * @brief emit_sparks makes sparks jump now, or at a given time. From any thread.
@@ -390,17 +423,17 @@ public:
      */
     void step(const mjModel* m, const mjData* d, const double& max_elapsed = 0.5);
     /// Removes the smoke, the sparks and the confetti: the time jumped
-    void clear(const double& time);
+    void clear(const double& time);  // and what the pens drew
 
     /**
      * @brief snapshot gives what is seen with that data. The caller must hold the physics lock.
-     * @param with_particles The smoke, the flames, the sparks, the confetti and the lasers.
+     * @param with_particles The smoke, the flames, the sparks, the confetti, the lasers and what the pens drew.
      * @param with_annotations The arrows, the texts, the zones and the ghosts.
      */
     ParticleSnapshot snapshot(const mjModel* m, const mjData* d, const bool& with_particles = true,
                               const bool& with_annotations = true);
 
-    std::atomic<bool> in_cameras{true};              // the images of the cameras have the smoke, the flames, the sparks and the lasers
+    std::atomic<bool> in_cameras{true};              // the images of the cameras have the smoke, the flames, the sparks, the lasers and the ink
     std::atomic<bool> annotations_in_cameras{true};  // and the arrows, the texts, the zones and the ghosts
 
 private:
@@ -463,6 +496,9 @@ private:
     std::mutex mutex_;  // of everything
     std::map<std::string, Smoke> smokes_;
     std::map<std::string, Laser> lasers_;
+    std::map<std::string, Pen> pens_;
+    std::map<std::string, InkDrawing> drawings_;  // of all the pens
+    bool drawings_followed_ = false;
     std::map<std::string, Arrow> arrows_;
     std::map<std::string, Text> texts_;
     std::map<std::string, Zone> zones_;

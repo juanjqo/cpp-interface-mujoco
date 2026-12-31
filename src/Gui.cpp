@@ -8208,6 +8208,14 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         _effects_section("Smoke", frame.smokes, "Whether the smoke comes out", &Simulator::set_smoke_enabled, &smoke_);
         _effects_section("Flames", frame.flames, "Light the flame or put it out", &Simulator::set_flame_enabled, &flame_);
         _effects_section("Lasers", frame.lasers, "Turn the laser on or off", &Simulator::set_laser_enabled, &laser_);
+        _effects_section("Pens", frame.pens, "Whether the pen draws on what it touches", &Simulator::set_pen_enabled, nullptr);
+        if (!frame.pens.empty())
+        {
+            if (ImGui::Button("Clear the drawings"))
+                for (const Effect& pen : frame.pens)
+                    _call([name = pen.name](Simulator& sim) { sim.clear_pen(name); });
+            ImGui::SetItemTooltip("Remove what the pens drew");
+        }
         _effects_section("Arrows", frame.arrows, "Show or hide the arrow", &Simulator::set_arrow_visible, nullptr);
         _effects_section("Texts", frame.texts, "Show or hide the text", &Simulator::set_text_visible, nullptr);
         _effects_section("Zones", frame.zones, "Show or hide the zone", &Simulator::set_zone_visible, nullptr);
