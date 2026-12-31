@@ -477,6 +477,15 @@ public:
     };
 
     /**
+     * @brief How a trail is drawn (see set_trail_style()).
+     */
+    enum class TRAIL_STYLE
+    {
+        LINE,  ///< a line, whose width is in pixels
+        AIR    ///< the air that it moved, as that behind a bullet in slow motion: transparent rings that bend what is behind them
+    };
+
+    /**
      * @brief An image of a camera (see get_camera_image()).
      *
      * The layout is that of a ROS sensor_msgs/Image with encoding "rgb8" (and "32FC1" for the depth):
@@ -896,6 +905,8 @@ public:
     // Only trails: how many points they keep, and their distance. And to start all of them again
     void set_trail_length(const std::string& name, const int& max_points, const double& min_distance = 0.002);
     void clear_trails();
+    // And how they are drawn. With AIR: about the radius of what moves (m), and the seconds of simulation until the air is still again
+    void set_trail_style(const std::string& name, const TRAIL_STYLE& style, const double& radius = 0.03, const double& duration = 0.5);
 
     // Smoke, flames, sparks and confetti: only drawn, in the viewer and in the images of the cameras. They push nothing, and no
     // sensor detects them. They move with the time of the simulation.

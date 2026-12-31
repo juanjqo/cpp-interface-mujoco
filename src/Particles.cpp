@@ -17,6 +17,9 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #ifndef GL_TEXTURE_CUBE_MAP  // of OpenGL 1.3: gl.h of Windows only has 1.1
 #define GL_TEXTURE_CUBE_MAP 0x8513
 #endif
+#ifndef GL_CLAMP_TO_EDGE  // of OpenGL 1.2
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
 
 namespace mujoco_stage
 {
@@ -476,6 +479,141 @@ void draw_cloud(const ParticleSnapshot::Cloud& cloud, const Eye& eye, const Vect
 }
 
 constexpr int TEXTURE_SIZE = 128;
+
+/**
+ * @brief The surface of a wake: a tube with rings, around the path. Each vertex shows what is behind it, which the air bends, and shines a bit.
+ */
+struct WakeMesh
+{
+    struct Vertex
+    {
+        float position[3];
+        float uv[4];  // in the copy of the image, times the last one: OpenGL divides them at each pixel
+        GLubyte behind[4], shine[4];
+    };
+    std::vector<Vertex> vertices;
+    std::vector<GLuint> quads;
+};
+
+constexpr int WAKE_SIDES = 22, WAKE_RING_PARTS = 7;
+constexpr std::size_t MAX_WAKE_SECTIONS = 1200;  // of a wake: the rest, behind, is not seen
+constexpr float WAKE_RING = 2.6f;                // the distance between two rings, for each meter of radius
+
+/// @param to_image From a point of the world to the image: the matrices of OpenGL together
+void add_wake(WakeMesh& mesh, const ParticleSnapshot::Wake& wake, const Eye& eye, const Vector& right, const Vector& up,
+              const Vector& light, const std::array<float, 16>& to_image)
+{
+    struct Section
+    {
+        Vector center, x, y, z;
+        float behind, age, radius, slope;  // behind: the distance to where the wake starts
+    };
+    // The distance along the path. A double: after a long way, a float would move the rings
+    std::vector<double> travelled{wake.travelled};
+    for (std::size_t n = 1; n < wake.points.size(); n++)
+        travelled.push_back(travelled.back() + norm(wake.points[n] - wake.points[n - 1]));
+    const double end = travelled.back(), ring = WAKE_RING*wake.radius, part = ring/WAKE_RING_PARTS;
+    if (end - travelled.front() < 0.5*wake.radius)
+        return;
+
+    // The sections are always at the same places of the path, so that the rings do not move
+    std::vector<Section> sections;
+    std::size_t segment = wake.points.size() - 1;
+    for (double s = end; s > travelled.front() && sections.size() < MAX_WAKE_SECTIONS; s = (std::ceil(s/part - 1e-6) - 1)*part)
+    {
+        while (segment > 1 && travelled[segment - 1] >= s)
+            segment--;
+        const double length = travelled[segment] - travelled[segment - 1];
+        const float t = length > 0 ? static_cast<float>((s - travelled[segment - 1])/length) : 0;
+        Section section;
+        section.center = wake.points[segment - 1] + t*(wake.points[segment] - wake.points[segment - 1]);
+        section.age = wake.ages[segment - 1] + t*(wake.ages[segment] - wake.ages[segment - 1]);
+        section.behind = static_cast<float>(end - s);
+        // The air opens behind, with a sharp ring at each step
+        const float open = 0.95f + 1.0f*(1 - std::exp(-section.behind/(16*wake.radius)));
+        const float wave = 0.5f + 0.5f*std::cos(2*PI*static_cast<float>(s/ring - std::floor(s/ring)));
+        section.radius = wake.radius*open*(0.88f + 0.26f*wave*wave*wave*wave);
+        sections.push_back(section);
+        if (section.age >= 1)
+            break;
+    }
+    if (sections.size() < 3)
+        return;
+
+    // Their frames turn as little as possible from one to the next one
+    Vector x{};
+    for (std::size_t i = 0; i < sections.size(); i++)
+    {
+        const std::size_t a = i > 0 ? i - 1 : 0, b = std::min(i + 1, sections.size() - 1);
+        const Vector along = sections[a].center - sections[b].center;
+        const float length = norm(along);
+        Section& section = sections[i];
+        section.z = length > 1e-9f ? (1/length)*along : (i > 0 ? sections[i - 1].z : Vector{1, 0, 0});
+        x = i == 0 ? perpendicular(section.z) : x - dot(x, section.z)*section.z;
+        x = norm(x) > 1e-4f ? (1/norm(x))*x : perpendicular(section.z);
+        section.x = x;
+        section.y = cross(section.z, x);
+        section.slope = length > 1e-9f ? (sections[a].radius - sections[b].radius)/length : 0;
+    }
+
+    static const std::array<std::array<float, 2>, WAKE_SIDES> CIRCLE = [] {
+        std::array<std::array<float, 2>, WAKE_SIDES> circle{};
+        for (int k = 0; k < WAKE_SIDES; k++)
+            circle[k] = {std::cos(2*PI*k/WAKE_SIDES), std::sin(2*PI*k/WAKE_SIDES)};
+        return circle;
+    }();
+    const float total = sections.back().behind;
+    const auto first = static_cast<GLuint>(mesh.vertices.size());
+    for (const Section& section : sections)
+    {
+        const float start = std::min(1.0f, section.behind/(1.5f*wake.radius)), tail = std::min(1.0f, (total - section.behind)/(0.2f*total));
+        const float seen = wake.rgba[3]*start*tail*std::pow(1 - std::clamp(section.age, 0.0f, 1.0f), 1.3f);
+        // Far away the rings are together on the screen: they would be a white line
+        const float apart = std::min(1.0f, static_cast<float>(ring)/(0.03f*norm(eye - section.center)));
+        const float steep = 1/std::sqrt(1 + section.slope*section.slope);
+        for (const auto& [c, s] : CIRCLE)
+        {
+            const Vector radial = c*section.x + s*section.y;
+            const Vector p = section.center + section.radius*radial;
+            const Vector normal = steep*(radial - section.slope*section.z);
+            Vector view = eye - p;
+            view = (1/norm(view))*view;
+            const float facing = std::clamp(dot(normal, view), 0.0f, 1.0f);
+            // As a lens: what is seen comes from another point of the image, farther where the surface is more inclined
+            const float bend = -0.4f*section.radius;
+            const Vector from = p + (bend*dot(normal, right))*right + (bend*dot(normal, up))*up;
+            std::array<float, 4> clip{};
+            for (int row = 0; row < 4; row++)
+                clip[row] = to_image[row]*from[0] + to_image[4 + row]*from[1] + to_image[8 + row]*from[2] + to_image[12 + row];
+
+            const Vector half = view + light;
+            const float mirror = std::max(0.0f, dot(normal, half)/norm(half)), mirror_4 = mirror*mirror*mirror*mirror;
+            const float shine = mirror_4*mirror_4*mirror_4*mirror_4*mirror_4*mirror_4;
+            const float rim = (1 - facing)*(1 - facing)*(1 - facing), lit = dot(normal, light);
+            WakeMesh::Vertex v;
+            std::copy(p.begin(), p.end(), v.position);
+            v.uv[0] = 0.5f*(clip[0] + clip[3]);
+            v.uv[1] = 0.5f*(clip[1] + clip[3]);
+            v.uv[2] = 0;
+            v.uv[3] = clip[3];
+            const float dark = 1 - 0.22f*std::max(0.0f, -lit) - 0.12f*rim;
+            for (int k = 0; k < 3; k++)
+            {
+                v.behind[k] = byte(dark*(0.86f + 0.14f*wake.rgba[k]));
+                v.shine[k] = byte(0.5f + 0.5f*wake.rgba[k]);
+            }
+            v.behind[3] = byte(std::min(1.0f, 1.6f*seen));
+            v.shine[3] = byte(apart*seen*(0.55f*shine + 0.30f*rim + 0.06f*std::max(0.0f, lit)));
+            mesh.vertices.push_back(v);
+        }
+    }
+    for (GLuint i = 0; i + 1 < sections.size(); i++)
+        for (GLuint k = 0; k < WAKE_SIDES; k++)
+        {
+            const GLuint next = (k + 1) % WAKE_SIDES, a = first + i*WAKE_SIDES, b = a + WAKE_SIDES;
+            mesh.quads.insert(mesh.quads.end(), {a + k, b + k, b + next, a + next});
+        }
+}
 
 /**
  * @brief make_texture makes the image of the particles, only with opacity. Its left half is a puff of smoke: noise that vanishes
@@ -2070,10 +2208,11 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
 
 void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds, tongues, papers, measurements, inks] = snapshot;
+    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds, tongues, papers, measurements, inks, wakes] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
     if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty() && zones.empty()
-         && ghosts.empty() && clouds.empty() && tongues.empty() && papers.empty() && measurements.empty() && inks.empty())
+         && ghosts.empty() && clouds.empty() && tongues.empty() && papers.empty() && measurements.empty() && inks.empty()
+         && wakes.empty())
         || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
@@ -2242,6 +2381,65 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
             draw_quads(edges);
         }
         glEnable(GL_TEXTURE_2D);
+    }
+
+    // The wakes: from the farthest one, with a copy of the image so far, which is what is seen through them
+    if (!wakes.empty())
+    {
+        GLint viewport[4];
+        std::array<float, 16> model_view, projection, to_image{};
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        glGetFloatv(GL_MODELVIEW_MATRIX, model_view.data());
+        glGetFloatv(GL_PROJECTION_MATRIX, projection.data());
+        for (int column = 0; column < 4; column++)
+            for (int row = 0; row < 4; row++)
+                for (int k = 0; k < 4; k++)
+                    to_image[4*column + row] += projection[4*k + row]*model_view[4*column + k];
+
+        std::sort(wakes.begin(), wakes.end(), [&forward](const ParticleSnapshot::Wake& a, const ParticleSnapshot::Wake& b) {
+            return dot(forward, a.points.back()) > dot(forward, b.points.back());
+        });
+        WakeMesh mesh;
+        for (const ParticleSnapshot::Wake& wake : wakes)
+            add_wake(mesh, wake, eye, right, up, light, to_image);
+        if (!mesh.quads.empty() && viewport[2] > 0 && viewport[3] > 0)
+        {
+            if (!air_texture_)
+            {
+                glGenTextures(1, &air_texture_);
+                air_width_ = air_height_ = 0;
+            }
+            glBindTexture(GL_TEXTURE_2D, air_texture_);
+            if (air_width_ != viewport[2] || air_height_ != viewport[3])
+            {
+                air_width_ = viewport[2];
+                air_height_ = viewport[3];
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, viewport[0], viewport[1], air_width_, air_height_, 0);
+            }
+            else
+                glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, viewport[0], viewport[1], air_width_, air_height_);
+
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_BACK);
+            glFrontFace(GL_CCW);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            const WakeMesh::Vertex& v = mesh.vertices.front();
+            const auto count = static_cast<GLsizei>(mesh.quads.size());
+            glVertexPointer(3, GL_FLOAT, sizeof(v), v.position);
+            glTexCoordPointer(4, GL_FLOAT, sizeof(v), v.uv);
+            glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(v), v.behind);
+            glDrawElements(GL_QUADS, count, GL_UNSIGNED_INT, mesh.quads.data());
+            glDisable(GL_TEXTURE_2D);
+            glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(v), v.shine);
+            glDrawElements(GL_QUADS, count, GL_UNSIGNED_INT, mesh.quads.data());
+            glEnable(GL_TEXTURE_2D);
+            glDisable(GL_CULL_FACE);
+            glBindTexture(GL_TEXTURE_2D, texture_);
+        }
     }
 
     // An image that crosses an object would show the line where they meet. So it is drawn nearer to the camera, by what it
@@ -2518,7 +2716,7 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
 
 void ParticlePainter::free_textures()
 {
-    for (unsigned int* texture : {&texture_, &text_texture_})
+    for (unsigned int* texture : {&texture_, &text_texture_, &air_texture_})
         if (*texture)
             glDeleteTextures(1, texture);
     forget_textures();

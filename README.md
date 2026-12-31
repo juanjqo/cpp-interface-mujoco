@@ -58,7 +58,7 @@ example):
 
 [Simulate, record and replay](docs/simulation.md#record-and-replay-a-simulation) any simulation:
 
-![The replay of a recording, with its time and its speed: a humanoid bends backwards while tennis balls pass over it, leaving a trail, one hits its leg, and it falls on its back. The camera goes around it in slow motion, and then everything goes backwards](docs/images/dodge_ball.gif)
+![The replay of a recording, with its time and its speed: a humanoid bends backwards while tennis balls pass over it, leaving rings in the air, one hits its leg, and it falls on its back. The camera goes around it in slow motion, and then everything goes backwards](docs/images/dodge_ball.gif)
 
 ## Quick start
 

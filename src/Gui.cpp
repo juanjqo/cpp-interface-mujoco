@@ -7604,15 +7604,44 @@ void MujocoGui::_trails_section(const Frame& frame, const int& b)
             ImGui::SameLine();
             const float width = 0.5f * (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x);
             ImGui::SetNextItemWidth(width);
-            changed |= ImGui::SliderFloat("##width", &trail.line_width, 1, 10, "%.0f px", ImGuiSliderFlags_AlwaysClamp);
+            const bool is_air = trail.style == Simulator::TRAIL_STYLE::AIR;
+            if (is_air)
+            {
+                float radius = 100*trail.radius;
+                if (ImGui::SliderFloat("##radius", &radius, 0.5f, 50, "%.1f cm", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp))
+                {
+                    trail.radius = radius/100;
+                    changed = true;
+                }
+            }
+            else
+                changed |= ImGui::SliderFloat("##width", &trail.line_width, 1, 10, "%.0f px", ImGuiSliderFlags_AlwaysClamp);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Line width");
+                ImGui::SetTooltip(is_air ? "Radius of the rings where they start: about that of the object" : "Line width");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(width);
             changed |= ImGui::SliderFloat("##length", &trail.length, 0.1f, 50, "%.1f m",
                                           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Length of the trail");
+            int style = is_air ? 1 : 0;
+            ImGui::SetNextItemWidth(ImGui::CalcTextSize("Line").x + ImGui::GetFrameHeight() + 4*ImGui::GetStyle().FramePadding.x);
+            if (ImGui::Combo("##style", &style, "Line\0Air\0"))
+            {
+                trail.style = style == 1 ? Simulator::TRAIL_STYLE::AIR : Simulator::TRAIL_STYLE::LINE;
+                changed = true;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Air: transparent rings that bend what is behind them, as those of a bullet in slow motion");
+            if (is_air)
+            {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(width);
+                changed |= ImGui::SliderFloat("##duration", &trail.duration, 0.05f, 10, "%.2f s", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("How long the air moves, in simulation time");
+            }
+            ImGui::SameLine();
             if (changed)
                 trajectory_ = {true, trail};
             if (ImGui::Button("Clear"))

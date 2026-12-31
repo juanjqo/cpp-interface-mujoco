@@ -222,6 +222,20 @@ full, the oldest point is removed before a new one is added. With the defaults, 
 motion. `reset_simulation()` clears the trails. The color (red, green, blue, opacity) and the line width (in pixels) are
 the last two arguments of both functions.
 
+![A humanoid bends backwards while tennis balls pass over it. Behind each ball there are transparent rings in the air, which bend what is behind them](_static/dodge_ball.jpg)
+
+A trail can also be the **air** that something fast leaves behind, as that of a bullet in slow motion: transparent rings that bend what is
+behind them. The opacity is how much they are seen, and the color, a slight tint:
+
+```cpp
+sim.add_trail_trajectory("trail", "ball", TRAIL_SOURCE::BODY, 400, 0.03, {1, 1, 1, 0.9});  // up to 12 m
+// the radius where they start, about that of the ball (default: 0.03 m), and how long the air moves (default: 0.5 s of simulation)
+sim.set_trail_style("trail", Simulator::TRAIL_STYLE::AIR, 0.033, 0.35);
+```
+
+The rings stay where they are in the air, also when a recording goes backwards. They are seen in the 3D view of the window, but not in the
+realistic images. The example [`dodge_ball`](examples.md) uses them.
+
 ## Smoke and sparks
 
 ![An arm welds two plates: sparks jump from the torch, whose smoke rises, and the seam behind it is red-hot](_static/welding.jpg)

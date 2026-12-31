@@ -26,7 +26,7 @@ const view = await MujocoView.create(get('view'), 'dodge_ball.xml').catch(fail);
 const replay = await Replay.load(view, 'dodge_ball.bin').catch(fail);
 view.enableShadows([3.4, 0, 0], 5);
 view.controls.maxPolarAngle = Math.PI / 2;  // the camera stays above the floor
-const trails = SHOTS.map((_, n) => replay.addTrail(`ball_${n + 1}`, { radius: 0.005, length: 12, color: 0xd9ff59, opacity: 0.7 }));
+const wakes = SHOTS.map((_, n) => replay.addWake(`ball_${n + 1}`, { radius: 0.033, duration: 0.35, opacity: 0.9 }));  // as in the example
 get('state').textContent = '';
 
 let restart = false;  // at the end, it starts again
@@ -66,7 +66,7 @@ function speedName(value) {
 
 function show() {
   replay.setTime(t);
-  for (const update of trails) update(t);
+  for (const update of wakes) update(t);
   if (get('director').checked) direct();
   view.draw();
   get('time').value = t;

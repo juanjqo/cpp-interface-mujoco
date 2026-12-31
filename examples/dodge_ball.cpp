@@ -9,7 +9,8 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 Dodge ball example.
 
 A machine throws tennis balls at a humanoid, which bends backwards, waves its arms while the balls pass over it, and falls on
-its back. One of them hits its leg, as in a famous movie. The balls leave a trail.
+its back. One of them hits its leg, as in a famous movie. The balls leave rings in the
+air, which bend what is behind them.
 
   1. record(): simulates it without a window, and records it in dodge_ball.mjrec. All of it is physics: the joints are
      driven by torques, nothing holds the humanoid, and the balls are free bodies that hit whatever they find. It says how
@@ -224,9 +225,10 @@ static void record(const std::string& file)
                 const DQ v = (SHOTS[n].y*j_ + SHOTS[n].z*k_ - muzzle)*(1/flight_time) + 0.5*9.81*flight_time*k_;
                 sim.set_base_pose(balls[n], pose(DQ(1), muzzle));
                 sim.set_base_twist(balls[n], E_*v);  // w + E_*(p_dot + cross(p, w)), with w = 0
-                // Its trail starts now, and it is about 14 m long
+                // The air that it moves starts now: it is seen up to 12 m behind the ball, and vanishes in 0.35 s
                 sim.add_trail_trajectory("trail " + std::to_string(n + 1), balls[n], Simulator::TRAIL_SOURCE::BODY,
-                                         400, 0.03, {0.85, 1.0, 0.35, 0.7}, 4);
+                                         400, 0.03, {1, 1, 1, 0.9});
+                sim.set_trail_style("trail " + std::to_string(n + 1), Simulator::TRAIL_STYLE::AIR, BALL_RADIUS, 0.35);
                 shot[n] = true;
             }
             if (shot[n] && std::abs(t - SHOTS[n].time) < 0.05)

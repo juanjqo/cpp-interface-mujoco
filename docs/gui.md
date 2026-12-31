@@ -297,7 +297,8 @@ that were moved by hand after it started. When the program changes the scene (`e
 ## Trails
 
 The **Trails** of the Properties panel draw the line that the selected body, or one of its sites (e.g., an end effector),
-leaves as it moves, with the color, the width and the length that you choose. For the program, they are trajectories with the
+leaves as it moves, with the color, the width and the length that you choose. With **Air** instead of **Line**, it is the air behind a
+bullet in slow motion. For the program, they are trajectories with the
 names `gui:body:NAME` and `gui:site:NAME`, and they are removed with their body. **Visualization > Trajectories** lists all the lines, also the
 [trajectories](visualization.md#trajectories) of the program, to hide them or to start the trails again.
 
@@ -408,7 +409,7 @@ window does the same as the function in each frame.
 | Joints panel, position of a joint in Properties | `set_joint_positions()` |
 | Physics panel, only in an editor | `set_integrator()`, `set_timestep()` |
 | Harness | `set_harness()` |
-| Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trajectory_visible()`, `clear_trails()` |
+| Trails and trajectories | `add_trail_trajectory()`, `set_trajectory_style()`, `set_trail_length()`, `set_trail_style()`, `set_trajectory_visible()`, `clear_trails()` |
 | Smoke, flames, lasers | `set_smoke_enabled()`, `set_smoke_intensity()`, `set_flame_enabled()`, `set_flame_intensity()`, `set_laser_enabled()`, `set_laser_intensity()` |
 | Pens | `set_pen_enabled()`, `clear_pen()` |
 | Arrows | `set_arrow_visible()` |

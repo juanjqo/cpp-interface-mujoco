@@ -147,6 +147,8 @@ public:
         std::array<float, 4> rgba = {0, 0, 0, 1};
         float line_width = 2;   // pixels
         float length = 1;       // of a trail, about (m)
+        Simulator::TRAIL_STYLE style = Simulator::TRAIL_STYLE::LINE;
+        float radius = 0.03f, duration = 0.5f;  // of the style AIR (m, s)
         bool hidden = false;
     };
 

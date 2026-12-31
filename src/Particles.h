@@ -135,6 +135,15 @@ struct ParticleSnapshot
         std::array<float, 16> pose;  // of the body, as OpenGL reads it
     };
     std::vector<Ink> inks;
+    struct Wake  // the air behind something that moves, which bends the light: a trail with the style AIR
+    {
+        std::vector<Vector> points;  // the last one is where it is now
+        std::vector<float> ages;     // of the points, from 0 to 1: it vanishes
+        double travelled;            // up to the first point: its rings stay where they are when it loses points
+        float radius;
+        std::array<float, 4> rgba;   // the opacity is how much it is seen
+    };
+    std::vector<Wake> wakes;
 };
 
 /**
@@ -146,10 +155,11 @@ class ParticlePainter
 public:
     void draw(const mjvScene& scn, const mjrContext& con, ParticleSnapshot& snapshot);  // it sorts the puffs
     void free_textures();                                    // the context must be current
-    void forget_textures() { texture_ = text_texture_ = 0; }  // the context was lost, with its textures
+    void forget_textures() { texture_ = text_texture_ = air_texture_ = 0; }  // the context was lost, with its textures
 
 private:
-    unsigned int texture_ = 0, text_texture_ = 0;
+    unsigned int texture_ = 0, text_texture_ = 0, air_texture_ = 0;
+    int air_width_ = 0, air_height_ = 0;  // of its texture, which is a copy of the image
 };
 
 /**

@@ -859,12 +859,31 @@ public:
         int source_id{-1};  // of the body or the site
         std::size_t max_points{0};
         double min_distance{0};
+        std::deque<double> times;  // of its points (s)
+        double travelled{0};       // the length of what it lost: the distance from where it started to its first point (m)
+        TRAIL_STYLE style{TRAIL_STYLE::LINE};
+        float radius{0.03f}, duration{0.5f};  // only AIR
+
+        void remove_first_point()
+        {
+            if (points.size() > 1)
+                travelled += mju_dist3(points[0].data(), points[1].data());
+            points.pop_front();
+            if (!times.empty())
+                times.pop_front();
+        }
+        void clear()
+        {
+            points.clear();
+            times.clear();
+            travelled = 0;
+        }
 
         /**
          * @brief add_trail_point adds a point if it is far enough from the last one. When the trail is
          *        full, its oldest point is removed first.
          */
-        void add_trail_point(const mjtNum p[3])
+        void add_trail_point(const mjtNum p[3], const double& time)
         {
             if (!points.empty())
             {
@@ -873,10 +892,12 @@ public:
                     return;
             }
             if (points.size() >= max_points)
-                points.pop_front();
+                remove_first_point();
             points.push_back({p[0], p[1], p[2]});
+            times.push_back(time);
         }
     };
+    std::atomic<double> trails_time_{0};  // of the last points
     std::map<std::string, Trajectory> trajectories_;  // those of the GUI have its names (see MujocoGui::trail_name())
     // Centers of mass drawn in the viewer (add_center_of_mass()), by body
     struct CenterOfMass
@@ -2674,9 +2695,10 @@ public:
     void _update_trails(const mjData* d)
     {
         std::lock_guard<std::mutex> lock(trajectories_mutex_);
+        trails_time_ = d->time;
         _for_each_trajectory([this, d](Trajectory& t) {
             if (t.has_source && t.source != TRAIL_SOURCE::REFERENCE_FRAME)
-                t.add_trail_point(_trail_position(t, d));
+                t.add_trail_point(_trail_position(t, d), d->time);
         });
     }
 
@@ -2686,7 +2708,7 @@ public:
         std::lock_guard<std::mutex> lock(trajectories_mutex_);
         for (auto& [trajectory_name, t] : trajectories_)
             if (t.has_source && t.source == TRAIL_SOURCE::REFERENCE_FRAME && t.source_name == name)
-                t.add_trail_point(p);
+                t.add_trail_point(p, trails_time_);
     }
 
     /**
@@ -2698,7 +2720,7 @@ public:
         std::lock_guard<std::mutex> lock(trajectories_mutex_);
         _for_each_trajectory([](Trajectory& t) {
             if (t.is_trail)
-                t.points.clear();
+                t.clear();
         });
     }
 
@@ -2730,7 +2752,84 @@ public:
         trail.max_points = static_cast<std::size_t>(max_points);
         trail.min_distance = min_distance;
         while (trail.points.size() > trail.max_points)
-            trail.points.pop_front();
+            trail.remove_first_point();
+    }
+
+    static void _set_trail_style(Trajectory& trail, const TRAIL_STYLE& style, const double& radius, const double& duration,
+                                 const std::string& function_name)
+    {
+        for (const auto& [value, what] : {std::pair(radius, "radius"), std::pair(duration, "duration")})
+            if (!std::isfinite(value) || value <= 0)
+                throw std::invalid_argument(function_name + ". The " + what + " must be positive.");
+        trail.style = style;
+        trail.radius = static_cast<float>(radius);
+        trail.duration = static_cast<float>(duration);
+    }
+
+    /**
+     * @brief _get_wakes returns the trails with the style AIR, up to where their sources are. The caller must hold physics_mutex_.
+     */
+    std::vector<ParticleSnapshot::Wake> _get_wakes()
+    {
+        std::vector<ParticleSnapshot::Wake> wakes;
+        std::lock_guard<std::mutex> lock(trajectories_mutex_);
+        _for_each_trajectory([&](const Trajectory& t) {
+            if (t.style != TRAIL_STYLE::AIR || t.points.empty() || t.hidden || !layers_.is_visible(t.layer))
+                return;
+            ParticleSnapshot::Wake wake;
+            wake.travelled = t.travelled;
+            wake.radius = t.radius;
+            wake.rgba = t.rgba;
+            auto add = [&](const mjtNum* p, const double& time) {
+                wake.points.push_back({static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2])});
+                wake.ages.push_back(static_cast<float>(std::max(0.0, d_->time - time) / t.duration));
+            };
+            for (std::size_t n = 0; n < t.points.size(); n++)
+                add(t.points[n].data(), t.times[n]);
+            // Its last point can be min_distance behind
+            if (t.has_source && t.source != TRAIL_SOURCE::REFERENCE_FRAME)
+                if (const mjtNum* p = _trail_position(t, d_); mju_dist3(p, t.points.back().data()) > 0)
+                    add(p, d_->time);
+            if (wake.points.size() > 1 && wake.ages.back() < 1)
+                wakes.push_back(std::move(wake));
+        });
+        return wakes;
+    }
+
+    /**
+     * @brief _keep_rings says how much a trail had travelled when its points are computed again, so that the rings of the air do not move.
+     * @param before The same trail, with its previous points.
+     */
+    static void _keep_rings(Trajectory& trail, const Trajectory& before)
+    {
+        if (trail.points.empty() || before.points.empty())
+            return;
+        // The distance from a point to a path, and that along the path up to there. With no point, that of all the path
+        auto along = [](const std::deque<std::array<mjtNum, 3>>& path, const mjtNum* p) {
+            std::pair<double, double> nearest{p ? mju_dist3(path.front().data(), p) : 0, 0};
+            double travelled = 0;
+            for (std::size_t n = 1; n < path.size(); n++)
+            {
+                mjtNum segment[3], to_p[3];
+                mju_sub3(segment, path[n].data(), path[n - 1].data());
+                const double length = mju_norm3(segment);
+                if (p && length > 0)
+                {
+                    mju_sub3(to_p, p, path[n - 1].data());
+                    const double t = std::clamp(mju_dot3(to_p, segment) / (length*length), 0.0, 1.0);
+                    mju_addToScl3(to_p, segment, -t);
+                    if (const double distance = mju_norm3(to_p); distance < nearest.first)
+                        nearest = {distance, travelled + t*length};
+                }
+                travelled += length;
+            }
+            return p ? nearest : std::pair(0.0, travelled);
+        };
+        const double near = std::max(0.05, 2*trail.min_distance);
+        if (const auto [distance, length] = along(before.points, trail.points.back().data()); distance < near)
+            trail.travelled = before.travelled + length - along(trail.points, nullptr).second;
+        else if (const auto [other_distance, other_length] = along(trail.points, before.points.back().data()); other_distance < near)
+            trail.travelled = before.travelled + along(before.points, nullptr).second - other_length;
     }
 
     // The caller must hold trajectories_mutex_
@@ -2776,7 +2875,7 @@ public:
             return *polylines_before_;
         std::vector<Polyline> polylines;
         _for_each_trajectory([&](const Trajectory& t) {
-            if (t.points.size() < 2 || t.hidden || !layers_.is_visible(t.layer))
+            if (t.points.size() < 2 || t.style == TRAIL_STYLE::AIR || t.hidden || !layers_.is_visible(t.layer))
                 return;
             Polyline& polyline = polylines.emplace_back();
             polyline.rgba = t.rgba;
@@ -3195,6 +3294,7 @@ public:
 #endif
                 simulation_time = d_->time;
                 particles = particles_.snapshot(m_, d_);
+                particles.wakes = _get_wakes();
                 std::erase_if(particles.inks, [&hidden](const ParticleSnapshot::Ink& ink) { return is_hidden(hidden, ink.body); });
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
@@ -4224,6 +4324,9 @@ public:
                 g.line_width = t.line_width;
                 g.length = static_cast<float>(t.is_trail ? (t.max_points - 1) * t.min_distance : 0);
                 g.hidden = t.hidden;
+                g.style = t.style;
+                g.radius = t.radius;
+                g.duration = t.duration;
             }
         return trajectories;
     }
@@ -4487,8 +4590,8 @@ public:
     }
 
     /**
-     * @brief _trajectory_input applies the style of a trail while it is changed in the GUI, as set_trajectory_style() and
-     *        set_trail_length(). Viewer thread, with viewer_mutex_ held.
+     * @brief _trajectory_input applies the style of a trail while it is changed in the GUI, as set_trajectory_style(),
+     *        set_trail_length() and set_trail_style(). Viewer thread, with viewer_mutex_ held.
      */
     void _trajectory_input(const MujocoGui::TrajectoryInput& input)
     {
@@ -4506,6 +4609,7 @@ public:
         double min_distance;
         MujocoGui::trail_points(g.length, max_points, min_distance);
         _set_trail_length(it->second, max_points, min_distance, function_name);
+        _set_trail_style(it->second, g.style, g.radius, g.duration, function_name);
     }
 
     /**
@@ -7826,6 +7930,18 @@ public:
                     w.value(static_cast<std::uint8_t>(h.enabled));
                 }
             }
+            {
+                // The styles of the trails, since 2.38.0: the previous versions stop reading before them
+                std::lock_guard<std::mutex> lock(trajectories_mutex_);
+                for (const auto& [name, t] : trajectories_)
+                    if (t.is_trail && t.style != TRAIL_STYLE::LINE && !is_gui_trail(name))
+                    {
+                        w.text(name);
+                        w.value(static_cast<std::int32_t>(t.style));
+                        w.value(t.radius);
+                        w.value(t.duration);
+                    }
+            }
             state_recorder_->add_drawings(std::move(w.bytes));
         }
         if (recorded_frame_poses_ != poses)
@@ -8769,7 +8885,11 @@ public:
                 }
                 Trajectory& shown = trajectories_[name];
                 if (before.trajectories.count(name) && shown.is_trail && t.is_trail && shown.source_name == t.source_name)
+                {
                     t.points.swap(shown.points);  // it goes on
+                    t.times.swap(shown.times);
+                    t.travelled = shown.travelled;
+                }
                 shown = std::move(t);
             }
             for (const std::string& name : before.trajectories)
@@ -8792,6 +8912,19 @@ public:
                 h.enabled = r.value<std::uint8_t>() != 0;
                 if (h.body > 0)
                     harnesses_[name] = h;
+            }
+        }
+        while (!r.at_end())
+        {
+            const std::string name = r.text();
+            const auto style = static_cast<TRAIL_STYLE>(r.value<std::int32_t>());
+            const float radius = r.value<float>(), duration = r.value<float>();
+            std::lock_guard<std::mutex> lock(trajectories_mutex_);
+            if (const auto it = trajectories_.find(name); it != trajectories_.end() && radius > 0 && duration > 0)
+            {
+                it->second.style = style;
+                it->second.radius = radius;
+                it->second.duration = duration;
             }
         }
         std::lock_guard<std::mutex> lock(replay_names_mutex_);
@@ -8855,6 +8988,13 @@ public:
             }
             Impl& impl;
         } keep_drawing(*this);
+        std::map<std::string, Trajectory> wakes_before;
+        {
+            std::lock_guard<std::mutex> lock(trajectories_mutex_);
+            for (const auto& [name, t] : trajectories_)
+                if (t.style == TRAIL_STYLE::AIR)
+                    wakes_before.emplace(name, t);
+        }
         signals_.clear();
         _clear_trails();
         const long first = std::max(replay_->first_step(replay_model_), step - std::lround(SECONDS / replay_->timestep()));
@@ -8878,6 +9018,7 @@ public:
         std::map<std::string, std::pair<long, std::vector<double>>> sampled_trails;
         for (long k = first; k <= step; k++)
         {
+            trails_time_ = _replay_time(k);
             _apply_replay_smokes(k);
             _apply_replay_events(k, false, static_cast<double>(step - k) * replay_->timestep());
             if (!sampled || k == step || (step - k) % (k >= recent ? recent_stride : stride) != 0)
@@ -8893,7 +9034,7 @@ public:
                     continue;
                 const bool first_point = t.points.empty();
                 const auto previous = first_point ? std::array<mjtNum, 3>{} : t.points.back();
-                t.add_trail_point(_trail_position(t, replay_data_));
+                t.add_trail_point(_trail_position(t, replay_data_), replay_data_->time);
                 if (!first_point && t.points.back() == previous)
                     continue;
                 auto& [last_step, points] = sampled_trails[name];
@@ -8917,8 +9058,11 @@ public:
             while (kept < weights.size() && total <= static_cast<double>(search->second.max_points))
                 total += weights[weights.size() - ++kept];
             while (points.size() > std::max<std::size_t>(1, kept))
-                points.pop_front();
+                search->second.remove_first_point();
         }
+        for (const auto& [name, before] : wakes_before)
+            if (const auto search = trajectories_.find(name); search != trajectories_.end())
+                _keep_rings(search->second, before);
         replay_history_time_ = steady_clock::now() - last_replay_history_;
     }
 
@@ -11722,7 +11866,7 @@ void Simulator::add_trail_trajectory(const std::string& name,
             if (it == impl_->reference_frames_.end())
                 throw std::runtime_error(function_name + ". The reference frame \"" + source_name
                                          + "\" does not exist. Add it with add_reference_frame() first.");
-            trail.add_trail_point(it->second.pos);
+            trail.add_trail_point(it->second.pos, impl_->trails_time_);
         }
         std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
         impl_->_insert_trajectory(name, std::move(trail), function_name);
@@ -11736,7 +11880,7 @@ void Simulator::add_trail_trajectory(const std::string& name,
     if (trail.source_id < 0)
         throw std::runtime_error(function_name + ". The " + (is_body ? "body" : "site") + " \"" + source_name
                                  + "\" does not exist in the model.");
-    trail.add_trail_point(impl_->_trail_position(trail, impl_->d_));
+    trail.add_trail_point(impl_->_trail_position(trail, impl_->d_), impl_->d_->time);
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
     impl_->_insert_trajectory(name, std::move(trail), function_name);
 }
@@ -11766,7 +11910,7 @@ void Simulator::clear_trajectory(const std::string& name)
         return;
     impl_->drawings_version_++;
     std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
-    impl_->_trajectory(name, error_msg_layout_ + "clear_trajectory").points.clear();
+    impl_->_trajectory(name, error_msg_layout_ + "clear_trajectory").clear();
 }
 
 /**
@@ -11860,6 +12004,34 @@ void Simulator::set_trail_length(const std::string& name, const int& max_points,
     if (!trail.is_trail)
         throw std::invalid_argument(function_name + ". The trajectory \"" + name + "\" is not a trail.");
     impl_->_set_trail_length(trail, max_points, min_distance, function_name);
+}
+
+/**
+ * @brief Change how a trail is drawn
+ * @param name Name of the trail.
+ * @param style TRAIL_STYLE::LINE, which is that of a new trail, or AIR: the air behind what moves, as that of a bullet in slow motion. It is
+ *        a tube with rings, which bends what is behind it. The opacity of the trail is how much it is seen, and its color, a slight tint.
+ * @param radius Only AIR: that of the tube where it starts, about that of what moves (m). It opens to about twice that.
+ * @param duration Only AIR: the seconds of simulation until it vanishes. Its length is also that of the trail: see set_trail_length().
+ *
+ * AIR is drawn in the 3D view of the window, also in REALISTIC, but not in the images of the cameras or in the realistic images.
+ *
+ * @code
+ * sim.add_trail_trajectory("trail", "ball", Simulator::TRAIL_SOURCE::BODY, 400, 0.03, {1, 1, 1, 0.8});
+ * sim.set_trail_style("trail", Simulator::TRAIL_STYLE::AIR, 0.033, 0.3);
+ * @endcode
+ * @throws std::runtime_error If the trail does not exist
+ * @throws std::invalid_argument If it is not a trail, or a value is not positive
+ */
+void Simulator::set_trail_style(const std::string& name, const TRAIL_STYLE& style, const double& radius, const double& duration)
+{
+    impl_->drawings_version_++;
+    const std::string function_name = error_msg_layout_ + "set_trail_style";
+    std::lock_guard<std::mutex> lock(impl_->trajectories_mutex_);
+    Impl::Trajectory& trail = impl_->_trajectory(name, function_name);
+    if (!trail.is_trail)
+        throw std::invalid_argument(function_name + ". The trajectory \"" + name + "\" is not a trail.");
+    impl_->_set_trail_style(trail, style, radius, duration, function_name);
 }
 
 /**

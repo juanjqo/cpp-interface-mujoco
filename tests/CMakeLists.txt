@@ -100,6 +100,7 @@ set(TESTS
     trails_follow_their_sources
     trails_after_edits_and_loads
     trajectories_in_window
+    air_trails_in_window
     smoke_and_sparks
     smoke_and_sparks_in_window
     world_axes_in_window
@@ -396,6 +397,7 @@ set_tests_properties(
     two_interfaces_at_once
     reference_frames_more_than_scene_capacity
     trajectories_in_window
+    air_trails_in_window
     smoke_and_sparks_in_window
     cameras_in_window
     lights_in_window

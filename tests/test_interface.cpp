@@ -7948,6 +7948,94 @@ static void smoke_and_sparks_in_window()
     std::filesystem::remove_all(folder);
 }
 
+static void air_trails_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    const std::filesystem::path folder = empty_folder("air_trails_in_window");
+    const std::string file = (folder / "a.mjrec").string();
+    SceneBuilder scene("air");
+    scene.set_gravity({0, 0, 0});
+    scene.add_floor("floor");
+    scene.add_sphere("ball", 1 + 0.5*E_*(-1*i_ + 0.5*k_), 0.05, SceneBuilder::BODY::FREE);
+    Simulator mi;
+    mi.set_gui_enabled(false);
+    mi.load_model(scene.build());
+    mi.set_camera_view({0.5*k_, 4, 90, -20});
+    auto image = [&]() {
+        const std::string png = (folder / "image.png").string();
+        mi.save_screenshot(png, CAPTURE_AREA::VIEW_3D);
+        return read_binary(png);
+    };
+    auto steps = [&](const int& n) {
+        for (int i = 0; i < n; i++)
+            mi.trigger_next_simulation_step();
+    };
+
+    // Only trails, with good values
+    using STYLE = Simulator::TRAIL_STYLE;
+    mi.add_trail_trajectory("trail", "ball", TRAIL::BODY, 500, 0.01, {1, 1, 1, 1});
+    mi.add_trajectory("path", {0*i_, 0.01*i_});
+    CHECK_THROWS(std::runtime_error, mi.set_trail_style("none", STYLE::AIR));
+    CHECK_THROWS(std::invalid_argument, mi.set_trail_style("path", STYLE::AIR));
+    CHECK_THROWS(std::invalid_argument, mi.set_trail_style("trail", STYLE::AIR, 0));
+    CHECK_THROWS(std::invalid_argument, mi.set_trail_style("trail", STYLE::AIR, 0.05, -1));
+    mi.remove_trajectory("path");
+
+    mi.set_base_twist("ball", E_*(10*i_));
+    mi.start_state_recording(file);
+    steps(50);
+    image();
+    const std::string line = image();
+    mi.set_trail_style("trail", STYLE::AIR, 0.05, 0.2);
+    const std::string air = image();
+    CHECK(air != line);
+    CHECK(image() == air);
+    mi.set_trajectory_visible("trail", false);
+    const std::string clean = image();
+    CHECK(clean != air && clean != line);
+    mi.set_trajectory_visible("trail", true);
+    CHECK(image() == air);
+    CHECK(mi.get_trajectory("trail").size() > 10);  // its points are the same
+
+    // The air is still again after a time, without the trail losing its points
+    mi.set_base_twist("ball", 0*E_*i_);
+    steps(1);
+    const std::string moving = image();
+    steps(250);
+    const std::string still = image();
+    CHECK(moving != still);
+    mi.set_trajectory_visible("trail", false);
+    CHECK(image() == still);
+    mi.set_trajectory_visible("trail", true);
+    mi.stop_state_recording();
+
+    // The recording has its style. After a jump too
+    mi.load_state_recording(file);
+    mi.set_replay_time(mi.get_replay_duration());
+    CHECK(image() == still);
+    mi.set_replay_time(0.11);
+    const std::string replayed = image();
+    mi.set_trajectory_visible("trail", false);
+    CHECK(image() != replayed);
+
+    // With the GUI, and a trail that grows while it is drawn
+    mi.load_model("test_scene.xml");
+    mi.add_reference_frame("x");
+    mi.add_trail_trajectory("trail", "x", TRAIL::REFERENCE_FRAME, 100, 0.0, {0, 1, 0, 0.5});
+    mi.set_trail_style("trail", STYLE::AIR, 0.1, 1);
+    mi.start_simulation();
+    mi.set_gui_enabled(true);
+    for (int i = 0; i < 300; i++)
+    {
+        mi.set_reference_frame_pose("x", 1 + 0.5*E_*(0.01*(i - i % 3)*i_ + (i % 50 == 0 ? 1 : 0)*k_));  // also with jumps
+        mi.should_close_window();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    mi.stop_simulation();
+    CHECK(glfw_errors == 0);
+    std::filesystem::remove_all(folder);
+}
+
 // Whether two images have the same colors: the driver of the GPU can change some by 1/255 after the first images
 static bool same_colors(const Simulator::CameraImage& a, const Simulator::CameraImage& b)
 {
@@ -16546,6 +16634,7 @@ int main(int argc, char** argv)
         {"trails_follow_their_sources", trails_follow_their_sources},
         {"trails_after_edits_and_loads", trails_after_edits_and_loads},
         {"trajectories_in_window", trajectories_in_window},
+        {"air_trails_in_window", air_trails_in_window},
         {"smoke_and_sparks", smoke_and_sparks},
         {"smoke_and_sparks_in_window", smoke_and_sparks_in_window},
         {"smoke_and_sparks_in_cameras", smoke_and_sparks_in_cameras},
