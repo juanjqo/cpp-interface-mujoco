@@ -485,6 +485,25 @@ void draw_ruler(ImDrawList* draw, const ImVec2& c, const float& r, const ImU32& 
         draw->AddLine(c + mark * along - 0.45f * side, c + mark * along + (mark == 0 ? 0.1f : -0.1f) * side, marks, t);
 }
 
+// A convex polygon with round corners, whose centers are these points, clockwise
+void fill_rounded(ImDrawList* draw, const std::vector<ImVec2>& centers, const float& radius, const ImU32& col)
+{
+    const std::size_t n = centers.size();
+    const auto normal = [&](const std::size_t& i) {  // the angle of what is outside of the side that starts in a point
+        const ImVec2 side = centers[(i + 1) % n] - centers[i];
+        return std::atan2(-side.x, side.y);
+    };
+    for (std::size_t i = 0; i < n; i++)
+    {
+        const float from = normal((i + n - 1) % n);
+        float to = normal(i);
+        if (to < from)
+            to += 2 * IM_PI;
+        draw->PathArcTo(centers[i], radius, from, to, 6);
+    }
+    draw->PathFillConvex(col);
+}
+
 /**
  * @brief icon_button draws a button with a vector icon (the font has no icons).
  * @param size Of its height, with respect to that of the other widgets.
@@ -510,47 +529,55 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
     const ImU32 col = ImGui::GetColorU32(enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled);
     const ImU32 yellow = enabled ? ImGui::GetColorU32(color(SELECTION)) : col;
     const ImU32 red = enabled ? TOOL_AXIS_COLORS[0] : col, green = enabled ? TOOL_AXIS_COLORS[1] : col, blue = enabled ? TOOL_AXIS_COLORS[2] : col;
+    const ImU32 dark = ImGui::GetColorU32(color(BACKGROUND));  // of what is drawn over a filled shape
     const ImVec2 c = (a + b) * 0.5f;
     const float r = h * 0.26f;
     switch (icon)
     {
     case Icon::PLAY:
-        draw->AddTriangleFilled(c + ImVec2(-0.75f * r, -r), c + ImVec2(-0.75f * r, r), c + ImVec2(r, 0), col);
+        fill_rounded(draw, {c + ImVec2(-0.6f, -0.85f) * r, c + ImVec2(0.95f, 0) * r, c + ImVec2(-0.6f, 0.85f) * r}, 0.3f * r, green);
         break;
     case Icon::PAUSE:
-        draw->AddRectFilled(c + ImVec2(-0.8f * r, -r), c + ImVec2(-0.25f * r, r), col, 1);
-        draw->AddRectFilled(c + ImVec2(0.25f * r, -r), c + ImVec2(0.8f * r, r), col, 1);
+        for (const float x : {-0.55f, 0.55f})
+            draw->AddRectFilled(c + ImVec2(x - 0.32f, -1.1f) * r, c + ImVec2(x + 0.32f, 1.1f) * r, yellow, 0.22f * r);
         break;
     case Icon::STEP:
-        draw->AddTriangleFilled(c + ImVec2(-r, -r), c + ImVec2(-r, r), c + ImVec2(0.55f * r, 0), col);
-        draw->AddRectFilled(c + ImVec2(0.55f * r, -r), c + ImVec2(r, r), col, 1);
+        fill_rounded(draw, {c + ImVec2(-0.95f, -0.8f) * r, c + ImVec2(0.3f, 0) * r, c + ImVec2(-0.95f, 0.8f) * r}, 0.27f * r, green);
+        draw->AddRectFilled(c + ImVec2(0.8f, -1.07f) * r, c + ImVec2(1.27f, 1.07f) * r, col, 0.2f * r);
         break;
-    case Icon::RESET:
+    case Icon::RESET:  // an arrow that goes back to the start
     {
-        const float thickness = std::max(1.5f, 0.28f * r);
-        draw->PathArcTo(c, 0.85f * r, IM_PI * 0.15f, IM_PI * 1.75f, 20);
-        draw->PathStroke(col, thickness);
-        // Arrow head at the start of the arc, pointing along it
-        const ImVec2 tip = c + ImVec2(std::cos(IM_PI * 0.15f), std::sin(IM_PI * 0.15f)) * (0.85f * r);
-        draw->AddTriangleFilled(tip + ImVec2(-0.6f * r, -0.05f * r), tip + ImVec2(0.45f * r, -0.35f * r),
-                                tip + ImVec2(0.25f * r, 0.6f * r), col);
+        const float radius = 0.95f * r, tip_angle = -0.75f * IM_PI;
+        draw->PathArcTo(c, radius, tip_angle + 0.12f * IM_PI, tip_angle + 1.68f * IM_PI, 28);
+        draw->PathStroke(blue, std::max(1.5f, 0.3f * r));
+        const ImVec2 out(std::cos(tip_angle), std::sin(tip_angle)), back(-out.y, out.x), middle = c + out * radius;
+        fill_rounded(draw, {middle - back * (0.38f * r), middle + out * (0.48f * r) + back * (0.38f * r), middle - out * (0.48f * r) + back * (0.38f * r)},
+                     0.12f * r, blue);
         break;
     }
-    case Icon::SAVE_STATE:  // a bookmark
-    case Icon::RESTORE_STATE:  // an arrow back to it
+    case Icon::SAVE_STATE:     // a bookmark with a plus
+    case Icon::RESTORE_STATE:  // one with an arrow that goes back to it
     {
         const bool restore = icon == Icon::RESTORE_STATE;
-        const float x = restore ? 0.55f * r : 0;
-        const ImVec2 points[5] = {c + ImVec2(x - 0.6f * r, -r), c + ImVec2(x + 0.6f * r, -r), c + ImVec2(x + 0.6f * r, r),
-                                  c + ImVec2(x, 0.45f * r), c + ImVec2(x - 0.6f * r, r)};
+        const ImVec2 middle = c + ImVec2(restore ? 0.5f * r : 0, 0);
+        draw->AddRectFilled(middle + ImVec2(-0.8f, -1.2f) * r, middle + ImVec2(0.8f, 0.3f) * r, yellow, 0.25f * r, ImDrawFlags_RoundTop);
+        const ImVec2 tail[5] = {middle + ImVec2(-0.8f, 0.25f) * r, middle + ImVec2(0.8f, 0.25f) * r, middle + ImVec2(0.8f, 1.25f) * r,
+                                middle + ImVec2(0, 0.62f) * r, middle + ImVec2(-0.8f, 1.25f) * r};
+        draw->AddConcavePolyFilled(tail, 5, yellow);
+        const float t = std::max(1.5f, 0.24f * r);
         if (restore)
         {
-            draw->AddConcavePolyFilled(points, 5, col);
-            draw->AddTriangleFilled(c + ImVec2(-1.2f * r, -0.2f * r), c + ImVec2(-0.4f * r, -0.75f * r),
-                                    c + ImVec2(-0.4f * r, 0.35f * r), col);
+            const float y = -0.3f * r;
+            draw->AddLine(c + ImVec2(-0.9f * r, y), middle + ImVec2(0.4f * r, y), dark, 2.6f * t);
+            draw->AddLine(c + ImVec2(-0.9f * r, y), middle + ImVec2(0.4f * r, y), col, t);
+            fill_rounded(draw, {c + ImVec2(-1.35f * r, y), c + ImVec2(-0.75f * r, y - 0.42f * r), c + ImVec2(-0.75f * r, y + 0.42f * r)}, 0.1f * r, col);
         }
         else
-            draw->AddPolyline(points, 5, col, std::max(1.5f, 0.22f * r), ImDrawFlags_Closed);
+        {
+            const ImVec2 plus = middle + ImVec2(0, -0.32f * r);
+            draw->AddLine(plus - ImVec2(0.42f * r, 0), plus + ImVec2(0.42f * r, 0), dark, t);
+            draw->AddLine(plus - ImVec2(0, 0.42f * r), plus + ImVec2(0, 0.42f * r), dark, t);
+        }
         break;
     }
     case Icon::SELECT:  // a mouse pointer in a dashed frame
@@ -584,20 +611,21 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
     }
     case Icon::SCREENSHOT:  // a photo camera
     {
-        const float t = std::max(1.5f, 0.22f * r);
-        draw->AddRect(c + ImVec2(-1.1f * r, -0.6f * r), c + ImVec2(1.1f * r, 0.85f * r), col, 0.25f * r, t);
-        draw->AddRectFilled(c + ImVec2(-0.45f * r, -0.95f * r), c + ImVec2(0.45f * r, -0.55f * r), col, 0.1f * r);
-        draw->AddCircle(c + ImVec2(0, 0.12f * r), 0.38f * r, col, 0, t);
+        const ImVec2 lens = c + ImVec2(0, 0.18f * r);
+        draw->AddRectFilled(c + ImVec2(-0.6f, -1.1f) * r, c + ImVec2(0.6f, 0) * r, col, 0.25f * r);
+        draw->AddRectFilled(c + ImVec2(-1.35f, -0.75f) * r, c + ImVec2(1.35f, 1.05f) * r, col, 0.3f * r);
+        draw->AddCircleFilled(lens, 0.68f * r, dark);
+        draw->AddCircleFilled(lens, 0.44f * r, blue);
+        draw->AddCircleFilled(c + ImVec2(0.98f, -0.4f) * r, 0.15f * r, dark);
         break;
     }
     case Icon::RECORD:
-        draw->AddCircle(c, 0.95f * r, col, 0, std::max(1.5f, 0.2f * r));
-        draw->AddCircleFilled(c, 0.55f * r, enabled ? RECORDING : col);
+        draw->AddCircle(c, 1.12f * r, col, 0, std::max(1.5f, 0.2f * r));
+        draw->AddCircleFilled(c, 0.72f * r, enabled ? RECORDING : col);
         break;
     case Icon::STOP_RECORDING:
-        draw->AddCircle(c, 0.95f * r, enabled ? RECORDING : col, 0, std::max(1.5f, 0.2f * r));
-        draw->AddRectFilled(c + ImVec2(-0.42f * r, -0.42f * r), c + ImVec2(0.42f * r, 0.42f * r),
-                            enabled ? RECORDING : col, 1);
+        draw->AddCircle(c, 1.12f * r, enabled ? RECORDING : col, 0, std::max(1.5f, 0.2f * r));
+        draw->AddRectFilled(c - ImVec2(0.5f, 0.5f) * r, c + ImVec2(0.5f, 0.5f) * r, enabled ? RECORDING : col, 0.18f * r);
         break;
     case Icon::ROTATE:  // an orbit with an arrow
     {
