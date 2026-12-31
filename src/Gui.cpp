@@ -715,11 +715,12 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         const ImVec2 low = c + ImVec2(-1.2f * r, -0.62f * r), high = c + ImVec2(0.62f * r, 1.2f * r);  // its front face
         const ImVec2 depth(0.58f * r, -0.58f * r);
         const ImVec2 top_right(high.x, low.y);
+        const float* teal = COLLISION_COLOR;  // that of the geometries in this mode
+        draw->AddCircleFilled(c, 0.88f * r, enabled ? ImGui::GetColorU32(ImVec4(teal[0], teal[1], teal[2], teal[3])) : col);
         draw->AddRect(low, high, col, 0.0f, t);
         const ImVec2 back[] = {low, low + depth, top_right + depth, high + depth, high};
         draw->AddPolyline(back, 5, col, t);
         draw->AddLine(top_right, top_right + depth, col, t);
-        draw->AddCircleFilled((low + high) * 0.5f, 0.52f * r, col);
         break;
     }
     case Icon::VIEW_REALISTIC:  // a shiny ball

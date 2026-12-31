@@ -13,6 +13,9 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 namespace mujoco_stage
 {
 
+// The geometries that collide in VIEW_MODE::COLLISION, and the ball of its icon
+inline constexpr float COLLISION_COLOR[4] = {0.20f, 0.72f, 0.72f, 1};
+
 /**
  * @brief Where MuJoCo has an option of Simulator::set_view_option(): in the flags of mjvScene (an effect of the
  *        rendering) or in those of mjvOption. index is -1 if it is not of MuJoCo.

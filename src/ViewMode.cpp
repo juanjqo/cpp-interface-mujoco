@@ -22,7 +22,6 @@ using VIEW_MODE = Simulator::VIEW_MODE;
 const float DYNAMIC_COLOR[4] = {0.30f, 0.72f, 0.42f, 1};
 const float KINEMATIC_COLOR[4] = {0.66f, 0.45f, 0.88f, 1};
 const float FIXED_COLOR[4] = {0.60f, 0.60f, 0.62f, 0.35f};
-const float COLLISION_COLOR[4] = {0.20f, 0.72f, 0.72f, 1};
 
 /**
  * @brief can_collide tells which geometries can have contacts: those with collision bits, or in a contact pair
