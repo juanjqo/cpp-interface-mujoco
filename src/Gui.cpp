@@ -5274,6 +5274,7 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
 
     const bool plots = (type == mjOBJ_JOINT && has_single_dof(m, id)) || type == mjOBJ_SENSOR;
     const char* camera = type == mjOBJ_CAMERA ? mj_id2name(m, mjOBJ_CAMERA, id) : nullptr;
+    ImGui::PushID(id);  // each node has its own menu: otherwise, those of the other cameras of the body, etc., open with it
     if ((body_name || plots || camera || added) && ImGui::BeginPopupContextItem("##menu"))
     {
         if (body_name && begin_add_menu(AddIcon::SITE, mjOBJ_SITE, "Add a site"))
@@ -5309,6 +5310,7 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
         }
         ImGui::EndPopup();
     }
+    ImGui::PopID();
     const char* kind = type != mjOBJ_BODY ? nullptr
                        : has_free_joint(m, id) ? "free" : m->body_mocapid[id] >= 0 ? "kinematic" : nullptr;
     if (kind)
