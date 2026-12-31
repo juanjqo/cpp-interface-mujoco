@@ -170,6 +170,7 @@ public:
         Simulator::MEASUREMENT type = Simulator::MEASUREMENT::SURFACES;
         std::array<float, 4> rgba{};
         std::optional<double> distance = {};  // only if it is seen
+        std::array<std::array<mjtNum, 3>, 2> points{};  // the ends of its line, then
     };
 
     /**
@@ -1096,6 +1097,7 @@ private:
     static bool _can_duplicate(const mjModel* m, const int& type, const int& id);
     void _duplicate_selection(const mjModel* m);
     void _selection_box(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
+    void _measurement_outline(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     SelectionBox selection_box_;
     OrientedBox unscaled_box_;  // the last one of the selected body before it is scaled with the gizmo
     // While the gizmo scales a body or a site: a body changes when it is released (see _finish_object_edit()), and a site at once

@@ -2159,6 +2159,7 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
     style.Colors[ImGuizmo::SELECTION] = color(SELECTION);
 
     _selection_box(frame, view_rect, view, projection);
+    _measurement_outline(frame, view_rect, view, projection);
     _object_overlay(frame, view_rect, view, projection);
     _drop_overlay(view_rect, view, projection);
     _measure_overlay(frame, view_rect, view, projection);
@@ -4434,8 +4435,10 @@ void MujocoGui::_menu_bar(const Frame& frame)
         ImGui::Separator();
         if (add_item(AddIcon::ROBOT, mjOBJ_UNKNOWN, "Robot or model..."))
             _open_file_dialog(FileRequest::Action::ADD, "", "");
+        ImGui::SetItemTooltip("Adds a MuJoCo file (.xml) to this scene, e.g., a robot or a piano.\nThe file can also be dropped on the window");
         if (add_item(AddIcon::MESH, mjOBJ_UNKNOWN, "Mesh..."))
             _open_file_dialog(FileRequest::Action::ADD_MESH, "", "");
+        ImGui::SetItemTooltip("Adds an object with the shape of a file (.stl, .obj, .msh).\nThe file can also be dropped on the window");
         ImGui::EndMenu();
     }
 
@@ -7116,6 +7119,55 @@ void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], con
                     draw->AddLine(corners[i], corners[j], IM_COL32(0, 0, 0, 110), line + 2);  // also seen over a yellow object
                 draw->AddLine(corners[i], corners[j], ImGui::GetColorU32(color(SELECTION_BOX, front ? 1.0f : 0.35f)), line);
             }
+}
+
+/**
+ * @brief _measurement_outline draws a yellow outline around the line of the selected measurement, with a ring at each end, to find it among the
+ *        others. Its color is still seen inside.
+ */
+void MujocoGui::_measurement_outline(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16])
+{
+    const auto measurement = std::find_if(frame.measurements.begin(), frame.measurements.end(), [this](const Measurement& x) {
+        return x.name == selected_measurement_; });
+    if (measurement == frame.measurements.end() || !measurement->distance)
+        return;
+    const ImVec2 origin(view_rect[0], view_rect[1]), size(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
+    ImVec2 ends[2];
+    bool seen[2];
+    float depth = 0;
+    for (int i = 0; i < 2; i++)
+        seen[i] = project_point(measurement->points[i].data(), view, projection, origin, size, ends[i], depth);
+    if (!seen[0] && !seen[1])
+        return;
+    for (int i = 0; i < 2; i++)
+    {
+        // An end behind the camera: the line is outlined up to it
+        mjtNum inside = 0, outside = 1;
+        for (int k = 0; k < 16 && !seen[i]; k++)
+        {
+            const mjtNum t = 0.5 * (inside + outside);
+            mjtNum p[3];
+            for (int l = 0; l < 3; l++)
+                p[l] = measurement->points[1 - i][l] + t * (measurement->points[i][l] - measurement->points[1 - i][l]);
+            (project_point(p, view, projection, origin, size, ends[i], depth) ? inside : outside) = t;
+        }
+    }
+
+    // The ring is around the corners at the end of the line, whose size follows that of the view: smaller if the ends are together. The sides are
+    // closer to the line than its text
+    const ImVec2 along = ends[1] - ends[0];
+    const float ring = std::max(std::clamp(0.7f * std::hypot(along.x, along.y), 0.019f * size.y, 0.028f * size.y), 8 * content_scale_);
+    const float side = 6 * content_scale_;
+    const float angle = std::atan2(along.y, along.x), pi = IM_PI;
+    const float gap = std::hypot(along.x, along.y) > 2 * ring ? std::asin(side / ring) : 0.5f * pi;  // together, the rings are only one
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float line = 2 * content_scale_;
+    for (const bool shadow : {true, false})
+    {
+        draw->PathArcTo(ends[1], ring, angle - pi + gap, angle + pi - gap);
+        draw->PathArcTo(ends[0], ring, angle + gap, angle + 2 * pi - gap);
+        draw->PathStroke(shadow ? IM_COL32(0, 0, 0, 110) : ImGui::GetColorU32(color(SELECTION_BOX)), shadow ? line + 2 : line, ImDrawFlags_Closed);
+    }
 }
 
 /**

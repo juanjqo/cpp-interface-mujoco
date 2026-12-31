@@ -4436,8 +4436,12 @@ public:
         for (const auto& [name, m] : particles_.measurements())
         {
             const auto it = std::find_if(seen.measurements.begin(), seen.measurements.end(), [&name = name](const auto& s) { return s.name == name; });
-            list.push_back({name, m.source_name, m.other_name, m.enabled, m.type, m.rgba,
-                            it == seen.measurements.end() ? std::nullopt : std::optional<double>(it->distance)});
+            list.push_back({name, m.source_name, m.other_name, m.enabled, m.type, m.rgba});
+            if (it == seen.measurements.end())
+                continue;
+            list.back().distance = it->distance;
+            for (int k = 0; k < 2; k++)
+                std::copy_n(it->points[k].begin(), 3, list.back().points[k].begin());
         }
         return list;
     }
