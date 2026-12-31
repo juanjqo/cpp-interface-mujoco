@@ -19,7 +19,8 @@ namespace mujoco_stage
  * @brief Loads the library of a plugin (MUJOCO_STAGE_PLUGIN()) and makes one of its objects. The library stays loaded until
  *        the program ends, since a plugin can leave threads and objects of other libraries (e.g., those of ROS 2) that still use
  *        its code.
- * @throws std::runtime_error if it cannot be loaded, it is not a plugin, or it was built for another version of this library
+ * @throws std::runtime_error if it cannot be loaded, it is not a plugin, or it was built for another version of this library (the last
+ *         number can be different)
  */
 std::shared_ptr<Plugin> load_plugin_file(const std::string& file);
 

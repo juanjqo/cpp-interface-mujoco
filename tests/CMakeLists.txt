@@ -30,14 +30,24 @@ target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VE
 
 # The plugins of the tests of load_plugin(), which needs the shared library
 if(BUILD_SHARED_LIBS)
-    foreach(plugin IN ITEMS good_plugin old_plugin not_a_plugin)
-        add_library(${plugin} MODULE plugins/${plugin}.cpp)
+    foreach(plugin IN ITEMS good_plugin not_a_plugin old_plugin minor_plugin patch_plugin)
+        if(plugin MATCHES "^(old|minor|patch)_plugin$")
+            add_library(${plugin} MODULE plugins/old_plugin.cpp)
+        else()
+            add_library(${plugin} MODULE plugins/${plugin}.cpp)
+        endif()
         set_target_properties(${plugin} PROPERTIES CXX_STANDARD 17)
         target_link_libraries(${plugin} PRIVATE mujoco_stage::mujoco_stage)
         add_dependencies(test_interface ${plugin})
         string(TOUPPER ${plugin} PLUGIN_FILE)
         target_compile_definitions(test_interface PRIVATE ${PLUGIN_FILE}="$<TARGET_FILE:${plugin}>")
     endforeach()
+    # Of other versions: only the last one is loaded
+    set(DEBUG_BUILD "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Debug>>: (Debug)>")
+    math(EXPR NEXT_MINOR "${PROJECT_VERSION_MINOR} + 1")
+    target_compile_definitions(old_plugin PRIVATE "OTHER_VERSION=\"1.2.3\"")
+    target_compile_definitions(minor_plugin PRIVATE "OTHER_VERSION=\"${PROJECT_VERSION_MAJOR}.${NEXT_MINOR}.${PROJECT_VERSION_PATCH}${DEBUG_BUILD}\"")
+    target_compile_definitions(patch_plugin PRIVATE "OTHER_VERSION=\"${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.999${DEBUG_BUILD}\"")
 endif()
 
 # A library with a plugin of MuJoCo, and that of MuJoCo itself, for the tests of load_mujoco_plugins()
@@ -365,6 +375,9 @@ foreach(test_name IN LISTS TESTS)
              COMMAND test_interface ${test_name}
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/models)
 endforeach()
+
+# The public headers only change with the first two numbers of the version, since the plugins depend on it
+add_test(NAME public_headers COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/public_headers.cmake)
 
 # The tests that open a window, to leave them out where there is no display or OpenGL: ctest -LE window
 set_tests_properties(

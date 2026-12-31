@@ -159,7 +159,7 @@ private:
 #else
 #define MUJOCO_STAGE_PLUGIN_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
-// What must be the same in a plugin and in the library that loads it. MUJOCO_STAGE_VERSION comes with the target of CMake
+// What a plugin and the library that loads it compare, without the last number of the version. MUJOCO_STAGE_VERSION comes with the target of CMake
 #if defined(_MSC_VER) && defined(_DEBUG)
 #define MUJOCO_STAGE_PLUGIN_BUILD MUJOCO_STAGE_VERSION " (Debug)"
 #else
@@ -172,7 +172,8 @@ private:
  *        and the menu Plugins of the editor can load it
  * @param Class The plugin, with a constructor without arguments.
  *
- * The library is a MODULE of CMake that links mujoco_stage::mujoco_stage. Build it again for each version of mujoco_stage.
+ * The library is a MODULE of CMake that links mujoco_stage::mujoco_stage. Build it again for each version of mujoco_stage, unless only the
+ * last number changes.
  *
  * @code
  * MUJOCO_STAGE_PLUGIN(my_project::MyDriver)

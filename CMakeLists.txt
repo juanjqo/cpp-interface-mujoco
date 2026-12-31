@@ -41,7 +41,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(mujoco_stage
-        VERSION 2.32.1
+        VERSION 2.32.2
         DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
         HOMEPAGE_URL "https://github.com/juanjqo/mujoco_stage"
         LANGUAGES CXX)
@@ -155,7 +155,8 @@ if(NOT MSVC)
 endif()
 
 # get_version(), the title of the window and the About window of the GUI
-# Also of the plugins (Plugin.h), which must be built with the same version that loads them
+# Also of the plugins (Plugin.h), which must be built with the version that loads them: only the last number can be different. So, a
+# change of the public headers raises the second one (see tests/public_headers.cmake)
 target_compile_definitions(${PROJECT_NAME} PUBLIC MUJOCO_STAGE_VERSION="${PROJECT_VERSION}")
 target_link_libraries(${PROJECT_NAME} PRIVATE ${CMAKE_DL_LIBS})  # load_plugin()
 if(NOT BUILD_SHARED_LIBS)
