@@ -10937,6 +10937,56 @@ void Simulator::set_camera_window_resolution(const std::string& cameraname, cons
 }
 
 /**
+ * @brief Divide the 3D view of the GUI, to show at the same time what some cameras of the model see
+ * @param layout See LAYOUT. LAYOUT::SINGLE is the 3D view alone.
+ * @param cameranames The cameras of the other views, from left to right and from top to bottom (see get_camera_names()). A view without a
+ *        name, or with an empty one, keeps the camera that it had, or takes the next one of the model that is not shown. It is empty if
+ *        there are no more cameras, until one is added.
+ *
+ * The 3D view is always the first one, in the top-left corner, and the only one where the objects are selected and moved. The others are
+ * as the windows of set_camera_window(): their cameras are rendered 30 times per second while they are shown, without start_camera(), with
+ * the renderer of set_camera_renderer() and the resolution of set_camera_window_resolution(). The user can also choose the layout in the GUI
+ * (View > Layout) and the camera of each view, and drag the lines between them.
+ *
+ * The layout is kept when another model is loaded, with its cameras. It is only of the window: it is not saved with the model. Call it from the
+ * main thread, after load_model(), and with the GUI enabled. It has no effect in HEADLESS mode, or without the GUI.
+ *
+ * @throws std::invalid_argument If there is no camera with one of the names, or there are more names than views
+ */
+void Simulator::set_view_layout(const LAYOUT& layout, const std::vector<std::string>& cameranames)
+{
+    const std::string function_name = error_msg_layout_ + "set_view_layout";
+    _check_model();
+    for (const std::string& name : cameranames)
+        if (!name.empty() && mj_name2id(impl_->m_, mjOBJ_CAMERA, name.c_str()) < 0)
+            throw std::invalid_argument(function_name + ". There is no camera \"" + name + "\" in the model.");
+    if (cameranames.size() > MujocoGui::cameras_of(layout))
+        throw std::invalid_argument(function_name + ". This layout shows " + std::to_string(MujocoGui::cameras_of(layout))
+                                    + " cameras, and " + std::to_string(cameranames.size()) + " were given.");
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->set_view_layout(impl_->m_, layout, cameranames);
+}
+
+/**
+ * @brief How the 3D view is divided (see set_view_layout()), including a change made in the GUI
+ */
+Simulator::LAYOUT Simulator::get_view_layout() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->gui_ ? impl_->gui_->view_layout() : LAYOUT::SINGLE;
+}
+
+/**
+ * @brief The cameras of the views of set_view_layout(), from left to right and from top to bottom. The name of an empty view is empty.
+ */
+std::vector<std::string> Simulator::get_view_layout_cameras() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->gui_ && impl_->model_loaded_ ? impl_->gui_->view_layout_cameras(impl_->m_) : std::vector<std::string>();
+}
+
+/**
  * @brief Add a reference frame that is drawn in the viewer
  * @param name Unique name of the frame. It is also shown as a label at its origin.
  * @param axis_length Length of each axis arrow in meters.
@@ -14885,7 +14935,8 @@ void Simulator::clear_messages()
 }
 
 /**
- * @brief Put the panels and the windows of the cameras in their places, as View > Reset layout
+ * @brief Put the panels and the windows of the cameras in their places, as View > Reset layout. The 3D view is not divided anymore (see
+ *        set_view_layout())
  */
 void Simulator::reset_panels()
 {

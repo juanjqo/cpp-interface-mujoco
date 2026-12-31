@@ -15052,6 +15052,112 @@ static void camera_windows()
     CHECK(glfw_errors == 0);
 }
 
+static void view_layouts()
+{
+    using LAYOUT = Simulator::LAYOUT;
+    using Names = std::vector<std::string>;
+    SceneBuilder builder;
+    add_camera_test_objects(builder);
+    const DQ x_camera = SceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_);
+    builder.add_camera("cam", x_camera, "", 60, 160, 120);
+    builder.add_camera("away", SceneBuilder::look_at(1.0*k_, -2.0*i_ + 3.0*k_), "", 60, 160, 120);
+    {
+        Simulator mi(HEADLESS);
+        CHECK_THROWS(std::runtime_error, mi.set_view_layout(LAYOUT::FOUR));  // no model
+        CHECK(mi.get_view_layout() == LAYOUT::SINGLE && mi.get_view_layout_cameras().empty());
+        mi.load_model(builder.build());
+        CHECK_THROWS(std::invalid_argument, mi.set_view_layout(LAYOUT::FOUR, {"unknown"}));
+        CHECK_THROWS(std::invalid_argument, mi.set_view_layout(LAYOUT::SINGLE, {"cam"}));
+        CHECK_THROWS(std::invalid_argument, mi.set_view_layout(LAYOUT::SIDE_BY_SIDE, {"cam", "away"}));
+        mi.set_view_layout(LAYOUT::FOUR);  // no window: no effect
+        CHECK(mi.get_view_layout() == LAYOUT::SINGLE);
+    }
+
+    glfwSetErrorCallback(count_glfw_error);
+    Simulator mi;
+    mi.load_model(builder.build());
+    mi.set_view_camera("away");
+    const std::string file = (empty_folder("view_layouts") / "view.png").string();
+    auto size_of_view = [&]() {
+        show_for(mi, 0.2);
+        mi.save_screenshot(file, CAPTURE_AREA::VIEW_3D);
+        const auto image = read_png(file);
+        return std::array<double, 2>{1.0*image.width, 1.0*image.height};
+    };
+    auto red_pixels = [&]() {  // of the box that only the camera "cam" sees
+        show_for(mi, 0.4);
+        mi.save_screenshot(file);
+        const auto image = read_png(file);
+        int count = 0;
+        for (int row = 0; row < image.height; row++)
+            for (int col = 0; col < image.width; col++)
+                if (const auto p = pixel(image, row, col); p[0] > 150 && p[1] < 30 && p[2] < 30)
+                    count++;
+        return count;
+    };
+    const auto whole = size_of_view();
+    CHECK(red_pixels() == 0);
+    // The columns and the rows that each one has, and its cameras, in order: those of the model, once
+    const std::vector<std::tuple<LAYOUT, double, double, Names>> layouts = {
+        {LAYOUT::SIDE_BY_SIDE, 0.5, 1.0, {"cam"}}, {LAYOUT::STACKED, 1.0, 0.5, {"cam"}},
+        {LAYOUT::ONE_AND_TWO, 0.6, 1.0, {"cam", "away"}}, {LAYOUT::FOUR, 0.5, 0.5, {"cam", "away", ""}}};
+    for (const auto& [layout, columns, rows, cameras] : layouts)
+    {
+        mi.set_view_layout(layout);
+        CHECK(mi.get_view_layout() == layout);
+        CHECK(mi.get_view_layout_cameras() == cameras);
+        const auto size = size_of_view();
+        CHECK(std::abs(size[0]/whole[0] - columns) < 0.03 && std::abs(size[1]/whole[1] - rows) < 0.03);
+        CHECK(red_pixels() > 100);
+    }
+    CHECK_THROWS(std::runtime_error, mi.get_camera_image("cam"));  // not started for the program
+
+    // Another camera takes the empty view, and that of a camera that is removed is empty until it is added again
+    mi.edit_scene([&](SceneBuilder& scene) { scene.add_camera("third", x_camera, "", 60, 160, 120); });
+    show_for(mi, 0.2);
+    CHECK((mi.get_view_layout_cameras() == Names{"cam", "away", "third"}));
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("third"); });
+    CHECK((mi.get_view_layout_cameras() == Names{"cam", "away", ""}));
+    show_for(mi, 0.2);
+    mi.edit_scene([&](SceneBuilder& scene) { scene.add_camera("third", x_camera, "", 60, 160, 120); });
+    CHECK((mi.get_view_layout_cameras() == Names{"cam", "away", "third"}));
+
+    // The cameras that are chosen, also the same one twice, and with its window. An empty name keeps the one that it had
+    mi.set_view_layout(LAYOUT::FOUR, {"away", "", "away"});
+    CHECK((mi.get_view_layout_cameras() == Names{"away", "away", "away"}));
+    CHECK(red_pixels() == 0);
+    mi.set_camera_window("cam", true);
+    CHECK(red_pixels() > 100);
+    mi.set_view_layout(LAYOUT::SIDE_BY_SIDE, {"cam"});
+    const int both = red_pixels();
+    mi.set_camera_window("cam", false);
+    const int view = red_pixels();
+    CHECK(view > 100 && both > view);
+    mi.start_camera("cam", 60, true);  // the program and the view share it
+    check_test_image(wait_for_image(mi, "cam", 3));
+    CHECK(red_pixels() > 100);
+    mi.stop_camera("cam");
+
+    // Without the GUI, only the 3D view
+    mi.set_gui_enabled(false);
+    show_for(mi, 0.1);
+    mi.set_gui_enabled(true);
+    CHECK(red_pixels() > 100);
+
+    // It is kept with another model, with or without cameras
+    mi.load_model("pendulum.xml");
+    CHECK(mi.get_view_layout() == LAYOUT::SIDE_BY_SIDE);
+    CHECK(mi.get_view_layout_cameras() == Names{""});
+    show_for(mi, 0.2);
+    mi.load_model(builder.build());
+    show_for(mi, 0.2);
+    CHECK(mi.get_view_layout_cameras() == Names{"cam"});
+    mi.reset_panels();
+    CHECK(mi.get_view_layout() == LAYOUT::SINGLE && mi.get_view_layout_cameras().empty());
+    CHECK(size_of_view() == whole);
+    CHECK(glfw_errors == 0);
+}
+
 static void gui_in_window_mode()
 {
     glfwSetErrorCallback(count_glfw_error);
@@ -15290,6 +15396,7 @@ int main(int argc, char** argv)
         {"gui_api", gui_api},
         {"gui_in_window_mode", gui_in_window_mode},
         {"camera_windows", camera_windows},
+        {"view_layouts", view_layouts},
         {"window_screenshots", window_screenshots},
         {"scene_builder_materials", scene_builder_materials},
         {"scene_builder_colors", scene_builder_colors},

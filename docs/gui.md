@@ -13,7 +13,8 @@ sim.load_model(scene.build());
 The GUI surrounds the 3D view with docked panels: **Scene** (the tree of the model, with a search box: each joint is
 between the body that it moves and the parent of that body, and the sites, cameras, lights and sensors are on their
 bodies; **Show** chooses what is listed, also the geometries; select a body there or by clicking it in the 3D view, and
-it is highlighted with its children; Escape clears the selection), **Properties** (the pose of the selected body:
+it is highlighted with its children, and a mark shows its origin: an orange point in a white ring, with a circle of red and white dashes if
+the physics moves it; Escape clears the selection), **Properties** (the pose of the selected body:
 position and rotation; its mass; follow it with the camera; or the data of the selected joint, site, camera, light or
 sensor, e.g., the pose of a site in the world and in its body), **Joints** (positions
 within their limits, and velocities), **Sensors**, and **Visualization** (shadows, reflections, joint axes,
@@ -41,6 +42,28 @@ model, and the version and the author of the library (a click opens About), as f
 | **Navigation** | On the right, below the navigation gizmo | Moves the view, and changes its projection or its camera |
 
 They do not add objects: the **Add** menu does.
+
+## Several views
+
+**View > Layout** divides the 3D view, to see at the same time what some cameras of the scene see: side by side, stacked, one large view and
+two small ones, or four views. The 3D view is always the first one, in the top-left corner, and the only one where the objects are selected and
+moved.
+
+- The other views take the cameras of the scene, in order. The list over each image chooses another one. If there are no more cameras, the
+  view has a button that adds one with what the 3D view shows.
+- They have the controls of the [windows of the cameras](sensors_and_cameras.md#cameras): the colors or the depth, the renderer, the
+  resolution, and the eye, which hides the controls and the list so that the image has more room.
+- Drag the lines between the views to change their sizes. **View > Reset layout** goes back to a single view.
+
+```cpp
+using LAYOUT = Simulator::LAYOUT;
+
+sim.set_view_layout(LAYOUT::ONE_AND_TWO, {"head", "hand"});  // without names: the cameras of the model, in order
+sim.set_view_layout(LAYOUT::SINGLE);
+```
+
+The layout is of the window: it is kept when another model is loaded, and it is not saved in the XML file. The cameras are rendered 30 times
+per second while their views are shown.
 
 ## Moving the camera with the mouse
 
@@ -363,7 +386,7 @@ window does the same as the function in each frame.
 | Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |
 | Plugins panel | `set_plugin_setting()` |
 | Plugins menu (editor) | `load_plugin()`, `load_mujoco_plugins()`, `remove_plugin()`, `get_recent_plugins()`, `clear_recent_plugins()` |
-| View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
+| View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_view_layout()`, `set_camera_window()`, `select()` |
 | Windows of the cameras | `set_camera_window()`, `set_camera_window_resolution()`, `set_camera_renderer()` |
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |
 | Messages | `log_message()`, `get_messages()`, `clear_messages()` |

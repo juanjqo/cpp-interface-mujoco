@@ -596,6 +596,10 @@ public:
     void show_camera_window(const std::string& camera, const bool& show);
     void show_camera_depth(const std::string& camera, const bool& depth, const bool& controls);  // instead of the colors
     void set_camera_window_resolution(const std::string& camera, const int& width, const int& height);  // 0: that of the camera
+    static std::size_t cameras_of(const Simulator::LAYOUT& layout);  // how many it shows
+    void set_view_layout(const mjModel* m, const Simulator::LAYOUT& layout, const std::vector<std::string>& cameras);
+    Simulator::LAYOUT view_layout() const { return layout_; }
+    std::vector<std::string> view_layout_cameras(const mjModel* m) const;
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
@@ -967,6 +971,18 @@ private:
         float nearest = 0, farthest = 0;  // the distances in white and in black
     };
     std::map<std::string, CameraWindow> camera_windows_;
+    // The other views of set_view_layout(), from left to right and from top to bottom
+    struct ViewCell
+    {
+        std::string camera;  // it may not be in the scene anymore
+        int frames_without_camera = 0;  // since it was removed: an undo gives it back, and its new name comes a moment later
+        bool wanted = false;  // the next camera is for it
+        CameraWindow view;
+    };
+    std::vector<ViewCell> view_cells_;
+    Simulator::LAYOUT layout_ = Simulator::LAYOUT::SINGLE;
+    float view_shares_[2] = {0.5f, 0.5f};  // of the first column and of the first row
+    std::vector<unsigned int> unused_textures_;  // to delete in the next frame, with the OpenGL context
     std::map<std::string, std::array<int, 2>> camera_sizes_;  // the resolutions that were chosen, also of closed windows
     bool camera_windows_moved_ = false;  // Reset layout: back to their corner
     std::mutex camera_requests_mutex_;
@@ -1072,6 +1088,7 @@ private:
     void _remove_selection(const mjModel* m);
     static bool _can_duplicate(const mjModel* m, const int& type, const int& id);
     void _duplicate_selection(const mjModel* m);
+    void _selection_mark(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _object_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _joints_panel(const Frame& frame);
     void _sensors_panel(const Frame& frame);
@@ -1116,6 +1133,11 @@ private:
     void _update_assistant(const Frame& frame);
     void _assistant(const Frame& frame, const float view_rect[4]);
     void _camera_windows(const Frame& frame, const float view_rect[4]);
+    void _camera_image(const Frame& frame, const std::string& name, CameraWindow& window, const std::function<bool()>& header = {});
+    void _show_camera(ViewCell& cell, const std::string& camera);
+    void _fill_cells(const mjModel* m);
+    void _view_cells(const Frame& frame, float view_rect[4]);
+    void _view_cell(const Frame& frame, ViewCell& cell);
     void _camera_window_size(const Frame& frame, const std::string& name, int& width, int& height) const;
     void _camera_controls(const Frame& frame, const std::string& name, CameraWindow& window);
     void _camera_window(const Frame& frame, const std::string& name, CameraWindow& window, const float corner[2],

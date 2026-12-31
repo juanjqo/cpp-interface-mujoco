@@ -45,6 +45,7 @@ The documentation of each class and method, with all its details, is at
 | `get_camera_point_cloud(name, stride)` | The points in the world that a camera with depth sees, and their colors, with a pixel of every `stride` rows and columns |
 | `set_camera_renderer(name, renderer)` / `get_camera_renderer(name)` | Render one camera as the window (`CLASSIC`) or with [Filament](gui.md#realistic-images) (`FILAMENT`), instead of with the renderer of `set_image_renderer()` |
 | `set_camera_window(name, flag, show_depth, show_controls)` | Show or hide a floating window of the GUI with the images of a camera (colors or depth), with its controls or without them |
+| `set_view_layout(layout, cameras)` / `get_view_layout()` / `get_view_layout_cameras()` | Divide the 3D view of the GUI to show also what some cameras see (see [Several views](gui.md#several-views)) / how it is divided / the cameras |
 | `set_camera_window_resolution(name, width, height)` | The resolution of the images of that window (0 and 0: that of the camera), without changing the camera |
 | `get_wrench(site)` / `get_touch(site)` / `get_range(site)` | A force/torque sensor (`f + E_*tau`, in its frame), a touch sensor (N), a rangefinder (m, -1: nothing) |
 | `get_body_pose(name)` / `set_body_pose(name, x)` | Body pose as a unit dual quaternion / move a `KINEMATIC` body (a MuJoCo mocap body) |

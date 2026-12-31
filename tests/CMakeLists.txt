@@ -250,6 +250,7 @@ set(TESTS
     gui_api
     gui_in_window_mode
     camera_windows
+    view_layouts
     window_screenshots
     ktx_textures_warning
     realistic_light
@@ -386,6 +387,7 @@ set_tests_properties(
     camera_in_window_mode
     gui_in_window_mode
     camera_windows
+    view_layouts
     window_screenshots
     # On macOS, where the cameras need a window
     camera_renderer

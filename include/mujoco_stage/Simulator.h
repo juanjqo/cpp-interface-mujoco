@@ -109,6 +109,24 @@ public:
     };
 
     /**
+     * @brief How the 3D view is divided to show also what some cameras see (see set_view_layout()).
+     *
+     * - SINGLE: it is not divided.
+     * - SIDE_BY_SIDE: a camera on the right.
+     * - STACKED: a camera below.
+     * - ONE_AND_TWO: two cameras on the right, one over the other.
+     * - FOUR: three cameras, in a grid with the 3D view.
+     */
+    enum class LAYOUT
+    {
+        SINGLE,
+        SIDE_BY_SIDE,
+        STACKED,
+        ONE_AND_TWO,
+        FOUR
+    };
+
+    /**
      * @brief How the window draws the scene (see set_view_mode()).
      *
      * - WIREFRAME: the edges of the geometries.
@@ -797,6 +815,10 @@ public:
     // Shows the images of a camera in a floating window of the GUI (it does not need start_camera())
     void set_camera_window(const std::string& cameraname, const bool& flag, const bool& show_depth = false, const bool& show_controls = true);
     void set_camera_window_resolution(const std::string& cameraname, const int& width, const int& height);  // 0 and 0: that of the camera
+    // Divides the 3D view of the GUI, to show also what some cameras see (without names: those of the model, in order)
+    void set_view_layout(const LAYOUT& layout, const std::vector<std::string>& cameranames = {});
+    LAYOUT get_view_layout() const;
+    std::vector<std::string> get_view_layout_cameras() const;
     // The renderer of one camera, which is that of set_image_renderer() by default
     void set_camera_renderer(const std::string& cameraname, const RENDERER& renderer);
     RENDERER get_camera_renderer(const std::string& cameraname) const;

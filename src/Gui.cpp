@@ -1139,6 +1139,11 @@ MujocoGui::~MujocoGui()
         for (const auto& [name, window] : camera_windows_)
             if (window.texture)
                 glDeleteTextures(1, &window.texture);
+        for (const ViewCell& cell : view_cells_)
+            if (cell.view.texture)
+                glDeleteTextures(1, &cell.view.texture);
+        for (const unsigned int& texture : unused_textures_)
+            glDeleteTextures(1, &texture);
         for (const auto& [object, image] : library_images_)
             if (image.texture)
                 glDeleteTextures(1, &image.texture);
@@ -1636,7 +1641,9 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     }
 
     // The gizmo, the navigation gizmo and the toolbar, over the 3D view
-    const float overlay_rect[4] = {view_rect.Min.x, view_rect.Min.y, view_rect.Max.x, view_rect.Max.y};
+    float overlay_rect[4] = {view_rect.Min.x, view_rect.Min.y, view_rect.Max.x, view_rect.Max.y};
+    _view_cells(frame, overlay_rect);
+    view_rect = ImRect(overlay_rect[0], overlay_rect[1], overlay_rect[2], overlay_rect[3]);
     _viewport_overlay(frame, overlay_rect);
     _viewport_toolbar(frame, overlay_rect);
     _view_mode_toolbar(frame, overlay_rect);
@@ -1806,6 +1813,7 @@ void MujocoGui::reset_panels()
     library_in_front_ = false;
     reset_layout_ = true;
     camera_windows_moved_ = true;
+    set_view_layout(nullptr, Simulator::LAYOUT::SINGLE, {});
 }
 
 void MujocoGui::read_library_folder(const std::string& folder)
@@ -1854,14 +1862,19 @@ void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, con
             added_.insert({mjOBJ_BODY, body});
     if (edit.action == SceneEdit::Action::REMOVE)
         return;
-    if (const auto window = camera_windows_.find(edit.name);
-        edit.action == SceneEdit::Action::RENAME && edit.type == mjOBJ_CAMERA && window != camera_windows_.end() && window->second.open)
+    if (edit.action == SceneEdit::Action::RENAME && edit.type == mjOBJ_CAMERA)
     {
-        show_camera_window(edit.name, false);
-        show_camera_window(name, true);
-        show_camera_depth(name, window->second.depth, window->second.controls);
         if (const auto size = camera_sizes_.find(edit.name); size != camera_sizes_.end())
             camera_sizes_[name] = size->second;
+        for (ViewCell& cell : view_cells_)
+            if (cell.camera == edit.name)
+                _show_camera(cell, name);
+        if (const auto window = camera_windows_.find(edit.name); window != camera_windows_.end() && window->second.open)
+        {
+            show_camera_window(edit.name, false);
+            show_camera_window(name, true);
+            show_camera_depth(name, window->second.depth, window->second.controls);
+        }
     }
     const bool is_color = edit.action == SceneEdit::Action::SET_COLOR;
     if (edit.action != SceneEdit::Action::SET_MATERIAL && edit.action != SceneEdit::Action::SET_TEXTURE
@@ -2019,6 +2032,7 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
     style.TranslationLineArrowSize = 7.0f * content_scale_;
     style.RotationLineThickness = 3.0f * content_scale_;
     style.RotationOuterLineThickness = 2.5f * content_scale_;
+    style.CenterCircleSize = 4.0f * content_scale_;  // below that of _selection_mark()
     const ImVec4 x_color = ImGui::ColorConvertU32ToFloat4(AXIS_COLORS[0]);
     const ImVec4 y_color = ImGui::ColorConvertU32ToFloat4(AXIS_COLORS[1]);
     const ImVec4 z_color = ImGui::ColorConvertU32ToFloat4(AXIS_COLORS[2]);
@@ -2089,6 +2103,7 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
         gizmo_hovered_ = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
         ImGuizmo::PopID();
     }
+    _selection_mark(frame, view_rect, view, projection);
     if (dragging)
         gizmo_body_ = b;
     else if (gizmo_dragging_)
@@ -3962,7 +3977,8 @@ void draw_object_icon(ImDrawList* draw, const mjModel* m, const int& type, const
 
 enum class AddIcon { LIBRARY, SITE, SENSOR, LIGHT, ASSET, ENVIRONMENT, FLOOR, ROBOT, MESH,
                      BOX, SPHERE, CAPSULE, CYLINDER, ELLIPSOID, PLANE,
-                     IMU, FORCE_TORQUE, TOUCH, RANGEFINDER, CAMERA, SPOT, SUN };
+                     IMU, FORCE_TORQUE, TOUCH, RANGEFINDER, CAMERA, SPOT, SUN,
+                     LAYOUT_SINGLE, LAYOUT_SIDE_BY_SIDE, LAYOUT_STACKED, LAYOUT_ONE_AND_TWO, LAYOUT_FOUR };
 
 /**
  * @brief draw_add_icon draws an icon of the Add menu in a square. What the menu creates has the color of its type in the
@@ -4089,6 +4105,23 @@ void draw_add_icon(ImDrawList* draw, const AddIcon& icon, const mjtObj& type, co
     case AddIcon::SUN:  // those of the Scene panel
         draw_object_icon(draw, nullptr, type, -1, corner, size);
         break;
+    case AddIcon::LAYOUT_SINGLE:
+    case AddIcon::LAYOUT_SIDE_BY_SIDE:
+    case AddIcon::LAYOUT_STACKED:
+    case AddIcon::LAYOUT_ONE_AND_TWO:
+    case AddIcon::LAYOUT_FOUR:  // the views, with that of the scene filled
+    {
+        const float x = icon == AddIcon::LAYOUT_ONE_AND_TWO ? 0.12f : 0.0f;
+        const bool columns = icon != AddIcon::LAYOUT_SINGLE && icon != AddIcon::LAYOUT_STACKED;
+        const bool rows = icon == AddIcon::LAYOUT_STACKED || icon == AddIcon::LAYOUT_FOUR;
+        draw->AddRectFilled(at(-0.45f, -0.4f), at(columns ? x : 0.45f, rows ? 0.0f : 0.4f), ImGui::GetColorU32(color(ACCENT, 0.6f)));
+        stroke({{-0.45f, -0.4f}, {0.45f, -0.4f}, {0.45f, 0.4f}, {-0.45f, 0.4f}}, true);
+        if (columns)
+            stroke({{x, -0.4f}, {x, 0.4f}});
+        if (rows || icon == AddIcon::LAYOUT_ONE_AND_TWO)
+            stroke({{rows ? -0.45f : x, 0.0f}, {0.45f, 0.0f}});
+        break;
+    }
     }
 }
 
@@ -4285,6 +4318,22 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (ImGui::MenuItem("Messages", nullptr, &show_messages_))
             open_messages_ = show_messages_;
         ImGui::MenuItem("Library", nullptr, &show_library_);
+        ImGui::Separator();
+        if (ImGui::BeginMenu("Layout"))
+        {
+            using LAYOUT = Simulator::LAYOUT;
+            for (const auto& [layout, icon, label] : {std::tuple(LAYOUT::SINGLE, AddIcon::LAYOUT_SINGLE, "Single view"),
+                                                      std::tuple(LAYOUT::SIDE_BY_SIDE, AddIcon::LAYOUT_SIDE_BY_SIDE, "Side by side"),
+                                                      std::tuple(LAYOUT::STACKED, AddIcon::LAYOUT_STACKED, "Stacked"),
+                                                      std::tuple(LAYOUT::ONE_AND_TWO, AddIcon::LAYOUT_ONE_AND_TWO, "One and two"),
+                                                      std::tuple(LAYOUT::FOUR, AddIcon::LAYOUT_FOUR, "Four views")})
+                if (with_icon(icon, mjOBJ_UNKNOWN, true, [&](const char* place) {
+                        return ImGui::MenuItemEx(label, place, nullptr, layout == layout_);
+                    }))
+                    _call([layout = layout](Simulator& sim) { sim.set_view_layout(layout); }, "The layout was not changed");
+            ImGui::EndMenu();
+        }
+        ImGui::SetItemTooltip("The 3D view, and beside it what the cameras of the scene see");
         if (ImGui::BeginMenu("Camera windows", m->ncam > 0))
         {
             for (int i = 0; i < m->ncam; i++)
@@ -6837,6 +6886,54 @@ void MujocoGui::_measure_overlay(const Frame& frame, const float view_rect[4], c
     draw->AddRectFilled(corner - padding, corner + ImGui::CalcTextSize(text.c_str()) + padding,
                         ImGui::GetColorU32(color(BACKGROUND, 0.75f)), 3 * content_scale_);
     draw->AddText(corner, amber, text.c_str());
+}
+
+/**
+ * @brief _selection_mark draws the origin of the selected object over the 3D view: an orange point in a white ring, with a circle of red and
+ *        white dashes between them if the physics moves it.
+ */
+void MujocoGui::_selection_mark(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16])
+{
+    const State& s = frame.state;
+    const std::size_t b = static_cast<std::size_t>(std::max(0, selected_body_)), i = static_cast<std::size_t>(std::max(0, object_.id));
+    const mjtNum* pos = nullptr;
+    bool by_physics = false;
+    if (b > 0 && 3 * b + 2 < s.xpos.size())
+    {
+        pos = s.xpos.data() + 3 * b;
+        const int moving = frame.m->body_weldid[b];  // the body that carries it, as in VIEW_MODE::DYNAMIC
+        by_physics = moving != 0 && frame.m->body_mocapid[moving] < 0;
+    }
+    else if (object_.id < 0 || (object_.type == mjOBJ_CAMERA && frame.cam.type == mjCAMERA_FIXED && frame.cam.fixedcamid == object_.id))
+        return;
+    else if (object_.type == mjOBJ_SITE && 3 * i + 2 < s.site_pos.size())
+        pos = s.site_pos.data() + 3 * i;
+    else if (object_.type == mjOBJ_CAMERA && 3 * i + 2 < s.camera_pos.size())
+        pos = s.camera_pos.data() + 3 * i;
+    else if (object_.type == mjOBJ_LIGHT && 3 * i + 2 < s.light_pos.size())
+        pos = s.light_pos.data() + 3 * i;
+    ImVec2 center;
+    float depth = 0;
+    if (!pos || !project_point(pos, view, projection, ImVec2(view_rect[0], view_rect[1]),
+                               ImVec2(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]), center, depth))
+        return;
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImU32 white = IM_COL32(255, 255, 255, 230), shade = IM_COL32(0, 0, 0, 90);
+    const float ring = 15 * content_scale_, line = 2.5f * content_scale_;
+    draw->AddCircle(center, ring, shade, 48, line + 2);  // it is also seen over a white object
+    draw->AddCircle(center, ring, white, 48, line);
+    if (by_physics)
+    {
+        constexpr int dashes = 12;
+        for (int k = 0; k < dashes; k++)
+        {
+            draw->PathArcTo(center, 9.5f * content_scale_, 2 * IM_PI * k / dashes, 2 * IM_PI * (k + 1) / dashes, 6);
+            draw->PathStroke(k % 2 == 0 ? RECORDING : white, 2 * content_scale_);
+        }
+    }
+    draw->AddCircleFilled(center, 4.5f * content_scale_, IM_COL32(40, 40, 40, 255));
+    draw->AddCircleFilled(center, 3.5f * content_scale_, IM_COL32(255, 150, 40, 255));
 }
 
 /**
@@ -10222,6 +10319,8 @@ void MujocoGui::close_camera_windows()
 {
     for (auto& [name, window] : camera_windows_)
         window.open = false;
+    for (ViewCell& cell : view_cells_)
+        _show_camera(cell, "");
     camera_sizes_.clear();
     // The renderer of the next model has no cameras: a window with the same name must ask for its images again
     std::lock_guard<std::mutex> lock(camera_requests_mutex_);
@@ -10323,6 +10422,18 @@ void MujocoGui::_camera_windows(const Frame& frame, const float view_rect[4])
                                            320 * content_scale_);
     float top = corner[1];  // of the highest window
     std::map<std::string, CameraRenderer::Window> open;
+    auto ask = [&](const std::string& name, const CameraWindow& window) {
+        CameraRenderer::Window& images = open[name];
+        images.with_depth = images.with_depth || window.depth;
+        if (const auto size = camera_sizes_.find(name); size != camera_sizes_.end())
+        {
+            images.width = size->second[0];
+            images.height = size->second[1];
+        }
+    };
+    for (const ViewCell& cell : view_cells_)
+        if (mj_name2id(frame.m, mjOBJ_CAMERA, cell.camera.c_str()) >= 0)
+            ask(cell.camera, cell.view);
     for (auto it = camera_windows_.begin(); it != camera_windows_.end();)
     {
         const std::string& name = it->first;
@@ -10350,8 +10461,7 @@ void MujocoGui::_camera_windows(const Frame& frame, const float view_rect[4])
         }
         if (window.open)
         {
-            const auto size = camera_sizes_.find(name);
-            open[name] = {window.depth, size != camera_sizes_.end() ? size->second[0] : 0, size != camera_sizes_.end() ? size->second[1] : 0};
+            ask(name, window);
             ++it;
             continue;
         }
@@ -10416,50 +10526,305 @@ void MujocoGui::_camera_window(const Frame& frame, const std::string& name, Came
                            || g.ActiveId == ImGui::GetWindowResizeBorderID(imgui_window, static_cast<ImGuiDir>(i))))
             window.placed_by_user = true;
     if (visible)
-    {
-        const ImVec2 start = ImGui::GetCursorScreenPos();
-        const ImVec2 space = ImGui::GetContentRegionAvail();
-        const float bar = camera_controls_height(), row = window.controls ? bar : 0;
-        // Also while one of them is pressed, when ImGui::IsWindowHovered() is false
-        const bool show_controls = window.controls || window.controls_in_use || ImGui::IsWindowHovered()
-                                   || (g.ActiveId && g.ActiveIdWindow == imgui_window);
-        const ImVec2 bar_corner(start.x, start.y + space.y - bar);
-        // The largest image that fits, centered (a docked window can have any proportions)
-        const float image_width = std::max(1.0f, std::min(space.x, (space.y - row) * shape.aspect_ratio));
-        const ImVec2 size(image_width, image_width / shape.aspect_ratio);
-        const ImVec2 position(start.x + 0.5f * (space.x - size.x),
-                              start.y + std::max(0.0f, 0.5f * (space.y - row - size.y)));
-        ImGui::SetCursorScreenPos(position);
-        if (window.texture)
-        {
-            ImGui::Image(static_cast<ImTextureID>(window.texture), size);
-            if (!window.distances.empty() && ImGui::IsItemHovered() && !(show_controls && ImGui::GetMousePos().y > bar_corner.y))
-            {
-                const ImVec2 mouse = ImGui::GetMousePos();
-                const int column = std::clamp(static_cast<int>((mouse.x - position.x) / size.x * window.width), 0,
-                                              window.width - 1);
-                const int line = std::clamp(static_cast<int>((mouse.y - position.y) / size.y * window.height), 0,
-                                            window.height - 1);
-                ImGui::SetTooltip("%.3f m", window.distances[window.width * line + column]);
-            }
-        }
-        else
-        {
-            ImGui::GetWindowDrawList()->AddRectFilled(position, position + size, IM_COL32(0, 0, 0, 255));
-            ImGui::Dummy(size);
-        }
+        _camera_image(frame, name, window);
+    ImGui::End();
+}
 
-        window.controls_in_use = false;
-        if (show_controls)
+/**
+ * @brief _camera_image draws what a camera sees in the rest of the current ImGui window, as large as it fits, and its controls below it.
+ * @param header Draws something over the image, which is hidden with the controls. It returns true while its list is open.
+ */
+void MujocoGui::_camera_image(const Frame& frame, const std::string& name, CameraWindow& window, const std::function<bool()>& header)
+{
+    int width, height;
+    _camera_window_size(frame, name, width, height);
+    const float aspect_ratio = static_cast<float>(width) / height;
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const ImVec2 space = ImGui::GetContentRegionAvail();
+    const float bar = camera_controls_height();
+    const float row = window.controls ? bar : 0, top = window.controls && header ? bar : 0;
+    // Also while one of them is pressed, when ImGui::IsWindowHovered() is false
+    const bool show_controls = window.controls || window.controls_in_use || ImGui::IsWindowHovered()
+                               || (g.ActiveId && g.ActiveIdWindow == ImGui::GetCurrentWindow());
+    const ImVec2 bar_corner(start.x, start.y + space.y - bar);
+    // The largest image that fits, centered (a docked window can have any proportions)
+    const float image_width = std::max(1.0f, std::min(space.x, (space.y - row - top) * aspect_ratio));
+    const ImVec2 size(image_width, image_width / aspect_ratio);
+    const ImVec2 position(start.x + 0.5f * (space.x - size.x),
+                          start.y + top + std::max(0.0f, 0.5f * (space.y - row - top - size.y)));
+    ImGui::SetCursorScreenPos(position);
+    if (window.texture)
+    {
+        ImGui::Image(static_cast<ImTextureID>(window.texture), size);
+        if (!window.distances.empty() && ImGui::IsItemHovered() && !(show_controls && (ImGui::GetMousePos().y > bar_corner.y
+                                                                                         || (header && ImGui::GetMousePos().y < start.y + bar))))
         {
-            if (!window.controls)
-                ImGui::GetWindowDrawList()->AddRectFilled(bar_corner, bar_corner + ImVec2(space.x, bar),
-                                                          ImGui::GetColorU32(color(BACKGROUND, 0.8f)));
-            ImGui::SetCursorScreenPos(bar_corner + ImGui::GetStyle().ItemSpacing);
-            _camera_controls(frame, name, window);
+            const ImVec2 mouse = ImGui::GetMousePos();
+            const int column = std::clamp(static_cast<int>((mouse.x - position.x) / size.x * window.width), 0,
+                                          window.width - 1);
+            const int line = std::clamp(static_cast<int>((mouse.y - position.y) / size.y * window.height), 0,
+                                        window.height - 1);
+            ImGui::SetTooltip("%.3f m", window.distances[window.width * line + column]);
         }
     }
-    ImGui::End();
+    else
+    {
+        ImGui::GetWindowDrawList()->AddRectFilled(position, position + size, IM_COL32(0, 0, 0, 255));
+        ImGui::Dummy(size);
+    }
+
+    window.controls_in_use = false;
+    if (show_controls)
+    {
+        for (const ImVec2& corner : {bar_corner, start})
+            if (!window.controls && (header || corner.y == bar_corner.y))
+                ImGui::GetWindowDrawList()->AddRectFilled(corner, corner + ImVec2(space.x, bar), ImGui::GetColorU32(color(BACKGROUND, 0.8f)));
+        if (header)
+        {
+            ImGui::SetCursorScreenPos(start + ImGui::GetStyle().ItemSpacing);
+            window.controls_in_use = header();
+        }
+        ImGui::SetCursorScreenPos(bar_corner + ImGui::GetStyle().ItemSpacing);
+        _camera_controls(frame, name, window);
+    }
+}
+
+/**
+ * @brief cameras_of returns how many cameras a layout shows, besides the 3D view.
+ */
+std::size_t MujocoGui::cameras_of(const Simulator::LAYOUT& layout)
+{
+    using LAYOUT = Simulator::LAYOUT;
+    return layout == LAYOUT::SINGLE ? 0 : layout == LAYOUT::ONE_AND_TWO ? 2 : layout == LAYOUT::FOUR ? 3 : 1;
+}
+
+void MujocoGui::set_view_layout(const mjModel* m, const Simulator::LAYOUT& layout, const std::vector<std::string>& cameras)
+{
+    if (layout != layout_)
+    {
+        view_shares_[0] = layout == Simulator::LAYOUT::ONE_AND_TWO ? 0.6f : 0.5f;
+        view_shares_[1] = 0.5f;
+    }
+    layout_ = layout;
+    while (view_cells_.size() > cameras_of(layout))
+    {
+        _show_camera(view_cells_.back(), "");
+        view_cells_.pop_back();
+    }
+    view_cells_.resize(cameras_of(layout));
+    for (std::size_t i = 0; i < std::min(cameras.size(), view_cells_.size()); i++)
+        if (!cameras[i].empty())
+            _show_camera(view_cells_[i], cameras[i]);
+    _fill_cells(m);
+}
+
+std::vector<std::string> MujocoGui::view_layout_cameras(const mjModel* m) const
+{
+    std::vector<std::string> names;
+    for (const ViewCell& cell : view_cells_)
+        names.push_back(mj_name2id(m, mjOBJ_CAMERA, cell.camera.c_str()) >= 0 ? cell.camera : "");
+    return names;
+}
+
+/**
+ * @brief _show_camera changes the camera of a view (an empty name: none), which forgets the image that it had.
+ */
+void MujocoGui::_show_camera(ViewCell& cell, const std::string& camera)
+{
+    if (camera == cell.camera)
+        return;
+    cell.camera = camera;
+    cell.frames_without_camera = 0;
+    cell.wanted = false;
+    if (cell.view.texture)
+        unused_textures_.push_back(cell.view.texture);
+    CameraWindow view;
+    view.depth = cell.view.depth;
+    view.controls = cell.view.controls;
+    cell.view = std::move(view);
+}
+
+/**
+ * @brief _fill_cells gives the empty views the next cameras of the model that are not in another one.
+ */
+void MujocoGui::_fill_cells(const mjModel* m)
+{
+    constexpr int patience = 30;  // frames
+    std::set<std::string> shown;
+    std::vector<ViewCell*> empty;
+    for (ViewCell& cell : view_cells_)
+        if (!cell.camera.empty() && mj_name2id(m, mjOBJ_CAMERA, cell.camera.c_str()) >= 0)
+        {
+            cell.frames_without_camera = 0;
+            shown.insert(cell.camera);
+        }
+        else if (cell.camera.empty() || ++cell.frames_without_camera > patience)
+            empty.push_back(&cell);
+    if (empty.empty())
+        return;
+    std::stable_partition(empty.begin(), empty.end(), [](const ViewCell* cell) { return cell->wanted; });
+    auto next = empty.begin();
+    for (int i = 0; i < m->ncam && next != empty.end(); i++)
+        if (const char* name = mj_id2name(m, mjOBJ_CAMERA, i); name && !shown.count(name))
+            _show_camera(**next++, name);
+}
+
+/**
+ * @brief _view_cells draws the views of the cameras of set_view_layout(), and the lines between them, and leaves the first place for the
+ *        3D view.
+ * @param view_rect The place of all of them. It returns that of the 3D view.
+ */
+void MujocoGui::_view_cells(const Frame& frame, float view_rect[4])
+{
+    using LAYOUT = Simulator::LAYOUT;
+    if (!unused_textures_.empty())
+        glDeleteTextures(static_cast<GLsizei>(unused_textures_.size()), unused_textures_.data());
+    unused_textures_.clear();
+    _fill_cells(frame.m);
+    if (layout_ == LAYOUT::SINGLE)
+        return;
+
+    const float all[4] = {view_rect[0], view_rect[1], view_rect[2], view_rect[3]};
+    const float gap = std::max(4.0f, std::floor(5 * content_scale_));
+    const bool divided[2] = {layout_ != LAYOUT::STACKED, layout_ != LAYOUT::SIDE_BY_SIDE};  // in columns, in rows
+    float line[2] = {all[2], all[3]};  // the end of the first column and of the first row
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking
+                                   | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav
+                                   | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus;
+    for (int axis = 0; axis < 2; axis++)
+    {
+        if (!divided[axis])
+            continue;
+        // Every view has some room, also in a small window
+        const float space = std::max(2.0f, all[axis + 2] - all[axis] - gap);
+        // Its bars and its controls fit
+        const float least = std::min((axis == 0 ? 250 : 200) * content_scale_, 0.5f * space);
+        auto place = [&]() { return std::floor(all[axis] + std::clamp(view_shares_[axis] * space, least, space - least)); };
+        line[axis] = place();
+        ImVec2 corner(all[0], all[1]), size(all[2] - all[0], all[3] - all[1]);
+        corner[axis] = line[axis];
+        size[axis] = gap;
+        if (axis == 1 && layout_ == LAYOUT::ONE_AND_TWO)  // only between the two cameras
+        {
+            corner.x = line[0] + gap;
+            size.x = std::max(1.0f, all[2] - corner.x);
+        }
+        ImGui::SetNextWindowPos(corner);
+        ImGui::SetNextWindowSize(size);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, color(BACKGROUND));
+        if (ImGui::Begin(axis == 0 ? "##columns" : "##rows", nullptr, flags))
+        {
+            ImGui::InvisibleButton("##line", size);
+            if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+            {
+                ImGui::SetMouseCursor(axis == 0 ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_ResizeNS);
+                ImGui::GetWindowDrawList()->AddRectFilled(corner, corner + size, ImGui::GetColorU32(ImGui::IsItemActive() ? ImGuiCol_SeparatorActive
+                                                                                                                         : ImGuiCol_SeparatorHovered));
+            }
+            if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0))
+                view_shares_[axis] = std::clamp(ImGui::GetIO().MousePos[axis] - 0.5f * gap - all[axis], least, space - least) / space;
+            line[axis] = place();
+        }
+        ImGui::End();
+        ImGui::PopStyleColor();
+    }
+
+    const float first[2] = {line[0], line[1]};                                                // where the first ones end
+    const float second[2] = {std::min(line[0] + gap, all[2]), std::min(line[1] + gap, all[3])};  // where the others start
+    std::vector<std::array<float, 4>> places;
+    if (layout_ == LAYOUT::SIDE_BY_SIDE)
+        places = {{second[0], all[1], all[2], all[3]}};
+    else if (layout_ == LAYOUT::STACKED)
+        places = {{all[0], second[1], all[2], all[3]}};
+    else
+    {
+        places = {{second[0], all[1], all[2], first[1]}, {second[0], second[1], all[2], all[3]}};
+        if (layout_ == LAYOUT::FOUR)
+            places.insert(places.begin() + 1, {all[0], second[1], first[0], all[3]});
+    }
+    for (std::size_t i = 0; i < places.size(); i++)
+    {
+        ImGui::SetNextWindowPos(ImVec2(places[i][0], places[i][1]));
+        ImGui::SetNextWindowSize(ImVec2(std::max(1.0f, places[i][2] - places[i][0]), std::max(1.0f, places[i][3] - places[i][1])));
+        if (ImGui::Begin(("##view " + std::to_string(i)).c_str(), nullptr, flags))
+        {
+            // The lists and the tooltips have the usual margins
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 8) * content_scale_);
+            _view_cell(frame, view_cells_[i]);
+            ImGui::PopStyleVar();
+        }
+        ImGui::End();
+    }
+    ImGui::PopStyleVar(4);
+    if (divided[0])
+        view_rect[2] = first[0];
+    if (divided[1] && layout_ != LAYOUT::ONE_AND_TWO)
+        view_rect[3] = first[1];
+}
+
+/**
+ * @brief _view_cell draws one of the views of the cameras, in the current ImGui window: what its camera sees and a list to choose another one,
+ *        or a button to add a camera.
+ */
+void MujocoGui::_view_cell(const Frame& frame, ViewCell& cell)
+{
+    const mjModel* m = frame.m;
+    const bool has_camera = mj_name2id(m, mjOBJ_CAMERA, cell.camera.c_str()) >= 0;
+    std::string chosen = cell.camera;
+    auto header = [&]() {
+        const char* text = has_camera ? cell.camera.c_str() : "Choose a camera";
+        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x,
+                                         ImGui::CalcTextSize(text).x + ImGui::GetFrameHeight() + 4 * ImGui::GetStyle().FramePadding.x));
+        ImGui::BeginDisabled(m->ncam == 0);
+        const bool open = ImGui::BeginCombo("##camera", text, ImGuiComboFlags_HeightLarge);
+        if (open)
+        {
+            for (int i = 0; i < m->ncam; i++)
+                if (const char* name = mj_id2name(m, mjOBJ_CAMERA, i))
+                    if (ImGui::Selectable(name, has_camera && cell.camera == name))
+                        chosen = name;
+            ImGui::EndCombo();
+        }
+        else
+            ImGui::SetItemTooltip("The camera of this view");
+        ImGui::EndDisabled();
+        return open;
+    };
+    if (has_camera)
+    {
+        if (frame.cameras)
+            _update_camera_texture(cell.view, *frame.cameras, cell.camera);
+        _camera_image(frame, cell.camera, cell.view, header);
+    }
+    else
+    {
+        const ImVec2 start = ImGui::GetCursorScreenPos(), space = ImGui::GetContentRegionAvail();
+        ImGui::SetCursorScreenPos(start + ImGui::GetStyle().ItemSpacing);
+        header();
+        const bool from_camera = frame.cam.type == mjCAMERA_FIXED;
+        const char* label = "Add a camera with the 3D view";
+        const float width = ImGui::CalcTextSize(label).x + 2 * ImGui::GetStyle().FramePadding.x;
+        ImGui::SetCursorScreenPos(ImVec2(start.x + std::max(ImGui::GetStyle().ItemSpacing.x, 0.5f * (space.x - width)),
+                                         start.y + std::max(camera_controls_height(), 0.5f * (space.y - ImGui::GetFrameHeight()))));
+        ImGui::BeginDisabled(from_camera);
+        if (ImGui::Button(label, ImVec2(std::min(width, space.x - 2 * ImGui::GetStyle().ItemSpacing.x), 0)))
+        {
+            for (ViewCell& other : view_cells_)
+                other.wanted = &other == &cell;
+            _add_camera_of_view(frame);
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", from_camera ? "You are looking from a camera of the scene: choose it in the list"
+                                                : "A camera in the world that sees exactly what the 3D view shows now");
+    }
+    if (chosen != cell.camera)
+        _show_camera(cell, chosen);
 }
 
 /**

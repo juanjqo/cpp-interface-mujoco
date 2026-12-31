@@ -83,6 +83,8 @@ sim.set_camera_window_resolution("head", 1280, 960);      // only in the window:
 sim.set_camera_window("head", true, false, false);        // colors (not the depth), and without the controls
 ```
 
+[Several views](gui.md#several-views) of the cameras can also be shown beside the 3D view, without windows over it.
+
 - **Layout:** the images have the layout of a ROS `sensor_msgs/Image` (encoding `rgb8`, and `32FC1` for the depth), so
   a ROS driver can publish them as they are, stamped with their simulation time, when their count changes.
 - **Frame:** a camera looks along the -z axis of its pose, with x to the right of the image and y up ([MuJoCo's
