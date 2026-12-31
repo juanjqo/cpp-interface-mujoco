@@ -938,6 +938,8 @@ public:
     MEASUREMENT get_measurement_type(const std::string& name) const;
     // What it measures now, also if it is hidden
     Distance get_measurement(const std::string& name) const;
+    void set_measurement_color(const std::string& name, const Eigen::Vector4d& rgba);
+    Eigen::Vector4d get_measurement_color(const std::string& name) const;
     void set_measurement_visible(const std::string& name, const bool& flag);
     bool is_measurement_visible(const std::string& name) const;
     void remove_measurement(const std::string& name);

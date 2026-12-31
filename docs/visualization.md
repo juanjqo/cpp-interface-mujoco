@@ -615,6 +615,7 @@ not supported.
 sim.add_measurement("gap", "box", "table", MEASUREMENT::SURFACES, {0.35, 0.85, 1, 1});  // the defaults
 const double gap = sim.get_measurement("gap").distance;  // the one that is seen
 sim.set_measurement_type("gap", MEASUREMENT::ORIGINS);
+sim.set_measurement_color("gap", {1, 0.6, 0, 1});
 sim.set_measurement_visible("gap", false);
 sim.remove_measurement("gap");
 ```

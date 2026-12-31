@@ -4193,7 +4193,7 @@ public:
         for (const auto& [name, m] : particles_.measurements())
         {
             const auto it = std::find_if(seen.measurements.begin(), seen.measurements.end(), [&name = name](const auto& s) { return s.name == name; });
-            list.push_back({name, m.source_name, m.other_name, m.enabled, m.type,
+            list.push_back({name, m.source_name, m.other_name, m.enabled, m.type, m.rgba,
                             it == seen.measurements.end() ? std::nullopt : std::optional<double>(it->distance)});
         }
         return list;
@@ -11905,8 +11905,7 @@ void Simulator::add_measurement(const std::string& name,
     const std::string function_name = error_msg_layout_ + "add_measurement";
     if (name.empty())
         throw std::invalid_argument(function_name + ". The name cannot be empty.");
-    if (!rgba.allFinite() || rgba.minCoeff() < 0 || rgba.maxCoeff() > 1)
-        throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+    const std::array<float, 4> color = Impl::_color(rgba, function_name);
     if (bodyname == other_bodyname)
         throw std::invalid_argument(function_name + ". Both are the body \"" + bodyname + "\".");
     const auto model = impl_->use_model();
@@ -11915,8 +11914,7 @@ void Simulator::add_measurement(const std::string& name,
     measurement.other_name = other_bodyname;
     measurement.type = type;
     measurement.layer = Layers::MEASUREMENTS;
-    for (int k = 0; k < 4; k++)
-        measurement.rgba[k] = static_cast<float>(rgba(k));
+    measurement.rgba = color;
     impl_->read_state([&](const mjData* d) { return impl_->_get_measurement(d, measurement, function_name).distance; });
     if (impl_->_is_replayed(&Impl::ReplayNames::measurements, name))
         return;
@@ -11964,6 +11962,33 @@ Simulator::Distance Simulator::get_measurement(const std::string& name) const
     return impl_->read_state([&](const mjData* d) {
         return impl_->_public_distance(impl_->_get_measurement(d, measurement, function_name));
     });
+}
+
+/**
+ * @brief Change the color of a measurement
+ * @param name Name of the measurement.
+ * @param rgba Color and opacity of its line and its text, between 0 and 1.
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the measurement does not exist.
+ */
+void Simulator::set_measurement_color(const std::string& name, const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "set_measurement_color";
+    const std::array<float, 4> color = Impl::_color(rgba, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::measurements, name))
+        return;
+    if (!impl_->particles_.change_measurement(name, [&](Particles::Measurement& m) { m.rgba = color; }))
+        throw std::runtime_error(function_name + ". The measurement \"" + name + "\" does not exist.");
+}
+
+/**
+ * @brief Get the color and the opacity of a measurement
+ * @throws std::runtime_error if the measurement does not exist.
+ */
+Vector4d Simulator::get_measurement_color(const std::string& name) const
+{
+    const std::array<float, 4> rgba = impl_->_measurement(name, error_msg_layout_ + "get_measurement_color").rgba;
+    return {rgba[0], rgba[1], rgba[2], rgba[3]};
 }
 
 /**

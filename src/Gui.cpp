@@ -466,6 +466,18 @@ void draw_star(const ImVec2& center, const float& radius, const ImU32& col, cons
         ImGui::GetWindowDrawList()->AddPolyline(points, 10, col, std::max(1.0f, 0.13f * radius), ImDrawFlags_Closed);
 }
 
+// From corner to corner, with its marks
+void draw_ruler(ImDrawList* draw, const ImVec2& c, const float& r, const ImU32& col)
+{
+    const float t = std::max(1.0f, 0.18f * r);
+    const ImVec2 along = ImVec2(0.7071f, -0.7071f) * r, side = ImVec2(0.7071f, 0.7071f) * r;
+    const ImVec2 corners[4] = {c - 1.2f * along - 0.45f * side, c + 1.2f * along - 0.45f * side,
+                               c + 1.2f * along + 0.45f * side, c - 1.2f * along + 0.45f * side};
+    draw->AddPolyline(corners, 4, col, t, ImDrawFlags_Closed);
+    for (const float& mark : {-0.6f, 0.0f, 0.6f})
+        draw->AddLine(c + mark * along - 0.45f * side, c + mark * along + (mark == 0 ? 0.1f : -0.1f) * side, col, t);
+}
+
 /**
  * @brief icon_button draws a button with a vector icon (the font has no icons).
  */
@@ -730,17 +742,9 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         }
         break;
     }
-    case Icon::RULER:  // from corner to corner, with its marks
-    {
-        const float t = std::max(1.0f, 0.18f * r);
-        const ImVec2 along = ImVec2(0.7071f, -0.7071f) * r, side = ImVec2(0.7071f, 0.7071f) * r;
-        const ImVec2 corners[4] = {c - 1.2f * along - 0.45f * side, c + 1.2f * along - 0.45f * side,
-                                   c + 1.2f * along + 0.45f * side, c - 1.2f * along + 0.45f * side};
-        draw->AddPolyline(corners, 4, col, t, ImDrawFlags_Closed);
-        for (const float& mark : {-0.6f, 0.0f, 0.6f})
-            draw->AddLine(c + mark * along - 0.45f * side, c + mark * along + (mark == 0 ? 0.1f : -0.1f) * side, col, t);
+    case Icon::RULER:
+        draw_ruler(draw, c, r, col);
         break;
-    }
     case Icon::CAMERA_VIEW:  // as in the Scene panel
         draw->AddRectFilled(c + ImVec2(-1.15f * r, -0.68f * r), c + ImVec2(0.4f * r, 0.68f * r), col, 0.22f * r);
         draw->AddTriangleFilled(c + ImVec2(0.5f * r, 0), c + ImVec2(1.15f * r, -0.65f * r), c + ImVec2(1.15f * r, 0.65f * r), col);
@@ -1589,9 +1593,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     if (selected_body_ >= frame.m->nbody)
         selected_body_ = -1;  // the scene was edited
     _update_object(frame.m);
-    measurement_names_.clear();
-    for (const Measurement& measurement : frame.measurements)
-        measurement_names_.push_back(measurement.name);
+    _update_measurement(frame);
     gizmo_ = GizmoInput();  // set by the Properties panel or the gizmo
     joint_ = JointInput();
     site_ = ElementValues();
@@ -1732,6 +1734,7 @@ void MujocoGui::select_body(const int& body, const mjtNum local_point[3])
 {
     selected_body_ = body > 0 ? body : -1;  // the world (e.g., the floor) clears the selection
     object_ = Object();
+    selected_measurement_.clear();
     reveal_selection_ = selected_body_ > 0;
     has_selection_ = selected_body_ > 0;
     picked_body_ = selected_body_;
@@ -1757,6 +1760,7 @@ void MujocoGui::update_body_ids(const std::function<int(const int&)>& new_id)
 void MujocoGui::clear_selection()
 {
     object_ = Object();
+    selected_measurement_.clear();
     added_.clear();
     update_body_ids([](const int&) { return -1; });
 }
@@ -1765,6 +1769,7 @@ void MujocoGui::deselect()
 {
     selected_body_ = -1;
     object_ = Object();
+    selected_measurement_.clear();
     has_selection_ = false;
 }
 
@@ -2220,7 +2225,7 @@ void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
         if (icon_button("##rotate", Icon::ROTATE, "Rotate (E)", true, tool_ == Tool::ROTATE))
             _choose_tool(Tool::ROTATE);
         if (icon_button("##measure", Icon::RULER, "Measure (M)\nClick two objects, to see the distance between them.\n"
-                        "The Visualization panel has the list, to hide or remove them", true, tool_ == Tool::MEASURE))
+                        "The Scene panel has them, to change or delete them", true, tool_ == Tool::MEASURE))
             _choose_tool(Tool::MEASURE);
         ImGui::Separator();
         if (ImGui::Button(gizmo_local_ ? "Local" : "World"))
@@ -4142,8 +4147,8 @@ void MujocoGui::_menu_bar(const Frame& frame)
                             false, !document.redo.empty()))
             _redo();
         ImGui::Separator();
-        const bool added = object_.id >= 0 ? _was_added(m, object_.type, object_.id)
-                                           : _was_added(m, mjOBJ_BODY, selected_body_);
+        const bool added = !selected_measurement_.empty()
+                           || (object_.id >= 0 ? _was_added(m, object_.type, object_.id) : _was_added(m, mjOBJ_BODY, selected_body_));
         if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, object_.id >= 0 ? _can_duplicate(m, object_.type, object_.id)
                                                                           : _can_duplicate(m, mjOBJ_BODY, selected_body_)))
             _duplicate_selection(m);
@@ -4829,6 +4834,11 @@ bool MujocoGui::_was_added(const mjModel* m, const int& type, const int& id) con
 
 void MujocoGui::_remove_selection(const mjModel* m)
 {
+    if (!selected_measurement_.empty())  // its bodies stay
+    {
+        _call([name = selected_measurement_](Simulator& sim) { sim.remove_measurement(name); });
+        return;
+    }
     const int type = object_.id >= 0 ? object_.type : static_cast<int>(mjOBJ_BODY);
     const int id = object_.id >= 0 ? object_.id : selected_body_;
     if (!_was_added(m, type, id))
@@ -5162,6 +5172,7 @@ void MujocoGui::_add_library_item(const mjvCamera& cam, const LibraryItem& item,
 void MujocoGui::_select(const mjModel* m, const int& type, const int& id)
 {
     object_ = Object();
+    selected_measurement_.clear();
     selected_body_ = type == mjOBJ_BODY || type == mjOBJ_JOINT ? object_body(m, type, id) : -1;
     if (type != mjOBJ_BODY)
     {
@@ -5435,6 +5446,8 @@ void MujocoGui::_scene_panel(const Frame& frame)
             ImGui::Checkbox("Sensors", &show_tree_sensors_);
             ImGui::Checkbox("Geometries", &show_tree_geoms_);
             ImGui::SetItemTooltip("Those of the bodies. Those of the world, e.g., the floor, are always shown");
+            ImGui::Checkbox("Measurements", &show_tree_measurements_);
+            ImGui::SetItemTooltip("The distances of the ruler (M), and of the program");
             ImGui::EndPopup();
         }
 
@@ -5467,6 +5480,7 @@ void MujocoGui::_scene_panel(const Frame& frame)
                 _scene_tree(frame);
                 ImGui::PopStyleVar();
             }
+            _measurement_nodes(frame);
             reveal_selection_ = false;
         }
         ImGui::EndChild();
@@ -5494,6 +5508,14 @@ void MujocoGui::_properties_panel(const Frame& frame)
         if (object_.id >= 0)
         {
             _object_properties(frame);
+            ImGui::End();
+            return;
+        }
+        const auto measurement = std::find_if(frame.measurements.begin(), frame.measurements.end(), [this](const Measurement& x) {
+            return x.name == selected_measurement_; });
+        if (measurement != frame.measurements.end())
+        {
+            _measurement_properties(frame, *measurement);
             ImGui::End();
             return;
         }
@@ -6770,6 +6792,7 @@ void MujocoGui::pick_to_measure(const mjModel* m, const int& body, const mjtNum 
     std::string new_name = pair;
     for (int i = 2; std::find(measurement_names_.begin(), measurement_names_.end(), new_name) != measurement_names_.end(); i++)
         new_name = pair + " " + std::to_string(i);
+    new_measurement_ = new_name;
     _call([new_name, first, second = std::string(name)](Simulator& sim) {
         sim.add_measurement(new_name, first, second);
         sim.set_layer_visible(sim.get_layer(Simulator::LAYER_ELEMENT::MEASUREMENT, new_name), true);  // it was just asked for
@@ -7103,6 +7126,160 @@ void MujocoGui::_effects_section(const char* title, const std::vector<Effect>& e
     ImGui::PopID();
 }
 
+namespace
+{
+std::string distance_label(const double& distance)
+{
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.3f m", std::abs(distance) < 0.0005 ? 0 : distance);
+    return text;
+}
+}  // namespace
+
+void MujocoGui::_select_measurement(const std::string& name)
+{
+    deselect();
+    selected_measurement_ = name;
+}
+
+/**
+ * @brief _update_measurement forgets the selected measurement if it was removed, and selects the one that was just added with the ruler.
+ */
+void MujocoGui::_update_measurement(const Frame& frame)
+{
+    measurement_names_.clear();
+    for (const Measurement& measurement : frame.measurements)
+        measurement_names_.push_back(measurement.name);
+    auto exists = [this](const std::string& name) {
+        return std::find(measurement_names_.begin(), measurement_names_.end(), name) != measurement_names_.end(); };
+    if (!new_measurement_.empty() && exists(new_measurement_))
+    {
+        _select_measurement(std::exchange(new_measurement_, ""));
+        reveal_selection_ = true;
+    }
+    if (!exists(selected_measurement_))
+        selected_measurement_.clear();
+}
+
+/**
+ * @brief _measurement_nodes lists the measurements in the Scene panel, below the tree: they are between two bodies, not on one.
+ */
+void MujocoGui::_measurement_nodes(const Frame& frame)
+{
+    if (!show_tree_measurements_ || frame.measurements.empty())
+        return;
+    const float icon = 0.85f * ImGui::GetFontSize();
+    const float text = icon + 0.35f * ImGui::GetFontSize();
+    ImGui::PushID("measurements");
+    for (const Measurement& measurement : frame.measurements)
+    {
+        const std::string& name = measurement.name;
+        const std::string pair = measurement.body + " - " + measurement.other_body;
+        if (filter_[0] && !contains_case_insensitive(name, filter_) && !contains_case_insensitive(pair, filter_))
+            continue;
+        const bool selected = name == selected_measurement_;
+        ImGui::PushID(name.c_str());
+        const ImVec2 corner = ImGui::GetCursorScreenPos() + ImVec2(ImGui::GetTreeNodeToLabelSpacing(), 0);
+        if (ImGui::Selectable("##node", selected, ImGuiSelectableFlags_AllowOverlap))
+            _select_measurement(name);
+        if (selected && reveal_selection_)
+            ImGui::SetScrollHereY(0.5f);
+        ImGui::SetItemTooltip("Distance from %s to %s%s", measurement.body.c_str(), measurement.other_body.c_str(),
+                              measurement.distance ? "" : "\nIt is hidden");
+        if (ImGui::BeginPopupContextItem("##menu"))
+        {
+            if (ImGui::MenuItem(measurement.enabled ? "Hide" : "Show"))
+                _call([name, flag = !measurement.enabled](Simulator& sim) { sim.set_measurement_visible(name, flag); });
+            if (ImGui::MenuItem("Delete", "Del"))
+                _call([name](Simulator& sim) { sim.remove_measurement(name); });
+            ImGui::EndPopup();
+        }
+        const auto& c = measurement.rgba;
+        draw_ruler(ImGui::GetWindowDrawList(), corner + ImVec2(0.5f * icon, 0.5f * ImGui::GetTextLineHeight()), 0.42f * icon,
+                   ImGui::GetColorU32(ImVec4(c[0], c[1], c[2], measurement.distance ? 1.0f : 0.4f)));
+        ImGui::SameLine(0, 0);
+        ImGui::SetCursorScreenPos(corner + ImVec2(text, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(measurement.distance ? ImGuiCol_Text : ImGuiCol_TextDisabled));
+        ImGui::TextUnformatted(name.c_str());
+        ImGui::PopStyleColor();
+        // The names of the ruler already say it
+        const std::string details = (name.compare(0, pair.size(), pair) == 0 ? "" : pair + "  ")
+                                    + (measurement.distance ? distance_label(*measurement.distance) : "hidden");
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", details.c_str());
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+}
+
+/**
+ * @brief _measurement_properties shows the properties of the selected measurement.
+ */
+void MujocoGui::_measurement_properties(const Frame& frame, const Measurement& measurement)
+{
+    const std::string& name = measurement.name;
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.2f);
+    ImGui::TextUnformatted(name.c_str());
+    ImGui::PopFont();
+    ImGui::TextDisabled("Measurement");
+    ImGui::Spacing();
+    _element_layer(frame.layers, Simulator::LAYER_ELEMENT::MEASUREMENT, name.c_str());
+
+    auto label = [](const char* text) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+    };
+    ImGui::PushID(name.c_str());
+    // The two bodies, to select them
+    for (const auto& [text, body] : {std::make_pair("From", &measurement.body), std::make_pair("To", &measurement.other_body)})
+    {
+        label(text);
+        const int b = mj_name2id(frame.m, mjOBJ_BODY, body->c_str());
+        ImGui::PushID(text);
+        if (ImGui::TextLink(body->c_str()) && b >= 0)
+        {
+            _select(frame.m, mjOBJ_BODY, b);
+            reveal_selection_ = true;
+        }
+        ImGui::PopID();
+    }
+    label("Distance");
+    ImGui::TextUnformatted(measurement.distance ? distance_label(*measurement.distance).c_str() : "Hidden");
+    label("Between");
+    _measurement_type(measurement);
+    label("Color");
+    std::array<float, 4> rgba = measurement.rgba;
+    if (ImGui::ColorEdit4("##color", rgba.data(), ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf))
+    {
+        Eigen::Vector4d color;
+        for (int k = 0; k < 4; k++)
+            color(k) = std::clamp(rgba[k], 0.0f, 1.0f);
+        _call([name, color](Simulator& sim) { sim.set_measurement_color(name, color); });
+    }
+    label("Shown");
+    bool enabled = measurement.enabled;
+    if (ImGui::Checkbox("##shown", &enabled))
+        _call([name, enabled](Simulator& sim) { sim.set_measurement_visible(name, enabled); });
+    ImGui::Spacing();
+    if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+        _call([name](Simulator& sim) { sim.remove_measurement(name); });
+    ImGui::SetItemTooltip("Del. The two objects stay");
+    ImGui::PopID();
+}
+
+void MujocoGui::_measurement_type(const Measurement& measurement)
+{
+    int type = measurement.type == Simulator::MEASUREMENT::ORIGINS;
+    if (ImGui::Combo("##type", &type, "Surfaces\0Origins\0"))
+        _call([name = measurement.name, type](Simulator& sim) {
+            sim.set_measurement_type(name, type ? Simulator::MEASUREMENT::ORIGINS : Simulator::MEASUREMENT::SURFACES);
+        }, "The measurement was not changed");
+    ImGui::SetItemTooltip("Surfaces: the shortest distance between them, with what is attached to each one. It is negative if they overlap.\n"
+                          "Origins: from the origin of one to that of the other");
+}
+
 /**
  * @brief _measurements_section lists the distances of the ruler and of the program, to hide, change and remove them. Nothing if there are none.
  */
@@ -7124,16 +7301,10 @@ void MujocoGui::_measurements_section(const Frame& frame)
         const char* remove = "Remove";
         const float width = ImGui::CalcTextSize(remove).x + 2 * ImGui::GetStyle().FramePadding.x;
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
-        int type = measurement.type == Simulator::MEASUREMENT::ORIGINS;
-        if (ImGui::Combo("##type", &type, "Surfaces\0Origins\0"))
-            _call([name, type](Simulator& sim) {
-                sim.set_measurement_type(name, type ? Simulator::MEASUREMENT::ORIGINS : Simulator::MEASUREMENT::SURFACES);
-            }, "The measurement was not changed");
-        ImGui::SetItemTooltip("Surfaces: the shortest distance between them, with what is attached to each one. It is negative if they overlap.\n"
-                              "Origins: from the origin of one to that of the other");
+        _measurement_type(measurement);
         ImGui::SameLine();
         if (measurement.distance)
-            ImGui::Text("%.3f m", std::abs(*measurement.distance) < 0.0005 ? 0 : *measurement.distance);
+            ImGui::TextUnformatted(distance_label(*measurement.distance).c_str());
         else
             ImGui::TextDisabled("Hidden");
         ImGui::SameLine();
@@ -8032,6 +8203,8 @@ void MujocoGui::_element_layer(const LayerList& list, const Simulator::LAYER_ELE
                                         ? "To hide its drawing with the others of its layer (Layers panel). It shines the same"
                                         : type == Simulator::LAYER_ELEMENT::SENSOR
                                         ? "To hide its drawing with the others of its layer (Layers panel). It measures the same"
+                                        : type == Simulator::LAYER_ELEMENT::MEASUREMENT
+                                        ? "To hide it with the others of its layer (Layers panel)"
                                         : "To hide it with the others of its layer (Layers panel), with what hangs from it");
     _new_layer_popup(list, true);
     if (const auto layer = list.layers.find(element->layer); layer != list.layers.end() && !layer->second)

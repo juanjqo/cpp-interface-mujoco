@@ -255,12 +255,18 @@ The **ruler** of the **Tools** bar (M) draws a line between two objects with the
 other one, which can be the floor. The line follows them, also while the simulation runs, and is seen through what is in front. Click two more
 to add another line. Esc forgets the first object, or leaves the ruler.
 
-**Visualization > Measurements** lists them with their values, those of the program too:
+The **Scene** panel has them below the tree, those of the program too, with the names of the two objects and the distance. The new one is selected. **Del**, or
+**Delete** in its menu (right click), removes the selected line, and the two objects stay. Its **Properties** are:
 
-- The checkbox hides the line, and **Remove** deletes it. All of them can be hidden at once with their [layer](#layers), `measurements`.
-- **Surfaces** is the shortest distance between the two, i.e., the free space. It is negative if they overlap. An object includes what is attached
-  to it: from the base of a robot, it is that of the whole robot.
-- **Origins** goes from the origin of one to that of the other, e.g., between the centers of two boxes.
+- **From** and **To**, the two objects. A click selects them.
+- **Between**, what is measured:
+  - **Surfaces** is the shortest distance between the two, i.e., the free space. It is negative if they overlap. An object includes what is attached
+    to it: from the base of a robot, it is that of the whole robot.
+  - **Origins** goes from the origin of one to that of the other, e.g., between the centers of two boxes.
+- **Color**, of the line and its text, with its opacity.
+- **Shown** hides the line. All of them can be hidden at once with their [layer](#layers), `measurements`.
+
+**Visualization > Measurements** has the same list, to compare the values.
 
 The lines are only drawn: they are removed with their objects, **Undo** does not bring them back, and they are not saved with the scene. A program does the
 same with [`add_measurement()`](visualization.md#measurements).
@@ -347,7 +353,7 @@ window does the same as the function in each frame.
 | Smoke, flames, lasers | `set_smoke_enabled()`, `set_smoke_intensity()`, `set_flame_enabled()`, `set_flame_intensity()`, `set_laser_enabled()`, `set_laser_intensity()` |
 | Arrows | `set_arrow_visible()` |
 | Texts | `set_text_visible()` |
-| Ruler, Measurements | `add_measurement()`, `set_measurement_type()`, `set_measurement_visible()`, `remove_measurement()` |
+| Ruler, Measurements | `add_measurement()`, `set_measurement_type()`, `set_measurement_color()`, `set_measurement_visible()`, `remove_measurement()` |
 | Zones | `set_zone_visible()` |
 | Ghosts | `set_ghost_visible()` |
 | Point clouds | `set_point_cloud_visible()` |

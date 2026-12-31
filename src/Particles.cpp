@@ -2231,14 +2231,22 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
             const std::array<float, 4> black = {0, 0, 0, 0.7f*s.rgba[3]};
             std::vector<Vertex> shapes;
             const bool is_line = norm(end - start) > 1e-6f;
+            // Their ends are the corners of a frame, smaller if they are together on the screen
+            const float apart = std::hypot(dot(end - start, right), dot(end - start, up));
             for (const bool outline : {true, false})
             {
                 if (is_line)
                     add_beam(shapes, start, end, eye, right, 0, outline ? 6.0f : 3.5f, false, outline ? black : s.rgba);
                 for (const Vector& p : s.points)
                 {
-                    const float size = (outline ? 0.0105f : 0.0075f)*norm(eye - p);
-                    add_quad(shapes, p, size*right, size*up, outline ? black : s.rgba);
+                    const float size = std::clamp(0.35f*apart, 0.005f*norm(eye - p), 0.014f*norm(eye - p));
+                    for (const float x : {-size, size})
+                        for (const float y : {-size, size})
+                        {
+                            const Vector corner = p + x*right + y*up;
+                            for (const Vector& arm : {-0.55f*x*right, -0.55f*y*up})
+                                add_beam(shapes, corner, corner + arm, eye, right, 0, outline ? 5.0f : 2.5f, false, outline ? black : s.rgba);
+                        }
                 }
             }
             use_half(shapes, 0, true);
@@ -2261,7 +2269,7 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
             x = length > 1e-6f ? x/length : 0;
             y = length > 1e-6f ? y/length : 1;
             const float side = y < 0 || (y < 0.05f && x < 0) ? -1.0f : 1.0f;
-            const float away = std::abs(x)*half_width + std::abs(y)*0.5f + 0.7f;
+            const float away = std::abs(x)*half_width + std::abs(y)*0.5f + 1.0f;
             const Vector position = middle + size*side*away*x*right + size*(side*away*y - 0.5f)*up;
             glBindTexture(GL_TEXTURE_2D, text_texture_);
             draw_letters(quads, position, size, s.rgba);

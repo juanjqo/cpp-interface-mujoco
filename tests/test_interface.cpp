@@ -8429,6 +8429,13 @@ static void measurements()
     CHECK_NEAR(vec3(mi.get_measurement("m").other_point)(2), 1.2);
     mi.set_measurement_type("m", TYPE::SURFACES);
 
+    CHECK((mi.get_measurement_color("m") - Vector4d(0.35, 0.85, 1, 1)).norm() < 1e-6);
+    mi.set_measurement_color("m", {1, 0.5, 0, 0.25});
+    CHECK((mi.get_measurement_color("m") - Vector4d(1, 0.5, 0, 0.25)).norm() < 1e-6);
+    CHECK_THROWS(std::invalid_argument, mi.set_measurement_color("m", {1, 0, 0, -0.1}));
+    CHECK_THROWS(std::runtime_error, mi.set_measurement_color("x", {1, 0, 0, 1}));
+    CHECK_THROWS(std::runtime_error, mi.get_measurement_color("x"));
+
     // It follows them, and is negative if they overlap
     mi.set_body_pose("a", 1 + 0.5*E_*(0.6*k_));
     CHECK(std::abs(mi.get_measurement("m").distance - 0.1) < 1e-6);
@@ -8495,7 +8502,10 @@ static void measurements()
         if (k == 150)
             mi.set_measurement_type("m", TYPE::ORIGINS);
         if (k == 200)
+        {
             mi.remove_measurement("n");
+            mi.set_measurement_color("m", {0, 1, 0, 1});
+        }
         if (k == 250)
             mi.set_measurement_visible("m", false);
         mi.set_body_pose("a", 1 + 0.5*E_*((1.2 + 0.001*k)*k_));
@@ -8510,8 +8520,10 @@ static void measurements()
         CHECK((mi.get_measurement_names() == (k >= 100 && k < 200 ? Names{"m", "mine", "n"} : Names{"m", "mine"})));
         CHECK(mi.get_measurement_type("m") == (k < 150 ? TYPE::SURFACES : TYPE::ORIGINS) && mi.is_measurement_visible("m") == (k < 250));
         CHECK(std::abs(mi.get_measurement("m").distance - (k < 150 ? 0.7 : 1.0) - 0.001*k) < 0.002);
+        CHECK(mi.get_measurement_color("m") == (k < 200 ? Vector4d(1, 0, 0, 0.5) : Vector4d(0, 1, 0, 1)));
         CHECK(mi.get_layer(LAYER_TYPE::MEASUREMENT, "m") == "measurements");
-        mi.remove_measurement("m");  // it does nothing: the recording has it
+        mi.set_measurement_color("m", {0, 0, 1, 1});  // it does nothing: the recording has it
+        mi.remove_measurement("m");
     }
 }
 
@@ -8530,6 +8542,10 @@ static void measurements_in_cameras()
         for (int column = 0; column < seen.width; column++)
             green += is_green(pixel(seen, row, column)) && !is_green(pixel(clean, row, column));
     CHECK(green > 30);
+    mi.set_measurement_color("m", {1, 0, 0, 1});
+    CHECK(!same_colors(image(), seen));
+    mi.set_measurement_color("m", {0, 1, 0, 1});
+    CHECK(same_colors(image(), seen));
     mi.set_measurement_visible("m", false);
     CHECK(same_colors(image(), clean));
     mi.set_measurement_visible("m", true);
@@ -10145,6 +10161,9 @@ static void layers_panel_in_window()
     CHECK(mi.is_panel_visible(PANEL::LAYERS));
     show_for(mi, 0.1);  // nothing is drawn yet
     add_one_of_each(mi, "a");
+    mi.add_measurement("a", "box", "ghosted");  // also in the Scene panel
+    mi.add_measurement("box - ghosted", "box", "ghosted", Simulator::MEASUREMENT::ORIGINS);
+    mi.set_measurement_visible("a", false);
     for (int i = 0; i < 1000; i++)
         mi.add_arrow(std::to_string(i), "top", TRAIL::SITE, 0.001*i*k_);
     mi.start_simulation();

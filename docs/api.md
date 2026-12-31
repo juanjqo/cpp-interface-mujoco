@@ -85,6 +85,7 @@ The documentation of each class and method, with all its details, is at
 | `add_measurement(name, body, other_body, type, rgba)` / `remove_measurement(name)` | A [line with the distance](visualization.md#measurements) between two bodies, between their `SURFACES` or their `ORIGINS`, only drawn / remove it |
 | `get_measurement(name)` / `get_measurement_names()` | What it measures now, as `get_distance()` / the names of all |
 | `set_measurement_type(name, type)` / `get_measurement_type(name)` | Between what it measures |
+| `set_measurement_color(name, rgba)` / `get_measurement_color(name)` | The color and the opacity of a measurement |
 | `set_measurement_visible(name, flag)` / `is_measurement_visible(name)` | Show or hide a measurement / whether it is shown |
 | `add_zone(name, source_name, source, shape, size, rgba, pose)` / `remove_zone(name)` | A [zone](visualization.md#zones): a transparent `SPHERE`, `BOX`, `CYLINDER` or `PLANE` that moves with a `BODY`, a `SITE` or a `REFERENCE_FRAME`, only drawn / remove it |
 | `set_zone_size(name, size)` / `get_zone_size(name)` / `get_zone_names()` | The size of a zone, which depends on its shape / the names of all |

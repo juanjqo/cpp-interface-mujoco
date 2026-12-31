@@ -167,6 +167,7 @@ public:
         std::string name, body, other_body;
         bool enabled = true;
         Simulator::MEASUREMENT type = Simulator::MEASUREMENT::SURFACES;
+        std::array<float, 4> rgba{};
         std::optional<double> distance = {};  // only if it is seen
     };
 
@@ -542,10 +543,11 @@ public:
 
     // Viewer thread, with the viewer lock held: the selected body (-1: none)
     int selected_body() const { return selected_body_; }
-    // Whether a camera, a light or a site is selected, which can have a layer
+    // Whether a camera, a light, a site or a measurement is selected, which can have a layer
     bool has_selected_element() const
     {
-        return object_.id >= 0 && (object_.type == mjOBJ_CAMERA || object_.type == mjOBJ_LIGHT || object_.type == mjOBJ_SITE);
+        return !selected_measurement_.empty()
+               || (object_.id >= 0 && (object_.type == mjOBJ_CAMERA || object_.type == mjOBJ_LIGHT || object_.type == mjOBJ_SITE));
     }
     // The selected body, or another object of the 3D view, for the outline of the view mode REALISTIC
     void selection(mjtObj& type, int& id) const
@@ -741,6 +743,8 @@ private:
         std::string name;  // finds it again after an edit of the scene
     };
     Object object_;
+    std::string selected_measurement_;  // its name, or none. Then nothing else is selected
+    std::string new_measurement_;       // it was just added with the ruler: it is selected as soon as it exists
     std::set<std::pair<int, std::string>> added_;  // the sites and the bodies added in the GUI
     ElementValues site_;
     bool site_in_body_ = true;     // its Pose fields are relative to its body, instead of the world
@@ -972,6 +976,7 @@ private:
     // What the Scene panel shows, besides the bodies
     bool show_tree_joints_ = true, show_tree_sites_ = true, show_tree_cameras_ = true, show_tree_lights_ = true;
     bool show_tree_sensors_ = true, show_tree_geoms_ = false;  // geoms: those of the bodies
+    bool show_tree_measurements_ = true;
 
     void _push(const Event& event);
     void _process_events();
@@ -1117,6 +1122,11 @@ private:
     void _effects_section(const char* title, const std::vector<Effect>& effects, const char* tooltip,
                           void (Simulator::*set_enabled)(const std::string&, const bool&), EffectInput* input);
     void _measurements_section(const Frame& frame);
+    void _measurement_type(const Measurement& measurement);
+    void _select_measurement(const std::string& name);
+    void _update_measurement(const Frame& frame);
+    void _measurement_nodes(const Frame& frame);
+    void _measurement_properties(const Frame& frame, const Measurement& measurement);
     void _measure_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _choose_tool(const Tool& tool);
     void _viewport_overlay(const Frame& frame, const float view_rect[4]);
