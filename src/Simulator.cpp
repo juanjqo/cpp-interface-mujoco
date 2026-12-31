@@ -1520,14 +1520,14 @@ public:
         {
             _acquire_glfw();
             set_window_class_hints(editor_enabled_ ? EDITOR_WINDOW_CLASS : WINDOW_CLASS);
-            glfwWindowHint(GLFW_MAXIMIZED, starts_maximized_ ? GLFW_TRUE : GLFW_FALSE);
             window_ =  glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
-            glfwWindowHint(GLFW_MAXIMIZED, GLFW_FALSE);
             set_window_class_hints("");  // the program can create its own windows
             if (window_ == nullptr)
                 throw std::runtime_error("Error in window()");
             protect_context(window_);
             set_window_icon(window_);
+            if (starts_maximized_)
+                glfwMaximizeWindow(window_);  // GNOME ignores the hint GLFW_MAXIMIZED, with which it would be created
 
             // Store this pointer for callbacks
             glfwSetWindowUserPointer(window_, this);
