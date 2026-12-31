@@ -13450,7 +13450,7 @@ static void camera_drags()
         cam.distance = 3;
         cam.azimuth = 90;
         cam.elevation = -20;
-        mjv_moveCamera(m, drag.action, dx, drag.dy_sign*dy, &cam);
+        drag_view(m, drag, dx, dy, cam);
         return cam;
     };
     for (const bool shift : {false, true})
@@ -13469,6 +13469,32 @@ static void camera_drags()
               && ViewDrag::of(true, true, shift).action == move.action);
         CHECK(moved(ViewDrag::of(false, false, shift), 0, 0.1).distance < 3);  // the middle button, as in MuJoCo
     }
+    // The hand moves the scene with the cursor from any side, e.g., from above, and never nearer
+    const ViewDrag hand = ViewDrag::of(VIEW_BUTTON::MOVE, false);
+    for (const int orthographic : {0, 1})
+        for (const double elevation : {-90.0, -89.0, -45.0, 0.0, 60.0, 89.0})
+            for (const double azimuth : {0.0, 90.0, -130.0})
+            {
+                mjvCamera cam;
+                mjv_defaultCamera(&cam);
+                cam.distance = 3;
+                cam.azimuth = azimuth;
+                cam.elevation = elevation;
+                cam.orthographic = orthographic;
+                mjtNum forward[3], up[3], right[3];
+                mjv_cameraFrame(nullptr, forward, up, right, nullptr, &cam);
+                const double height = 2*3*std::tan(0.5*m->vis.global.fovy*mjPI/180);  // at the target, also if it is orthographic
+                drag_view(m, hand, 0.1, 0.2, cam);
+                CHECK_NEAR(mju_dot3(cam.lookat, right), -0.1*height);
+                CHECK_NEAR(mju_dot3(cam.lookat, up), 0.2*height);
+                CHECK_NEAR(mju_dot3(cam.lookat, forward), 0.0);
+                CHECK(cam.distance == 3 && cam.azimuth == azimuth && cam.elevation == elevation);
+            }
+    mjvCamera tracking;
+    mjv_defaultCamera(&tracking);
+    tracking.type = mjCAMERA_TRACKING;
+    drag_view(m, hand, 0.1, 0.2, tracking);
+    CHECK(mju_norm3(tracking.lookat) == 0);  // it follows its body
     mj_deleteModel(m);
     mj_deleteSpec(spec);
 

@@ -45,7 +45,7 @@ They do not add objects: the **Add** menu does.
 ## Moving the camera with the mouse
 
 Drag in the 3D view with the left button to rotate the camera, and with the right button to move it. The cursor shows it: two
-curved arrows, or a closed hand. With Shift, the right button moves it in the horizontal
+curved arrows, or a closed hand. The scene follows the cursor, from any side. With Shift, the right button moves it in the horizontal
 plane. The wheel, or a drag with the middle button, zooms.
 
 The first three buttons of the **Navigation** bar do the same with only the left button, as in Blender. They are for the camera, not for

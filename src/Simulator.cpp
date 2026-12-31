@@ -379,7 +379,10 @@ public:
             gui_->on_view_drag(drag.action);
         std::lock_guard<std::mutex> lock(viewer_mutex_);
         view_transition_.reset();
-        mjv_moveCamera(m_, drag.action, dx / height, drag.dy_sign * dy / height, &cam_);
+        // The scene follows the cursor in the 3D view, which is smaller than the window if there are panels. The rest turns or zooms as much
+        const bool moves = drag.action == mjMOUSE_MOVE_V || drag.action == mjMOUSE_MOVE_H;
+        const double scale = height * (moves ? static_cast<double>(view_height_) : 1.0);
+        drag_view(m_, drag, dx / scale, dy / scale, cam_);
     }
 
     // Scroll handler
@@ -737,6 +740,7 @@ public:
     };
     std::optional<ViewTransition> view_transition_;
     std::atomic<float> view_aspect_ratio_{4.0f/3.0f};  // of the 3D view, without the panels
+    std::atomic<float> view_height_{1};                // the same, as a fraction of that of the window
     mjvOption opt_;                      // visualization options
     mjvScene scn_;                       // abstract scene
     mjrContext con_;                     // custom GPU context
@@ -2930,7 +2934,10 @@ public:
             // The 3D view, without the GUI
             auto draw_view = [&](const mjrRect& rect) {
                 if (rect.width > 0 && rect.height > 0)
+                {
                     view_aspect_ratio_ = static_cast<float>(rect.width)/static_cast<float>(rect.height);
+                    view_height_ = static_cast<float>(rect.height)/static_cast<float>(std::max(rect.height, framebuffer_height_.load()));
+                }
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
                 if (view_mode_ == VIEW_MODE::REALISTIC)
                     _draw_realistic_view(rect, std::move(view_shot), screenshot_of_window ? &capture : nullptr);
