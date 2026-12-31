@@ -32,13 +32,23 @@ the status bar shows the simulation time, the real-time factor, the time to comp
 [integrator](simulation.md#integrator), and the frame rate (place the mouse over each one to see what it is). On its right are the name of the
 model, and the version and the author of the library (a click opens About), as far as they fit.
 
+## The bars of the 3D view
+
+| Bar | Where | What it does |
+|---|---|---|
+| **Tools** | On the left | Selects, moves and rotates the objects, and fits them to the view |
+| **View modes** | Above | Chooses how the scene is drawn |
+| **Navigation** | On the right, below the navigation gizmo | Moves the view, and changes its projection or its camera |
+
+They do not add objects: the **Add** menu does.
+
 ## Moving the camera with the mouse
 
 Drag in the 3D view with the left button to rotate the camera, and with the right button to move it. The cursor shows it: two
 curved arrows, or a closed hand. With Shift, the right button moves it in the horizontal
 plane. The wheel, or a drag with the middle button, zooms.
 
-The first three buttons on the right of the 3D view do the same with only the left button, as in Blender. They are for the camera, not for
+The first three buttons of the **Navigation** bar do the same with only the left button, as in Blender. They are for the camera, not for
 the objects. Hold one, and drag:
 
 | Button | Drag |
@@ -48,8 +58,8 @@ the objects. Hold one, and drag:
 | Two curved arrows | Rotates the camera |
 
 The drag can go out of the 3D view, and when the cursor arrives at a side of the window it goes on from the other one (not on Wayland).
-The hand is disabled while the camera follows a body. With a camera of the model, which does not move, only the button that leaves it is shown. There is none if the
-3D view is too low for them. **View > Navigation gizmo and buttons** hides them, with the gizmo.
+The hand is disabled while the camera follows a body. With a camera of the model, which does not move, only the last button is shown. There is none if the
+3D view is too low for them. **View > Navigation gizmo and bar** hides them, with the gizmo.
 
 **5**, or the button with a grid, changes between the view in perspective and the **orthographic** one, in which what is far
 looks as large as what is near, e.g., to align objects or to compare their sizes. It is also in the Camera menu, and
@@ -59,12 +69,7 @@ The button with a **camera** looks from a camera of the scene, and another click
 a list to choose one. In the code, it is `sim.set_view_camera("name")`. The cameras are drawn as pyramids in the editor, and in other programs with
 **Visualization > Cameras**; the selected one is always drawn (see [The cameras and the lights of the model](visualization.md#the-cameras-and-the-lights-of-the-model)).
 
-The button with a **camera and a plus**, or **Camera > Add a camera with this view**, adds a camera to the scene that sees exactly what the 3D view
-shows: move the view until you like it, and click. The camera is in the world, with the pose and the field of view of the 3D view, and its images
-have the shape of the 3D view, with 640 pixels on their longest side. The view stays where it is, so move it to see the new camera. With an
-orthographic view, the camera is in perspective, and sees the same height at the point that the view looks at.
-
-**F**, or the last button of the toolbar of the 3D view, moves the camera to see the selected object whole, with all that hangs
+**F**, or the last button of the **Tools** bar, moves the camera to see the selected object whole, with all that hangs
 from it (e.g., the base of a robot is the whole robot). If nothing is selected, it is the whole scene, without its floor. The
 direction of the camera does not change, and it stays inside the walls of an environment if there is room. It is also in the Camera menu, and `sim.fit_view("name")` in the code.
 
@@ -81,7 +86,7 @@ balance, or lift an object into a gripper); while it does not run, free and kine
 once. The force is only applied while dragging.
 
 The **gizmo**, as in Omniverse, moves (W) and rotates (E) the selected body with handles, in the world or body axes
-(toolbar in the top-left corner of the 3D view; Q hides it). It moves free bodies (objects, floating bases),
+(with the **Tools** bar; Q hides it). It moves free bodies (objects, floating bases),
 kinematic bodies, and fixed bodies attached to the world, such as the base of a fixed robot, which moves the whole
 robot, and sites, cameras and lights; bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
 simulation runs (free bodies are released with zero velocity). Fixed bodies, sites, cameras and lights keep their new pose, also in `edit_scene()`;
@@ -89,7 +94,7 @@ simulation runs (free bodies are released with zero velocity). Fixed bodies, sit
 0): then they start where they were placed. The **navigation gizmo**, in the top-right corner, shows the
 axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or drag the gizmo to turn the camera.
 
-The five buttons beside it (below it, if the 3D view is narrow) choose how the scene is drawn: **wireframe**,
+The **View modes** bar, beside it (below it, if the 3D view is narrow), chooses how the scene is drawn: **wireframe**,
 **normal**, **dynamic** (how each body moves, the centers of mass and the support polygons), **collision** (only what can collide) and
 **realistic**. They are the [view modes](visualization.md#view-modes) of `set_view_mode()`. The button on their left, a ball with lines, shows
 and hides the [cameras and the lights](visualization.md#the-cameras-and-the-lights-of-the-model) of the model, in any mode. It is on at the start in the editor.
@@ -155,8 +160,13 @@ copy is placed beside the original one, and the names of what it has end in a nu
 **Add > Sensor** adds an IMU, a force/torque sensor, a touch sensor, a rangefinder or a camera, as the
 [scene builder](sensors_and_cameras.md#sensors) does, and they are placed and moved to another body in the same way. The Properties panel shows
 what a sensor measures (right click: plot it). A camera added in the world is in front of the 3D view, and looks in the same
-direction. To see exactly what the 3D view shows, use **Camera > Add a camera with this view** instead, or **Align with the view** to move a camera there. Its field of view can be changed. The program reads them by their names, e.g., with
+direction; **Align with the view** moves it there, to see exactly what the 3D view shows. Its field of view can be changed. The program reads them by their names, e.g., with
 `get_wrench()` or `start_camera()`.
+
+**Add > Camera with this view** adds a camera that sees exactly what the 3D view shows: move the view until you like it, and add it. The
+camera is in the world, with the pose and the field of view of the 3D view, and its images have the shape of the 3D view, with 640 pixels on
+their longest side. The view stays where it is, so move it to see the new camera. With an orthographic view, the camera is in perspective,
+and sees the same height at the point that the view looks at.
 
 **Add > Light** adds a **spot** light (a cone, as a lamp) or a **sun** (a directional light, from far away). In the world, it shines down on what
 the 3D view looks at; on a body, along its x axis and without shadows, since the body would cover it. Place it as the

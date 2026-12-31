@@ -447,7 +447,7 @@ constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
                   BACK, FORWARD, UP, STAR, STAR_ON, EYE, EYE_CLOSED, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC,
-                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW, CAMERA_ADD, OBJECTS };
+                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW, OBJECTS };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
 
@@ -722,17 +722,6 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         draw->AddRectFilled(c + ImVec2(-1.15f * r, -0.68f * r), c + ImVec2(0.4f * r, 0.68f * r), col, 0.22f * r);
         draw->AddTriangleFilled(c + ImVec2(0.5f * r, 0), c + ImVec2(1.15f * r, -0.65f * r), c + ImVec2(1.15f * r, 0.65f * r), col);
         break;
-    case Icon::CAMERA_ADD:  // the same, with a plus
-    {
-        const ImVec2 b = c + ImVec2(-0.15f * r, -0.35f * r), plus = c + ImVec2(0.75f * r, 0.75f * r);
-        const float t = std::max(1.0f, 0.24f * r);
-        draw->AddRectFilled(b + ImVec2(-1.0f * r, -0.6f * r), b + ImVec2(0.35f * r, 0.6f * r), col, 0.2f * r);
-        draw->AddTriangleFilled(b + ImVec2(0.43f * r, 0), b + ImVec2(1.0f * r, -0.56f * r), b + ImVec2(1.0f * r, 0.56f * r), col);
-        draw->AddCircleFilled(plus, 0.72f * r, ImGui::GetColorU32(color(BACKGROUND)));
-        draw->AddLine(plus - ImVec2(0.5f * r, 0), plus + ImVec2(0.5f * r, 0), col, t);
-        draw->AddLine(plus - ImVec2(0, 0.5f * r), plus + ImVec2(0, 0.5f * r), col, t);
-        break;
-    }
     }
     if (hovered && tooltip)
         ImGui::SetTooltip("%s", tooltip);
@@ -2289,9 +2278,9 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
 }
 
 /**
- * @brief _navigation_buttons draws the buttons that zoom, move and rotate the camera while they are held, that of its projection, the
- *        one that looks from the cameras of the model and the one that adds a camera, below the navigation gizmo, as those of Blender.
- *        The main thread moves the camera (see Simulator::Impl::mouse_move()), as with a drag in the 3D view.
+ * @brief _navigation_buttons draws the buttons that zoom, move and rotate the camera while they are held, that of its projection and the
+ *        one that looks from the cameras of the model, below the navigation gizmo, as those of Blender. They change only the view: what
+ *        adds objects is in the Add menu. The main thread moves the camera (see Simulator::Impl::mouse_move()), as with a drag in the 3D view.
  */
 void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4])
 {
@@ -2299,7 +2288,7 @@ void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4]
     const float margin = 6.0f * content_scale_, spacing = 1;
     const ImVec2 padding(2, 2);
     const float height = 5 * ImGui::GetFrameHeight() + 4 * spacing + 2 * padding.y;
-    // From a camera of the model, which does not move, only the button to leave it is left. It stays in the same place, to click it again
+    // From a camera of the model, which does not move, only the last button is left. It stays in the same place, to click it again
     const bool from_camera = frame.cam.type == mjCAMERA_FIXED;
     ImVec2 corner(view_rect[2] - margin, view_rect[1] + margin + 124.0f * content_scale_);  // the top-right one of the column
     if (const ImGuiWindow* modes = ImGui::FindWindowByName("##view_mode_toolbar"); modes && modes->Pos.y + 1 > corner.y)
@@ -2343,10 +2332,6 @@ void MujocoGui::_navigation_buttons(const Frame& frame, const float view_rect[4]
                     _call([orthographic](Simulator& sim) { sim.set_orthographic_view(!orthographic); });
             }
             _camera_button(frame);
-            // The first one to go if they do not fit
-            if (!from_camera && corner.y + height + ImGui::GetFrameHeight() + spacing + margin <= view_rect[3]
-                && icon_button("##add_camera", Icon::CAMERA_ADD, "Add a camera to the scene that sees exactly this view"))
-                _add_camera_of_view(frame);
         }
         ImGui::End();
         ImGui::PopStyleVar(3);
@@ -4193,6 +4178,12 @@ void MujocoGui::_menu_bar(const Frame& frame)
             _add_light_menu(frame, body);
             ImGui::EndMenu();
         }
+        const bool from_camera = frame.cam.type == mjCAMERA_FIXED;
+        if (add_item(AddIcon::CAMERA, mjOBJ_CAMERA, "Camera with this view", !from_camera))
+            _add_camera_of_view(frame);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", from_camera ? "You are looking from a camera of the scene: duplicate it instead"
+                                                : "A camera in the world that sees exactly what the 3D view shows now");
         ImGui::Separator();
         if (begin_add_menu(AddIcon::ASSET, mjOBJ_UNKNOWN, "Asset"))
         {
@@ -4255,7 +4246,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        ImGui::MenuItem("Navigation gizmo and buttons", nullptr, &show_navigation_);
+        ImGui::MenuItem("Navigation gizmo and bar", nullptr, &show_navigation_);
         if (ImGui::MenuItem("Cappy, the assistant", nullptr, show_assistant_))
             _call([flag = !show_assistant_](Simulator& sim) { sim.set_panel_visible(Simulator::PANEL::ASSISTANT, flag); });
         ImGui::Separator();
@@ -4281,10 +4272,6 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (ImGui::MenuItem("Orthographic", "5", cam.orthographic && cam.type != mjCAMERA_FIXED, cam.type != mjCAMERA_FIXED))
             _call([flag = !cam.orthographic](Simulator& sim) { sim.set_orthographic_view(flag); });
         ImGui::SetItemTooltip("What is far looks as large as what is near, instead of in perspective");
-        ImGui::Separator();
-        if (ImGui::MenuItem("Add a camera with this view", nullptr, false, cam.type != mjCAMERA_FIXED))
-            _add_camera_of_view(frame);
-        ImGui::SetItemTooltip("A camera of the scene, in the world, that sees exactly what the 3D view shows now");
         if (m->ncam > 0)
         {
             ImGui::SeparatorText("Cameras of the model");
@@ -4925,7 +4912,7 @@ void MujocoGui::_add_sensor_menu(const Frame& frame, const int& body)
         _request_edit(edit);
     }
     ImGui::SetItemTooltip("%s", body == 0 ? "In front of the 3D view, looking in the same direction.\n"
-                                              "Camera > Add a camera with this view: to see exactly what the 3D view shows"
+                                              "Add > Camera with this view: to see exactly what the 3D view shows"
                                             : "It looks along the x axis of the body");
 }
 
