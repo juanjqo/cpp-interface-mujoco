@@ -154,4 +154,23 @@ bool SelectionBox::find(const mjModel* m, const mjvScene& scn, const int& body, 
     return true;
 }
 
+bool SelectionBox::find_site(const mjvScene& scn, const int& site, OrientedBox& box)
+{
+    for (int i = 0; i < scn.ngeom; i++)
+    {
+        const mjvGeom& g = scn.geoms[i];
+        const bool is_shape = g.type == mjGEOM_SPHERE || g.type == mjGEOM_ELLIPSOID || g.type == mjGEOM_CYLINDER
+                              || g.type == mjGEOM_BOX || g.type == mjGEOM_CAPSULE;  // not its label
+        if (g.objtype != mjOBJ_SITE || g.objid != site || !is_shape)
+            continue;
+        std::copy(g.pos, g.pos + 3, box.pos);
+        std::copy(g.mat, g.mat + 9, box.mat);
+        std::copy(g.size, g.size + 3, box.half);
+        if (g.type == mjGEOM_CAPSULE)
+            box.half[2] += g.size[0];
+        return true;
+    }
+    return false;
+}
+
 }

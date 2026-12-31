@@ -178,5 +178,6 @@ The documentation of each class and method, with all its details, is at
 | `remove(name, type)` | Remove an object, site, sensor (by its site), camera, light, weld, the floor, or a robot (by its prefixed root body) |
 | `rename(name, new_name, type)` | Rename a body, a site, a camera or a light, wherever the scene uses it |
 | `duplicate(name, x, type)` | Add a copy of an object, a robot, a site, a camera or a light at `x`; returns its name |
+| `scale(name, factors)` / `scale(name, factor)` | Make an object, also with meshes, or a site larger or smaller, with the same density: not a robot, a floor or an environment |
 | `set_shape(name, shape, size)` / `set_mass(name, mass)` / `set_body(name, body)` | Change an object with one geometry: its shape and size / mass / whether it is `FIXED`, `KINEMATIC` or `FREE` |
 | `build()` | The scene as a `Model`, with a "home" keyframe |

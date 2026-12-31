@@ -7,6 +7,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 #include "SceneBuilderImpl.h"
 #include "MujocoPlugins.h"
+#include "ScaleObject.h"
 #include <algorithm>
 #include <cctype>
 #include <memory>
@@ -17,6 +18,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <locale>
@@ -1416,6 +1418,230 @@ void SceneBuilder::Impl::edit_object(const std::string& name, const ObjectEdit& 
         mjs_defaultBody(&automatic);
         set_inertia(automatic, body);
     }
+}
+
+std::string SceneBuilder::Impl::scaled_mesh(const std::string& name, const Vector3d& factors)
+{
+    const mjsMesh* old = mjs_asMesh(mjs_findElement(spec_, mjOBJ_MESH, name.c_str()));
+    double scale[3];
+    for (int k = 0; k < 3; k++)
+        scale[k] = old->scale[k]*factors[k];
+    // Its name has its scale, instead of that of the old one. The objects with the same mesh and scale share it
+    static const std::regex suffix("_by(_[-+.e0-9]+){3}$");
+    char text[96];
+    std::snprintf(text, sizeof(text), "_by_%.6g_%.6g_%.6g", scale[0], scale[1], scale[2]);
+    const std::string base = std::regex_replace(name, suffix, "") + text;
+    std::string new_name = base;
+    for (int i = 2; mjsElement* element = mjs_findElement(spec_, mjOBJ_MESH, new_name.c_str()); i++)
+    {
+        const mjsMesh* mesh = mjs_asMesh(element);
+        if (*mesh->file == *old->file && *mesh->uservert == *old->uservert && std::equal(scale, scale + 3, mesh->scale))
+            return new_name;
+        new_name = base + "_" + std::to_string(i);
+    }
+    mjsMesh* mesh = mjs_addMesh(spec_, nullptr);
+    mjs_setName(mesh->element, new_name.c_str());
+    *mesh->content_type = *old->content_type;
+    *mesh->file = *old->file;
+    std::copy(old->refpos, old->refpos + 3, mesh->refpos);
+    std::copy(old->refquat, old->refquat + 4, mesh->refquat);
+    std::copy(scale, scale + 3, mesh->scale);
+    mesh->inertia = old->inertia;
+    mesh->smoothnormal = old->smoothnormal;
+    mesh->needsdf = old->needsdf;
+    mesh->needhull = old->needhull;
+    mesh->maxhullvert = old->maxhullvert;
+    *mesh->uservert = *old->uservert;
+    *mesh->usernormal = *old->usernormal;
+    *mesh->usertexcoord = *old->usertexcoord;
+    *mesh->userface = *old->userface;
+    *mesh->userfacenormal = *old->userfacenormal;
+    *mesh->userfacetexcoord = *old->userfacetexcoord;
+    *mesh->usernode = *old->usernode;
+    *mesh->usertet = *old->usertet;
+    *mesh->material = *old->material;
+    mesh->octree_maxdepth = old->octree_maxdepth;
+    return new_name;
+}
+
+void SceneBuilder::Impl::scale_object(const std::string& name, const Vector3d& factors, const std::string& function_name)
+{
+    using Matrix = Matrix<double, 3, 3, RowMajor>;
+    mjsBody* root = mjs_findBody(spec_, name.c_str());
+    auto refuse = [&](const std::string& reason) {
+        throw std::invalid_argument(function_name + ". \"" + name + "\" cannot be scaled: " + reason);
+    };
+    auto children = [](mjsBody* body, const mjtObj& type) {
+        std::vector<mjsElement*> elements;
+        for (mjsElement* e = mjs_firstChild(body, type, 0); e; e = mjs_nextChild(body, e, 0))
+            elements.push_back(e);
+        return elements;
+    };
+    auto matrix_of = [this](const double quat[4], const mjsOrientation& alt) {
+        double q[4];
+        std::copy(quat, quat + 4, q);
+        if (alt.type != mjORIENTATION_QUAT)
+            mjs_resolveOrientation(q, spec_->compiler.degree, spec_->compiler.eulerseq, &alt);
+        return Matrix(Quaterniond(q[0], q[1], q[2], q[3]).normalized().toRotationMatrix());
+    };
+    // The axes of a shape, which can be given by its ends
+    auto matrix_of_shape = [&](const double fromto[6], const double quat[4], const mjsOrientation& alt) {
+        if (!std::isfinite(fromto[0]))
+            return matrix_of(quat, alt);
+        mjtNum axis[3], q[4];
+        mju_sub3(axis, fromto, fromto + 3);
+        mju_quatZ2Vec(q, axis);
+        return Matrix(Quaterniond(q[0], q[1], q[2], q[3]).normalized().toRotationMatrix());
+    };
+
+    std::vector<mjsBody*> bodies = {root};
+    std::vector<mjsGeom*> geoms;
+    for (std::size_t i = 0; i < bodies.size(); i++)
+    {
+        for (mjsElement* e : children(bodies[i], mjOBJ_BODY))
+            bodies.push_back(mjs_asBody(e));
+        for (mjsElement* e : children(bodies[i], mjOBJ_JOINT))
+            if (i > 0 || mjs_asJoint(e)->type != mjJNT_FREE)
+                refuse("it has joints. Only the objects can, not the robots.");
+        for (mjsElement* e : children(bodies[i], mjOBJ_LIGHT))
+            if (mjs_asLight(e)->type == mjLIGHT_IMAGE)
+                refuse("it is an environment.");
+        for (mjsElement* e : children(bodies[i], mjOBJ_GEOM))
+            geoms.push_back(mjs_asGeom(e));
+    }
+    if (geoms.empty())
+        refuse("it has no geometries.");
+    for (const mjsGeom* geom : geoms)
+        if (geom->type == mjGEOM_PLANE || geom->type == mjGEOM_HFIELD || geom->type == mjGEOM_SDF)
+            refuse("it has a plane, a terrain or an SDF.");
+
+    // The change of the points of the object, in the frame of its body: a scale along the axes of its shape, if it has only one
+    Matrix axes = Matrix::Identity();
+    if (geoms.size() == 1 && geoms[0]->type != mjGEOM_MESH && mjs_getParent(geoms[0]->element) == root)
+    {
+        axes = matrix_of_shape(geoms[0]->fromto, geoms[0]->quat, geoms[0]->alt);
+        for (const mjsFrame* f = mjs_getFrame(geoms[0]->element); f; f = mjs_getFrame(f->element))
+            axes = matrix_of(f->quat, f->alt)*axes;
+    }
+
+    // The changes are made at the end, if all of them can be made
+    AxisTies ties;
+    std::vector<std::function<void()>> changes;
+    std::set<mjsElement*> frames;
+    auto move = [&changes](double* point, const Matrix& change) {
+        changes.push_back([point, change] {
+            const Vector3d p = change*Vector3d(point[0], point[1], point[2]);
+            std::copy(p.data(), p.data() + 3, point);
+        });
+    };
+    // to_axes: the axes of a body in those of the object
+    std::function<void(mjsBody*, const Matrix&)> add_body = [&](mjsBody* body, const Matrix& to_axes) {
+        // The axes of the frame (<frame>) of an element, whose position also changes, or those of the body
+        std::function<Matrix(mjsElement*)> parent_axes = [&](mjsElement* element) -> Matrix {
+            mjsFrame* frame = mjs_getFrame(element);
+            if (!frame)
+                return to_axes;
+            const Matrix parent = parent_axes(frame->element);
+            if (frames.insert(frame->element).second)
+                move(frame->pos, parent.transpose()*factors.asDiagonal()*parent);
+            return parent*matrix_of(frame->quat, frame->alt);
+        };
+        auto change_in = [&](const Matrix& parent) { return Matrix(parent.transpose()*factors.asDiagonal()*parent); };
+        // The position and the size of a geometry or a site
+        auto add_shape = [&](auto* shape, const bool& is_mark) {
+            const Matrix parent = parent_axes(shape->element), mat = parent*matrix_of_shape(shape->fromto, shape->quat, shape->alt);
+            Vector3d own;
+            factors_of_shape(mat.data(), factors.data(), own.data());
+            if (is_mark)  // a site: it does not limit how the object is scaled
+            {
+                AxisTies of_site;
+                of_site.add(mat.data(), shape->type);
+                if (!of_site.allow(factors.data()))
+                    own.fill(std::cbrt(factors.prod()));
+            }
+            else
+                ties.add(mat.data(), shape->type);
+            move(shape->pos, change_in(parent));
+            if (std::isfinite(shape->fromto[0]))
+            {
+                move(shape->fromto, change_in(parent));
+                move(shape->fromto + 3, change_in(parent));
+            }
+            changes.push_back([this, shape, own] {
+                scale_size(shape->type, own.data(), shape->size);
+                if (!shape->meshname->empty())
+                    mjs_setString(shape->meshname, scaled_mesh(*shape->meshname, own).c_str());
+            });
+            return own;
+        };
+        for (mjsElement* e : children(body, mjOBJ_GEOM))
+        {
+            mjsGeom* geom = mjs_asGeom(e);
+            double size[3] = {geom->size[0], geom->size[1], geom->size[2]};
+            if (std::isfinite(geom->fromto[0]))
+                size[1] = 0.5*mju_dist3(geom->fromto, geom->fromto + 3);
+            const Vector3d own = add_shape(geom, false);
+            const double volume = volume_factor(geom->type, size, own.data());
+            changes.push_back([geom, volume] { geom->mass *= volume; });  // it is NaN if its density gives it
+        }
+        for (mjsElement* e : children(body, mjOBJ_SITE))
+            add_shape(mjs_asSite(e), true);
+        for (mjsElement* e : children(body, mjOBJ_CAMERA))
+            move(mjs_asCamera(e)->pos, change_in(parent_axes(e)));
+        for (mjsElement* e : children(body, mjOBJ_LIGHT))
+            move(mjs_asLight(e)->pos, change_in(parent_axes(e)));
+        if (body->explicitinertial)
+        {
+            // From the inertia to the second moments of the mass, which change as the points
+            const bool is_full = std::isfinite(body->fullinertia[0]);
+            const double* f = body->fullinertia;
+            Matrix inertia;
+            if (is_full)
+                inertia << f[0], f[3], f[4], f[3], f[1], f[5], f[4], f[5], f[2];
+            else
+            {
+                const Matrix r = matrix_of(body->iquat, body->ialt);
+                inertia = r*Vector3d(body->inertia[0], body->inertia[1], body->inertia[2]).asDiagonal()*r.transpose();
+            }
+            const Matrix change = change_in(to_axes);
+            const double volume = factors.prod();
+            const Matrix moments = volume*change*(0.5*inertia.trace()*Matrix::Identity() - inertia)*change.transpose();
+            const SelfAdjointEigenSolver<Matrix3d> solver(Matrix3d(moments.trace()*Matrix::Identity() - moments));
+            Matrix3d r = solver.eigenvectors();
+            if (r.determinant() < 0)
+                r.col(0) *= -1;
+            const Quaterniond q(r);
+            const Vector3d values = solver.eigenvalues();
+            move(body->ipos, change);
+            changes.push_back([body, volume, q, values] {
+                body->mass *= volume;
+                std::copy(values.data(), values.data() + 3, body->inertia);
+                body->fullinertia[0] = std::numeric_limits<double>::quiet_NaN();
+                body->ialt.type = mjORIENTATION_QUAT;
+                const double quat[4] = {q.w(), q.x(), q.y(), q.z()};
+                std::copy(quat, quat + 4, body->iquat);
+            });
+        }
+        for (mjsElement* e : children(body, mjOBJ_BODY))
+        {
+            mjsBody* child = mjs_asBody(e);
+            const Matrix parent = parent_axes(e);
+            move(child->pos, change_in(parent));
+            add_body(child, parent*matrix_of(child->quat, child->alt));
+        }
+    };
+    add_body(root, axes.transpose());
+    if (!ties.allow(factors.data()))
+        refuse("its shapes do not allow a different factor for each of these axes. Use the same one.");
+
+    const std::set<mjsElement*> assets_before = used_assets(spec_);
+    for (const auto& change : changes)
+        change();
+    // The meshes that only this object used are not needed any more
+    const std::set<mjsElement*> assets_after = used_assets(spec_);
+    for (mjsElement* e : assets_before)
+        if (!assets_after.count(e))
+            mjs_delete(spec_, e);
 }
 
 void SceneBuilder::Impl::set_inertia(const mjsBody& from, mjsBody* to)
@@ -3448,6 +3674,60 @@ void SceneBuilder::set_shape(const std::string& name, const SITE_SHAPE& shape, c
     edit.mass = geom->mass;
     edit.default_mass = std::isnan(geom->mass);
     impl_->edit_object(name, edit);
+}
+
+/**
+ * @brief Make an object or a site larger or smaller, as the Scale tool of the GUI
+ * @param name Name of an object: a body, with everything on it, that is not a robot (it has no joints, except a free one), a floor, a
+ *        terrain or an environment. Or that of a site.
+ * @param factors How many times larger it becomes along each of its axes, e.g., {2, 1, 1} for twice as long along x. They are those of
+ *        its geometry, if it has only one and it is not a mesh, or those of its body.
+ * @param type Its type, only needed if something else has the same name.
+ *
+ * The origin of the object stays where it is. Its density stays the same, so the mass changes as the volume; use set_mass() after it to
+ * give it another one. Some shapes need the same factor along some axes: a sphere along all of them, and a cylinder or a capsule
+ * along x and y, as well as what is turned with respect to the axes of the object.
+ * @code
+ * scene.scale("crate", {2, 1, 1});
+ * scene.scale("mug", 1.5);
+ * @endcode
+ * @throws std::invalid_argument If there is no such object, the factors are not positive, or its shapes do not allow them
+ */
+void SceneBuilder::scale(const std::string& name, const Eigen::Vector3d& factors, const ELEMENT& type)
+{
+    const std::string function_name = error_msg_layout_ + "scale";
+    const mjtObj found = impl_->find_type(name, type, function_name);
+    if (!factors.allFinite() || !(factors.minCoeff() > 0))
+        throw std::invalid_argument(function_name + ". The factors must be positive.");
+    if (found == mjOBJ_BODY)
+        return impl_->scale_object(name, factors, function_name);
+    if (found != mjOBJ_SITE)
+        throw std::invalid_argument(function_name + ". \"" + name + "\" is not an object or a site.");
+    mjsSite* site = mjs_asSite(mjs_findElement(impl_->spec_, mjOBJ_SITE, name.c_str()));
+    AxisTies ties;
+    const mjtNum identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    ties.add(identity, site->type);
+    if (!ties.allow(factors.data()))
+        throw std::invalid_argument(function_name + ". The shape of \"" + name + "\" does not allow a different factor for each of these axes.");
+    if (std::isfinite(site->fromto[0]))
+        for (int k = 0; k < 3; k++)
+        {
+            const double center = 0.5*(site->fromto[k] + site->fromto[3 + k]), half = 0.5*(site->fromto[k] - site->fromto[3 + k]);
+            site->fromto[k] = center + factors[2]*half;
+            site->fromto[3 + k] = center - factors[2]*half;
+        }
+    scale_size(site->type, factors.data(), site->size);
+}
+
+/**
+ * @brief Make an object or a site larger or smaller, with the same factor along all its axes, which any shape allows
+ * @param name,type See the other scale().
+ * @param factor How many times larger it becomes.
+ * @throws std::invalid_argument If there is no such object, or the factor is not positive
+ */
+void SceneBuilder::scale(const std::string& name, const double& factor, const ELEMENT& type)
+{
+    scale(name, Vector3d(factor, factor, factor), type);
 }
 
 /**

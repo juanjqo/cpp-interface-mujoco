@@ -43,6 +43,7 @@ ffmpeg (it is skipped without it).
 #include "LightWires.h"  // internal: how the cameras and the lights of the model are drawn
 #include "FitView.h"  // internal: from where an object is seen whole
 #include "SiteFrames.h"  // internal: the axes of the sites
+#include "ScaleObject.h"  // internal: which objects can be scaled
 #include "SelectionBox.h"  // internal: the box around the selected object
 #include "NearPlane.h"  // internal: from where the view draws the objects
 #include "PluginSettings.h"  // internal: their text in the files
@@ -12436,6 +12437,131 @@ static void element_properties()
     check(mi);
 }
 
+// The objects and the sites are scaled along their own axes, with the same density
+static void scale_objects()
+{
+    const std::string xml = R"(<mujoco>
+        <asset><mesh name="wedge" vertex="0 0 0  1 0 0  0 1 0  0 0 1"/></asset>
+        <worldbody>
+          <geom name="floor" type="plane" size="0 0 1"/>
+          <body name="box" pos="0 0 1"><freejoint/>
+            <geom name="box" type="box" size="0.1 0.2 0.3" euler="0 0 90" pos="1 0 0" mass="2"/><site name="on_box" pos="0 1 0"/></body>
+          <body name="pill" pos="2 0 1"><geom name="pill" type="capsule" size="0.1" fromto="0 0 0 0 0 1" mass="1"/></body>
+          <body name="turned" pos="3 0 1"><geom type="box" size="0.1 0.1 0.1" euler="0 0 45"/><geom name="cube" type="box" size="0.1 0.1 0.1"/></body>
+          <body name="set" pos="4 0 1">
+            <inertial pos="0.1 0 0" mass="3" diaginertia="0.3 0.2 0.1"/>
+            <frame name="frame" pos="1 0 0" euler="0 0 90">
+              <geom name="set_mesh" type="mesh" mesh="wedge" pos="0 1 0"/><body name="child" pos="1 0 0"><geom name="child" size="0.1"/></body>
+            </frame></body>
+          <body name="other" pos="5 0 1"><geom name="other" type="mesh" mesh="wedge"/></body>
+          <body name="robot"><geom size="0.1"/><body><joint name="hinge"/><geom size="0.1"/></body></body>
+          <body name="ground" pos="9 9 0"><geom type="plane" size="1 1 1"/></body>
+          <body name="empty"/>
+          <site name="mark" type="cylinder" size="0.1 0.2"/>
+        </worldbody></mujoco>)";
+    const std::filesystem::path folder = empty_folder("scale_objects");
+    std::ofstream(folder / "scene.xml") << xml;
+    Simulator mi(HEADLESS);
+    mi.load_model((folder / "scene.xml").string());
+    auto scale = [&](const std::string& name, const Vector3d& factors) {
+        mi.edit_scene([&](SceneBuilder& s) { s.scale(name, factors); });
+    };
+    // What the simulation has, as its XML
+    auto with_model = [&](const std::function<void(const mjModel*)>& check) {
+        mi.save_model((folder / "saved.xml").string());
+        char error[500] = "";
+        mjModel* m = mj_loadXML((folder / "saved.xml").string().c_str(), nullptr, error, sizeof(error));
+        CHECK(m);
+        check(m);
+        mj_deleteModel(m);
+    };
+    auto near = [](const mjtNum* a, const double& x, const double& y, const double& z) {
+        return std::abs(a[0] - x) < 1e-5 && std::abs(a[1] - y) < 1e-5 && std::abs(a[2] - z) < 1e-5;
+    };
+    auto geom = [](const mjModel* m, const char* name) { return mj_name2id(m, mjOBJ_GEOM, name); };
+    auto body = [](const mjModel* m, const char* name) { return mj_name2id(m, mjOBJ_BODY, name); };
+
+    // Along the axes of its only shape, whose x is the y of the body. Its place in the body changes too
+    scale("box", {2, 3, 1});
+    with_model([&](const mjModel* m) {
+        CHECK(near(m->geom_size + 3*geom(m, "box"), 0.2, 0.6, 0.3) && near(m->geom_pos + 3*geom(m, "box"), 3, 0, 0));
+        CHECK(near(m->site_pos + 3*mj_name2id(m, mjOBJ_SITE, "on_box"), 0, 2, 0));
+        CHECK_NEAR(m->body_mass[body(m, "box")], 12.0);
+        CHECK(near(m->body_pos + 3*body(m, "box"), 0, 0, 1));
+    });
+    // A capsule given by its ends, whose volume is not proportional to its length
+    scale("pill", {1, 1, 2});
+    with_model([&](const mjModel* m) {
+        CHECK(near(m->geom_pos + 3*geom(m, "pill"), 0, 0, 1));
+        CHECK(std::abs(m->geom_size[3*geom(m, "pill")] - 0.1) < 1e-6 && std::abs(m->geom_size[3*geom(m, "pill") + 1] - 1) < 1e-6);
+        CHECK(std::abs(m->body_mass[body(m, "pill")] - (2 + 0.4/3)/(1 + 0.4/3)) < 1e-4);
+    });
+    CHECK_THROWS(std::invalid_argument, scale("pill", {2, 1, 1}));
+    // What is turned needs the same factor, except along the axis of the turn. Nothing changes if it cannot be done
+    CHECK_THROWS(std::invalid_argument, scale("turned", {2, 1, 1}));
+    scale("turned", {2, 2, 3});
+    with_model([&](const mjModel* m) { CHECK(near(m->geom_size + 3*geom(m, "cube"), 0.2, 0.2, 0.3)); });
+    // A mesh, which another object shares and keeps, in a frame, with a body and with its own inertia
+    double volume = 0;
+    with_model([&](const mjModel* m) { volume = m->geom_rbound[geom(m, "other")]; });
+    scale("set", {2, 2, 2});
+    with_model([&](const mjModel* m) {
+        const int b = body(m, "set");
+        CHECK_NEAR(m->body_mass[b], 24.0);
+        CHECK(near(m->body_ipos + 3*b, 0.2, 0, 0));
+        mjtNum inertia[3];
+        mju_copy3(inertia, m->body_inertia + 3*b);
+        std::sort(inertia, inertia + 3);
+        CHECK(near(inertia, 3.2, 6.4, 9.6));  // as the fifth power
+        CHECK(near(m->body_pos + 3*body(m, "child"), 2, 2, 0));
+        CHECK(std::abs(m->geom_size[3*geom(m, "child")] - 0.2) < 1e-6);
+        CHECK(std::abs(m->geom_rbound[geom(m, "set_mesh")] - 2*volume) < 1e-5);
+        CHECK(std::abs(m->geom_rbound[geom(m, "other")] - volume) < 1e-5);
+        CHECK(m->nmesh == 2);
+    });
+    CHECK_THROWS(std::invalid_argument, scale("set", {2, 1, 1}));  // the sphere
+    // Again, and back: a mesh does not leave others behind
+    scale("other", {3, 1, 1});
+    scale("other", {1, 2, 1});
+    with_model([&](const mjModel* m) { CHECK(m->nmesh == 2); });
+    scale("set", {0.5, 0.5, 0.5});
+    with_model([&](const mjModel* m) {
+        CHECK_NEAR(m->body_mass[body(m, "set")], 3.0);
+        CHECK(std::abs(m->geom_rbound[geom(m, "set_mesh")] - volume) < 1e-5 && m->nmesh == 2);
+    });
+    // A site
+    scale("mark", {2, 2, 3});
+    CHECK((mi.get_site_properties("mark").size.head(2) - Vector2d(0.2, 0.6)).norm() < 1e-6);
+    CHECK_THROWS(std::invalid_argument, scale("mark", {2, 1, 1}));
+    mi.edit_scene([](SceneBuilder& s) { s.scale("mark", 0.5); });
+    CHECK((mi.get_site_properties("mark").size.head(2) - Vector2d(0.1, 0.3)).norm() < 1e-6);
+    // Only the objects, with positive factors
+    for (const char* name : {"robot", "ground", "empty", "floor", "unknown", "world"})
+        CHECK_THROWS(std::invalid_argument, scale(name, {2, 2, 2}));
+    for (const double& factor : {0.0, -1.0, std::nan("")})
+        CHECK_THROWS(std::invalid_argument, scale("box", {1, 1, factor}));
+
+    // Which axes the GUI scales together, in the model
+    with_model([&](const mjModel* m) {
+        auto fit = [&](const char* name, const double& x, const double& y, const double& z) {
+            std::array<mjtNum, 3> f = {x, y, z};
+            axis_ties(m, body(m, name)).fit(f.data());
+            return f;
+        };
+        using Factors = std::array<mjtNum, 3>;
+        CHECK((fit("box", 2, 1, 1) == Factors{2, 1, 1}));
+        CHECK((fit("pill", 1, 0.5, 1) == Factors{0.5, 0.5, 1}));
+        CHECK((fit("turned", 2, 1, 1) == Factors{2, 2, 1}));
+        CHECK((fit("other", 2, 1, 1) == Factors{2, 1, 1}));  // MuJoCo turns the frame of the mesh, but not its file
+        CHECK((fit("set", 1, 1, 3) == Factors{3, 3, 3}));
+        for (const char* name : {"box", "pill", "turned", "set", "other"})
+            CHECK(can_scale(m, body(m, name)));
+        for (const char* name : {"robot", "ground", "empty", "world"})
+            CHECK(!can_scale(m, body(m, name)));
+    });
+    std::filesystem::remove_all(folder);
+}
+
 static void change_objects()
 {
     using SHAPE = SceneBuilder::SITE_SHAPE;
@@ -13639,6 +13765,10 @@ static void selection_box()
           <body name="mesh"><geom name="mesh" type="mesh" mesh="rod"/></body>
           <body name="empty"/>
           <body name="hidden"><geom name="hidden" type="sphere" size="0.1" group="4"/></body>
+          <site name="ball" size="0.02" pos="1 1 1"/>
+          <site name="pill" type="capsule" size="0.1 0.2" pos="2 0 0" euler="0 90 0"/>
+          <site name="block" type="box" size="0.1 0.2 0.3" pos="3 0 0"/>
+          <site name="unseen" size="0.1" group="4"/>
         </worldbody></mujoco>)";
     char error[500] = "";
     mjSpec* spec = mj_parseXMLString(xml.c_str(), nullptr, error, sizeof(error));
@@ -13682,6 +13812,16 @@ static void selection_box()
     CHECK(!find("empty") && !find("hidden") && !find(nullptr, "floor") && !find(nullptr));
     option.geomgroup[4] = 1;
     CHECK(find("hidden") && near(box.half, 0.1, 0.1, 0.1));
+    // The sites, also with their names and their axes
+    option.label = mjLABEL_SITE;
+    option.frame = mjFRAME_SITE;
+    find("box");
+    auto find_site = [&](const char* site) { return SelectionBox::find_site(scn, mj_name2id(m, mjOBJ_SITE, site), box); };
+    CHECK(find_site("ball") && near(box.half, 0.02, 0.02, 0.02) && near(box.pos, 1, 1, 1));
+    CHECK(find_site("pill") && near(box.half, 0.1, 0.1, 0.3) && near(box.pos, 2, 0, 0));
+    CHECK(std::abs(box.mat[2]) > 0.999);  // its long side is along the x of the world
+    CHECK(find_site("block") && near(box.half, 0.1, 0.2, 0.3) && near(box.pos, 3, 0, 0));
+    CHECK(!find_site("unseen"));
     mjv_freeScene(&scn);
     mj_deleteData(d);
     mj_deleteModel(m);
@@ -15592,6 +15732,7 @@ int main(int argc, char** argv)
         {"integrators", integrators},
         {"timesteps", timesteps},
         {"messages", messages},
+        {"scale_objects", scale_objects},
         {"change_objects", change_objects},
         {"duplicate_several_objects", duplicate_several_objects},
         {"large_scene_in_window", large_scene_in_window},

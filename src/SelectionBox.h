@@ -41,6 +41,12 @@ public:
     bool find(const mjModel* m, const mjvScene& scn, const int& body, const int& geom, const std::vector<mjtNum>& xpos,
               const std::vector<mjtNum>& xquat, OrientedBox& box);
 
+    /**
+     * @brief find_site finds the box around the shape of a site, with its axes.
+     * @return false if it is not drawn.
+     */
+    static bool find_site(const mjvScene& scn, const int& site, OrientedBox& box);
+
 private:
     struct Range
     {

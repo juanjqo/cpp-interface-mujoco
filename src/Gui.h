@@ -375,7 +375,7 @@ public:
      */
     struct SceneEdit
     {
-        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, ADD_MODEL, ADD_ASSET,
+        enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, SCALE, ADD_MODEL, ADD_ASSET,
                             SET_INTEGRATOR, SET_TIMESTEP, CHANGE_LAYERS, SET_PLUGIN_SETTING };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
@@ -389,7 +389,7 @@ public:
         std::string new_name;      // RENAME
         std::string parent;        // the body of the site (ADD, RENAME), or its new one (SET_PARENT)
         mjtGeom shape = mjGEOM_SPHERE;
-        double size[3] = {0, 0, 0};
+        double size[3] = {0, 0, 0};  // SCALE: the factors, as in SceneBuilder::scale()
         float rgba[4] = {0, 0, 0, 1};
         mjtNum pos[3] = {0, 0, 0};  // in the frame of the parent
         mjtNum quat[4] = {1, 0, 0, 0};
@@ -776,13 +776,14 @@ private:
     int perturb_button_ = -1;  // the button that drags the body (-1: none)
 
     // Gizmo (ImGuizmo) and navigation gizmo (ImOGuizmo), in the 3D view
-    enum class Tool { SELECT, MOVE, ROTATE, MEASURE };
+    enum class Tool { SELECT, MOVE, ROTATE, SCALE, MEASURE };
     Tool tool_ = Tool::MOVE;
     std::string measured_body_;                  // the first one that was clicked with the ruler, or none
     mjtNum measured_point_[3] = {0, 0, 0};       // where, in its frame
     std::vector<std::string> measurement_names_;  // of the last frame
     bool gizmo_local_ = false;     // the axes of the body, instead of the world's
     bool show_navigation_ = true;
+    bool show_tools_ = true, show_view_modes_ = true, show_menu_bar_ = true, show_status_bar_ = true;
     bool navigation_pressed_ = false;  // the left button was pressed on the navigation gizmo
     bool gizmo_dragging_ = false;
     int gizmo_body_ = -1;          // the body being dragged
@@ -1091,6 +1092,17 @@ private:
     void _duplicate_selection(const mjModel* m);
     void _selection_box(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     SelectionBox selection_box_;
+    OrientedBox unscaled_box_;  // the last one of the selected body before it is scaled with the gizmo
+    // While the gizmo scales a body or a site: a body changes when it is released (see _finish_object_edit()), and a site at once
+    bool scaling_ = false;
+    std::string scaled_name_;
+    int scale_handle_ = -1;
+    float scale_mouse_[2] = {0, 0}, scale_drag_[2] = {1, 0};  // where the drag started, and what doubles the size
+    mjtNum scaled_site_size_[3] = {0, 0, 0};  // that of the site at the start
+    mjtNum scale_pos_[3] = {0, 0, 0}, scale_mat_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // the axes of the scaled body in the world
+    // Whether a body is being scaled, which is only drawn yet. mat: the change of its points from scale_pos_, in the world
+    bool _is_scaled(const mjModel* m, const int& body, mjtNum mat[9]) const;
+    void _scale_gizmo(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _selection_mark(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _object_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _joints_panel(const Frame& frame);

@@ -185,6 +185,9 @@ public:
         DQ_robotics::DQ pose{1};  // of the body, if it changes to other type
     };
     void edit_object(const std::string& name, const ObjectEdit& edit);
+    // SceneBuilder::scale() of a body. scaled_mesh() returns the name of a mesh with other factors, which it adds if needed
+    void scale_object(const std::string& name, const Eigen::Vector3d& factors, const std::string& function_name);
+    std::string scaled_mesh(const std::string& name, const Eigen::Vector3d& factors);
     // What edit_object() changes, except the type of body, to undo it
     struct ObjectValues
     {

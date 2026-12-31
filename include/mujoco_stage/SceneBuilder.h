@@ -298,6 +298,9 @@ public:
 
     // Change an object: a body with a single geometry, as those of add_box(), etc.
     void set_shape(const std::string& name, const SITE_SHAPE& shape, const Eigen::Vector3d& size);
+    // Make an object (also with meshes) or a site larger or smaller, along each of its axes. Its density stays the same
+    void scale(const std::string& name, const Eigen::Vector3d& factors, const ELEMENT& type = ELEMENT::ANY);
+    void scale(const std::string& name, const double& factor, const ELEMENT& type = ELEMENT::ANY);
     void set_mass(const std::string& name, const double& mass);
     void set_body(const std::string& name, const BODY& body);  // how it moves
     // Whether the geometries of a body collide (e.g., false for a KINEMATIC handle that is only seen

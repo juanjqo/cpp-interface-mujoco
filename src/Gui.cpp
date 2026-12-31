@@ -6,6 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "Gui.h"
+#include "ScaleObject.h"
 #include "FitView.h"
 #include "LightWires.h"
 #include "SensorWires.h"
@@ -447,7 +448,7 @@ constexpr float OBJECT_COLOR[4] = {0.75f, 0.75f, 0.78f, 1.0f};  // of those that
 constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
     {"Meters", 1}, {"Centimeters", 0.01}, {"Millimeters", 0.001}, {"Inches", 0.0254}};
 
-enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
+enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, SCALE, WORLD_AXES, LOCAL_AXES, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
                   BACK, FORWARD, UP, STAR, STAR_ON, EYE, EYE_CLOSED, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC,
                   CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW, OBJECTS, SENSORS, RULER };
 
@@ -590,6 +591,38 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         const ImVec2 tip = c + ImVec2(0.15f * r, 0.5f * r);
         draw->AddTriangleFilled(tip + ImVec2(0.35f * r, 0), tip + ImVec2(-0.15f * r, -0.32f * r),
                                 tip + ImVec2(-0.15f * r, 0.32f * r), col);
+        break;
+    }
+    case Icon::SCALE:  // a small box that becomes a large one
+    {
+        const float t = std::max(1.5f, 0.2f * r);
+        draw->AddRect(c + ImVec2(-r, -r), c + ImVec2(r, r), col, 0.0f, t, 0);
+        draw->AddRectFilled(c + ImVec2(-r, 0.05f * r), c + ImVec2(-0.05f * r, r), col);
+        const ImVec2 tip = c + ImVec2(0.6f * r, -0.6f * r);
+        draw->AddLine(c + ImVec2(0.1f * r, -0.1f * r), tip, col, t);
+        draw->AddTriangleFilled(tip, tip + ImVec2(-0.65f * r, 0), tip + ImVec2(0, 0.65f * r), col);
+        break;
+    }
+    case Icon::WORLD_AXES:  // three axes
+    case Icon::LOCAL_AXES:  // the same ones, out of a cube
+    {
+        const bool is_local = icon == Icon::LOCAL_AXES;
+        const float t = std::max(1.5f, 0.18f * r), l = 1.35f * r;
+        const ImVec2 origin = c + ImVec2(0, is_local ? 0.0f : 0.25f * r);
+        const ImVec2 directions[3] = {ImVec2(0, -1), ImVec2(0.87f, 0.5f), ImVec2(-0.87f, 0.5f)};
+        for (const ImVec2& d : directions)
+        {
+            const ImVec2 tip = origin + d * l, side(-d.y, d.x);
+            draw->AddLine(origin + d * (is_local ? 0.65f * r : 0.0f), tip - d * (0.3f * r), col, t);
+            draw->AddTriangleFilled(tip, tip - d * (0.5f * r) + side * (0.32f * r), tip - d * (0.5f * r) - side * (0.32f * r), col);
+        }
+        if (is_local)
+        {
+            ImVec2 hexagon[6];
+            for (int k = 0; k < 6; k++)
+                hexagon[k] = origin + ImVec2(std::sin(IM_PI * static_cast<float>(k) / 3), -std::cos(IM_PI * static_cast<float>(k) / 3)) * (0.7f * r);
+            draw->AddConvexPolyFilled(hexagon, 6, col);
+        }
         break;
     }
     case Icon::FIT:  // an object inside the corners of a frame
@@ -1583,8 +1616,10 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
 
     // The bars first: the dock space fills the rest of the window
     _shortcuts(frame);
-    _menu_bar(frame);
-    _status_bar(frame);
+    if (show_menu_bar_)
+        _menu_bar(frame);
+    if (show_status_bar_)
+        _status_bar(frame);
     const ImGuiID dockspace_id = ImHashStr("MujocoStageDockSpace");
     if (reset_layout_)
     {
@@ -1646,8 +1681,10 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _view_cells(frame, overlay_rect);
     view_rect = ImRect(overlay_rect[0], overlay_rect[1], overlay_rect[2], overlay_rect[3]);
     _viewport_overlay(frame, overlay_rect);
-    _viewport_toolbar(frame, overlay_rect);
-    _view_mode_toolbar(frame, overlay_rect);
+    if (show_tools_)
+        _viewport_toolbar(frame, overlay_rect);
+    if (show_view_modes_)
+        _view_mode_toolbar(frame, overlay_rect);
     _navigation_buttons(frame, overlay_rect);
     _camera_windows(frame, overlay_rect);
     _update_assistant(frame);
@@ -1799,6 +1836,10 @@ bool& MujocoGui::panel(const Simulator::PANEL& panel)
     case PANEL::ASSISTANT:     return show_assistant_;
     case PANEL::LAYERS:        return show_layers_;
     case PANEL::PLUGINS:       return show_plugins_;
+    case PANEL::TOOLS:         return show_tools_;
+    case PANEL::VIEW_MODES:    return show_view_modes_;
+    case PANEL::MENU_BAR:      return show_menu_bar_;
+    case PANEL::STATUS_BAR:    return show_status_bar_;
     case PANEL::NAVIGATION_GIZMO: break;
     }
     return show_navigation_;
@@ -1808,6 +1849,7 @@ void MujocoGui::reset_panels()
 {
     show_scene_ = show_properties_ = show_joints_ = show_sensors_ = show_visualization_ = show_profiler_ = true;
     show_messages_ = show_plugins_ = true;
+    show_tools_ = show_view_modes_ = show_menu_bar_ = show_status_bar_ = true;
     show_library_ = show_physics_ = editor_panels_;
     show_layers_ = false;
     layers_frames_ = 0;
@@ -1992,6 +2034,22 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
                 continue;  // with its color, not that of the selection
             }
         }
+        if (mjtNum change[9]; is_body && geom.type != mjGEOM_MESH && _is_scaled(m, root, change))
+        {
+            mjtNum from[3], to[3], mat[9], in_axes[9], factors[3], size[3];
+            for (int k = 0; k < 3; k++)
+                from[k] = geom.pos[k] - scale_pos_[k], size[k] = m->geom_size[3 * geom.objid + k];
+            mju_mulMatVec3(to, change, from);
+            for (int k = 0; k < 3; k++)
+                geom.pos[k] = static_cast<float>(scale_pos_[k] + to[k]);
+            std::copy(geom.mat, geom.mat + 9, mat);
+            mju_mulMatTMat(in_axes, scale_mat_, mat, 3, 3, 3);
+            factors_of_shape(in_axes, draft_.edit.size, factors);
+            scale_size(geom.type, factors, size);
+            const int sizes = shape_sizes(geom.type);
+            for (int k = 0; k < 3; k++)
+                geom.size[k] = static_cast<float>(size[sizes == 3 ? k : sizes == 2 && k == 2 ? 1 : 0]);
+        }
         // Mostly the selection color, so that the hue does not mix with that of the geom (blue and
         // amber would make gray), with some of the geom's color to keep its shading and texture
         geom.emission += 0.2f;
@@ -1999,6 +2057,22 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
         geom.rgba[1] = 0.35f * geom.rgba[1] + 0.65f * highlight.y;
         geom.rgba[2] = 0.35f * geom.rgba[2] + 0.65f * highlight.z;
     }
+}
+
+bool MujocoGui::_is_scaled(const mjModel* m, const int& body, mjtNum mat[9]) const
+{
+    const SceneEdit& edit = draft_.edit;
+    const char* name = body > 0 && body < m->nbody ? mj_id2name(m, mjOBJ_BODY, body) : nullptr;
+    if ((!draft_.changed && !draft_.sent) || edit.action != SceneEdit::Action::SCALE || !name || edit.name != name)
+        return false;
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++)
+        {
+            mat[3 * i + j] = 0;
+            for (int k = 0; k < 3; k++)
+                mat[3 * i + j] += scale_mat_[3 * i + k] * edit.size[k] * scale_mat_[3 * j + k];
+        }
+    return true;
 }
 
 void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
@@ -2105,6 +2179,10 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
         gizmo_hovered_ = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
         ImGuizmo::PopID();
     }
+    if (tool_ == Tool::SCALE)
+        _scale_gizmo(frame, view_rect, view, projection);
+    else
+        scaling_ = false;
     _selection_mark(frame, view_rect, view, projection);
     if (dragging)
         gizmo_body_ = b;
@@ -2244,14 +2322,18 @@ void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
             _choose_tool(Tool::MOVE);
         if (icon_button("##rotate", Icon::ROTATE, "Rotate (E)", true, tool_ == Tool::ROTATE))
             _choose_tool(Tool::ROTATE);
+        if (icon_button("##axes", gizmo_local_ ? Icon::LOCAL_AXES : Icon::WORLD_AXES,
+                        gizmo_local_ ? "Local axes: Move and Rotate follow those of the object.\nClick to use those of the world"
+                                     : "World axes: Move and Rotate follow those of the world.\nClick to use those of the object"))
+            gizmo_local_ = !gizmo_local_;
+        ImGui::Separator();
+        if (icon_button("##scale", Icon::SCALE, "Scale (R)\nDrag an axis of an object or a site, or the center for all of them.\n"
+                        "Not the robots, the floors nor the environments", true, tool_ == Tool::SCALE))
+            _choose_tool(Tool::SCALE);
+        ImGui::Separator();
         if (icon_button("##measure", Icon::RULER, "Measure (M)\nClick two objects, to see the distance between them.\n"
                         "The Scene panel has them, to change or delete them", true, tool_ == Tool::MEASURE))
             _choose_tool(Tool::MEASURE);
-        ImGui::Separator();
-        if (ImGui::Button(gizmo_local_ ? "Local" : "World"))
-            gizmo_local_ = !gizmo_local_;
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("The gizmo follows the axes of the %s", gizmo_local_ ? "body" : "world");
         ImGui::Separator();
         if (icon_button("##fit", Icon::FIT, _has_fit_target(frame.m) ? "Fit the selected object to the view (F)"
                                                                      : "Fit the whole scene to the view (F)"))
@@ -2278,7 +2360,7 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
     if (show_navigation_ && frame.cam.type != mjCAMERA_FIXED)  // the navigation gizmo is there
     {
         const float navigation = 124.0f * content_scale_;
-        const ImGuiWindow* tools = ImGui::FindWindowByName("##viewport_toolbar");
+        const ImGuiWindow* tools = show_tools_ ? ImGui::FindWindowByName("##viewport_toolbar") : nullptr;
         const float tools_end = view_rect[0] + margin + (tools ? tools->Size.x : 0);
         if (corner.x - navigation - width > tools_end + margin)
             corner.x -= navigation;
@@ -2583,6 +2665,8 @@ void MujocoGui::_shortcuts(const Frame& frame)
             _choose_tool(Tool::MOVE);
         if (ImGui::IsKeyPressed(ImGuiKey_E, false))
             _choose_tool(Tool::ROTATE);
+        if (ImGui::IsKeyPressed(ImGuiKey_R, false))
+            _choose_tool(Tool::SCALE);
         if (ImGui::IsKeyPressed(ImGuiKey_M, false))
             _choose_tool(Tool::MEASURE);
         if (ImGui::IsKeyPressed(ImGuiKey_F, false))
@@ -4351,6 +4435,11 @@ void MujocoGui::_menu_bar(const Frame& frame)
         }
         ImGui::Separator();
         ImGui::MenuItem("Navigation gizmo and bar", nullptr, &show_navigation_);
+        for (const auto& [panel, label, shown] : {std::tuple(Simulator::PANEL::TOOLS, "Tools bar", show_tools_),
+                                                  std::tuple(Simulator::PANEL::VIEW_MODES, "View modes bar", show_view_modes_),
+                                                  std::tuple(Simulator::PANEL::STATUS_BAR, "Status bar", show_status_bar_)})
+            if (ImGui::MenuItem(label, nullptr, shown))
+                _call([panel = panel, flag = !shown](Simulator& sim) { sim.set_panel_visible(panel, flag); });
         if (ImGui::MenuItem("Cappy, the assistant", nullptr, show_assistant_))
             _call([flag = !show_assistant_](Simulator& sim) { sim.set_panel_visible(Simulator::PANEL::ASSISTANT, flag); });
         ImGui::Separator();
@@ -6302,8 +6391,14 @@ void MujocoGui::_texture_rows(const mjModel* m, const int& type, const int& id)
  */
 void MujocoGui::_finish_object_edit()
 {
-    if (!draft_.changed || ImGui::IsAnyItemActive())
+    if (!draft_.changed || ImGui::IsAnyItemActive() || scaling_)
         return;
+    const double* size = draft_.edit.size;
+    if (draft_.edit.action == SceneEdit::Action::SCALE && std::all_of(size, size + 3, [](const double& f) { return std::abs(f - 1) < 1e-6; }))
+    {
+        draft_ = ObjectDraft();  // the handle was only clicked, or it is back at its place
+        return;
+    }
     _request_edit(draft_.edit);
     draft_.changed = false;
     draft_.sent = true;
@@ -6891,7 +6986,7 @@ void MujocoGui::_measure_overlay(const Frame& frame, const float view_rect[4], c
 }
 
 /**
- * @brief _selection_box draws a yellow box around the selected body, with what hangs from it, or around the selected geometry, since the
+ * @brief _selection_box draws a yellow box around the selected body, with what hangs from it, or around the selected geometry or site, since the
  *        color of highlight_selection() is hardly seen over some textures. The edges behind the object are fainter.
  */
 void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16])
@@ -6903,8 +6998,27 @@ void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], con
         if (m->light_type[i] == mjLIGHT_IMAGE && m->light_bodyid[i] == body)
             return;  // an environment: the view is inside it
     OrientedBox box;
-    if ((body < 0 && geom < 0) || !selection_box_.find(m, frame.scn, body, geom, frame.state.xpos, frame.state.xquat, box))
+    if (body < 0 && object_.type == mjOBJ_SITE)
+    {
+        if (!SelectionBox::find_site(frame.scn, object_.id, box))
+            return;
+    }
+    else if (mjtNum change[9]; _is_scaled(m, body, change))
+    {
+        box = unscaled_box_;
+        mjtNum from[3], to[3], in_axes[9], factors[3];
+        mju_sub3(from, box.pos, scale_pos_);
+        mju_mulMatVec3(to, change, from);
+        mju_add3(box.pos, scale_pos_, to);
+        mju_mulMatTMat(in_axes, scale_mat_, box.mat, 3, 3, 3);
+        factors_of_shape(in_axes, draft_.edit.size, factors);
+        for (int k = 0; k < 3; k++)
+            box.half[k] *= factors[k];
+    }
+    else if ((body < 0 && geom < 0) || !selection_box_.find(m, frame.scn, body, geom, frame.state.xpos, frame.state.xquat, box))
         return;
+    else
+        unscaled_box_ = box;
     // A little larger, so that its lines are not over the edges of the object
     const mjtNum margin = 0.02 * std::max({box.half[0], box.half[1], box.half[2]});
     for (mjtNum& half : box.half)
@@ -6955,6 +7069,149 @@ void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], con
                     draw->AddLine(corners[i], corners[j], IM_COL32(0, 0, 0, 110), line + 2);  // also seen over a yellow object
                 draw->AddLine(corners[i], corners[j], ImGui::GetColorU32(color(SELECTION_BOX, front ? 1.0f : 0.35f)), line);
             }
+}
+
+/**
+ * @brief _scale_gizmo draws the handles that scale the selected object or site, along its own axes. Those that its shapes need to
+ *        scale together change at the same time, as those of the radius of a cylinder. The drag is measured on the screen: the handles
+ *        of ImGuizmo do not work when the view is aligned with an axis, as it is at the start.
+ */
+void MujocoGui::_scale_gizmo(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16])
+{
+    const mjModel* m = frame.m;
+    const int b = selected_body_, i = object_.id;
+    const State& s = frame.state;
+    const bool is_site = object_.type == mjOBJ_SITE && i >= 0 && i < m->nsite && !object_.name.empty()
+                         && 3 * i + 2 < static_cast<int>(s.site_pos.size()) && m->site_type[i] != mjGEOM_MESH;
+    const bool is_body = !is_site && b > 0 && 3 * b + 2 < static_cast<int>(s.xpos.size()) && perturb_button_ < 0
+                         && _was_added(m, mjOBJ_BODY, b) && can_scale(m, b);
+    const std::string name = is_site ? object_.name : is_body ? mj_id2name(m, mjOBJ_BODY, b) : "";
+    if (name.empty() || (scaling_ && name != scaled_name_))
+    {
+        scaling_ = false;
+        return;
+    }
+
+    mjtNum pos[3], mat[9];
+    AxisTies ties;
+    if (is_site)
+    {
+        const mjtNum identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        ties.add(identity, m->site_type[i]);
+        mju_copy3(pos, s.site_pos.data() + 3 * i);
+        mju_copy(mat, s.site_mat.data() + 9 * i, 9);
+    }
+    else
+    {
+        ties = axis_ties(m, b);
+        mjtNum axes[4], quat[4];
+        scale_axes(m, b, axes);
+        mju_copy3(pos, s.xpos.data() + 3 * b);
+        mju_mulQuat(quat, s.xquat.data() + 4 * b, axes);
+        mju_quat2Mat(mat, quat);
+        mju_copy3(scale_pos_, pos);
+        mju_copy(scale_mat_, mat, 9);
+    }
+
+    const ImVec2 origin(view_rect[0], view_rect[1]), size(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
+    ImVec2 center, ends[3];
+    float depth = 0, unused = 0;
+    if (!project_point(pos, view, projection, origin, size, center, depth))
+    {
+        scaling_ = false;
+        return;
+    }
+    const double length = 2.0 * 75 * content_scale_ * depth / (size.y * projection[5]);
+    bool seen[3];  // not an axis that points to the camera
+    for (int k = 0; k < 3; k++)
+    {
+        const mjtNum end[3] = {pos[0] + length * mat[k], pos[1] + length * mat[3 + k], pos[2] + length * mat[6 + k]};
+        seen[k] = project_point(end, view, projection, origin, size, ends[k], unused)
+                  && std::sqrt(ImLengthSqr(ends[k] - center)) > 18 * content_scale_;
+    }
+
+    // The handle under the mouse: that of an axis (0 to 2), or the one in the center, for all of them (3)
+    const ImGuiIO& io = ImGui::GetIO();
+    constexpr int CENTER = 3;
+    int hovered = -1;
+    if (!scaling_ && ImGui::GetCurrentContext()->HoveredWindow == nullptr && ImGui::IsMousePosValid()
+        && ImRect(origin, origin + size).Contains(io.MousePos))
+    {
+        float nearest = 10 * content_scale_;
+        for (int k = 0; k < 3; k++)
+            if (seen[k])
+                if (const float d = std::sqrt(ImLengthSqr(ImLineClosestPoint(center, ends[k], io.MousePos) - io.MousePos)); d < nearest)
+                    nearest = d, hovered = k;
+        if (ImLengthSqr(io.MousePos - center) < std::pow(12 * content_scale_, 2))
+            hovered = CENTER;
+        if (hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            scaling_ = true;
+            scaled_name_ = name;
+            scale_handle_ = hovered;
+            scale_mouse_[0] = io.MousePos.x, scale_mouse_[1] = io.MousePos.y;
+            // From the center to the end of the handle. To the right and up, for the one in the center
+            const ImVec2 drag = hovered == CENTER ? ImVec2(70, -70) * content_scale_ : ends[hovered] - center;
+            scale_drag_[0] = drag.x, scale_drag_[1] = drag.y;
+            if (is_site)
+                mju_copy3(scaled_site_size_, m->site_size + 3 * i);
+        }
+    }
+    mjtNum factors[3] = {1, 1, 1};
+    if (scaling_)
+    {
+        hovered = scale_handle_;
+        const ImVec2 moved = io.MousePos - ImVec2(scale_mouse_[0], scale_mouse_[1]), drag(scale_drag_[0], scale_drag_[1]);
+        const double factor = std::clamp(1.0 + (moved.x * drag.x + moved.y * drag.y) / ImLengthSqr(drag), 0.05, 100.0);
+        for (int k = 0; k < 3; k++)
+            if (hovered == CENTER || hovered == k)
+                factors[k] = factor;
+        ties.fit(factors);
+    }
+    gizmo_hovered_ = hovered >= 0;
+    if (gizmo_hovered_)
+        ImGui::SetNextFrameWantCaptureMouse(true);
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImU32 highlight = ImGui::GetColorU32(color(SELECTION));
+    for (int k = 0; k < 3; k++)
+    {
+        if (!seen[k])
+            continue;
+        const ImU32 col = hovered == k || hovered == CENTER ? highlight : AXIS_COLORS[k];
+        const ImVec2 end = center + (ends[k] - center) * static_cast<float>(std::min(factors[k], 4.0)), half = ImVec2(5, 5) * content_scale_;
+        draw->AddLine(center, end, col, 3.0f * content_scale_);
+        draw->AddRectFilled(end - half, end + half, col);
+    }
+    if (hovered == CENTER)
+        draw->AddCircleFilled(center, 12 * content_scale_, ImGui::GetColorU32(color(SELECTION, 0.35f)));
+
+    if (!scaling_)
+        return;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    {
+        scaling_ = false;  // _finish_object_edit() asks for the change
+        return;
+    }
+    if (is_site)
+    {
+        site_.new_shape = true;
+        site_.type = mjOBJ_SITE;
+        site_.id = i;
+        site_.shape = m->site_type[i];
+        mju_copy3(site_.size, scaled_site_size_);
+        scale_size(site_.shape, factors, site_.size);
+        for (mjtNum& half : site_.size)
+            half = std::max(half, 1e-4);
+        std::copy(m->site_rgba + 4 * i, m->site_rgba + 4 * i + 4, site_.rgba);
+        return;
+    }
+    draft_ = ObjectDraft();
+    draft_.edit.action = SceneEdit::Action::SCALE;
+    draft_.edit.type = mjOBJ_BODY;
+    draft_.edit.name = name;
+    std::copy(factors, factors + 3, draft_.edit.size);
+    draft_.changed = true;
 }
 
 /**

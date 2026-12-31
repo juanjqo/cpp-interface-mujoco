@@ -13,7 +13,7 @@ sim.load_model(scene.build());
 The GUI surrounds the 3D view with docked panels: **Scene** (the tree of the model, with a search box: each joint is
 between the body that it moves and the parent of that body, and the sites, cameras, lights and sensors are on their
 bodies; **Show** chooses what is listed, also the geometries; select a body there or by clicking it in the 3D view, and
-it is highlighted with its children, in a yellow box, and a mark shows its origin: an orange point in a white ring, with a circle of red and white dashes if
+it is highlighted with its children, in a yellow box (also a site), and a mark shows its origin: an orange point in a white ring, with a circle of red and white dashes if
 the physics moves it; Escape clears the selection), **Properties** (the pose of the selected body:
 position and rotation; its mass; follow it with the camera; or the data of the selected joint, site, camera, light or
 sensor, e.g., the pose of a site in the world and in its body), **Joints** (positions
@@ -109,13 +109,18 @@ balance, or lift an object into a gripper); while it does not run, free and kine
 once. The force is only applied while dragging.
 
 The **gizmo**, as in Omniverse, moves (W) and rotates (E) the selected body with handles, in the world or body axes
-(with the **Tools** bar; Q hides it). It moves free bodies (objects, floating bases),
+(with the **Tools** bar, whose button with three axes chooses between them; Q hides it). It moves free bodies (objects, floating bases),
 kinematic bodies, and fixed bodies attached to the world, such as the base of a fixed robot, which moves the whole
 robot, and sites, cameras and lights; bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
 simulation runs (free bodies are released with zero velocity). Fixed bodies, sites, cameras and lights keep their new pose, also in `edit_scene()`;
 `reset_simulation()` puts free and kinematic bodies back, unless they were moved before the simulation started (at time
 0): then they start where they were placed. The **navigation gizmo**, in the top-right corner, shows the
 axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or drag the gizmo to turn the camera.
+
+With **Scale** (R), the gizmo makes the selected object or site larger or smaller: drag a handle to change it along one of its own
+axes, or the one in the center to change all of them. The axes that its shape needs to keep equal change together, e.g., those of the radius of a cylinder.
+The origin of the object stays where it is, and its density too, so the mass changes as its volume. The yellow box shows the new size of an object with meshes until
+the mouse is released. It has no handles for the robots, the floors and the environments. It is `scale()` of the scene builder, and it can be undone.
 
 The **View modes** bar, beside it (below it, if the 3D view is narrow), chooses how the scene is drawn: **wireframe**,
 **normal**, **dynamic** (how each body moves, the centers of mass and the support polygons), **collision** (only what can collide) and
@@ -134,7 +139,7 @@ Scene panel: it stays where it is in the world. The program reads its pose with 
 
 The menu also adds **objects with physics**: a box, a sphere, a cylinder or a capsule. In the Properties panel, change their
 name, shape, size, color, mass and friction, whether they collide, and their type: free, fixed or kinematic (it moves and
-pushes the others, but nothing moves it). The mass stays the same when the size changes.
+pushes the others, but nothing moves it). The mass stays the same when the size changes there, and not with the [Scale tool](#moving-bodies-with-the-mouse).
 
 **Material**, below them, is what the object looks made of: metal, gold, paint, plastic, rubber or crystal, or your own values of
 **Metallic** and **Roughness**. It keeps its color, except with **Gold**. It is only seen in the

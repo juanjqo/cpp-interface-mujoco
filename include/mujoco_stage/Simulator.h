@@ -292,7 +292,7 @@ public:
     };
 
     /**
-     * @brief The panels of the GUI, and its gizmo to turn the view (see set_panel_visible()).
+     * @brief The panels of the GUI, its bars, and its gizmo to turn the view (see set_panel_visible()).
      */
     enum class PANEL
     {
@@ -310,7 +310,11 @@ public:
         PHYSICS,  ///< the integrator and the timestep of the model. Only an editor has it (see set_editor_enabled())
         ASSISTANT,  ///< Cappy, a capybara over the 3D view that gives tips and explains errors. Only an editor shows it at first
         LAYERS,  ///< the layers of set_layer(), to show and hide them. It is not shown at first
-        PLUGINS  ///< the settings of the plugins. It is only there while a plugin has some
+        PLUGINS,  ///< the settings of the plugins. It is only there while a plugin has some
+        TOOLS,  ///< the bar on the left of the 3D view, to select, move, rotate, scale and measure the objects
+        VIEW_MODES,  ///< the bar above the 3D view, to choose how it is drawn (see set_view_mode())
+        MENU_BAR,  ///< the menus, and the buttons that start and stop the simulation, etc. The window has no control to show it again
+        STATUS_BAR  ///< the time, the speed, etc., below the panels
     };
 
     /**

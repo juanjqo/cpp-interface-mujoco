@@ -5361,6 +5361,18 @@ public:
                 entry.object = values;
             break;
         }
+        case Action::SCALE:
+        {
+            entry.label = "scale " + name;
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                entry.state = _named_state(m_, d_);
+            }
+            _edit_scene([&](SceneBuilder& scene) {
+                scene.scale(name, Vector3d(edit.size[0], edit.size[1], edit.size[2]), ELEMENT::BODY);
+            }, &previous);
+            break;
+        }
         case Action::SET_MATERIAL:
         case Action::SET_TEXTURE:
         {
@@ -14761,13 +14773,16 @@ void Simulator::set_file_history(const std::string& file)
 }
 
 /**
- * @brief Show or hide a panel of the GUI, or its navigation gizmo, as its View menu
+ * @brief Show or hide a panel or a bar of the GUI, or its navigation gizmo, as its View menu
  * @param panel See PANEL.
  * @param flag true to show it.
  *
  * Call it after load_model(), which opens the window. Without the GUI (see is_gui_enabled()) it has no effect, and PANEL::PHYSICS is
  * only shown in an editor (see set_editor_enabled()). An editor remembers whether PANEL::ASSISTANT is shown, also in the next programs
  * with the same file of set_file_history().
+ *
+ * Without PANEL::MENU_BAR, only the program can show it again, with this function or reset_panels(). The keys still work, e.g., Space.
+ * To hide everything at once, see set_gui_enabled().
  * @throws std::runtime_error If no model is loaded
  */
 void Simulator::set_panel_visible(const PANEL& panel, const bool& flag)

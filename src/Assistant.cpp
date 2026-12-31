@@ -43,7 +43,7 @@ const std::vector<SituationTip>& situation_tips()
          [](const Situation& s) { return s.bodies > 0 && !s.moves_camera; }, 2},
         {{"play", "Press Space to start the simulation, and see what your objects do. Backspace takes them back to the start.", CAPPY::TIPS},
          [](const Situation& s) { return !s.running && !s.replaying && s.added > 0 && s.simulation_time == 0; }, 8},
-        {{"tools", "Press W to move the selected object, E to rotate it, and F to look at it closely.", CAPPY::TIPS},
+        {{"tools", "Press W to move the selected object, E to rotate it, R to scale it, and F to look at it closely.", CAPPY::TIPS},
          [](const Situation& s) { return !s.running && !s.replaying && s.selected; }, 4},
         {{"perturb", "While the simulation runs, you can pull the selected object: hold Ctrl and drag it with the right button. "
                      "The left button turns it.", CAPPY::NEWTON},
