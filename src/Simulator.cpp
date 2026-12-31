@@ -1592,23 +1592,29 @@ public:
         //// bodyframe axis width and length
         m_->vis.scale.framewidth = 0.05;
         m_->vis.scale.framelength = 1;
-        // What is drawn on the scene (frames, joints, centers of mass, contacts...) has the size of the robots, unless the
-        // model sets it (<statistic meansize>)
-        if (const double size = _mean_size_of_robots(m_); size > 0 && std::isnan(spec_->stat.meansize))
-            m_->stat.meansize = size;
+        // What is drawn on the scene (frames, joints, centers of mass, contacts...) has the size of the robots or, without them, of
+        // the objects, unless the model sets it (<statistic meansize>). If nothing moves, e.g., in a room, it is not larger than
+        // that of a scene without bodies
+        constexpr double LARGEST_FIXED = 0.2;  // m
+        if (std::isnan(spec_->stat.meansize))
+        {
+            const double size = _mean_size_of_moving_bodies(m_);
+            m_->stat.meansize = size > 0 ? size : std::min<double>(m_->stat.meansize, LARGEST_FIXED);
+        }
     }
 
     /**
-     * @brief _mean_size_of_robots returns the mean size of the bodies of the robots (the kinematic trees with hinge, slide or
-     *        ball joints), or 0 if there are none. The size of a body is computed as MuJoCo does for stat.meansize, which is the
-     *        mean of all the bodies: a room around a small robot makes it much larger than the robot.
+     * @brief _mean_size_of_moving_bodies returns the mean size of the bodies of the robots (the kinematic trees with hinge, slide or
+     *        ball joints) or, if there are none, of the free objects. It is 0 if nothing moves. The size of a body is computed as
+     *        MuJoCo does for stat.meansize, which is the mean of all the bodies: a room around a small robot makes it much larger than
+     *        the robot. An environment does not count, even if it has doors.
      */
-    static double _mean_size_of_robots(const mjModel* m)
+    static double _mean_size_of_moving_bodies(const mjModel* m)
     {
-        std::vector<bool> is_robot(m->nbody, false);  // by the root of the tree
+        std::vector<bool> is_robot(m->nbody, false), is_free(m->nbody, false);  // by the root of the tree
         for (int j = 0; j < m->njnt; j++)
-            if (m->jnt_type[j] != mjJNT_FREE)
-                is_robot[m->body_rootid[m->jnt_bodyid[j]]] = true;
+            (m->jnt_type[j] != mjJNT_FREE ? is_robot : is_free)[m->body_rootid[m->jnt_bodyid[j]]] = true;
+        const std::set<int> environments = find_environments(m);
 
         // The distances from the center of mass of each body to its joints, to those of its children, and to the far side of
         // its geoms, in the frame of the body
@@ -1631,15 +1637,20 @@ public:
             if (m->geom_rbound[g] > 0)
                 reach(m->geom_bodyid[g], m->geom_pos + 3 * g, m->geom_rbound[g]);
 
-        double sum = 0;
-        int count = 0;
-        for (int b = 1; b < m->nbody; b++)
-            if (is_robot[m->body_rootid[b]])
-            {
-                sum += sizes[b];
-                count++;
-            }
-        return count > 0 ? sum / count : 0;
+        for (const std::vector<bool>& is_chosen : {is_robot, is_free})
+        {
+            double sum = 0;
+            int count = 0;
+            for (int b = 1; b < m->nbody; b++)
+                if (is_chosen[m->body_rootid[b]] && !environments.count(b))
+                {
+                    sum += sizes[b];
+                    count++;
+                }
+            if (count > 0)
+                return sum / count;
+        }
+        return 0;
     }
 
     /**

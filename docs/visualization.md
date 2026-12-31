@@ -133,7 +133,7 @@ writes or in the images of the cameras of the model, and nothing collides with t
 add a real one with `add_floor()` (see [Scene builder](scene_builder.md)).
 
 They have the mean size of the links of the robots, as the joints, the centers of mass and the contacts that are drawn, also in
-a large room. [`<statistic meansize="0.05"/>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#statistic-meansize) in the model sets another size, in meters.
+a large room. Without robots, it is that of the free objects, and if nothing moves, it is at most 20 cm. [`<statistic meansize="0.05"/>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#statistic-meansize) in the model sets another size, in meters.
 
 ## Reference frames
 

@@ -9,6 +9,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 #pragma once
 #include <array>
+#include <set>
 #include <vector>
 #include "BodyLayers.h"
 #include "mujoco/mujoco.h"
@@ -36,6 +37,9 @@ struct FitTarget
     mjtNum center[3] = {0, 0, 0};
     double interior = 0;  ///< not 0: it is an environment, which is seen from the inside, at this distance from its center
 };
+
+/// The bodies that are an environment (the light of each one is an image), without what they carry
+std::set<int> find_environments(const mjModel* m);
 
 /// Whether the scene has an environment, e.g., a laboratory, with walls around the rest
 bool has_environment(const mjModel* m);

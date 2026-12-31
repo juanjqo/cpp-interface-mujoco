@@ -10372,6 +10372,23 @@ static void size_of_the_frames_in_window()
     // The model can have another size
     mi.load_model(arm("small.xml", R"(meansize="0.01")"));
     CHECK(view() != alone);
+    // Without robots, that of the free objects. If nothing moves, at most that of a scene without bodies. The wall is behind the camera
+    auto room = [&](const std::string& name, const std::string& body, const std::string& size) {
+        std::ofstream(folder / name) << "<mujoco><statistic extent=\"1\" " << size << R"(/><worldbody>
+            <site name="imu" pos="0 0 0.1" size="0.001"/>
+            <body name="wall" pos="0 -9 0"><geom type="box" size="5 0.1 5"/></body>)" << body << "</worldbody></mujoco>";
+        return (folder / name).string();
+    };
+    const std::string ball = R"(<body pos="0 0 0.1"><freejoint/><geom size="0.03"/></body>)";
+    for (const auto& [body, size] : {std::make_pair(std::string(), "0.2"), std::make_pair(ball, "0.03")})
+    {
+        mi.load_model(room("room.xml", body, ""));
+        const std::string automatic = view();
+        mi.load_model(room("sized.xml", body, "meansize=\"" + std::string(size) + "\""));
+        CHECK(view() == automatic);
+        mi.load_model(room("large.xml", body, "meansize=\"1\""));
+        CHECK(view() != automatic);
+    }
     std::filesystem::remove_all(folder);
 }
 

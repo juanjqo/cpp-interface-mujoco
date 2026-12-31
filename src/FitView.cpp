@@ -20,16 +20,6 @@ constexpr double CLEARANCE = 0.05;  // m, from the camera to the nearest point: 
 constexpr double WALL_GAP = 0.1;    // m, from the camera to a wall
 constexpr double MARK_SIZE = 0.15;  // m, around a camera or a light, which have no size
 
-/// The bodies whose light is an image
-std::set<int> find_environments(const mjModel* m)
-{
-    std::set<int> environments;
-    for (int i = 0; i < m->nlight; i++)
-        if (m->light_type[i] == mjLIGHT_IMAGE && m->light_bodyid[i] > 0)
-            environments.insert(m->light_bodyid[i]);
-    return environments;
-}
-
 bool hangs_from(const mjModel* m, int body, const int& ancestor)
 {
     while (body > ancestor)  // the id of a body is greater than that of its parent
@@ -114,6 +104,15 @@ ScenePoses::ScenePoses(const mjModel* m, const mjData* d)
       site_xmat(d->site_xmat, d->site_xmat + 9*m->nsite), cam_xpos(d->cam_xpos, d->cam_xpos + 3*m->ncam),
       light_xpos(d->light_xpos, d->light_xpos + 3*m->nlight), xpos(d->xpos, d->xpos + 3*m->nbody)
 {
+}
+
+std::set<int> find_environments(const mjModel* m)
+{
+    std::set<int> environments;
+    for (int i = 0; i < m->nlight; i++)
+        if (m->light_type[i] == mjLIGHT_IMAGE && m->light_bodyid[i] > 0)
+            environments.insert(m->light_bodyid[i]);
+    return environments;
 }
 
 bool has_environment(const mjModel* m) { return !find_environments(m).empty(); }
