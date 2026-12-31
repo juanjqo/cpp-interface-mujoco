@@ -2331,9 +2331,9 @@ void MujocoGui::_fit_view(const mjModel* m)
 
 void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
 {
-    // The tools of the gizmo, in the top-left corner of the 3D view. They are larger than the other buttons, if they fit in it
+    // The tools of the gizmo, in the top-left corner of the 3D view. They can be larger than the other buttons, if they fit in it
     const float margin = 6.0f * content_scale_;
-    const float size = std::clamp((view_rect[3] - view_rect[1] - 2 * margin) / (9.5f * ImGui::GetFrameHeight()), 1.0f, 1.35f);
+    const float size = std::clamp((view_rect[3] - view_rect[1] - 2 * margin) / (9.5f * ImGui::GetFrameHeight()), 1.0f, frame.large_tools ? 1.35f : 1.0f);
     ImGui::SetNextWindowPos(ImVec2(view_rect[0] + margin, view_rect[1] + margin));
     ImGui::SetNextWindowBgAlpha(0.85f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
@@ -4467,6 +4467,8 @@ void MujocoGui::_menu_bar(const Frame& frame)
                                                   std::tuple(Simulator::PANEL::STATUS_BAR, "Status bar", show_status_bar_)})
             if (ImGui::MenuItem(label, nullptr, shown))
                 _call([panel = panel, flag = !shown](Simulator& sim) { sim.set_panel_visible(panel, flag); });
+        if (ImGui::MenuItem("Large tools", nullptr, frame.large_tools, show_tools_))
+            _call([flag = !frame.large_tools](Simulator& sim) { sim.set_large_tools_enabled(flag); });
         if (ImGui::MenuItem("Cappy, the assistant", nullptr, show_assistant_))
             _call([flag = !show_assistant_](Simulator& sim) { sim.set_panel_visible(Simulator::PANEL::ASSISTANT, flag); });
         ImGui::Separator();

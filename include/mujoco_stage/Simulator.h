@@ -658,6 +658,8 @@ public:
     void set_panel_visible(const PANEL& panel, const bool& flag);
     bool is_panel_visible(const PANEL& panel) const;
     void reset_panels();  // to their places
+    void set_large_tools_enabled(const bool& flag);  // the buttons of PANEL::TOOLS. By default, only in an editor
+    bool is_large_tools_enabled() const;
     // What Cappy says (see PANEL::ASSISTANT)
     void show_assistant_message(const std::string& text, const MESSAGE& type = MESSAGE::INFO);  // of the program, from any thread
     void show_assistant_message(const std::string& text, const MESSAGE& type, const CAPPY& cappy);

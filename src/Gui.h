@@ -236,6 +236,7 @@ public:
         bool cameras_view;
         bool lights_view;
         bool sensors_view;
+        bool large_tools;  // those of the Tools bar
         Replay replay;
         bool filament;  // the images are rendered with Filament (set_image_renderer())
         const std::map<std::string, Simulator::RENDERER>& camera_renderers;  // of the cameras with another one

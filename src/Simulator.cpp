@@ -882,6 +882,7 @@ public:
         operator bool() const { return shown; }
     };
     EditorOption preview_view_, world_axes_, cameras_view_, lights_view_, sensors_view_;
+    EditorOption large_tools_;  // see set_large_tools_enabled()
     EditorOption* _editor_option(const VIEW_OPTION& option)
     {
         switch (option)
@@ -3069,7 +3070,7 @@ public:
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
-                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_,
+                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, large_tools_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT, camera_renderers_,
                                              thumbnails_.get()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
@@ -14621,7 +14622,7 @@ bool Simulator::is_gui_enabled() const
  * should_close_window(). A program that controls a robot can save its scene with File > Save, or with save_model(),
  * without it.
  *
- * An editor also shows the Library panel at first, and has the Physics panel (see PANEL).
+ * An editor also shows the Library panel at first, has the Physics panel (see PANEL), and its tools are large (see set_large_tools_enabled()).
  */
 void Simulator::set_editor_enabled(const bool& flag)
 {
@@ -14630,13 +14631,35 @@ void Simulator::set_editor_enabled(const bool& flag)
     impl_->editor_enabled_ = flag;
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     for (Impl::EditorOption* option : {&impl_->preview_view_, &impl_->world_axes_, &impl_->cameras_view_, &impl_->lights_view_,
-                                       &impl_->sensors_view_})
+                                       &impl_->sensors_view_, &impl_->large_tools_})
         if (!option->chosen)
             option->shown = flag;
     if (!impl_->frames_chosen_)
         impl_->opt_.frame = flag ? mjFRAME_NONE : mjFRAME_SITE;  // the selected site has them anyway
     if (impl_->gui_)
         impl_->gui_->set_editor(flag);
+}
+
+/**
+ * @brief Make the buttons of the Tools bar of the 3D view large, or as those of the other bars
+ * @param flag true for the large ones. By default, they are large only in an editor (see set_editor_enabled()). What this function chooses
+ *        stays, also if it is called before load_model().
+ *
+ * If the 3D view is too low for them, they are smaller anyway. set_panel_visible() hides the bar, with PANEL::TOOLS.
+ */
+void Simulator::set_large_tools_enabled(const bool& flag)
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->large_tools_ = {flag, true};
+}
+
+/**
+ * @brief Whether the buttons of the Tools bar are large (see set_large_tools_enabled())
+ */
+bool Simulator::is_large_tools_enabled() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->large_tools_;
 }
 
 /**

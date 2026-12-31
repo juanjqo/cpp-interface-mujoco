@@ -6833,6 +6833,17 @@ static void gui_api()
         mi.set_editor_enabled(true);
         CHECK(!mi.get_view_option(option));
     }
+    // The tools are large in an editor, unless the program chooses
+    mi.set_editor_enabled(false);
+    CHECK(!mi.is_large_tools_enabled());
+    mi.set_editor_enabled(true);
+    CHECK(mi.is_large_tools_enabled());
+    mi.set_large_tools_enabled(false);
+    mi.set_editor_enabled(true);
+    CHECK(!mi.is_large_tools_enabled());
+    mi.set_large_tools_enabled(true);
+    mi.set_editor_enabled(false);
+    CHECK(mi.is_large_tools_enabled());
     // The axes of the sites are drawn in a program, and not in an editor, which keeps what is chosen with other models
     using FRAMES = Simulator::VIEW_FRAMES;
     {
