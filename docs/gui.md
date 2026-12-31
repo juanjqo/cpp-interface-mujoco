@@ -128,7 +128,7 @@ force pulls the body towards the mouse, so the robot and its controller respond 
 balance, or lift an object into a gripper); while it does not run, free and kinematic bodies are moved to the mouse at
 once. The force is only applied while dragging.
 
-The **gizmo**, as in Omniverse, moves (W) and rotates (E) the selected body with handles, in the world or body axes
+The **gizmo** moves (W) and rotates (R) the selected body with handles, in the world or body axes
 (with the **Tools** bar, whose button with three axes chooses between them; Q hides it). It moves free bodies (objects, floating bases),
 kinematic bodies, and fixed bodies attached to the world, such as the base of a fixed robot, which moves the whole
 robot, and sites, cameras and lights; bodies moved by their joints have none. A dragged body is held at the gizmo, also while the

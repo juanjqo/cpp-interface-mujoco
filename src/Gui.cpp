@@ -2366,7 +2366,7 @@ void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
             _choose_tool(Tool::SELECT);
         if (icon_button("##move", Icon::MOVE, "Move (W)", true, tool_ == Tool::MOVE, size))
             _choose_tool(Tool::MOVE);
-        if (icon_button("##rotate", Icon::ROTATE, "Rotate (E)", true, tool_ == Tool::ROTATE, size))
+        if (icon_button("##rotate", Icon::ROTATE, "Rotate (R)", true, tool_ == Tool::ROTATE, size))
             _choose_tool(Tool::ROTATE);
         if (icon_button("##axes", gizmo_local_ ? Icon::LOCAL_AXES : Icon::WORLD_AXES,
                         gizmo_local_ ? "Local axes: Move and Rotate follow those of the object.\nClick to use those of the world"
@@ -2711,14 +2711,14 @@ void MujocoGui::_shortcuts(const Frame& frame)
             _request_capture(frame.recording ? CaptureRequest::Action::STOP_RECORDING
                                              : CaptureRequest::Action::RECORD_MP4);
     }
-    // Tools of the gizmo, as in Omniverse, and S as in Blender
+    // Tools of the gizmo: Q and W as in Omniverse, R and S as in Blender
     if (!ImGui::GetIO().KeyCtrl)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_Q, false))
             _choose_tool(Tool::SELECT);
         if (ImGui::IsKeyPressed(ImGuiKey_W, false))
             _choose_tool(Tool::MOVE);
-        if (ImGui::IsKeyPressed(ImGuiKey_E, false))
+        if (ImGui::IsKeyPressed(ImGuiKey_R, false))
             _choose_tool(Tool::ROTATE);
         if (ImGui::IsKeyPressed(ImGuiKey_S, false))
             _choose_tool(Tool::SCALE);
@@ -5847,9 +5847,9 @@ void MujocoGui::_properties_panel(const Frame& frame)
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
                 switch (movable(m, b))
                 {
-                case Movable::FREE:      ImGui::TextWrapped("Gizmo (W, E): places the body."); break;
-                case Movable::KINEMATIC: ImGui::TextWrapped("Gizmo (W, E): moves the kinematic body."); break;
-                case Movable::FIXED:     ImGui::TextWrapped("Gizmo (W, E): moves the body and its children."); break;
+                case Movable::FREE:      ImGui::TextWrapped("Gizmo (W, R): places the body."); break;
+                case Movable::KINEMATIC: ImGui::TextWrapped("Gizmo (W, R): moves the kinematic body."); break;
+                case Movable::FIXED:     ImGui::TextWrapped("Gizmo (W, R): moves the body and its children."); break;
                 case Movable::NONE:      ImGui::TextWrapped("Moved by its joints: no gizmo."); break;
                 }
                 if (movable(m, b) != Movable::NONE)
