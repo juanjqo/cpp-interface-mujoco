@@ -112,6 +112,9 @@ const ImU32 AXIS_COLORS[4] = {IM_COL32(200, 70, 70, 255),    // x: red
                               IM_COL32(95, 165, 60, 255),    // y: green
                               IM_COL32(65, 120, 205, 255),   // z: blue
                               IM_COL32(130, 130, 140, 255)}; // w (quaternions)
+// Of the icons of the tools: those of the axes, brighter, and that of the ruler. What is selected has the color SELECTION
+const ImU32 TOOL_AXIS_COLORS[3] = {IM_COL32(232, 84, 84, 255), IM_COL32(98, 196, 98, 255), IM_COL32(92, 150, 245, 255)};
+const ImU32 TOOL_RULER = IM_COL32(64, 200, 170, 255);
 
 /**
  * @brief glfw_to_imgui_key translates a GLFW key code (the keys that the GUI uses).
@@ -469,7 +472,7 @@ void draw_star(const ImVec2& center, const float& radius, const ImU32& col, cons
 }
 
 // From corner to corner, with its marks
-void draw_ruler(ImDrawList* draw, const ImVec2& c, const float& r, const ImU32& col)
+void draw_ruler(ImDrawList* draw, const ImVec2& c, const float& r, const ImU32& col, const ImU32& marks)
 {
     const float t = std::max(1.0f, 0.18f * r);
     const ImVec2 along = ImVec2(0.7071f, -0.7071f) * r, side = ImVec2(0.7071f, 0.7071f) * r;
@@ -477,16 +480,17 @@ void draw_ruler(ImDrawList* draw, const ImVec2& c, const float& r, const ImU32& 
                                c + 1.2f * along + 0.45f * side, c - 1.2f * along + 0.45f * side};
     draw->AddPolyline(corners, 4, col, t, ImDrawFlags_Closed);
     for (const float& mark : {-0.6f, 0.0f, 0.6f})
-        draw->AddLine(c + mark * along - 0.45f * side, c + mark * along + (mark == 0 ? 0.1f : -0.1f) * side, col, t);
+        draw->AddLine(c + mark * along - 0.45f * side, c + mark * along + (mark == 0 ? 0.1f : -0.1f) * side, marks, t);
 }
 
 /**
  * @brief icon_button draws a button with a vector icon (the font has no icons).
+ * @param size Of its height, with respect to that of the other widgets.
  */
 bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bool& enabled = true,
-                 const bool& selected = false)
+                 const bool& selected = false, const float& size = 1)
 {
-    const float h = ImGui::GetFrameHeight();
+    const float h = size * ImGui::GetFrameHeight();
     ImGui::BeginDisabled(!enabled);
     const bool pressed = ImGui::InvisibleButton(id, ImVec2(ICON_BUTTON_WIDTH * h, h));
     const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
@@ -502,6 +506,8 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
                                                                            : ImGuiCol_ButtonHovered),
                             ImGui::GetStyle().FrameRounding);
     const ImU32 col = ImGui::GetColorU32(enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled);
+    const ImU32 yellow = enabled ? ImGui::GetColorU32(color(SELECTION)) : col;
+    const ImU32 red = enabled ? TOOL_AXIS_COLORS[0] : col, green = enabled ? TOOL_AXIS_COLORS[1] : col, blue = enabled ? TOOL_AXIS_COLORS[2] : col;
     const ImVec2 c = (a + b) * 0.5f;
     const float r = h * 0.26f;
     switch (icon)
@@ -545,25 +551,33 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
             draw->AddPolyline(points, 5, col, std::max(1.5f, 0.22f * r), ImDrawFlags_Closed);
         break;
     }
-    case Icon::SELECT:  // a mouse pointer
+    case Icon::SELECT:  // a mouse pointer in a dashed frame
     {
-        const ImVec2 points[7] = {c + ImVec2(-0.65f * r, -1.05f * r), c + ImVec2(-0.65f * r, 0.75f * r),
-                                  c + ImVec2(-0.2f * r, 0.3f * r),   c + ImVec2(0.15f * r, 1.05f * r),
-                                  c + ImVec2(0.45f * r, 0.9f * r),   c + ImVec2(0.1f * r, 0.15f * r),
-                                  c + ImVec2(0.75f * r, 0.15f * r)};
+        ImVec2 points[7] = {ImVec2(0.75f, 0.15f), ImVec2(0.1f, 0.15f),   ImVec2(0.45f, 0.9f),   ImVec2(0.15f, 1.05f),
+                            ImVec2(-0.2f, 0.3f),  ImVec2(-0.65f, 0.75f), ImVec2(-0.65f, -1.05f)};  // clockwise, or it is not filled well
+        for (ImVec2& point : points)
+            point = c + (point * 0.75f + ImVec2(0.08f, 0)) * r;
         draw->AddConcavePolyFilled(points, 7, col);
+        const float t = std::max(1.0f, 0.17f * r), side = 1.25f * r;
+        for (const auto& [from, to] : {std::pair(-1.0f, -0.6f), std::pair(-0.2f, 0.2f), std::pair(0.6f, 1.0f)})
+            for (const float border : {-side, side})
+            {
+                draw->AddLine(c + ImVec2(from * side, border), c + ImVec2(to * side, border), yellow, t);
+                draw->AddLine(c + ImVec2(border, from * side), c + ImVec2(border, to * side), yellow, t);
+            }
         break;
     }
-    case Icon::MOVE:  // four arrows
+    case Icon::MOVE:  // four arrows, along two axes
     {
         const float t = std::max(1.5f, 0.22f * r);
-        draw->AddLine(c + ImVec2(-0.75f * r, 0), c + ImVec2(0.75f * r, 0), col, t);
-        draw->AddLine(c + ImVec2(0, -0.75f * r), c + ImVec2(0, 0.75f * r), col, t);
-        const float l = 1.1f * r, w = 0.38f * r, s = 0.62f * r;
-        draw->AddTriangleFilled(c + ImVec2(l, 0), c + ImVec2(s, -w), c + ImVec2(s, w), col);
-        draw->AddTriangleFilled(c + ImVec2(-l, 0), c + ImVec2(-s, w), c + ImVec2(-s, -w), col);
-        draw->AddTriangleFilled(c + ImVec2(0, -l), c + ImVec2(w, -s), c + ImVec2(-w, -s), col);
-        draw->AddTriangleFilled(c + ImVec2(0, l), c + ImVec2(-w, s), c + ImVec2(w, s), col);
+        draw->AddLine(c + ImVec2(-0.75f * r, 0), c + ImVec2(0.75f * r, 0), red, t);
+        draw->AddLine(c + ImVec2(0, -0.75f * r), c + ImVec2(0, 0.75f * r), green, t);
+        const float l = 1.15f * r, w = 0.38f * r, s = 0.62f * r;
+        draw->AddTriangleFilled(c + ImVec2(l, 0), c + ImVec2(s, -w), c + ImVec2(s, w), red);
+        draw->AddTriangleFilled(c + ImVec2(-l, 0), c + ImVec2(-s, w), c + ImVec2(-s, -w), red);
+        draw->AddTriangleFilled(c + ImVec2(0, -l), c + ImVec2(w, -s), c + ImVec2(-w, -s), green);
+        draw->AddTriangleFilled(c + ImVec2(0, l), c + ImVec2(-w, s), c + ImVec2(w, s), green);
+        draw->AddCircleFilled(c, 0.22f * r, col);
         break;
     }
     case Icon::SCREENSHOT:  // a photo camera
@@ -586,11 +600,11 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
     case Icon::ROTATE:  // an orbit with an arrow
     {
         const float t = std::max(1.5f, 0.22f * r);
-        draw->AddEllipse(c, ImVec2(1.0f * r, 0.5f * r), col, 0.0f, 24, t);
+        draw->AddEllipse(c, ImVec2(1.2f * r, 0.65f * r), blue, 0.0f, 32, t);
         draw->AddCircleFilled(c, 0.22f * r, col);
-        const ImVec2 tip = c + ImVec2(0.15f * r, 0.5f * r);
+        const ImVec2 tip = c + ImVec2(0.2f * r, 0.65f * r);
         draw->AddTriangleFilled(tip + ImVec2(0.35f * r, 0), tip + ImVec2(-0.15f * r, -0.32f * r),
-                                tip + ImVec2(-0.15f * r, 0.32f * r), col);
+                                tip + ImVec2(-0.15f * r, 0.32f * r), blue);
         break;
     }
     case Icon::SCALE:  // a small box that becomes a large one
@@ -599,8 +613,8 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         draw->AddRect(c + ImVec2(-r, -r), c + ImVec2(r, r), col, 0.0f, t, 0);
         draw->AddRectFilled(c + ImVec2(-r, 0.05f * r), c + ImVec2(-0.05f * r, r), col);
         const ImVec2 tip = c + ImVec2(0.6f * r, -0.6f * r);
-        draw->AddLine(c + ImVec2(0.1f * r, -0.1f * r), tip, col, t);
-        draw->AddTriangleFilled(tip, tip + ImVec2(-0.65f * r, 0), tip + ImVec2(0, 0.65f * r), col);
+        draw->AddLine(c + ImVec2(0.1f * r, -0.1f * r), tip, yellow, t);
+        draw->AddTriangleFilled(tip, tip + ImVec2(-0.65f * r, 0), tip + ImVec2(0, 0.65f * r), yellow);
         break;
     }
     case Icon::WORLD_AXES:  // three axes, and a small W
@@ -609,12 +623,11 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         const bool is_local = icon == Icon::LOCAL_AXES;
         const float t = std::max(1.5f, 0.18f * r), l = 1.35f * r;
         const ImVec2 origin = c + ImVec2(-0.45f * r, is_local ? 0.0f : 0.25f * r);
-        const ImVec2 directions[3] = {ImVec2(0, -1), ImVec2(0.87f, 0.5f), ImVec2(-0.87f, 0.5f)};
-        for (const ImVec2& d : directions)
+        for (const auto& [d, axis] : {std::pair(ImVec2(-0.87f, 0.5f), red), std::pair(ImVec2(0.87f, 0.5f), green), std::pair(ImVec2(0, -1), blue)})
         {
             const ImVec2 tip = origin + d * l, side(-d.y, d.x);
-            draw->AddLine(origin + d * (is_local ? 0.65f * r : 0.0f), tip - d * (0.3f * r), col, t);
-            draw->AddTriangleFilled(tip, tip - d * (0.5f * r) + side * (0.32f * r), tip - d * (0.5f * r) - side * (0.32f * r), col);
+            draw->AddLine(origin + d * (is_local ? 0.65f * r : 0.0f), tip - d * (0.3f * r), axis, t);
+            draw->AddTriangleFilled(tip, tip - d * (0.5f * r) + side * (0.32f * r), tip - d * (0.5f * r) - side * (0.32f * r), axis);
         }
         if (is_local)
         {
@@ -623,10 +636,10 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
                 hexagon[k] = origin + ImVec2(std::sin(IM_PI * static_cast<float>(k) / 3), -std::cos(IM_PI * static_cast<float>(k) / 3)) * (0.7f * r);
             draw->AddConvexPolyFilled(hexagon, 6, col);
         }
-        const float font_size = 0.7f * ImGui::GetFontSize();
+        const float font_size = 0.7f * size * ImGui::GetFontSize();
         const char* letter = is_local ? "L" : "W";
-        const ImVec2 size = ImGui::GetFont()->CalcTextSizeA(font_size, FLT_MAX, 0, letter);
-        draw->AddText(ImGui::GetFont(), font_size, ImVec2(b.x - size.x - 0.06f * h, a.y + 0.02f * h), col, letter);
+        const float width = ImGui::GetFont()->CalcTextSizeA(font_size, FLT_MAX, 0, letter).x;
+        draw->AddText(ImGui::GetFont(), font_size, ImVec2(b.x - width - 0.06f * h, a.y + 0.02f * h), col, letter);
         break;
     }
     case Icon::FIT:  // an object inside the corners of a frame
@@ -636,7 +649,7 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         {
             const ImVec2 line[3] = {c + corner + ImVec2(corner.x > 0 ? -l : l, 0), c + corner,
                                     c + corner + ImVec2(0, corner.y > 0 ? -l : l)};
-            draw->AddPolyline(line, 3, col, t);
+            draw->AddPolyline(line, 3, yellow, t);
         }
         draw->AddCircleFilled(c, 0.42f * r, col);
         break;
@@ -702,9 +715,9 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         const ImVec2 low = c + ImVec2(-1.2f * r, -0.62f * r), high = c + ImVec2(0.62f * r, 1.2f * r);  // its front face
         const ImVec2 depth(0.58f * r, -0.58f * r);
         const ImVec2 top_right(high.x, low.y);
-        draw->AddRect(low, high, col, 0.0f, 0, t);
+        draw->AddRect(low, high, col, 0.0f, t);
         const ImVec2 back[] = {low, low + depth, top_right + depth, high + depth, high};
-        draw->AddPolyline(back, 5, col, 0, t);
+        draw->AddPolyline(back, 5, col, t);
         draw->AddLine(top_right, top_right + depth, col, t);
         draw->AddCircleFilled((low + high) * 0.5f, 0.52f * r, col);
         break;
@@ -790,7 +803,7 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
         break;
     }
     case Icon::RULER:
-        draw_ruler(draw, c, r, col);
+        draw_ruler(draw, c, r, enabled ? TOOL_RULER : col, col);
         break;
     case Icon::CAMERA_VIEW:  // as in the Scene panel
         draw->AddRectFilled(c + ImVec2(-1.15f * r, -0.68f * r), c + ImVec2(0.4f * r, 0.68f * r), col, 0.22f * r);
@@ -2318,8 +2331,9 @@ void MujocoGui::_fit_view(const mjModel* m)
 
 void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
 {
-    // The tools of the gizmo, in the top-left corner of the 3D view
+    // The tools of the gizmo, in the top-left corner of the 3D view. They are larger than the other buttons, if they fit in it
     const float margin = 6.0f * content_scale_;
+    const float size = std::clamp((view_rect[3] - view_rect[1] - 2 * margin) / (9.5f * ImGui::GetFrameHeight()), 1.0f, 1.35f);
     ImGui::SetNextWindowPos(ImVec2(view_rect[0] + margin, view_rect[1] + margin));
     ImGui::SetNextWindowBgAlpha(0.85f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
@@ -2329,27 +2343,27 @@ void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0f * content_scale_);
     if (ImGui::Begin("##viewport_toolbar", nullptr, flags))
     {
-        if (icon_button("##select", Icon::SELECT, "Select (Q)", true, tool_ == Tool::SELECT))
+        if (icon_button("##select", Icon::SELECT, "Select (Q)", true, tool_ == Tool::SELECT, size))
             _choose_tool(Tool::SELECT);
-        if (icon_button("##move", Icon::MOVE, "Move (W)", true, tool_ == Tool::MOVE))
+        if (icon_button("##move", Icon::MOVE, "Move (W)", true, tool_ == Tool::MOVE, size))
             _choose_tool(Tool::MOVE);
-        if (icon_button("##rotate", Icon::ROTATE, "Rotate (E)", true, tool_ == Tool::ROTATE))
+        if (icon_button("##rotate", Icon::ROTATE, "Rotate (E)", true, tool_ == Tool::ROTATE, size))
             _choose_tool(Tool::ROTATE);
         if (icon_button("##axes", gizmo_local_ ? Icon::LOCAL_AXES : Icon::WORLD_AXES,
                         gizmo_local_ ? "Local axes: Move and Rotate follow those of the object.\nClick to use those of the world"
-                                     : "World axes: Move and Rotate follow those of the world.\nClick to use those of the object"))
+                                     : "World axes: Move and Rotate follow those of the world.\nClick to use those of the object", true, false, size))
             gizmo_local_ = !gizmo_local_;
         ImGui::Separator();
         if (icon_button("##scale", Icon::SCALE, "Scale (R)\nDrag an axis of an object or a site, or the center for all of them.\n"
-                        "Not the robots, the floors nor the environments", true, tool_ == Tool::SCALE))
+                        "Not the robots, the floors nor the environments", true, tool_ == Tool::SCALE, size))
             _choose_tool(Tool::SCALE);
         ImGui::Separator();
         if (icon_button("##measure", Icon::RULER, "Measure (M)\nClick two objects, to see the distance between them.\n"
-                        "The Scene panel has them, to change or delete them", true, tool_ == Tool::MEASURE))
+                        "The Scene panel has them, to change or delete them", true, tool_ == Tool::MEASURE, size))
             _choose_tool(Tool::MEASURE);
         ImGui::Separator();
         if (icon_button("##fit", Icon::FIT, _has_fit_target(frame.m) ? "Fit the selected object to the view (F)"
-                                                                     : "Fit the whole scene to the view (F)"))
+                                                                     : "Fit the whole scene to the view (F)", true, false, size))
             _fit_view(frame.m);
     }
     ImGui::End();
@@ -7653,8 +7667,8 @@ void MujocoGui::_measurement_nodes(const Frame& frame)
             ImGui::EndPopup();
         }
         const auto& c = measurement.rgba;
-        draw_ruler(ImGui::GetWindowDrawList(), corner + ImVec2(0.5f * icon, 0.5f * ImGui::GetTextLineHeight()), 0.42f * icon,
-                   ImGui::GetColorU32(ImVec4(c[0], c[1], c[2], measurement.distance ? 1.0f : 0.4f)));
+        const ImU32 ink = ImGui::GetColorU32(ImVec4(c[0], c[1], c[2], measurement.distance ? 1.0f : 0.4f));
+        draw_ruler(ImGui::GetWindowDrawList(), corner + ImVec2(0.5f * icon, 0.5f * ImGui::GetTextLineHeight()), 0.42f * icon, ink, ink);
         ImGui::SameLine(0, 0);
         ImGui::SetCursorScreenPos(corner + ImVec2(text, 0));
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(measurement.distance ? ImGuiCol_Text : ImGuiCol_TextDisabled));

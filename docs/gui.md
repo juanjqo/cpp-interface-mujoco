@@ -37,7 +37,7 @@ model, and the version and the author of the library (a click opens About), as f
 
 | Bar | Where | What it does |
 |---|---|---|
-| **Tools** | On the left | Selects, moves and rotates the objects, [measures](#measuring-distances) between them, and fits them to the view |
+| **Tools** | On the left | Selects, moves, rotates and scales the objects, [measures](#measuring-distances) between them, and fits them to the view |
 | **View modes** | Above | Chooses how the scene is drawn |
 | **Navigation** | On the right, below the navigation gizmo | Moves the view, and changes its projection or its camera |
 
