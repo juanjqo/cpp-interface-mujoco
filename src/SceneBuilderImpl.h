@@ -67,7 +67,7 @@ public:
     std::map<std::string, std::string> renamed_sites_;
     // The bodies that duplicate() added, by their name, and that of the original one before all the changes
     std::map<std::string, std::string> copied_bodies_;
-    // The same with the cameras and the lights, by their type: edit_scene() gives them their layers
+    // The same with the cameras, the lights and the sites (of the sensors), by their type: edit_scene() gives them their layers
     std::map<mjtObj, std::map<std::string, std::string>> renamed_elements_;
     std::map<mjtObj, std::map<std::string, std::string>> copied_elements_;
     void add_renamed_element(const mjtObj& type, const std::string& name, const std::string& new_name);

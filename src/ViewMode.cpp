@@ -119,7 +119,8 @@ ViewFlag view_flag(const Simulator::VIEW_OPTION& option)
     case VIEW_OPTION::PREVIEW_ENVIRONMENT:
     case VIEW_OPTION::WORLD_AXES:
     case VIEW_OPTION::CAMERAS:
-    case VIEW_OPTION::LIGHTS:              break;
+    case VIEW_OPTION::LIGHTS:
+    case VIEW_OPTION::SENSORS:             break;
     }
     return {};
 }

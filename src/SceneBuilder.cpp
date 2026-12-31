@@ -1097,6 +1097,7 @@ std::string SceneBuilder::Impl::duplicate(const mjtObj& type, const std::string&
             sensor->delay = old->delay;
             std::copy(old->interval, old->interval + 2, sensor->interval);
         }
+        add_copied_element(mjOBJ_SITE, name, copy_name);
         return copy_name;
     }
 
@@ -1203,7 +1204,7 @@ std::string SceneBuilder::Impl::duplicate(const mjtObj& type, const std::string&
                                                                    : renamed != renamed_bodies_.end() ? renamed->second
                                                                                                       : body;
     }
-    for (const mjtObj& t : {mjOBJ_CAMERA, mjOBJ_LIGHT})
+    for (const mjtObj& t : {mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_SITE})
         for (const std::string& n : names[t])
             if (!n.empty())
                 add_copied_element(t, n, n + suffix);
@@ -1555,6 +1556,7 @@ void SceneBuilder::Impl::rename_site(const std::string& name, const std::string&
     }
     const auto old = renamed_sites_.extract(name);
     renamed_sites_[new_name] = old ? old.mapped() : name;
+    add_renamed_element(mjOBJ_SITE, name, new_name);
 }
 
 mjsSite* SceneBuilder::Impl::add_sensor_site(const std::string& name, const DQ& pose,

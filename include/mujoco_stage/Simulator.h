@@ -139,6 +139,9 @@ public:
      * - CAMERAS: those of the model, as pyramids with the shape of what they see, and a triangle that points up. They are only drawn.
      * - LIGHTS: those of the model: a cone with the angle of a spotlight, a sun with a line towards where a directional light shines, or a
      *   circle with rays. They are only drawn too. A light that is an image around the scene is nowhere, so it is not drawn.
+     * - SENSORS: those on the sites of the model, by what they measure: an IMU is a chip; a force-torque sensor, a flange with an arrow; a
+     *   rangefinder, waves; a touch sensor, a target; and any other one, a crosshair. They are seen through the bodies, since most of them are inside
+     *   one. To turn it off hides their sites too, with their frames and rays.
      * - TRANSPARENT: the moving bodies are translucent.
      * - CONVEX_HULLS: the meshes that collide are drawn as their convex hulls.
      * - STATIC_BODIES: the bodies that are fixed to the world.
@@ -178,7 +181,8 @@ public:
         GROUND_PROJECTIONS,
         SUPPORT_POLYGONS,
         PREVIEW_ENVIRONMENT,
-        WORLD_AXES
+        WORLD_AXES,
+        SENSORS
     };
 
     /**
@@ -231,7 +235,7 @@ public:
     };
 
     /**
-     * @brief What can be in a layer (see set_layer()): the bodies, the cameras and the lights of the model, and the elements that are only drawn.
+     * @brief What can be in a layer (see set_layer()): the bodies, the cameras, the lights and the sensors of the model, and the elements that are only drawn.
      */
     enum class LAYER_ELEMENT
     {
@@ -244,7 +248,8 @@ public:
         POINT_CLOUD,
         BODY,        ///< an object or a robot: the body and what hangs from it
         CAMERA,      ///< of the model. Only its drawing is hidden (see VIEW_OPTION::CAMERAS): it has the same images
-        LIGHT        ///< of the model. Only its drawing is hidden (see VIEW_OPTION::LIGHTS): it shines the same
+        LIGHT,       ///< of the model. Only its drawing is hidden (see VIEW_OPTION::LIGHTS): it shines the same
+        SENSOR       ///< of the model: a site with sensors, by the name of the site. Only its drawing is hidden: it measures the same
     };
 
     /**

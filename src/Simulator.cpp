@@ -13,6 +13,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "SceneBuilderImpl.h"
 #include "BodyLayers.h"
 #include "LightWires.h"
+#include "SensorWires.h"
 #include "Cameras.h"
 #include "Capture.h"
 #include "Filament.h"
@@ -873,7 +874,7 @@ public:
         bool shown = false, chosen = false;
         operator bool() const { return shown; }
     };
-    EditorOption preview_view_, world_axes_, cameras_view_, lights_view_;
+    EditorOption preview_view_, world_axes_, cameras_view_, lights_view_, sensors_view_;
     EditorOption* _editor_option(const VIEW_OPTION& option)
     {
         switch (option)
@@ -882,12 +883,16 @@ public:
         case VIEW_OPTION::WORLD_AXES:          return &world_axes_;
         case VIEW_OPTION::CAMERAS:             return &cameras_view_;
         case VIEW_OPTION::LIGHTS:              return &lights_view_;
+        case VIEW_OPTION::SENSORS:             return &sensors_view_;
         default:                               return nullptr;
         }
     }
+    // In a program that did not choose it, the sensors are not drawn, but their sites are, as MuJoCo does
+    bool _hides_sensors() const { return !sensors_view_.shown && sensors_view_.chosen; }
 
     Layers layers_;  // before the particles, which read them
     BodyLayers body_layers_;
+    bool sensor_layer_added_ = false;  // by _update_sensor_layer(), not by the program
     SeenModel seen_model_;  // of the viewer thread
 
     // The smoke, the sparks and the lasers
@@ -2060,6 +2065,7 @@ public:
         mj_forward(m_, d_);
         if (simulation_running_)
             _publish_state();
+        _update_sensor_layer();
 
         if (window_)
         {
@@ -2453,7 +2459,9 @@ public:
         std::vector<float> points;  // x, y, z of each point
         std::array<float, 4> rgba;
         float line_width;
+        bool through = false;       // also seen, fainter, where a geometry hides it
     };
+    static constexpr float HIDDEN_PART = 0.55f;  // the opacity of what Polyline::through shows
     // What is drawn while _replay_history() fills the trails again: they would blink. Protected by trajectories_mutex_
     std::optional<std::vector<Polyline>> polylines_before_;
 
@@ -2507,20 +2515,23 @@ public:
     }
 
     /**
-     * @brief _get_object_wires returns the lines of VIEW_OPTION::CAMERAS and VIEW_OPTION::LIGHTS, for the camera of scn_: those of the
-     *        cameras and lights of the model, except the hidden ones and the camera that the window looks from. The caller must hold
+     * @brief _get_object_wires returns the lines of VIEW_OPTION::CAMERAS, LIGHTS and SENSORS, for the camera of scn_: those of the
+     *        cameras, lights and sensors of the model, except the hidden ones and the camera that the window looks from. The caller must hold
      *        viewer_mutex_ and physics_mutex_.
+     * @param hidden Those that are hidden on their own, by their type.
+     * @param hidden_bodies A sensor is not seen without its body.
      */
-    std::vector<Polyline> _get_object_wires(const std::map<mjtObj, std::vector<char>>& hidden) const
+    std::vector<Polyline> _get_object_wires(const std::map<mjtObj, std::vector<char>>& hidden, const HiddenBodies& hidden_bodies) const
     {
         std::vector<Polyline> lines;
         const mjvGLCamera eye = mjv_averageCamera(scn_.camera, scn_.camera + 1);
-        auto add = [&](const std::vector<WireStrip>& strips, const std::array<float, 4>& color) {
+        auto add = [&](const std::vector<WireStrip>& strips, const std::array<float, 4>& color, const bool& through = false) {
             for (const WireStrip& strip : strips)
             {
                 Polyline& line = lines.emplace_back();
                 line.rgba = {color[0], color[1], color[2], color[3]};
                 line.line_width = 1.5f*pixel_scale_;
+                line.through = through;
                 for (const auto& p : strip)
                     line.points.insert(line.points.end(), {static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2])});
             }
@@ -2535,6 +2546,14 @@ public:
         for (int i = 0; lights_view_ && i < m_->nlight; i++)
             if (is_shown(mjOBJ_LIGHT, i))
                 add(light_wires(m_, i, d_->light_xpos + 3*i, d_->light_xdir + 3*i, eye), {0.90f, 0.81f, 0.35f, m_->light_active[i] ? 1.0f : 0.4f});
+        if (sensors_view_)
+        {
+            const std::vector<std::set<SensorKind>> kinds = sensor_kinds(m_);
+            for (int i = 0; i < m_->nsite; i++)
+                if (is_shown(mjOBJ_SITE, i) && !is_hidden(hidden_bodies, m_->site_bodyid[i]))
+                    for (const SensorKind& kind : kinds[static_cast<std::size_t>(i)])
+                        add(sensor_wires(kind, d_->site_xpos + 3*i, d_->site_xmat + 9*i, eye), {0.37f, 0.75f, 0.43f, 1}, true);
+        }
         return lines;
     }
 
@@ -2574,10 +2593,19 @@ public:
         glEnableClientState(GL_VERTEX_ARRAY);
         for (const Polyline& polyline : polylines)
         {
-            glColor4fv(polyline.rgba.data());
             glLineWidth(polyline.line_width);
             glVertexPointer(3, GL_FLOAT, 0, polyline.points.data());
-            glDrawArrays(GL_LINE_STRIP, 0, static_cast<GLsizei>(polyline.points.size() / 3));
+            const GLsizei points = static_cast<GLsizei>(polyline.points.size() / 3);
+            if (polyline.through)
+            {
+                const auto& rgba = polyline.rgba;
+                glDisable(GL_DEPTH_TEST);
+                glColor4f(rgba[0], rgba[1], rgba[2], HIDDEN_PART*rgba[3]);
+                glDrawArrays(GL_LINE_STRIP, 0, points);
+                glEnable(GL_DEPTH_TEST);
+            }
+            glColor4fv(polyline.rgba.data());
+            glDrawArrays(GL_LINE_STRIP, 0, points);
         }
         glPopClientAttrib();
         glPopAttrib();
@@ -2788,15 +2816,16 @@ public:
             std::vector<SupportPolygonMarker> support_polygons;
             ParticleSnapshot particles;
             const HiddenBodies hidden = _hidden_bodies();
-            std::map<mjtObj, std::vector<char>> hidden_carried;  // cameras and lights
+            std::map<mjtObj, std::vector<char>> hidden_carried;  // cameras, lights and sensors
             for (const mjtObj& type : CARRIED_TYPES)
                 hidden_carried[type] = _hidden_carried(type);
+            const std::vector<char>& hidden_sites = hidden_carried[mjOBJ_SITE];
             std::vector<Polyline> object_lines;
             const mjModel* seen = m_;
             {
                 std::lock_guard<std::mutex> physics_lock(physics_mutex_);
-                if (!hidden.empty())
-                    seen = seen_model_.update(m_, hidden);
+                if (!hidden.empty() || !hidden_sites.empty())
+                    seen = seen_model_.update(m_, hidden, hidden_sites);
                 centers_of_mass = _get_center_of_mass_markers(hidden);
                 support_polygons = _get_support_polygon_markers(hidden);
                 mjvOption options = view_options;
@@ -2806,12 +2835,14 @@ public:
                 apply_view_mode(view_mode_, m_, d_, options, scn_);
                 remove_hidden_bodies(m_, d_, options, hidden, scn_);
                 bool any_hidden = !hidden.empty();
+                remove_hidden_rays(m_, hidden, hidden_sites, scn_);
                 for (const auto& [type, ids] : hidden_carried)
                 {
-                    remove_hidden_carried(m_, d_, options, type, ids, scn_);
+                    if (type != mjOBJ_SITE)  // it is transparent
+                        remove_hidden_carried(m_, d_, options, type, ids, scn_);
                     any_hidden = any_hidden || !ids.empty();
                 }
-                object_lines = _get_object_wires(hidden_carried);
+                object_lines = _get_object_wires(hidden_carried, hidden);
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
                 // Its scene is also that of the cameras, which see the hidden bodies: it takes the frames, joints, etc. of this one
                 std::vector<mjvGeom> decorations;
@@ -2839,6 +2870,7 @@ public:
                     if (s && any_hidden)
                     {
                         s->hidden = hidden;
+                        s->hidden_sites = hidden_sites;
                         s->own_decorations = false;
                         s->geoms = decorations;
                     }
@@ -2878,7 +2910,12 @@ public:
                 }
             if (shot)
                 for (const Polyline& polyline : polylines)
+                {
+                    if (polyline.through)
+                        shot->lines.push_back({polyline.points, {polyline.rgba[0], polyline.rgba[1], polyline.rgba[2], HIDDEN_PART*polyline.rgba[3]},
+                                               polyline.line_width, true});
                     shot->lines.push_back({polyline.points, polyline.rgba, polyline.line_width});
+                }
             if (view_shot && gui)
                 gui->selection(view_shot->selected_type, view_shot->selected_id);
             if (view_shot && is_hidden(hidden, view_shot->selected_type == mjOBJ_BODY
@@ -2929,7 +2966,7 @@ public:
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
-                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_,
+                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
                                              thumbnails_.get()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
@@ -3876,16 +3913,22 @@ public:
         return any ? hidden : HiddenBodies();
     }
 
-    // The same with the cameras or the lights of the model
+    // The same with the cameras, the lights or the sensors of the model. Those of a hidden body are not here
     std::vector<char> _hidden_carried(const mjtObj& type) const
     {
         const std::map<std::string, bool> layers = layers_.all();
-        if (!m_ || std::all_of(layers.begin(), layers.end(), [](const auto& layer) { return layer.second; }))
+        const bool all = type == mjOBJ_SITE && _hides_sensors();
+        if (!m_ || (!all && std::all_of(layers.begin(), layers.end(), [](const auto& layer) { return layer.second; })))
             return {};
-        std::vector<char> hidden(static_cast<std::size_t>(count_of(m_, type)), false);
+        const std::vector<char> valid = in_layers(m_, type);
+        if (all)
+            return std::find(valid.begin(), valid.end(), true) != valid.end() ? valid : std::vector<char>();
+        std::vector<char> hidden(valid.size(), false);
         bool any = false;
         for (int i = 0; i < count_of(m_, type); i++)
-            if (const auto it = layers.find(body_layers_.of_carried(m_, type, i)); it != layers.end() && !it->second)
+            if (!valid[static_cast<std::size_t>(i)])
+                continue;
+            else if (const auto it = layers.find(body_layers_.of_carried(m_, type, i)); it != layers.end() && !it->second)
                 hidden[static_cast<std::size_t>(i)] = any = true;
         return any ? hidden : std::vector<char>();
     }
@@ -3900,6 +3943,26 @@ public:
             layers.erase(element.layer);
         for (const std::string& layer : layers)
             layers_.remove(layer);
+    }
+
+    /**
+     * @brief _update_sensor_layer adds the layer of the sensors when the first one needs it, and removes it when nothing is in it, if it was
+     *        not hidden nor added by the program. The locks are those of _layer_elements().
+     */
+    void _update_sensor_layer()
+    {
+        bool used = false;
+        const std::vector<char> sensors = in_layers(m_, mjOBJ_SITE);
+        for (int i = 0; i < m_->nsite && !used; i++)
+            used = sensors[static_cast<std::size_t>(i)] && body_layers_.of_carried(m_, mjOBJ_SITE, i) == Layers::SENSORS;
+        if (used)
+            sensor_layer_added_ = layers_.add(Layers::SENSORS) || sensor_layer_added_;
+        else if (sensor_layer_added_ && layers_.is_visible(Layers::SENSORS))
+        {
+            _remove_unused_layers({Layers::SENSORS});
+            sensor_layer_added_ = layers_.exists(Layers::SENSORS);
+        }
+        layers_version_++;
     }
 
     /**
@@ -3922,7 +3985,7 @@ public:
             std::map<std::string, std::string>& elements = saved.given.of(type);
             for (auto it = elements.begin(); it != elements.end();)
             {
-                if (mj_name2id(m_, type, it->first.c_str()) >= (type == mjOBJ_BODY ? 1 : 0))  // not the world
+                if (find_in_layers(m_, type, it->first) >= 0)
                 {
                     layers.insert(it->second);
                     ++it;
@@ -3938,6 +4001,9 @@ public:
             layers_.set_visible(layer, std::find(saved.hidden.begin(), saved.hidden.end(), layer) == saved.hidden.end());
         }
         body_layers_.assign(saved.given);
+        layers_.set_visible(Layers::SENSORS, true);  // that of the previous model, if it exists
+        _update_sensor_layer();
+        layers_.set_visible(Layers::SENSORS, std::find(saved.hidden.begin(), saved.hidden.end(), Layers::SENSORS) == saved.hidden.end());
         if (saved.ignored.empty())
             return;
         std::string list;
@@ -3947,7 +4013,7 @@ public:
     }
 
     /**
-     * @brief _layer_texts returns what save_model() writes: the layers of the bodies, the cameras and the lights, and those of them that are hidden. Main thread only.
+     * @brief _layer_texts returns what save_model() writes: the layers of the bodies, the cameras, the lights and the sensors, and those of them that are hidden. Main thread only.
      */
     SceneTexts _layer_texts() const
     {
@@ -3960,8 +4026,12 @@ public:
         for (std::size_t b = 1; b < all.size(); b++)
             layers.insert(all[b]);
         for (const mjtObj& type : CARRIED_TYPES)
+        {
+            const std::vector<char> valid = in_layers(m_, type);
             for (int i = 0; i < count_of(m_, type); i++)
-                layers.insert(body_layers_.of_carried(m_, type, i));
+                if (valid[static_cast<std::size_t>(i)])
+                    layers.insert(body_layers_.of_carried(m_, type, i));
+        }
         for (const std::string& layer : layers)
             if (!layers_.is_visible(layer))
                 saved.hidden.push_back(layer);
@@ -3986,13 +4056,16 @@ public:
                     element.listed = m_->body_parentid[b] == 0 || given.count(name) > 0;
                 }
             for (const mjtObj& type : CARRIED_TYPES)
+            {
+                const std::vector<char> valid = in_layers(m_, type);
+                const bool is_shown = type == mjOBJ_CAMERA ? cameras_view_ : type == mjOBJ_LIGHT ? lights_view_ : !_hides_sensors();
                 for (int i = 0; i < count_of(m_, type); i++)
-                    if (const char* name = mj_id2name(m_, type, i))
+                    if (const char* name = valid[static_cast<std::size_t>(i)] ? mj_id2name(m_, type, i) : nullptr)
                     {
-                        LayerElement& element = elements.emplace_back(LayerElement{layer_element(type), name, body_layers_.of_carried(m_, type, i),
-                                                                                   type == mjOBJ_CAMERA ? cameras_view_ : lights_view_});
+                        LayerElement& element = elements.emplace_back(LayerElement{layer_element(type), name, body_layers_.of_carried(m_, type, i), is_shown});
                         element.listed = type != mjOBJ_LIGHT || m_->light_type[i] != mjLIGHT_IMAGE;  // which is not drawn
                     }
+            }
         }
         for (LayerElement& element : _drawn_layer_elements())
             elements.push_back(std::move(element));
@@ -4022,7 +4095,7 @@ public:
     // Of the Layers and Properties panels. The caller must hold viewer_mutex_.
     MujocoGui::LayerList _gui_layers()
     {
-        if (!gui_->panel(PANEL::LAYERS) && !(gui_->panel(PANEL::PROPERTIES) && (gui_->selected_body() > 0 || gui_->has_selected_camera_or_light())))
+        if (!gui_->panel(PANEL::LAYERS) && !(gui_->panel(PANEL::PROPERTIES) && (gui_->selected_body() > 0 || gui_->has_selected_element())))
             return {};
         return {layers_.all(), _layer_elements()};
     }
@@ -5463,6 +5536,7 @@ public:
                 given.of(type).merge(back.of(type));
             }
             body_layers_.assign(given);
+            _update_sensor_layer();
         }
         // As if it was added
         MujocoGui::SceneEdit edit = entry.redo;
@@ -6393,9 +6467,10 @@ public:
         }
         case LAYER_ELEMENT::CAMERA:
         case LAYER_ELEMENT::LIGHT:
+        case LAYER_ELEMENT::SENSOR:
         {
             const mjtObj object = object_type(type);
-            const int id = m_ ? mj_name2id(m_, object, name.c_str()) : -1;
+            const int id = m_ ? find_in_layers(m_, object, name) : -1;
             if (id < 0)
                 throw std::runtime_error(function_name + ". The " + layer_type_name(object) + " \"" + name + "\" does not exist.");
             const std::string before = body_layers_.of_carried(m_, object, id);
@@ -7465,7 +7540,8 @@ public:
         case LAYER_ELEMENT::POINT_CLOUD:
         case LAYER_ELEMENT::BODY:
         case LAYER_ELEMENT::CAMERA:
-        case LAYER_ELEMENT::LIGHT:           break;
+        case LAYER_ELEMENT::LIGHT:
+        case LAYER_ELEMENT::SENSOR:          break;
         }
         return &ReplayNames::clouds;
     }
@@ -9452,14 +9528,17 @@ Simulator::VIEW_MODE Simulator::get_view_mode() const
  * @endcode
  *
  * It only changes the drawing. The effects of the rendering (SHADOWS, REFLECTIONS, SKYBOX, HAZE and FOG),
- * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS and LIGHTS can be set before load_model(), and are kept when another model is loaded. The others start again with
+ * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS and SENSORS can be set before load_model(), and are kept when another model is loaded. The others start again with
  * each model. All of them are kept when the scene is edited.
  *
- * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS and LIGHTS are off by default, except in an editor (see set_editor_enabled()). The floor of the first one
+ * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS and SENSORS are off by default, except in an editor (see set_editor_enabled()). The floor of the first one
  * is at z = 0, or at the lowest point of the model if a good part of it is below. They are in the screenshots and videos of the
  * window, and not in the images of the cameras of the model.
  *
- * @throws std::runtime_error If no model is loaded (except the effects of the rendering, PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS and LIGHTS)
+ * SENSORS also hides the sites of the sensors when it is turned off. By default, a program draws those sites, and not the sensors.
+ *
+ * @throws std::runtime_error If no model is loaded (except the effects of the rendering, PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS and
+ *         SENSORS)
  */
 void Simulator::set_view_option(const VIEW_OPTION& option, const bool& flag)
 {
@@ -12178,7 +12257,7 @@ std::vector<std::string> Simulator::get_point_cloud_names() const
  * @param name Name of the element.
  * @param layer Name of the layer, which is created if it does not exist.
  *
- * Each element is in one layer, so it leaves the one where it was. At first, it is in the layer "default". What moves with a robot,
+ * Each element is in one layer, so it leaves the one where it was. At first, it is in the layer "default", or "sensors". What moves with a robot,
  * e.g., a zone, has its own layer.
  *
  * The bodies that hang from another one are in its layer, unless they have another one. So a robot moves whole, and a hand can have its
@@ -12188,7 +12267,11 @@ std::vector<std::string> Simulator::get_point_cloud_names() const
  * A camera or a light of the model is in the layer of its body too, unless it has another one. Its layer hides only its drawing (see
  * VIEW_OPTION::CAMERAS and VIEW_OPTION::LIGHTS): the camera has the same images, and the light shines the same.
  *
- * The layers only change the view: a hidden body is simulated, and collides. save_model() writes the layers of the bodies, the cameras and the lights as custom
+ * The sensors on the sites of the model are at first in the layer "sensors", to show or hide them all at once. LAYER_ELEMENT::SENSOR is a
+ * site with all its sensors, e.g., those of an IMU, by the name of the site. Its layer hides the site too, and it measures the same. It is not
+ * seen either if its body is hidden.
+ *
+ * The layers only change the view: a hidden body is simulated, and collides. save_model() writes the layers of the bodies, the cameras, the lights and the sensors as custom
  * texts of the model, which any program that uses MuJoCo ignores, and load_model() reads them.
  *
  * The recordings of start_state_recording() have the layers of everything, and their changes. In a replay, what the recording draws stays
@@ -12311,7 +12394,8 @@ void Simulator::remove_layer(const std::string& layer)
 }
 
 /**
- * @return The names of all the layers, in alphabetical order. There is always one: "default".
+ * @return The names of all the layers, in alphabetical order. There is always one: "default". There is another one, "sensors", if the model has
+ *         sensors on its sites (see set_layer()).
  */
 std::vector<std::string> Simulator::get_layer_names() const
 {
@@ -14054,7 +14138,7 @@ bool Simulator::is_gui_enabled() const
  * to another body, also what the model had. The title of the window shows the file, and the window asks before it loses
  * changes that are not saved.
  * A model without a light or a floor is shown with some that are only drawn (see VIEW_OPTION::PREVIEW_ENVIRONMENT), and the axes of
- * the world, the cameras and the lights of the model are drawn too (see VIEW_OPTION::WORLD_AXES, CAMERAS and LIGHTS).
+ * the world, the cameras, the lights and the sensors of the model are drawn too (see VIEW_OPTION::WORLD_AXES, CAMERAS, LIGHTS and SENSORS).
  *
  * Enable it only in programs that do not depend on what the model has: the user can change it, or open another one, in
  * should_close_window(). A program that controls a robot can save its scene with File > Save, or with save_model(),
@@ -14068,7 +14152,8 @@ void Simulator::set_editor_enabled(const bool& flag)
         set_gui_enabled(true);
     impl_->editor_enabled_ = flag;
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    for (Impl::EditorOption* option : {&impl_->preview_view_, &impl_->world_axes_, &impl_->cameras_view_, &impl_->lights_view_})
+    for (Impl::EditorOption* option : {&impl_->preview_view_, &impl_->world_axes_, &impl_->cameras_view_, &impl_->lights_view_,
+                                       &impl_->sensors_view_})
         if (!option->chosen)
             option->shown = flag;
     if (impl_->gui_)

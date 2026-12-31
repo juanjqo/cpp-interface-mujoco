@@ -33,10 +33,11 @@ struct LayerElement
     bool listed = true;  // in the Layers panel: not the bodies that are where their parent is, nor the zones of set_zone_listed()
 };
 
-/// Whether it is part of the model, and follows the layer of the body that carries it unless it has another one
+/// Whether it is part of the model. Without its own layer, it is in that of the body that carries it, or in that of the sensors
 inline bool has_parent_layer(const Simulator::LAYER_ELEMENT& type)
 {
-    return type == Simulator::LAYER_ELEMENT::BODY || type == Simulator::LAYER_ELEMENT::CAMERA || type == Simulator::LAYER_ELEMENT::LIGHT;
+    return type == Simulator::LAYER_ELEMENT::BODY || type == Simulator::LAYER_ELEMENT::CAMERA || type == Simulator::LAYER_ELEMENT::LIGHT
+           || type == Simulator::LAYER_ELEMENT::SENSOR;
 }
 
 /// What it is in the model (LAYER_TYPES), or mjOBJ_UNKNOWN if it is only drawn
@@ -46,12 +47,14 @@ inline mjtObj object_type(const Simulator::LAYER_ELEMENT& type)
     return type == LAYER_ELEMENT::BODY     ? mjOBJ_BODY
            : type == LAYER_ELEMENT::CAMERA ? mjOBJ_CAMERA
            : type == LAYER_ELEMENT::LIGHT  ? mjOBJ_LIGHT
+           : type == LAYER_ELEMENT::SENSOR ? mjOBJ_SITE
                                            : mjOBJ_UNKNOWN;
 }
 inline Simulator::LAYER_ELEMENT layer_element(const mjtObj& type)
 {
     using LAYER_ELEMENT = Simulator::LAYER_ELEMENT;
-    return type == mjOBJ_CAMERA ? LAYER_ELEMENT::CAMERA : type == mjOBJ_LIGHT ? LAYER_ELEMENT::LIGHT : LAYER_ELEMENT::BODY;
+    return type == mjOBJ_CAMERA ? LAYER_ELEMENT::CAMERA : type == mjOBJ_LIGHT ? LAYER_ELEMENT::LIGHT
+           : type == mjOBJ_SITE ? LAYER_ELEMENT::SENSOR : LAYER_ELEMENT::BODY;
 }
 
 /**
@@ -196,7 +199,7 @@ private:
         return std::any_of(elements.begin(), elements.end(), [&](const LayerElement& e) {
             return e.type == type && e.name == name && e.layer == layer; });
     }
-    // The bodies, cameras and lights that had their own layer, and that now are in that of their parent. Each parent is before its children
+    // The bodies, cameras, lights and sensors that had their own layer, and that now are in that of their parent. Each parent is before its children
     void _restore_bodies(Simulator& sim, const Elements& elements, const std::string& layer) const
     {
         for (const LayerElement& element : before_)

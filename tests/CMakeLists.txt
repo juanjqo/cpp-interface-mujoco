@@ -118,6 +118,9 @@ set(TESTS
     camera_with_the_view
     cameras_in_window
     lights_in_window
+    shape_of_sensors
+    sensor_layers
+    sensors_in_window
     body_layer_changes
     body_layers_in_cameras
     body_layers_in_window
@@ -362,6 +365,7 @@ set_tests_properties(
     smoke_and_sparks_in_window
     cameras_in_window
     lights_in_window
+    sensors_in_window
     world_axes_in_window
     flames_in_window
     layers_in_window

@@ -25,7 +25,10 @@ const std::string LAYER_TEXT = "mujoco_stage_layer:";
 const std::string HIDDEN_TEXT = "mujoco_stage_hidden_layers";
 }  // namespace
 
-const char* layer_type_name(const mjtObj& type) { return type == mjOBJ_CAMERA ? "camera" : type == mjOBJ_LIGHT ? "light" : "body"; }
+const char* layer_type_name(const mjtObj& type)
+{
+    return type == mjOBJ_CAMERA ? "camera" : type == mjOBJ_LIGHT ? "light" : type == mjOBJ_SITE ? "sensor" : "body";
+}
 
 SceneTexts write_layers(const SavedLayers& layers)
 {
@@ -69,7 +72,7 @@ SavedLayers read_layers(const SceneTexts& texts)
 }
 
 //--------------------------------------------------------------------------------------------------
-// The layers of the bodies, the cameras and the lights
+// The layers of the bodies, the cameras, the lights and the sensors
 //--------------------------------------------------------------------------------------------------
 
 BodyLayers::Given BodyLayers::given() const
@@ -88,7 +91,8 @@ BodyLayers::Given BodyLayers::needed(const mjModel* m) const
             layers.bodies[name] = all[b];
     for (const mjtObj& type : CARRIED_TYPES)
         for (const auto& [name, layer] : layers_.of(type))
-            if (const int id = mj_name2id(m, type, name.c_str()); id >= 0 && layer != all[body_of_carried(m, type, id)])
+            if (const int id = find_in_layers(m, type, name);
+                id >= 0 && layer != (type == mjOBJ_SITE ? std::string(Layers::SENSORS) : all[body_of_carried(m, type, id)]))
                 layers.of(type)[name] = layer;
     return layers;
 }
@@ -143,6 +147,11 @@ void BodyLayers::set(const mjModel* m, const int& body, const std::string& layer
         layers_.bodies[name] = layer;
 }
 
+std::string BodyLayers::_of_carrier(const mjModel* m, const mjtObj& type, const int& id) const
+{
+    return type == mjOBJ_SITE ? std::string(Layers::SENSORS) : of(m, body_of_carried(m, type, id));
+}
+
 std::string BodyLayers::of_carried(const mjModel* m, const mjtObj& type, const int& id) const
 {
     if (const char* name = mj_id2name(m, type, id))
@@ -152,7 +161,7 @@ std::string BodyLayers::of_carried(const mjModel* m, const mjtObj& type, const i
         if (const auto it = layers.find(name); it != layers.end())
             return it->second;
     }
-    return of(m, body_of_carried(m, type, id));
+    return _of_carrier(m, type, id);
 }
 
 void BodyLayers::set_carried(const mjModel* m, const mjtObj& type, const int& id, const std::string& layer)
@@ -160,9 +169,9 @@ void BodyLayers::set_carried(const mjModel* m, const mjtObj& type, const int& id
     const char* name = mj_id2name(m, type, id);
     if (!name)
         return;
-    const std::string of_body = of(m, body_of_carried(m, type, id));
+    const std::string of_carrier = _of_carrier(m, type, id);
     std::lock_guard<std::mutex> lock(mutex_);
-    if (layer == of_body)
+    if (layer == of_carrier)
         layers_.of(type).erase(name);
     else
         layers_.of(type)[name] = layer;
@@ -171,16 +180,20 @@ void BodyLayers::set_carried(const mjModel* m, const mjtObj& type, const int& id
 void BodyLayers::empty_layer(const mjModel* m, const std::string& layer)
 {
     const Given layers = given();
-    if (std::none_of(std::begin(LAYER_TYPES), std::end(LAYER_TYPES), [&](const mjtObj& type) {
+    const bool of_sensors = m && layer == Layers::SENSORS;  // where they are without having it
+    if (!of_sensors && std::none_of(std::begin(LAYER_TYPES), std::end(LAYER_TYPES), [&](const mjtObj& type) {
             const auto& elements = layers.of(type);
             return std::any_of(elements.begin(), elements.end(), [&layer](const auto& element) { return element.second == layer; });
         }))
         return;
     std::vector<std::pair<mjtObj, int>> carried;
     for (const mjtObj& type : CARRIED_TYPES)
+    {
+        const std::vector<char> valid = in_layers(m, type);
         for (int i = 0; i < count_of(m, type); i++)
-            if (of_carried(m, type, i) == layer)
+            if (valid[static_cast<std::size_t>(i)] && of_carried(m, type, i) == layer)
                 carried.emplace_back(type, i);
+    }
     for (int b = 1; b < m->nbody; b++)
         if (of(m, b) == layer)
             set(m, b, Layers::DEFAULT);
@@ -212,24 +225,24 @@ void BodyLayers::follow_edit(const mjModel* m, const mjtObj& type, const std::ma
 // The view
 //--------------------------------------------------------------------------------------------------
 
-const mjModel* SeenModel::update(const mjModel* m, const HiddenBodies& hidden)
+const mjModel* SeenModel::update(const mjModel* m, const HiddenBodies& hidden, const std::vector<char>& hidden_sites)
 {
     copy_ = *m;
-    if (hidden.empty())
+    if (hidden.empty() && hidden_sites.empty())
         return &copy_;
     auto hide = [&hidden](const int& count, const int* bodies, const float* rgba, const int* materials,
-                          std::vector<float>& new_rgba, std::vector<int>& new_materials) {
+                          std::vector<float>& new_rgba, std::vector<int>& new_materials, const std::vector<char>& on_their_own) {
         new_rgba.assign(rgba, rgba + 4 * count);
         new_materials.assign(materials, materials + count);
         for (int i = 0; i < count; i++)
-            if (is_hidden(hidden, bodies[i]))
+            if (is_hidden(hidden, bodies[i]) || is_hidden(on_their_own, i))
             {
                 std::fill_n(new_rgba.begin() + 4 * i, 4, 0.0f);
                 new_materials[i] = -1;
             }
     };
-    hide(static_cast<int>(m->ngeom), m->geom_bodyid, m->geom_rgba, m->geom_matid, geom_rgba_, geom_material_);
-    hide(static_cast<int>(m->nsite), m->site_bodyid, m->site_rgba, m->site_matid, site_rgba_, site_material_);
+    hide(static_cast<int>(m->ngeom), m->geom_bodyid, m->geom_rgba, m->geom_matid, geom_rgba_, geom_material_, {});
+    hide(static_cast<int>(m->nsite), m->site_bodyid, m->site_rgba, m->site_matid, site_rgba_, site_material_, hidden_sites);
     copy_.geom_rgba = geom_rgba_.data();
     copy_.geom_matid = geom_material_.data();
     copy_.site_rgba = site_rgba_.data();
@@ -320,8 +333,46 @@ void remove_hidden_bodies(const mjModel* m, const mjData* d, const mjvOption& op
     scn.ngeom = static_cast<int>(end - scn.geoms);
 }
 
-int count_of(const mjModel* m, const mjtObj& type) { return static_cast<int>(type == mjOBJ_CAMERA ? m->ncam : m->nlight); }
-int body_of_carried(const mjModel* m, const mjtObj& type, const int& id) { return (type == mjOBJ_CAMERA ? m->cam_bodyid : m->light_bodyid)[id]; }
+void remove_hidden_rays(const mjModel* m, const HiddenBodies& hidden, const std::vector<char>& hidden_sites, mjvScene& scn)
+{
+    if (hidden.empty() && hidden_sites.empty())
+        return;
+    mjvGeom* end = std::remove_if(scn.geoms, scn.geoms + scn.ngeom, [&](const mjvGeom& geom) {
+        const int i = geom.objid;
+        if (geom.category != mjCAT_DECOR || geom.objtype != mjOBJ_SENSOR || i < 0 || i >= m->nsensor || m->sensor_objtype[i] != mjOBJ_SITE)
+            return false;
+        const int site = m->sensor_objid[i];
+        return is_hidden(hidden_sites, site) || is_hidden(hidden, m->site_bodyid[site]);
+    });
+    scn.ngeom = static_cast<int>(end - scn.geoms);
+}
+
+std::vector<char> in_layers(const mjModel* m, const mjtObj& type)
+{
+    std::vector<char> valid(static_cast<std::size_t>(count_of(m, type)), type != mjOBJ_SITE);
+    if (type == mjOBJ_SITE)
+        for (int s = 0; s < m->nsensor; s++)
+            if (m->sensor_objtype[s] == mjOBJ_SITE && m->sensor_objid[s] >= 0)
+                valid[static_cast<std::size_t>(m->sensor_objid[s])] = true;
+    return valid;
+}
+
+int find_in_layers(const mjModel* m, const mjtObj& type, const std::string& name)
+{
+    const int id = mj_name2id(m, type, name.c_str());
+    if (type == mjOBJ_BODY)
+        return id > 0 ? id : -1;
+    return id >= 0 && in_layers(m, type)[static_cast<std::size_t>(id)] ? id : -1;
+}
+
+int count_of(const mjModel* m, const mjtObj& type)
+{
+    return static_cast<int>(type == mjOBJ_CAMERA ? m->ncam : type == mjOBJ_LIGHT ? m->nlight : m->nsite);
+}
+int body_of_carried(const mjModel* m, const mjtObj& type, const int& id)
+{
+    return (type == mjOBJ_CAMERA ? m->cam_bodyid : type == mjOBJ_LIGHT ? m->light_bodyid : m->site_bodyid)[id];
+}
 
 void remove_hidden_carried(const mjModel* m, const mjData* d, const mjvOption& options, const mjtObj& type, const std::vector<char>& hidden,
                            mjvScene& scn)

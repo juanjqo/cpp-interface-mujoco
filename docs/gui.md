@@ -97,7 +97,8 @@ axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or d
 The **View modes** bar, beside it (below it, if the 3D view is narrow), chooses how the scene is drawn: **wireframe**,
 **normal**, **dynamic** (how each body moves, the centers of mass and the support polygons), **collision** (only what can collide) and
 **realistic**. They are the [view modes](visualization.md#view-modes) of `set_view_mode()`. The button on their left, a ball with lines, shows
-and hides the [cameras and the lights](visualization.md#the-cameras-and-the-lights-of-the-model) of the model, in any mode. It is on at the start in the editor.
+and hides the [cameras and the lights](visualization.md#the-cameras-and-the-lights-of-the-model) of the model, in any mode, and the one with waves, its
+[sensors](visualization.md#the-sensors-of-the-model) with their sites. Both are on at the start in the editor.
 
 ## Adding and changing objects
 
@@ -264,20 +265,20 @@ it again.
 
 ![The Layers panel, with the layers constraints, which is hidden, and default, and the elements of each one](images/layers.jpg)
 
-**View > Layers** opens a panel with the [layers](visualization.md#layers) and what each one has: the objects and robots, the cameras, the lights, the
+**View > Layers** opens a panel with the [layers](visualization.md#layers) and what each one has: the objects and robots, the cameras, the lights, the sensors, the
 reference frames, the trails and trajectories, the arrows, the texts, the zones, the ghosts and the point clouds, of the program or
 added in the window.
 
 - The **eye** of a layer hides everything in it, or shows it again. What is gray is not seen.
 - **Drag** an element to another layer to move it, or use its menu (right click), which also moves it to a new layer.
 - **New layer...** adds an empty one, and the menu of a layer (right click) removes it. What it has goes to the layer `default`.
-- **Layer**, in the Properties panel, is that of the selected camera, light or body, also of a part of a robot, e.g., its hand. A robot moves whole to
+- **Layer**, in the Properties panel, is that of the selected camera, light, sensor or body, also of a part of a robot, e.g., its hand. A robot moves whole to
   another layer, except the parts that have their own.
 
 A hidden body is still in the simulation: the panels say **Hidden, but it still collides**. A click in the 3D view goes through it, but
 it can be selected in the Scene panel.
 
-All these changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies, the cameras and the lights are saved with the scene. The changes that the
+All these changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies, the cameras, the lights and the sensors are saved with the scene. The changes that the
 program makes cannot be undone.
 
 In a [replay](simulation.md#record-and-replay-a-simulation), the eye also shows what was hidden during the simulation. What the recording
@@ -433,7 +434,7 @@ Both are saved with the model (see [Lights](visualization.md#lights)).
 The **Physics** panel has the [integrator](simulation.md#integrator) and the [timestep](simulation.md#timestep), which are also saved
 with the model. Drag the timestep, or double-click to type it. Both changes can be undone.
 
-The [layers](#layers) of the objects, robots, cameras and lights are saved too. Any program that uses MuJoCo can open the file: it ignores them, and shows
+The [layers](#layers) of the objects, robots, cameras, lights and sensors are saved too. Any program that uses MuJoCo can open the file: it ignores them, and shows
 everything.
 
 The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a

@@ -5,7 +5,7 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 */
 
-// Internal header (not installed): the layers of the bodies, the cameras and the lights of the model (see Simulator::set_layer()), how they are written in its
+// Internal header (not installed): the layers of the bodies, the cameras, the lights and the sensors of the model (see Simulator::set_layer()), how they are written in its
 // XML file, and how the bodies of a hidden layer are not drawn.
 
 #pragma once
@@ -28,17 +28,18 @@ namespace mujoco_stage
 /// The layers that were given to what the model has, by their names
 struct GivenLayers
 {
-    std::map<std::string, std::string> bodies, cameras, lights;  // name -> layer
+    std::map<std::string, std::string> bodies, cameras, lights, sensors;  // name -> layer
 
-    /// Those of mjOBJ_BODY, mjOBJ_CAMERA or mjOBJ_LIGHT
+    /// Those of mjOBJ_BODY, mjOBJ_CAMERA, mjOBJ_LIGHT or mjOBJ_SITE
     std::map<std::string, std::string>& of(const mjtObj& type)
     {
-        return type == mjOBJ_CAMERA ? cameras : type == mjOBJ_LIGHT ? lights : bodies;
+        return type == mjOBJ_CAMERA ? cameras : type == mjOBJ_LIGHT ? lights : type == mjOBJ_SITE ? sensors : bodies;
     }
     const std::map<std::string, std::string>& of(const mjtObj& type) const { return const_cast<GivenLayers*>(this)->of(type); }
 };
-constexpr mjtObj CARRIED_TYPES[] = {mjOBJ_CAMERA, mjOBJ_LIGHT};  // what a body carries, and is in its layer
-constexpr mjtObj LAYER_TYPES[] = {mjOBJ_BODY, mjOBJ_CAMERA, mjOBJ_LIGHT};
+// What a body carries: the cameras, the lights and the sensors, which are the sites that have one (all those of a site are one: its IMU, etc.)
+constexpr mjtObj CARRIED_TYPES[] = {mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_SITE};
+constexpr mjtObj LAYER_TYPES[] = {mjOBJ_BODY, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_SITE};
 
 /// The word for each one, also in the file
 const char* layer_type_name(const mjtObj& type);
@@ -54,13 +55,13 @@ SceneTexts write_layers(const SavedLayers& layers);
 SavedLayers read_layers(const SceneTexts& texts);
 
 //--------------------------------------------------------------------------------------------------
-// The layers of the bodies, the cameras and the lights
+// The layers of the bodies, the cameras, the lights and the sensors
 //--------------------------------------------------------------------------------------------------
 
 /**
  * @brief BodyLayers has the layers that were given to the bodies, by their names. The others are in that of their parent, and those of
- *        the world in the default one. A camera or a light is in the layer of its body, unless it has another one. From any thread, as long as the model does not change: nothing else is locked while its
- *        mutex is.
+ *        the world in the default one. A camera or a light is in the layer of its body, unless it has another one, and a sensor, in
+ *        that of the sensors. From any thread, as long as the model does not change: nothing else is locked while its mutex is.
  */
 class BodyLayers
 {
@@ -68,7 +69,7 @@ public:
     using Given = GivenLayers;
 
     Given given() const;
-    /// Those that are needed: not the ones that are also the layer of their parent, or of the body of the camera or light
+    /// Those that are needed: not the ones that are also the layer of their parent, or of the body of the camera or light, nor that of the sensors for them
     Given needed(const mjModel* m) const;
     void assign(const Given& layers);
     /// The layer of each body (that of the world does not matter)
@@ -76,7 +77,7 @@ public:
     std::string of(const mjModel* m, const int& body) const;
     /// A body in the layer of its parent follows it again
     void set(const mjModel* m, const int& body, const std::string& layer);
-    /// The same with a camera or a light (CARRIED_TYPES)
+    /// The same with a camera, a light or a sensor (CARRIED_TYPES)
     std::string of_carried(const mjModel* m, const mjtObj& type, const int& id) const;
     void set_carried(const mjModel* m, const mjtObj& type, const int& id, const std::string& layer);
     /// What the layer has goes to the default one. The bodies that are then in the layer of their parent follow it
@@ -97,6 +98,8 @@ private:
     Given layers_;
 
     std::vector<std::string> _of_all(const mjModel* m) const;
+    /// The layer of what a body carries, if it does not have another one
+    std::string _of_carrier(const mjModel* m, const mjtObj& type, const int& id) const;
 };
 
 //--------------------------------------------------------------------------------------------------
@@ -119,8 +122,11 @@ inline bool is_hidden(const HiddenBodies& hidden, const int& body)
 class SeenModel
 {
 public:
-    /// The model is the same object after each update
-    const mjModel* update(const mjModel* m, const HiddenBodies& hidden);
+    /**
+     * @param hidden_sites The sites that are hidden on their own, by their ids (nothing if there is none).
+     * @return The model, which is the same object after each update.
+     */
+    const mjModel* update(const mjModel* m, const HiddenBodies& hidden, const std::vector<char>& hidden_sites = {});
     const mjModel* get() const { return &copy_; }
 
 private:
@@ -135,13 +141,21 @@ private:
  */
 void remove_hidden_bodies(const mjModel* m, const mjData* d, const mjvOption& options, const HiddenBodies& hidden, mjvScene& scn);
 
-/// The number of cameras or lights, and the body of one of them
+/// Whether each camera, light or site (CARRIED_TYPES) can be in a layer: not the sites without sensors
+std::vector<char> in_layers(const mjModel* m, const mjtObj& type);
+/// The id of what can be in a layer (LAYER_TYPES), by its name, or -1 (also for the world)
+int find_in_layers(const mjModel* m, const mjtObj& type, const std::string& name);
+
+/// The number of cameras, lights or sites, and the body of one of them
 int count_of(const mjModel* m, const mjtObj& type);
 int body_of_carried(const mjModel* m, const mjtObj& type, const int& id);
 
 /// The same with the cameras or the lights of the hidden layers, by their ids (nothing if there is none)
 void remove_hidden_carried(const mjModel* m, const mjData* d, const mjvOption& options, const mjtObj& type, const std::vector<char>& hidden,
                            mjvScene& scn);
+
+/// Removes the rays of the rangefinders of the hidden sites. MuJoCo does not draw the rest of them (see SeenModel)
+void remove_hidden_rays(const mjModel* m, const HiddenBodies& hidden, const std::vector<char>& hidden_sites, mjvScene& scn);
 
 /// The body of a geometry, a site, a deformable object (its first one) or a skin, or -1
 int body_of_object(const mjModel* m, const int& type, const int& id);

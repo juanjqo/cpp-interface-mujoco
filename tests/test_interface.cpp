@@ -39,6 +39,7 @@ ffmpeg (it is skipped without it).
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
 #include "LayerEdit.h"  // internal: the changes of the Layers panel
+#include "SensorWires.h"  // internal: how the sensors are drawn
 #include "LightWires.h"  // internal: how the cameras and the lights of the model are drawn
 #include "FitView.h"  // internal: from where an object is seen whole
 #include "NearPlane.h"  // internal: from where the view draws the objects
@@ -9577,6 +9578,227 @@ static void lights_in_window()
     CHECK(glfw_errors == 0);
 }
 
+static void shape_of_sensors()
+{
+    char error[500] = "";
+    const TestDirectory directory("mujoco_stage_test_sensor_wires");
+    mjModel* m = mj_loadXML(directory.write("scene.xml", R"(<mujoco><worldbody>
+        <site name="imu"/><site name="wrist"/><site name="foot"/><site name="lidar"/><site name="tool"/><site name="none"/>
+        </worldbody><sensor>
+        <gyro site="imu"/><accelerometer site="imu"/><framequat objtype="site" objname="imu"/>
+        <force site="wrist"/><torque site="wrist"/><touch site="foot"/><rangefinder site="lidar"/>
+        <framepos objtype="site" objname="tool"/><clock/>
+        </sensor></mujoco>)").c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    using Kinds = std::set<SensorKind>;
+    const std::vector<Kinds> kinds = sensor_kinds(m);
+    CHECK((kinds == std::vector<Kinds>{{SensorKind::IMU}, {SensorKind::FORCE_TORQUE}, {SensorKind::TOUCH}, {SensorKind::RANGEFINDER},
+                                       {SensorKind::OTHER}, {}}));
+    mj_deleteModel(m);
+
+    mjvGLCamera eye{};
+    eye.forward[0] = 1;
+    eye.up[2] = 1;
+    eye.frustum_near = 0.01f;
+    eye.frustum_top = 0.005f;
+    eye.frustum_bottom = -0.005f;
+    const mjtNum pos[3] = {2, 0, 0}, behind[3] = {-1, 0, 0};
+    const mjtNum mat[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0};  // its z axis is -y
+    for (const SensorKind& kind : {SensorKind::IMU, SensorKind::FORCE_TORQUE, SensorKind::TOUCH, SensorKind::RANGEFINDER, SensorKind::OTHER})
+    {
+        const std::vector<WireStrip> strips = sensor_wires(kind, pos, mat, eye);
+        CHECK(!strips.empty() && sensor_wires(kind, behind, mat, eye).empty());
+        double farthest = 0;
+        for (const WireStrip& strip : strips)
+            for (const auto& p : strip)
+            {
+                farthest = std::max(farthest, std::hypot(p[0] - 2, p[1], p[2]));
+                if (kind == SensorKind::TOUCH || kind == SensorKind::OTHER)
+                    CHECK_NEAR(p[0], 2.0);  // they face the view
+            }
+        CHECK(farthest > 0.06 && farthest < 0.17);
+        // The arrow and the waves go along the z axis of the site
+        if (kind == SensorKind::FORCE_TORQUE || kind == SensorKind::RANGEFINDER)
+        {
+            double along = 0, against = 0;
+            for (const WireStrip& strip : strips)
+                for (const auto& p : strip)
+                    along = std::max(along, -p[1]), against = std::max(against, p[1]);
+            CHECK(along > 0.12 && against < 0.05);
+        }
+    }
+}
+
+// The sensors are in their own layer, unless they have another one
+static void sensor_layers()
+{
+    const TestDirectory folder("mujoco_stage_test_sensor_layers");
+    const std::string file = (folder.path / "scene.xml").string(), recording = (folder.path / "a.mjrec").string();
+    using Names = std::vector<std::string>;
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_bodies().build());
+    const Names without = mi.get_layer_names();
+    CHECK(std::find(without.begin(), without.end(), "sensors") == without.end());
+    auto exists = [](Simulator& sim, const std::string& name) {
+        const Names names = sim.get_layer_names();
+        return std::find(names.begin(), names.end(), name) != names.end();
+    };
+    auto layer = [&mi](const std::string& name) { return mi.get_layer(LAYER::SENSOR, name); };
+    mi.edit_scene([](SceneBuilder& s) {
+        s.add_imu("imu", 1 + 0.5*E_*(0.1*k_), "r_hand");
+        s.add_touch_sensor("touch", 1 + 0.5*E_*(0.1*k_), Vector3d(0.02, 0.02, 0.02), "box");
+        s.add_site("plain", 1 + 0.5*E_*(0.1*k_), 0.01, Vector4d(1, 0, 0, 1), "box");
+    });
+    CHECK(exists(mi, "sensors") && layer("imu") == "sensors" && layer("touch") == "sensors");
+    CHECK_THROWS(std::runtime_error, layer("plain"));  // it has none
+    CHECK_THROWS(std::runtime_error, mi.set_layer(LAYER::SENSOR, "none", "x"));
+    mi.set_layer(LAYER::BODY, "r_base", "robots");  // it does not follow its body
+    CHECK(layer("imu") == "sensors");
+    mi.set_layer(LAYER::BODY, "r_base", "default");
+
+    // The file says nothing about them, unless they are moved or hidden
+    auto text_of = [](const std::string& path) { return read_binary(path); };
+    mi.save_model(file);
+    CHECK(text_of(file).find("mujoco_stage_layer") == std::string::npos && text_of(file).find("hidden_layers") == std::string::npos);
+    mi.set_layer(LAYER::SENSOR, "imu", "inertial");
+    mi.set_layer_visible("sensors", false);
+    mi.save_model(file);
+    CHECK(text_of(file).find("sensor:imu") != std::string::npos && text_of(file).find("sensor:touch") == std::string::npos);
+    auto check = [](Simulator& sim) {
+        CHECK(sim.get_layer(LAYER::SENSOR, "imu") == "inertial" && sim.get_layer(LAYER::SENSOR, "touch") == "sensors");
+        CHECK(!sim.is_layer_visible("sensors") && sim.is_layer_visible("inertial"));
+        CHECK(sim.get_messages().empty());
+    };
+    Simulator other(HEADLESS);
+    other.load_model(file);
+    check(other);
+    // MuJoCo opens it as any other
+    char error[500] = "";
+    mjModel* m = mj_loadXML(file.c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr && m->nsensor == 4);
+    mj_deleteModel(m);
+    mi.start_state_recording(recording);
+    for (int k = 0; k < 10; k++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    Simulator replay(HEADLESS);
+    replay.load_state_recording(recording);
+    CHECK(replay.get_layer(LAYER::SENSOR, "imu") == "inertial" && replay.get_layer(LAYER::SENSOR, "touch") == "sensors");
+    CHECK(!replay.is_layer_visible("sensors"));
+    // Another model shows them again, or does not have their layer
+    SceneBuilder another("another");
+    another.add_imu("imu", 1 + 0.5*E_*k_);
+    other.load_model(another.build());
+    CHECK(other.get_layer(LAYER::SENSOR, "imu") == "sensors" && other.is_layer_visible("sensors") && !exists(other, "inertial"));
+    other.load_model(SceneBuilder("empty").build());
+    CHECK(!exists(other, "sensors"));
+
+    // The edits of the scene
+    std::string copy;
+    mi.edit_scene([&](SceneBuilder& s) {
+        s.rename("imu", "front", SceneBuilder::ELEMENT::SITE);
+        copy = s.duplicate("front", 1 + 0.5*E_*(0.2*k_), SceneBuilder::ELEMENT::SITE);
+        s.duplicate("r_base", 1 + 0.5*E_*(1.0*j_ + 0.3*k_));
+    });
+    CHECK(layer("front") == "inertial" && layer(copy) == "inertial" && layer("front_2") == "inertial");
+
+    // Undone, as in the Layers panel
+    auto elements = [&]() {
+        LayerChange::Elements all;
+        for (const std::string name : {"r_base", "r_arm", "r_hand", "box"})
+            all.push_back({LAYER::BODY, name, mi.get_layer(LAYER::BODY, name)});
+        for (const std::string name : {"front", "touch"})
+            all.push_back({LAYER::SENSOR, name, layer(name)});
+        return all;
+    };
+    using Action = LayerEdit::Action;
+    LayerChange move({Action::MOVE, "new", LAYER::SENSOR, "touch"});
+    move.run(mi, elements());
+    CHECK(layer("touch") == "new");
+    move.undo(mi, elements());
+    CHECK(layer("touch") == "sensors" && !exists(mi, "new"));
+    LayerChange remove({Action::REMOVE, "sensors"});
+    remove.run(mi, elements());
+    CHECK(layer("touch") == "default" && layer("front") == "inertial" && !exists(mi, "sensors"));
+    mi.save_model(file);
+    other.load_model(file);
+    CHECK(other.get_layer(LAYER::SENSOR, "touch") == "default" && !exists(other, "sensors"));
+    remove.undo(mi, elements());
+    CHECK(layer("touch") == "sensors" && !mi.is_layer_visible("sensors"));
+
+    // Its layer goes with the last one, unless the program added it
+    mi.set_layer_visible("sensors", true);
+    mi.edit_scene([](SceneBuilder& s) { s.remove("box"); });
+    CHECK(!exists(mi, "sensors") && exists(mi, "inertial"));
+    other.load_model(SceneBuilder("empty").build());
+    other.add_layer("sensors");
+    other.edit_scene([](SceneBuilder& s) { s.add_imu("imu", 1 + 0.5*E_*k_); });
+    other.edit_scene([](SceneBuilder& s) { s.remove("imu"); });
+    CHECK(exists(other, "sensors"));
+}
+
+static void sensors_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    const std::filesystem::path folder = empty_folder("sensors_in_window");
+    SceneBuilder scene("sensors");
+    scene.add_box("box", 1 + 0.5*E_*(0.5*k_), Vector3d(0.3, 0.3, 0.3));
+    scene.add_imu("inside", DQ(1), "box");
+    scene.add_imu("outside", 1 + 0.5*E_*(0.6*j_ + 0.5*k_));
+    Simulator mi;
+    mi.set_gui_enabled(false);
+    mi.load_model(scene.build());
+    using OPTION = Simulator::VIEW_OPTION;
+    std::vector<Simulator::VIEW_MODE> modes = {Simulator::VIEW_MODE::NORMAL};
+    if (Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
+        modes.push_back(Simulator::VIEW_MODE::REALISTIC);
+    mi.set_camera_view({0.5*k_, 2.5, 180, -15});
+    CHECK(!mi.get_view_option(OPTION::SENSORS));
+    constexpr int NOISE = 100;  // pixels: the edges of the box change in each realistic image (about 20). A sensor has more than 600
+    int images = 0;
+    for (const auto& mode : modes)
+    {
+        mi.set_view_mode(mode);
+        auto image = [&]() {
+            const std::filesystem::path file = folder / (std::to_string(images++) + ".png");
+            mi.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
+            return colors_of(file);
+        };
+        image();
+        const auto start = image();
+        mi.set_view_option(OPTION::SENSORS, false);
+        const auto clean = image();
+        if (mode == Simulator::VIEW_MODE::NORMAL)
+            CHECK(difference(start, clean) > NOISE);  // a program draws the sites, until it turns them off
+        mi.set_view_option(OPTION::SENSORS, true);
+        const int both = difference(image(), clean);
+        CHECK(both > NOISE);
+        mi.set_layer(LAYER::SENSOR, "outside", "mine");
+        mi.set_layer_visible("mine", false);
+        const int inside = difference(image(), clean);  // it is seen through the box
+        CHECK(inside > NOISE && inside < both);
+        mi.set_layer_visible("sensors", false);
+        CHECK(difference(image(), clean) < NOISE);
+        mi.set_layer_visible("sensors", true);
+        mi.remove_layer("mine");
+        mi.set_layer(LAYER::SENSOR, "outside", "sensors");
+        // A sensor is not seen without its body
+        mi.set_layer(LAYER::BODY, "box", "objects");
+        mi.set_layer_visible("objects", false);
+        const auto one = image();
+        mi.set_layer_visible("sensors", false);
+        CHECK(difference(one, image()) > NOISE);
+        mi.set_layer_visible("sensors", true);
+        mi.set_layer(LAYER::SENSOR, "inside", "hidden");
+        mi.set_layer_visible("hidden", false);
+        CHECK(difference(one, image()) < NOISE);
+        mi.set_layer(LAYER::SENSOR, "inside", "sensors");
+        mi.remove_layer("hidden");
+        mi.remove_layer("objects");
+    }
+    CHECK(glfw_errors == 0);
+}
+
 // The cameras are part of the simulation: they see the hidden bodies
 static void body_layers_in_cameras()
 {
@@ -14497,6 +14719,9 @@ int main(int argc, char** argv)
         {"light_layers", light_layers},
         {"shape_of_lights", shape_of_lights},
         {"lights_in_window", lights_in_window},
+        {"shape_of_sensors", shape_of_sensors},
+        {"sensor_layers", sensor_layers},
+        {"sensors_in_window", sensors_in_window},
         {"shape_of_cameras", shape_of_cameras},
         {"camera_with_the_view", camera_with_the_view},
         {"cameras_in_window", cameras_in_window},

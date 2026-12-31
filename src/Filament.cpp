@@ -181,7 +181,15 @@ void ribbon(const FilamentRenderer::Line& line, const mjrCamera& camera, const i
     normals.clear();
     indices.clear();
     auto point = [&](const std::size_t& i) {
-        return Vector{line.points[3*i], line.points[3*i + 1], line.points[3*i + 2]};
+        Vector p = {line.points[3*i], line.points[3*i + 1], line.points[3*i + 2]};
+        if (!line.on_top)
+            return p;
+        // Just in front of the camera, where it is seen in the same pixel
+        const float near = std::max(0.05f, 1.5f*camera.frustum_near), depth = dot(p - eye, forward);
+        if (depth > near)
+            for (int k = 0; k < 3; k++)
+                p[k] = camera.orthographic ? p[k] - (depth - near)*forward[k] : eye[k] + near/depth*(p[k] - eye[k]);
+        return p;
     };
     Vector side = {0, 0, 0};
     for (std::size_t i = 0; i < n; i++)
@@ -654,6 +662,7 @@ private:
                 camera[i] += axes[3*j + i]*(shot.camera.pos[j] - position[j]);
         }
         const bool visible = camera[2] > 0 && !is_hidden(shot.hidden, body_of_object(m_, item.object, item.id))
+                             && (is_geom || !is_hidden(shot.hidden_sites, item.id))
                              && (is_geom ? shot.options.geomgroup[m_->geom_group[item.id]] && shot.options.flags[mjVIS_STATIC]
                                          : shot.options.sitegroup[m_->site_group[item.id]]);
         if (visible != item.floor_in_scene)
@@ -699,10 +708,10 @@ private:
      */
     void _show_hidden_bodies(const Shot& shot, const bool& flag)
     {
-        if (shot.hidden.empty())
+        if (shot.hidden.empty() && shot.hidden_sites.empty())
             return;
         auto show = [&](const mjtObj& type, const int& id, const int& group, const mjtByte* groups, const bool& enabled) {
-            if (!is_hidden(shot.hidden, body_of_object(m_, type, id)))
+            if (!is_hidden(shot.hidden, body_of_object(m_, type, id)) && !(type == mjOBJ_SITE && is_hidden(shot.hidden_sites, id)))
                 return;
             if (flag && !(enabled && groups[std::clamp(group, 0, mjNGROUP - 1)]))
                 return;

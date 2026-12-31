@@ -61,7 +61,7 @@ or to compare their sizes. A model can start with it, also in the `simulate` pro
 `<visual><global orthographic="true"/></visual>`. The cameras of the model keep their own projection. In an environment with
 walls, such as the laboratory, what is behind the point of view is not drawn, as in perspective.
 
-The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`), `PREVIEW_ENVIRONMENT`, `WORLD_AXES`, `CAMERAS` and `LIGHTS` are kept when another
+The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`), `PREVIEW_ENVIRONMENT`, `WORLD_AXES`, `CAMERAS`, `LIGHTS` and `SENSORS` are kept when another
 model is loaded. The others start again with each model.
 
 ### Lights
@@ -100,6 +100,27 @@ sim.set_view_camera("front");                      // the window looks from that
 They are 20 cm long, unless they would be too small or too large in the view. They are only drawn, in the window and in its screenshots and
 videos, and not in the images of the cameras. The camera or light that is selected in the GUI is always drawn, over the objects. In the GUI, a
 button shows and hides both (see [The GUI](gui.md)), and **Visualization** has a box for each one.
+
+### The sensors of the model
+
+Most sensors of a robot are inside it, and their sites are too small to be seen. `SENSORS` draws a symbol on each site that has sensors, in any
+[view mode](#view-modes), also through the bodies, where it is fainter:
+
+| Sensors of the site | Symbol |
+| --- | --- |
+| Accelerometer, gyroscope, velocimeter, magnetometer (an IMU) | A chip with its pins |
+| Force, torque | A flange with an arrow along the z axis of the site |
+| Touch | A target, which faces the view |
+| Rangefinder | Waves towards where it measures |
+| Any other one, e.g., the pose of the site | A crosshair, which faces the view |
+
+```cpp
+sim.set_view_option(VIEW_OPTION::SENSORS, true);   // also before load_model(). On by default in the editor.
+sim.set_view_option(VIEW_OPTION::SENSORS, false);  // without the sites of the sensors, their frames and their rays
+```
+
+By default, a program draws those sites, and not the symbols. The symbols are not in the model or in its file, nor in the images of its cameras. The sensors that are not on a
+site, e.g., those of a joint, have none. The [layer](#layers) `sensors` shows or hides them too, and one of them can go to another layer.
 
 ### The axes of the world
 
@@ -485,14 +506,16 @@ sim.set_layer(LAYER_ELEMENT::BODY, "shelf", "obstacles");  // an object
 sim.set_layer(LAYER_ELEMENT::BODY, "arm_base", "robots");  // a robot, by its base
 sim.set_layer(LAYER_ELEMENT::CAMERA, "front", "cameras");  // a camera of the model
 sim.set_layer(LAYER_ELEMENT::LIGHT, "lamp", "lights");     // a light of the model
+sim.set_layer(LAYER_ELEMENT::SENSOR, "imu", "inertial");   // the sensors of a site, by the name of the site
+sim.set_layer_visible("sensors", false);                   // hides the other ones
 ```
 
 In the window, **View > Layers** opens a [panel](gui.md#layers) to do it with the mouse.
 
-- The elements that can be in a layer are the bodies (objects and robots), the cameras and the lights of the model, the reference frames, the trajectories and trails, the
+- The elements that can be in a layer are the bodies (objects and robots), the cameras, the lights and the sensors of the model, the reference frames, the trajectories and trails, the
   arrows, the texts, the zones, the ghosts and the point clouds. The type is needed because, e.g., a zone and an arrow can have the
   same name.
-- Each element is in **one layer**. At first, it is `default`, which always exists.
+- Each element is in **one layer**. At first, it is `default`, which always exists, or `sensors` for the sensors.
 - An element is seen if it is shown and its layer is shown too. So what was hidden on its own, e.g., with `set_zone_visible()`, stays
   hidden when its layer is shown again.
 - What hangs from a body is in its layer, unless it has another one. So a robot moves whole, and its hand can have its own layer. What
@@ -500,10 +523,12 @@ In the window, **View > Layers** opens a [panel](gui.md#layers) to do it with th
 - A camera or a light of the model is in the layer of its body too, unless it has another one. Its layer hides only
   [its drawing](#the-cameras-and-the-lights-of-the-model): the camera has the same images, and the light shines the same. A light without a name
   cannot have its own layer.
+- The [sensors](#the-sensors-of-the-model) are at first in the layer `sensors`, wherever they are, to show or hide them all at once. The layer exists if the model has
+  sensors on its sites. All those of a site are one element, e.g., an IMU. A hidden sensor measures the same. It is not seen either if its body is hidden.
 - What is in the world itself, e.g., the floor, is not in a layer: it is always shown.
 - The layers do not change the simulation: **a hidden body still collides**, and the cameras of the scene see it. The other elements
   of a hidden layer, which are only drawn, are not in the images of the cameras.
-- `save_model()` writes the layers of the bodies, the cameras and the lights, and whether they are hidden, and `load_model()` reads them. The other elements are not
+- `save_model()` writes the layers of the bodies, the cameras, the lights and the sensors, and whether they are hidden, and `load_model()` reads them. The other elements are not
   part of the model, so neither are their layers.
 - The [recordings](simulation.md#record-and-replay-a-simulation) have the layers of everything, and what was hidden too. So a layer that
   was hidden during the simulation can be shown in the replay.

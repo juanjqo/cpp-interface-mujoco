@@ -45,6 +45,7 @@ public:
         std::vector<float> points;  // x, y, z of each point
         std::array<float, 4> rgba;
         float width;
+        bool on_top = false;  // the geometries do not hide it
     };
 
     // What an image shows. The caller changes the members between take_shot() and render()
@@ -62,6 +63,7 @@ public:
         bool skybox = true;
         bool haze = true;            // over the horizon of the infinite planes, if there is a skybox
         HiddenBodies hidden;         // the bodies that are not drawn
+        std::vector<char> hidden_sites;  // the same with the sites that are hidden on their own, by their ids
         bool own_decorations = true;  // the joints, contacts, frames...: otherwise, they are in geoms
         mjvPerturb perturb;          // what the mouse drags, set to none by take_shot()
         mjtObj selected_type = mjOBJ_UNKNOWN;  // of the object with an outline, if any
