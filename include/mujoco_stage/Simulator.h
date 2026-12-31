@@ -795,7 +795,11 @@ public:
     // The points in the world that a camera started with depth sees, one of every stride rows and columns
     PointCloud      get_camera_point_cloud(const std::string& cameraname, const int& stride = 1) const;
     // Shows the images of a camera in a floating window of the GUI (it does not need start_camera())
-    void set_camera_window(const std::string& cameraname, const bool& flag, const bool& show_depth = false);
+    void set_camera_window(const std::string& cameraname, const bool& flag, const bool& show_depth = false, const bool& show_controls = true);
+    void set_camera_window_resolution(const std::string& cameraname, const int& width, const int& height);  // 0 and 0: that of the camera
+    // The renderer of one camera, which is that of set_image_renderer() by default
+    void set_camera_renderer(const std::string& cameraname, const RENDERER& renderer);
+    RENDERER get_camera_renderer(const std::string& cameraname) const;
 
     // Reference frames: created at runtime and only drawn in the viewer (no XML, no physics)
     void add_reference_frame(const std::string& name,

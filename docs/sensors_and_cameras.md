@@ -72,6 +72,17 @@ be moved, resized, docked in a panel and closed. It does not need `start_camera(
 window while it is open, 30 times per second. If the program started the camera, the window shows the images of the
 program, and they are rendered only once.
 
+Below the image, the window has its controls: the colors (**RGB**) or the depth, the renderer (the ball: the normal one, or
+[Filament](gui.md#realistic-images)) and the resolution, with the proportions of the camera. The eye hides them, so that the image has more
+room: they are then seen while the mouse is over the window. While the program uses the images of the camera, it chooses the renderer
+and the resolution. The same in a program:
+
+```cpp
+sim.set_camera_renderer("head", RENDERER::FILAMENT);      // only the images of this camera
+sim.set_camera_window_resolution("head", 1280, 960);      // only in the window: the camera of the model does not change
+sim.set_camera_window("head", true, false, false);        // colors (not the depth), and without the controls
+```
+
 - **Layout:** the images have the layout of a ROS `sensor_msgs/Image` (encoding `rgb8`, and `32FC1` for the depth), so
   a ROS driver can publish them as they are, stamped with their simulation time, when their count changes.
 - **Frame:** a camera looks along the -z axis of its pose, with x to the right of the image and y up ([MuJoCo's
@@ -84,7 +95,7 @@ program, and they are rendered only once.
 - **Point clouds:** `get_camera_point_cloud(name, stride)` gives the points in the world that a camera with depth sees, and their
   colors. They can be [drawn](visualization.md#point-clouds).
 - **Realistic images:** `set_image_renderer(RENDERER::FILAMENT)` renders the colors with [Filament](gui.md#realistic-images),
-  also in HEADLESS mode. The depth is the same.
+  also in HEADLESS mode, and `set_camera_renderer(name, renderer)` changes only one camera. The depth is the same.
 - **Smoke, flames, sparks, confetti and lasers:** the colors have [them](visualization.md#smoke-and-sparks), but the depth does not.
   `set_particles_in_cameras(false)` removes them from the images. Filament does not render them.
 - **Arrows, texts, zones, ghosts and point clouds:** the colors have the [arrows](visualization.md#arrows), the [texts](visualization.md#texts), the

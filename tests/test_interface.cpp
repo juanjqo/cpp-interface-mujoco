@@ -7088,6 +7088,77 @@ static void realistic_light()
     CHECK(configured[0] < studio[0]/2);
 }
 
+// Only one of two cameras at the same place is rendered with Filament
+static void camera_renderer()
+{
+    SceneBuilder builder;
+    add_camera_test_objects(builder);
+    const DQ x_camera = SceneBuilder::look_at(1.0*k_, 2.0*i_ + 1.0*k_);
+    for (const std::string name : {"a", "b"})
+        builder.add_camera(name, x_camera, "", 60, 160, 120);
+    Simulator mi(CAMERAS_DISPLAY);
+    CHECK_THROWS(std::runtime_error, mi.set_camera_renderer("a", RENDERER::CLASSIC));  // no model
+    CHECK_THROWS(std::runtime_error, mi.get_camera_renderer("a"));
+    mi.load_model(builder.build());
+    CHECK_THROWS(std::invalid_argument, mi.set_camera_renderer("unknown", RENDERER::CLASSIC));
+    CHECK_THROWS(std::invalid_argument, mi.get_camera_renderer("unknown"));
+    CHECK(mi.get_camera_renderer("a") == RENDERER::CLASSIC);
+    if (!Simulator::is_renderer_available(RENDERER::FILAMENT))
+    {
+        CHECK_THROWS(std::runtime_error, mi.set_camera_renderer("a", RENDERER::FILAMENT));
+        CHECK(mi.get_camera_renderer("a") == RENDERER::CLASSIC);
+        std::cout << "SKIPPED: Filament is not available" << std::endl;
+        return;
+    }
+    mi.start_camera("a", 60, true);
+    mi.start_camera("b", 60, true);
+    // Whether their colors are those of the same renderer. Nothing moves, so the images of OpenGL are equal
+    auto next = [&](const std::string& name) { return wait_for_image(mi, name, mi.get_camera_image(name).count + 3); };
+    auto differ = [&]() {
+        const auto a = next("a"), b = next("b");
+        CHECK(is_red(pixel(a, 60, 80)) && is_red(pixel(b, 60, 80)));
+        CHECK(a.depth == b.depth);  // always with OpenGL
+        return a.rgb != b.rgb;
+    };
+    CHECK(!differ());
+    const auto classic = next("b").rgb;
+    mi.set_camera_renderer("a", RENDERER::FILAMENT);
+    CHECK(mi.get_camera_renderer("a") == RENDERER::FILAMENT);
+    CHECK(mi.get_camera_renderer("b") == RENDERER::CLASSIC);
+    CHECK(mi.get_image_renderer() == RENDERER::CLASSIC);
+    CHECK(differ());
+    CHECK(next("b").rgb == classic);
+
+    // It is kept when the scene is edited, and forgotten with the camera
+    mi.edit_scene([](SceneBuilder& scene) { scene.add_box("far", 1 - 0.5*E_*(5.0*i_), {0.2, 0.2, 0.2}, BODY::FIXED); });
+    CHECK(mi.get_camera_renderer("a") == RENDERER::FILAMENT);
+    CHECK(differ());
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("a"); });
+    CHECK_THROWS(std::invalid_argument, mi.get_camera_renderer("a"));
+    mi.edit_scene([&](SceneBuilder& scene) { scene.add_camera("a", x_camera, "", 60, 160, 120); });
+    CHECK(mi.get_camera_renderer("a") == RENDERER::CLASSIC);
+    mi.start_camera("a", 60, true);
+    CHECK(!differ());
+
+    // The other way: all the images but one
+    mi.set_image_renderer(RENDERER::FILAMENT);
+    CHECK(mi.get_camera_renderer("a") == RENDERER::FILAMENT);
+    mi.set_camera_renderer("b", RENDERER::CLASSIC);
+    CHECK(mi.get_camera_renderer("b") == RENDERER::CLASSIC);
+    CHECK(differ());
+    CHECK(next("b").rgb == classic);
+    mi.set_image_renderer(RENDERER::CLASSIC);  // of all
+    CHECK(!differ());
+    mi.set_camera_renderer("b", RENDERER::FILAMENT);
+    mi.set_image_renderer(RENDERER::CLASSIC);
+    CHECK(mi.get_camera_renderer("b") == RENDERER::CLASSIC);
+
+    // Another model
+    mi.set_camera_renderer("b", RENDERER::FILAMENT);
+    mi.load_model(builder.build());
+    CHECK(mi.get_camera_renderer("b") == RENDERER::CLASSIC);
+}
+
 // A light without intensity, as those of the Add menu, in a scene where others have it, as the environments
 static void realistic_added_lights()
 {
@@ -14849,6 +14920,26 @@ static void view_modes_in_window()
     std::filesystem::remove_all(folder);
 }
 
+// The pixels of a .png file, read by MuJoCo as a texture
+static Simulator::CameraImage read_png(const std::string& file)
+{
+    const std::string xml = "<mujoco><asset><texture name=\"t\" type=\"2d\" file=\"" + std::filesystem::path(file).generic_string() + "\"/></asset></mujoco>";
+    char error[500] = "";
+    mjSpec* spec = mj_parseXMLString(xml.c_str(), nullptr, error, sizeof(error));
+    mjModel* m = spec ? mj_compile(spec, nullptr) : nullptr;
+    CHECK(m && m->ntex == 1);
+    Simulator::CameraImage image;
+    image.width = m->tex_width[0];
+    image.height = m->tex_height[0];
+    const int channels = m->tex_nchannel[0];
+    for (int i = 0; i < image.width*image.height; i++)
+        for (int k = 0; k < 3; k++)
+            image.rgb.push_back(m->tex_data[channels*i + k]);
+    mj_deleteModel(m);
+    mj_deleteSpec(spec);
+    return image;
+}
+
 static void camera_windows()
 {
     SceneBuilder builder;
@@ -14862,6 +14953,10 @@ static void camera_windows()
         mi.load_model(builder.build());
         CHECK_THROWS(std::invalid_argument, mi.set_camera_window("unknown", true));
         mi.set_camera_window("cam", true);  // no window: no effect
+        CHECK_THROWS(std::invalid_argument, mi.set_camera_window_resolution("unknown", 320, 240));
+        for (const auto& [width, height] : {std::pair(0, 240), std::pair(320, 0), std::pair(-1, -1), std::pair(320, 5000)})
+            CHECK_THROWS(std::invalid_argument, mi.set_camera_window_resolution("cam", width, height));
+        mi.set_camera_window_resolution("cam", 320, 240);
         CHECK_THROWS(std::runtime_error, mi.get_camera_image("cam"));
     }
 
@@ -14885,9 +14980,51 @@ static void camera_windows()
         show_for(mi, 0.1);
         check_test_image(wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2));
     }
+    // The program does not get the resolution of the window, whether it was chosen before or after
+    mi.set_camera_window_resolution("cam", 320, 240);
+    show_for(mi, 0.1);
+    check_test_image(wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2));
     mi.stop_camera("cam");
     show_for(mi, 0.1);
     CHECK_THROWS(std::runtime_error, mi.get_camera_image("cam"));
+    mi.start_camera("cam", 60.0, true);
+    check_test_image(wait_for_image(mi, "cam", 3));
+    mi.stop_camera("cam");
+
+    // What the window shows: the red box, only seen in it
+    mi.set_camera_window("cam2", false);
+    mi.edit_scene([](SceneBuilder& scene) { scene.add_camera("away", SceneBuilder::look_at(1.0*k_, -2.0*i_ + 3.0*k_)); });
+    mi.set_view_camera("away");
+    const std::string file = (empty_folder("camera_windows") / "window.png").string();
+    struct Red { int pixels = 0; double row = 0; };
+    auto red = [&]() {
+        show_for(mi, 0.4);
+        mi.save_screenshot(file);
+        const auto image = read_png(file);
+        Red box;
+        for (int row = 0; row < image.height; row++)
+            for (int col = 0; col < image.width; col++)
+                if (const auto p = pixel(image, row, col); p[0] > 150 && p[1] < 30 && p[2] < 30)  // the reds of the GUI are not pure
+                {
+                    box.pixels++;
+                    box.row += row;
+                }
+        box.row /= std::max(1, box.pixels);
+        return box;
+    };
+    mi.set_camera_window_resolution("cam", 0, 0);
+    const Red initial = red();
+    CHECK(initial.pixels > 100);
+    mi.set_camera_window_resolution("cam", 320, 120);  // twice as wide, in a window with the same width
+    CHECK(std::abs(red().pixels - initial.pixels/4.0) < 0.1*initial.pixels);
+    mi.set_camera_window_resolution("cam", 0, 0);
+    CHECK(std::abs(red().pixels - initial.pixels) < 0.05*initial.pixels);
+    mi.set_camera_window("cam", true, false, false);  // the image goes down to the place of the controls
+    const Red without_controls = red();
+    CHECK(std::abs(without_controls.pixels - initial.pixels) < 0.05*initial.pixels);
+    CHECK(without_controls.row > initial.row + 10);
+    mi.set_camera_window("cam", true);
+    mi.set_camera_window("cam2", true);
 
     // Without the GUI, and with it again
     mi.set_gui_enabled(false);
@@ -15159,6 +15296,7 @@ int main(int argc, char** argv)
         {"ktx_textures_warning", ktx_textures_warning},
         {"realistic_light", realistic_light},
         {"realistic_added_lights", realistic_added_lights},
+        {"camera_renderer", camera_renderer},
         {"realistic_relief", realistic_relief},
         {"image_renderer", image_renderer},
         {"image_renderer_in_window", image_renderer_in_window},

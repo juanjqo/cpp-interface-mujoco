@@ -690,6 +690,7 @@ public:
     // model is loaded and it is the chosen renderer. The viewer and camera threads only take shots from it
     std::unique_ptr<FilamentRenderer> filament_;  // changed only by the main thread, with viewer_mutex_
     std::atomic<RENDERER> image_renderer_{RENDERER::CLASSIC};
+    std::map<std::string, RENDERER> camera_renderers_;  // of the cameras with another one. Changed by the main thread, with viewer_mutex_
     std::atomic<bool> filament_frame_pending_{false};  // a frame of the video is being rendered
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
     // The image of the view mode REALISTIC. The viewer asks for one in each frame, and draws the last one
@@ -981,7 +982,7 @@ public:
         if (!cameras_)
         {
             auto cameras = std::make_unique<CameraRenderer>(display_ == DISPLAY::WINDOW, m_, d_, physics_mutex_, particles_);
-            cameras->set_filament(image_renderer_ == RENDERER::FILAMENT ? filament_.get() : nullptr);
+            cameras->set_filament(_cameras_use_filament() ? filament_.get() : nullptr, image_renderer_ == RENDERER::FILAMENT, camera_renderers_);
             std::lock_guard<std::mutex> lock(viewer_mutex_);  // the viewer reads the images of the camera windows
             cameras_ = std::move(cameras);
         }
@@ -996,31 +997,61 @@ public:
     }
 
     /**
-     * @brief _set_image_renderer chooses the renderer of the images. Main thread only.
+     * @brief _set_image_renderer chooses the renderer of the images, also those of all the cameras. Main thread only.
      */
     void _set_image_renderer(const RENDERER& renderer)
     {
-        if (renderer == image_renderer_)
+        if (renderer == image_renderer_ && camera_renderers_.empty())
             return;
         if (renderer == RENDERER::FILAMENT)
-        {
             _prepare_filament();
-            image_renderer_ = renderer;
-            if (cameras_)
-                cameras_->set_filament(filament_.get());
-            return;
-        }
         image_renderer_ = renderer;
+        _change_camera_renderers([](auto& renderers) { renderers.clear(); });
+    }
+
+    // The same, only for one camera
+    void _set_camera_renderer(const std::string& name, const RENDERER& renderer)
+    {
+        if (renderer == _get_camera_renderer(name))
+            return;
+        if (renderer == RENDERER::FILAMENT)
+            _prepare_filament();
+        _change_camera_renderers([&](auto& renderers) {
+            if (renderer == image_renderer_)
+                renderers.erase(name);
+            else
+                renderers[name] = renderer;
+        });
+    }
+
+    RENDERER _get_camera_renderer(const std::string& name) const
+    {
+        const auto it = camera_renderers_.find(name);
+        return it != camera_renderers_.end() ? it->second : image_renderer_.load();
+    }
+
+    void _change_camera_renderers(const std::function<void(std::map<std::string, RENDERER>&)>& change)
+    {
+        {
+            std::lock_guard<std::mutex> lock(viewer_mutex_);
+            change(camera_renderers_);
+        }
         if (cameras_)
-            cameras_->set_filament(nullptr);
+            cameras_->set_filament(_cameras_use_filament() ? filament_.get() : nullptr, image_renderer_ == RENDERER::FILAMENT, camera_renderers_);
         if (!_uses_filament())
             _stop_filament();
+    }
+
+    bool _cameras_use_filament() const
+    {
+        return image_renderer_ == RENDERER::FILAMENT
+               || std::any_of(camera_renderers_.begin(), camera_renderers_.end(), [](const auto& x) { return x.second == RENDERER::FILAMENT; });
     }
 
     // Whether the images or the window are rendered with Filament. Main thread only
     bool _uses_filament() const
     {
-        return image_renderer_ == RENDERER::FILAMENT || (view_mode_ == VIEW_MODE::REALISTIC && display_ == DISPLAY::WINDOW);
+        return _cameras_use_filament() || (view_mode_ == VIEW_MODE::REALISTIC && display_ == DISPLAY::WINDOW);
     }
 
     /**
@@ -1074,10 +1105,9 @@ public:
         {
             report_warning(std::string(e.what()) + " The classic renderer is used.");
             image_renderer_ = RENDERER::CLASSIC;
+            _change_camera_renderers([](auto& renderers) { renderers.clear(); });
             if (view_mode_ == VIEW_MODE::REALISTIC)
                 _set_view_mode(VIEW_MODE::NORMAL);
-            if (cameras_)
-                cameras_->set_filament(nullptr);
         }
     }
 
@@ -1247,6 +1277,7 @@ public:
             gui_->clear_saved_state();
             gui_->close_camera_windows();
         }
+        camera_renderers_.clear();  // its cameras are others
         spec_ = std::exchange(compiled.spec, nullptr);
         vfs_ = std::move(compiled.vfs);
         document_file_.clear();
@@ -3027,7 +3058,7 @@ public:
                                              _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_,
-                                             _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
+                                             _gui_replay(), image_renderer_ == RENDERER::FILAMENT, camera_renderers_,
                                              thumbnails_.get()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
@@ -4787,6 +4818,9 @@ public:
         SceneChange& operator=(const SceneChange&) = delete;
         ~SceneChange()
         {
+            impl._change_camera_renderers([this](auto& renderers) {
+                std::erase_if(renderers, [this](const auto& x) { return mj_name2id(impl.m_, mjOBJ_CAMERA, x.first.c_str()) < 0; });
+            });
             impl._start_filament();
             if (impl.cameras_)
             {
@@ -5031,6 +5065,10 @@ public:
         };
         std::string name = edit.name;
         HistoryEntry entry;
+        // Its renderer is forgotten with its old name
+        std::optional<RENDERER> renamed_camera;
+        if (edit.action == Action::RENAME && edit.type == mjOBJ_CAMERA)
+            renamed_camera = _get_camera_renderer(edit.name);
         entry.body_layers = body_layers_.given();
         entry.redo = entry.undo = edit;
         mjSpec* previous = nullptr;
@@ -5436,6 +5474,8 @@ public:
             break;
         }
         }
+        if (renamed_camera)
+            _set_camera_renderer(name, *renamed_camera);
         {
             std::lock_guard<std::mutex> lock(viewer_mutex_);
             gui_->scene_edited(edit.action == Action::ADD_MODEL || edit.action == Action::ADD_ASSET ? entry.redo : edit,
@@ -6018,7 +6058,7 @@ public:
             _create_thumbnail_renderer();
             // The cameras of the windows that were opened or closed. If the program turned the shadows off
             // (e.g., without a GPU), they are rendered in the fast way too.
-            std::map<std::string, bool> windows;
+            std::map<std::string, CameraRenderer::Window> windows;
             if (gui_enabled_ && gui_->take_camera_windows(windows) && (cameras_ || !windows.empty()))
                 _camera_renderer().show_in_windows(windows, effects_[mjRND_SHADOW] ? CAMERA_QUALITY::FULL
                                                                              : CAMERA_QUALITY::FAST);
@@ -10844,6 +10884,7 @@ Simulator::PointCloud Simulator::get_camera_point_cloud(const std::string& camer
  * @param cameraname Name of a camera of the model (see get_camera_names()).
  * @param flag true to open the window, false to close it.
  * @param show_depth true to show the depth, in gray, instead of the colors.
+ * @param show_controls false to hide the controls below the image, so that it has more room. They are seen while the mouse is over the window.
  *
  * The user can also open and close it in the GUI (View > Camera windows). It needs no start_camera(): the
  * camera is then rendered for the window, 30 times per second. If the program started the camera, the
@@ -10854,7 +10895,7 @@ Simulator::PointCloud Simulator::get_camera_point_cloud(const std::string& camer
  *
  * @throws std::invalid_argument If there is no such camera
  */
-void Simulator::set_camera_window(const std::string& cameraname, const bool& flag, const bool& show_depth)
+void Simulator::set_camera_window(const std::string& cameraname, const bool& flag, const bool& show_depth, const bool& show_controls)
 {
     _check_model();
     if (mj_name2id(impl_->m_, mjOBJ_CAMERA, cameraname.c_str()) < 0)
@@ -10865,8 +10906,34 @@ void Simulator::set_camera_window(const std::string& cameraname, const bool& fla
     {
         impl_->gui_->show_camera_window(cameraname, flag);
         if (flag)
-            impl_->gui_->show_camera_depth(cameraname, show_depth);
+            impl_->gui_->show_camera_depth(cameraname, show_depth, show_controls);
     }
+}
+
+/**
+ * @brief Change the resolution of the images that the floating window of a camera shows, e.g., to see more details
+ * @param cameraname Name of a camera of the model (see get_camera_names()).
+ * @param width,height In pixels, up to 4096, or 0 and 0 for the resolution of the camera (the default).
+ *
+ * The camera of the model is not changed, nor the images of the program: while it uses the camera (start_camera()), the window shows its
+ * images, with the resolution of the camera. The vertical field of view is the same, so other proportions show more or less at the sides.
+ *
+ * It can be called before set_camera_window(), and it is kept until another model is loaded. Call it from the main thread, after
+ * load_model(), and with the GUI enabled. It has no effect in HEADLESS mode, or without the GUI.
+ *
+ * @throws std::invalid_argument If there is no such camera, or the resolution is out of range
+ */
+void Simulator::set_camera_window_resolution(const std::string& cameraname, const int& width, const int& height)
+{
+    const std::string function_name = error_msg_layout_ + "set_camera_window_resolution";
+    _check_model();
+    if (mj_name2id(impl_->m_, mjOBJ_CAMERA, cameraname.c_str()) < 0)
+        throw std::invalid_argument(function_name + ". There is no camera \"" + cameraname + "\" in the model.");
+    if ((width != 0 || height != 0) && (std::min(width, height) < 1 || std::max(width, height) > 4096))
+        throw std::invalid_argument(function_name + ". The width and the height must be between 1 and 4096, or both 0.");
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->set_camera_window_resolution(cameraname, width, height);
 }
 
 /**
@@ -14273,7 +14340,7 @@ void Simulator::save_screenshot(const std::string& file, const CAPTURE_AREA& are
 }
 
 /**
- * @brief Choose the renderer of the images: the screenshots, the videos and the cameras. The window is not changed: see
+ * @brief Choose the renderer of the images: the screenshots, the videos and all the cameras (see also set_camera_renderer()). The window is not changed: see
  *        VIEW_MODE::REALISTIC in set_view_mode().
  * @param renderer See RENDERER. It is CLASSIC by default.
  *
@@ -14300,6 +14367,37 @@ void Simulator::save_screenshot(const std::string& file, const CAPTURE_AREA& are
 void Simulator::set_image_renderer(const RENDERER& renderer)
 {
     impl_->_set_image_renderer(renderer);
+}
+
+/**
+ * @brief Choose the renderer of the images of one camera, e.g., to render only that one with Filament
+ * @param cameraname Name of a camera of the model (see get_camera_names()).
+ * @param renderer See RENDERER. It is that of set_image_renderer() by default.
+ *
+ * set_image_renderer() changes it again, with those of all the other cameras. It is forgotten when another model is loaded. Call it from
+ * the main thread, after load_model().
+ *
+ * @throws std::invalid_argument If there is no such camera
+ * @throws std::runtime_error If the renderer is not available (see is_renderer_available()), with the reason
+ */
+void Simulator::set_camera_renderer(const std::string& cameraname, const RENDERER& renderer)
+{
+    _check_model();
+    if (mj_name2id(impl_->m_, mjOBJ_CAMERA, cameraname.c_str()) < 0)
+        throw std::invalid_argument(error_msg_layout_ + "set_camera_renderer. There is no camera \"" + cameraname + "\" in the model.");
+    impl_->_set_camera_renderer(cameraname, renderer);
+}
+
+/**
+ * @brief The renderer of the images of a camera, including a change made in the GUI. Call it from the main thread.
+ * @throws std::invalid_argument If there is no such camera
+ */
+Simulator::RENDERER Simulator::get_camera_renderer(const std::string& cameraname) const
+{
+    _check_model();
+    if (mj_name2id(impl_->m_, mjOBJ_CAMERA, cameraname.c_str()) < 0)
+        throw std::invalid_argument(error_msg_layout_ + "get_camera_renderer. There is no camera \"" + cameraname + "\" in the model.");
+    return impl_->_get_camera_renderer(cameraname);
 }
 
 /**

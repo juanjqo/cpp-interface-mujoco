@@ -38,7 +38,7 @@ namespace mujoco_stage
  * A camera is rendered for the program (start_camera()), for a window of the GUI (show_in_window()), or for
  * both: they share the images, rendered with the settings of the program.
  *
- * With set_filament(), the colors are rendered with Filament. The depth is always rendered with OpenGL.
+ * With set_filament(), the colors of some cameras, or of all, are rendered with Filament. The depth is always rendered with OpenGL.
  *
  * The context and the GPU resources are created in the calling (main) thread, so that errors are
  * reported at once; the thread is stopped while they change (start_camera(), stop_camera(), and
@@ -69,10 +69,17 @@ public:
     void stop_camera(const std::string& name);
     // Renders the cameras of the windows of the GUI (true: with depth), and stops the others that the program
     // did not start
-    void show_in_windows(const std::map<std::string, bool>& windows, const CAMERA_QUALITY& quality);
+    struct Window
+    {
+        bool with_depth = false;
+        int width = 0, height = 0;  // of the images (0: those of the camera), if the program did not start it
+        bool operator==(const Window&) const = default;
+    };
+    void show_in_windows(const std::map<std::string, Window>& windows, const CAMERA_QUALITY& quality);
 
     // Renders the colors with Filament, or with OpenGL (nullptr). The renderer must outlive this one
-    void set_filament(FilamentRenderer* filament);
+    void set_filament(FilamentRenderer* filament, const bool& all, const std::map<std::string, Simulator::RENDERER>& others = {});
+    bool is_started(const std::string& name) const;  // by the program
 
     // The size of the images of a camera of the model
     static void resolution(const mjModel* m, const int& id, int& width, int& height);
@@ -104,6 +111,7 @@ private:
         double rate_hz = 30;
         bool with_depth = false;
         CAMERA_QUALITY quality = CAMERA_QUALITY::FULL;
+        int width = 0, height = 0;  // 0: those of the camera
         bool operator==(const Settings&) const = default;
     };
     struct Camera
@@ -126,7 +134,10 @@ private:
     std::mutex& physics_mutex_;
     Particles& particles_;
     ParticlePainter particle_painter_;
-    FilamentRenderer* filament_ = nullptr;  // changed only while the thread is stopped
+    // Changed only while the thread is stopped
+    FilamentRenderer* filament_ = nullptr;
+    bool all_with_filament_ = false;
+    std::map<std::string, Simulator::RENDERER> renderers_;  // of the cameras that have their own
     mjvOption option_;  // what the cameras show: the visual geometries, no sites, frames or labels
 
     // OpenGL context: a hidden GLFW window, or EGL (opaque handles, see Cameras.cpp)
@@ -135,6 +146,7 @@ private:
     void* egl_context_ = nullptr;
     void* egl_surface_ = nullptr;
     bool context_created_ = false;
+    bool paused_ = false;  // between pause() and model_changed()
     mjrContext gpu_;
     bool gpu_created_ = false;
 

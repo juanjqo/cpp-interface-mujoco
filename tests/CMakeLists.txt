@@ -254,6 +254,7 @@ set(TESTS
     ktx_textures_warning
     realistic_light
     realistic_added_lights
+    camera_renderer
     realistic_relief
     image_renderer
     image_renderer_in_window
@@ -387,6 +388,7 @@ set_tests_properties(
     camera_windows
     window_screenshots
     # On macOS, where the cameras need a window
+    camera_renderer
     image_renderer
     sky_images
     ktx_textures_warning

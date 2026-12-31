@@ -43,7 +43,9 @@ The documentation of each class and method, with all its details, is at
 | `start_camera(name, rate, with_depth, quality)` / `stop_camera(name)` | Render a camera offscreen, at its rate (also in HEADLESS mode) / stop it |
 | `get_camera_image(name)` | The latest image: RGB (and depth), rows from top to bottom, with its simulation time and count |
 | `get_camera_point_cloud(name, stride)` | The points in the world that a camera with depth sees, and their colors, with a pixel of every `stride` rows and columns |
-| `set_camera_window(name, flag, show_depth)` | Show or hide a floating window of the GUI with the images of a camera (colors or depth) |
+| `set_camera_renderer(name, renderer)` / `get_camera_renderer(name)` | Render one camera as the window (`CLASSIC`) or with [Filament](gui.md#realistic-images) (`FILAMENT`), instead of with the renderer of `set_image_renderer()` |
+| `set_camera_window(name, flag, show_depth, show_controls)` | Show or hide a floating window of the GUI with the images of a camera (colors or depth), with its controls or without them |
+| `set_camera_window_resolution(name, width, height)` | The resolution of the images of that window (0 and 0: that of the camera), without changing the camera |
 | `get_wrench(site)` / `get_touch(site)` / `get_range(site)` | A force/torque sensor (`f + E_*tau`, in its frame), a touch sensor (N), a rangefinder (m, -1: nothing) |
 | `get_body_pose(name)` / `set_body_pose(name, x)` | Body pose as a unit dual quaternion / move a `KINEMATIC` body (a MuJoCo mocap body) |
 | `set_initial_pose(body, x)` | Where a body of the world starts, also after a reset and in `save_model()`. A `FIXED` one (e.g., the base of an arm) moves at once |
@@ -134,7 +136,7 @@ The documentation of each class and method, with all its details, is at
 | `plot_joint(name, signal)` / `plot_sensor(name)` | Plot the position, the velocity or the force of a joint / a sensor, at every step |
 | `remove_plot(name)` / `remove_plots()` / `set_plot_time(seconds)` / `set_plots_frozen(flag)` / `save_plots(file)` | Remove plots / the time that they show / freeze them / save them in a `.csv` file |
 | `save_screenshot(file, area)` | Save an image of the window, or only of the 3D view (`.png`) |
-| `set_image_renderer(renderer)` / `get_image_renderer()` | Render the screenshots, the videos and the cameras as the window (`CLASSIC`) or with [Filament](gui.md#realistic-images) (`FILAMENT`) |
+| `set_image_renderer(renderer)` / `get_image_renderer()` | Render the screenshots, the videos and all the cameras as the window (`CLASSIC`) or with [Filament](gui.md#realistic-images) (`FILAMENT`) |
 | `is_renderer_available(renderer)` | (static) Whether the library and the computer have it |
 | `start_recording(file, fps, area)` / `stop_recording()` / `is_recording()` | Record the window in a video (`.mp4` or `.gif`, with ffmpeg) / complete it / whether it is being recorded |
 

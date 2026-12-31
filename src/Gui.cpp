@@ -1859,6 +1859,9 @@ void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, con
     {
         show_camera_window(edit.name, false);
         show_camera_window(name, true);
+        show_camera_depth(name, window->second.depth, window->second.controls);
+        if (const auto size = camera_sizes_.find(edit.name); size != camera_sizes_.end())
+            camera_sizes_[name] = size->second;
     }
     const bool is_color = edit.action == SceneEdit::Action::SET_COLOR;
     if (edit.action != SceneEdit::Action::SET_MATERIAL && edit.action != SceneEdit::Action::SET_TEXTURE
@@ -10166,11 +10169,19 @@ void camera_resolution(const mjModel* m, const std::string& name, int& width, in
 }
 
 /**
- * @brief camera_window_bars returns the height of a camera window without the image: the title and the buttons.
+ * @brief camera_controls_height returns the height of the controls of a camera window.
  */
-float camera_window_bars()
+float camera_controls_height()
 {
-    return 2 * ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().ItemSpacing.y;
+    return ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().ItemSpacing.y;
+}
+
+/**
+ * @brief camera_window_bars returns the height of a camera window without the image: the title and the controls, if they are below it.
+ */
+float camera_window_bars(const bool& controls)
+{
+    return ImGui::GetFrameHeight() + (controls ? camera_controls_height() : 0);
 }
 }  // namespace
 
@@ -10179,15 +10190,39 @@ void MujocoGui::show_camera_window(const std::string& camera, const bool& show)
     camera_windows_[camera].open = show;
 }
 
-void MujocoGui::show_camera_depth(const std::string& camera, const bool& depth)
+void MujocoGui::show_camera_depth(const std::string& camera, const bool& depth, const bool& controls)
 {
     camera_windows_[camera].depth = depth;
+    camera_windows_[camera].controls = controls;
+}
+
+void MujocoGui::set_camera_window_resolution(const std::string& camera, const int& width, const int& height)
+{
+    if (width > 0 && height > 0)
+        camera_sizes_[camera] = {width, height};
+    else
+        camera_sizes_.erase(camera);
+}
+
+/**
+ * @brief _camera_window_size gives the size of the images of a camera window, also before the first one. The program chooses that of
+ *        the cameras that it uses.
+ */
+void MujocoGui::_camera_window_size(const Frame& frame, const std::string& name, int& width, int& height) const
+{
+    camera_resolution(frame.m, name, width, height);
+    const auto size = camera_sizes_.find(name);
+    if (size == camera_sizes_.end() || (frame.cameras && frame.cameras->is_started(name)))
+        return;
+    width = size->second[0];
+    height = size->second[1];
 }
 
 void MujocoGui::close_camera_windows()
 {
     for (auto& [name, window] : camera_windows_)
         window.open = false;
+    camera_sizes_.clear();
     // The renderer of the next model has no cameras: a window with the same name must ask for its images again
     std::lock_guard<std::mutex> lock(camera_requests_mutex_);
     camera_requests_.clear();
@@ -10200,7 +10235,7 @@ void MujocoGui::request_camera_windows()
     camera_requests_changed_ = true;
 }
 
-bool MujocoGui::take_camera_windows(std::map<std::string, bool>& windows)
+bool MujocoGui::take_camera_windows(std::map<std::string, CameraRenderer::Window>& windows)
 {
     std::lock_guard<std::mutex> lock(camera_requests_mutex_);
     if (!camera_requests_changed_)
@@ -10287,7 +10322,7 @@ void MujocoGui::_camera_windows(const Frame& frame, const float view_rect[4])
     const float default_width = std::clamp(0.4f * (view_rect[2] - view_rect[0]), 160 * content_scale_,
                                            320 * content_scale_);
     float top = corner[1];  // of the highest window
-    std::map<std::string, bool> open;
+    std::map<std::string, CameraRenderer::Window> open;
     for (auto it = camera_windows_.begin(); it != camera_windows_.end();)
     {
         const std::string& name = it->first;
@@ -10301,8 +10336,8 @@ void MujocoGui::_camera_windows(const Frame& frame, const float view_rect[4])
             // The window keeps the proportions of the image, under the title and over the row of buttons. A
             // window that the user moved leaves its place free: the others do not move.
             int width, height;
-            camera_resolution(frame.m, name, width, height);
-            const float default_size[2] = {default_width, default_width * height / width + camera_window_bars()};
+            _camera_window_size(frame, name, width, height);
+            const float default_size[2] = {default_width, default_width * height / width + camera_window_bars(window.controls)};
             if (corner[0] - default_width < view_rect[0] && top < corner[1])
             {
                 // No room beside the last one: another row, over it
@@ -10315,7 +10350,8 @@ void MujocoGui::_camera_windows(const Frame& frame, const float view_rect[4])
         }
         if (window.open)
         {
-            open[name] = window.depth;
+            const auto size = camera_sizes_.find(name);
+            open[name] = {window.depth, size != camera_sizes_.end() ? size->second[0] : 0, size != camera_sizes_.end() ? size->second[1] : 0};
             ++it;
             continue;
         }
@@ -10340,9 +10376,9 @@ void MujocoGui::_camera_window(const Frame& frame, const std::string& name, Came
         _update_camera_texture(window, *frame.cameras, name);
 
     int width, height;
-    camera_resolution(frame.m, name, width, height);
+    _camera_window_size(frame, name, width, height);
     struct Shape { float aspect_ratio, bars, max_width; } shape{static_cast<float>(width) / height,
-                                                                camera_window_bars(), 0};
+                                                                camera_window_bars(window.controls), 0};
     const ImVec2 space = ImGui::GetMainViewport()->WorkSize;  // the whole image is always visible
     const float min_width = 160 * content_scale_;
     shape.max_width = std::max(min_width, std::min(space.x, (space.y - shape.bars) * shape.aspect_ratio));
@@ -10383,7 +10419,11 @@ void MujocoGui::_camera_window(const Frame& frame, const std::string& name, Came
     {
         const ImVec2 start = ImGui::GetCursorScreenPos();
         const ImVec2 space = ImGui::GetContentRegionAvail();
-        const float row = ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().ItemSpacing.y;
+        const float bar = camera_controls_height(), row = window.controls ? bar : 0;
+        // Also while one of them is pressed, when ImGui::IsWindowHovered() is false
+        const bool show_controls = window.controls || window.controls_in_use || ImGui::IsWindowHovered()
+                                   || (g.ActiveId && g.ActiveIdWindow == imgui_window);
+        const ImVec2 bar_corner(start.x, start.y + space.y - bar);
         // The largest image that fits, centered (a docked window can have any proportions)
         const float image_width = std::max(1.0f, std::min(space.x, (space.y - row) * shape.aspect_ratio));
         const ImVec2 size(image_width, image_width / shape.aspect_ratio);
@@ -10393,7 +10433,7 @@ void MujocoGui::_camera_window(const Frame& frame, const std::string& name, Came
         if (window.texture)
         {
             ImGui::Image(static_cast<ImTextureID>(window.texture), size);
-            if (!window.distances.empty() && ImGui::IsItemHovered())
+            if (!window.distances.empty() && ImGui::IsItemHovered() && !(show_controls && ImGui::GetMousePos().y > bar_corner.y))
             {
                 const ImVec2 mouse = ImGui::GetMousePos();
                 const int column = std::clamp(static_cast<int>((mouse.x - position.x) / size.x * window.width), 0,
@@ -10409,28 +10449,99 @@ void MujocoGui::_camera_window(const Frame& frame, const std::string& name, Came
             ImGui::Dummy(size);
         }
 
-        ImGui::SetCursorScreenPos(ImVec2(start.x + ImGui::GetStyle().ItemSpacing.x,
-                                         start.y + space.y - row + ImGui::GetStyle().ItemSpacing.y));
-        if (ImGui::RadioButton("Color", !window.depth))
-            window.depth = false;
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Depth", window.depth))
-            window.depth = true;
-        char text[64];
-        if (window.distances.empty())
-            std::snprintf(text, sizeof(text), "%d x %d", width, height);
-        else
-            std::snprintf(text, sizeof(text), "%.2f - %.2f m", window.nearest, window.farthest);
-        ImGui::SameLine();
-        if (ImGui::CalcTextSize(text).x < ImGui::GetContentRegionAvail().x)  // not in a small window
+        window.controls_in_use = false;
+        if (show_controls)
         {
-            ImGui::TextDisabled("%s", text);
-            if (!window.distances.empty() && ImGui::IsItemHovered())
-                ImGui::SetTooltip("The distances in white and in black. Place the mouse over the image to see the\n"
-                                  "distance of a point, along the axis of the camera.");
+            if (!window.controls)
+                ImGui::GetWindowDrawList()->AddRectFilled(bar_corner, bar_corner + ImVec2(space.x, bar),
+                                                          ImGui::GetColorU32(color(BACKGROUND, 0.8f)));
+            ImGui::SetCursorScreenPos(bar_corner + ImGui::GetStyle().ItemSpacing);
+            _camera_controls(frame, name, window);
         }
     }
     ImGui::End();
+}
+
+/**
+ * @brief _camera_controls draws the controls of a camera window: what it shows, the renderer, the resolution, and whether they are hidden.
+ */
+void MujocoGui::_camera_controls(const Frame& frame, const std::string& name, CameraWindow& window)
+{
+    using RENDERER = Simulator::RENDERER;
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const float end = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x - gap;
+    const float eye = end - ICON_BUTTON_WIDTH * ImGui::GetFrameHeight();
+    // The program gets the same images: they are not changed with a click
+    const bool started = frame.cameras && frame.cameras->is_started(name);
+    if (ImGui::RadioButton("RGB", !window.depth))
+        window.depth = false;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Depth", window.depth))
+        window.depth = true;
+
+    const auto own = frame.camera_renderers.find(name);
+    const bool realistic = own != frame.camera_renderers.end() ? own->second == RENDERER::FILAMENT : frame.filament;
+    const bool available = Simulator::is_renderer_available(RENDERER::FILAMENT);
+    ImGui::SameLine();
+    if (icon_button("##realistic", Icon::VIEW_REALISTIC,
+                    !available ? "Realistic: it needs a library built with MUJOCO_STAGE_BUILD_FILAMENT (and Vulkan, on Linux)"
+                    : started  ? "Realistic: the program chooses it, since it uses these images"
+                    : window.depth ? "Realistic: only for the colors"
+                                   : "Realistic: the images of this camera, with a physically based renderer (Filament)",
+                    available && !started && !window.depth, realistic))
+        _call([name, renderer = realistic ? RENDERER::CLASSIC : RENDERER::FILAMENT](Simulator& sim) {
+            sim.set_camera_renderer(name, renderer);
+        }, "The renderer was not changed");
+
+    // The resolutions with the proportions of the camera
+    int camera_width, camera_height, width, height;
+    camera_resolution(frame.m, name, camera_width, camera_height);
+    _camera_window_size(frame, name, width, height);
+    auto text_of = [](const int& w, const int& h) { return std::to_string(w) + " x " + std::to_string(h); };
+    const std::string current = text_of(width, height);
+    const float arrow = ImGui::GetFrameHeight(), text_width = ImGui::CalcTextSize(current.c_str()).x + 2 * ImGui::GetStyle().FramePadding.x;
+    ImGui::SameLine();
+    const bool with_text = ImGui::GetCursorScreenPos().x + text_width + arrow + gap < eye;  // not in a small window
+    ImGui::SetNextItemWidth(text_width + arrow);
+    ImGui::BeginDisabled(started);
+    if (ImGui::BeginCombo("##resolution", current.c_str(), with_text ? ImGuiComboFlags_HeightLarge
+                                                                      : ImGuiComboFlags_HeightLarge | ImGuiComboFlags_NoPreview))
+    {
+        window.controls_in_use = true;
+        if (ImGui::Selectable((text_of(camera_width, camera_height) + "  (camera)").c_str(), width == camera_width && height == camera_height))
+            set_camera_window_resolution(name, 0, 0);
+        for (const int h : {120, 240, 360, 480, 720, 1080, 1440, 2160})
+        {
+            const int w = static_cast<int>(std::lround(static_cast<double>(h) * camera_width / camera_height));
+            if (h != camera_height && w > 0 && w <= 4096
+                && ImGui::Selectable(text_of(w, h).c_str(), width == w && height == h))
+                set_camera_window_resolution(name, w, h);
+        }
+        ImGui::EndCombo();
+    }
+    else if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s\n%s", ("Resolution: " + current).c_str(),
+                          started ? "The program chooses it, since it uses these images" : "Of this window. The camera of the model does not change");
+    ImGui::EndDisabled();
+
+    if (!window.distances.empty())
+    {
+        char text[64];
+        std::snprintf(text, sizeof(text), "%.2f - %.2f m", window.nearest, window.farthest);
+        ImGui::SameLine();
+        if (ImGui::GetCursorScreenPos().x + ImGui::CalcTextSize(text).x + gap < eye)
+        {
+            ImGui::TextDisabled("%s", text);
+            ImGui::SetItemTooltip("The distances in white and in black. Place the mouse over the image to see the\n"
+                                  "distance of a point, along the axis of the camera.");
+        }
+    }
+    ImGui::SameLine();
+    ImGui::SetCursorScreenPos(ImVec2(std::max(eye, ImGui::GetCursorScreenPos().x), ImGui::GetCursorScreenPos().y));
+    if (icon_button("##controls", window.controls ? Icon::EYE : Icon::EYE_CLOSED,
+                    window.controls ? "Hide the controls: the image has more room.\nThey are seen while the mouse is over the window"
+                                    : "Keep the controls below the image"))
+        window.controls = !window.controls;
 }
 
 }  // namespace mujoco_stage

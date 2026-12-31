@@ -340,6 +340,11 @@ void CameraRenderer::_update_camera(const std::string& name)
     camera.id = id;
     camera.settings = settings;
     resolution(m_, id, camera.width, camera.height);
+    if (settings.width > 0 && settings.height > 0)
+    {
+        camera.width = settings.width;
+        camera.height = settings.height;
+    }
     camera.period = std::chrono::duration_cast<steady_clock::duration>(
         std::chrono::duration<double>(1.0/settings.rate_hz));
     camera.rgb.assign(3*camera.width*camera.height, 0);
@@ -375,7 +380,7 @@ void CameraRenderer::start_camera(const std::string& name, const double& rate_hz
     }
     {
         std::lock_guard<std::mutex> lock(images_mutex_);
-        program_cameras_[name] = {rate_hz, with_depth, quality};
+        program_cameras_[name] = {rate_hz, with_depth, quality, 0, 0};
     }
     _update_camera(name);
 }
@@ -391,19 +396,19 @@ void CameraRenderer::stop_camera(const std::string& name)
     _update_camera(name);  // it continues if a window shows it
 }
 
-void CameraRenderer::show_in_windows(const std::map<std::string, bool>& windows, const CAMERA_QUALITY& quality)
+void CameraRenderer::show_in_windows(const std::map<std::string, Window>& windows, const CAMERA_QUALITY& quality)
 {
     constexpr double window_rate_hz = 30;
     std::set<std::string> names;  // the cameras that a window shows, or did
     std::map<std::string, Settings> cameras;
     for (const auto& [name, settings] : window_cameras_)
         names.insert(name);
-    for (const auto& [name, with_depth] : windows)
+    for (const auto& [name, window] : windows)
     {
         if (mj_name2id(m_, mjOBJ_CAMERA, name.c_str()) < 0)
             continue;
         names.insert(name);
-        cameras[name] = {window_rate_hz, with_depth, quality};
+        cameras[name] = {window_rate_hz, window.with_depth, quality, window.width, window.height};
     }
     if (!cameras.empty())
         _create_context();
@@ -440,22 +445,32 @@ bool CameraRenderer::get_window_image(const std::string& name, const std::uint64
     return true;
 }
 
-void CameraRenderer::set_filament(FilamentRenderer* filament)
+bool CameraRenderer::is_started(const std::string& name) const
 {
-    if (filament == filament_)
+    std::lock_guard<std::mutex> lock(images_mutex_);
+    return program_cameras_.count(name) > 0;
+}
+
+void CameraRenderer::set_filament(FilamentRenderer* filament, const bool& all, const std::map<std::string, Simulator::RENDERER>& others)
+{
+    if (filament == filament_ && all == all_with_filament_ && others == renderers_)
         return;
     _stop_thread();
     filament_ = filament;
+    all_with_filament_ = all;
+    renderers_ = others;
     _start_thread();  // if there are cameras
 }
 
 void CameraRenderer::pause()
 {
+    paused_ = true;
     _stop_thread();
 }
 
 void CameraRenderer::model_changed(const bool& gpu_resources_changed)
 {
+    paused_ = false;
     // The cameras, by name (their ids, and the sizes of their scenes, can change)
     for (auto it = cameras_.begin(); it != cameras_.end();)
     {
@@ -488,7 +503,7 @@ void CameraRenderer::model_changed(const bool& gpu_resources_changed)
 
 void CameraRenderer::_start_thread()
 {
-    if (thread_ || cameras_.empty())
+    if (thread_ || paused_ || cameras_.empty())
         return;
     if (_context_is_lost())
         _make_gpu_resources(false);
@@ -547,7 +562,10 @@ void CameraRenderer::_tick()
 void CameraRenderer::_render(const std::string& name, Camera& camera)
 {
     double time;
-    const bool with_opengl = !filament_ || camera.settings.with_depth;
+    const auto own = renderers_.find(name);
+    const bool realistic = own != renderers_.end() ? own->second == Simulator::RENDERER::FILAMENT : all_with_filament_;
+    FilamentRenderer* const filament = realistic ? filament_ : nullptr;
+    const bool with_opengl = !filament || camera.settings.with_depth;
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
     std::unique_ptr<FilamentRenderer::Shot> shot;
 #endif
@@ -557,23 +575,23 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
         if (with_opengl)
             mjv_updateScene(m_, d_, &option_, nullptr, &camera.camera, mjCAT_ALL, &camera.scene);
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
-        if (filament_)
-            shot = filament_->take_shot(d_, option_, camera.camera);
+        if (filament)
+            shot = filament->take_shot(d_, option_, camera.camera);
 #endif
         time = d_->time;
-        if (!filament_)
+        if (!filament)
             particles = particles_.snapshot(m_, d_, particles_.in_cameras, particles_.annotations_in_cameras);
     }
     std::vector<unsigned char> filament_rgb;  // rows from top to bottom
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
-    if (filament_)
+    if (filament)
     {
         if (!shot)
             return;
         shot->width = camera.width;
         shot->height = camera.height;
         shot->shadows = shot->reflections = shot->skybox = camera.settings.quality == CAMERA_QUALITY::FULL;
-        filament_rgb = filament_->render_now(std::move(shot));
+        filament_rgb = filament->render_now(std::move(shot));
         if (filament_rgb.empty())
             return;
     }
@@ -586,7 +604,7 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
         // The depth is that of the scene, without what is only drawn
         if (camera.settings.with_depth)
             mjr_readPixels(nullptr, camera.depth.data(), viewport, &gpu_);
-        if (!filament_)
+        if (!filament)
         {
             particle_painter_.draw(camera.scene, gpu_, particles);
             mjr_readPixels(camera.rgb.data(), nullptr, viewport, &gpu_);
@@ -600,7 +618,7 @@ void CameraRenderer::_render(const std::string& name, Camera& camera)
     image.width = w;
     image.height = h;
     image.time = time;
-    if (filament_)
+    if (filament)
         image.rgb = std::move(filament_rgb);
     else
     {

@@ -23,6 +23,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <string>
 #include <vector>
 #include "Assistant.h"
+#include "Cameras.h"
 #include "mujoco/mujoco.h"
 #include "mujoco_stage/SceneBuilder.h"
 #include "ElementValues.h"
@@ -42,7 +43,6 @@ struct ImPlotContext;
 namespace mujoco_stage
 {
 
-class CameraRenderer;
 
 /**
  * @brief MujocoGui draws the GUI of the viewer (Dear ImGui): docked panels around the 3D view
@@ -237,6 +237,7 @@ public:
         bool sensors_view;
         Replay replay;
         bool filament;  // the images are rendered with Filament (set_image_renderer())
+        const std::map<std::string, Simulator::RENDERER>& camera_renderers;  // of the cameras with another one
         ThumbnailRenderer* thumbnails;  // the images of the Library panel (nullptr: see wants_thumbnails())
     };
 
@@ -527,9 +528,9 @@ public:
     // Shows a short text in the status bar for some seconds, and the details with the mouse over it. They are also kept in
     // the messages. Any thread.
     void show_message(const std::string& text, const std::string& details, const bool& is_error);
-    // The cameras whose windows are open (true: they show the depth), for the renderer of the cameras.
+    // The cameras whose windows are open, and what they show, for the renderer of the cameras.
     // False if they did not change since the last call.
-    bool take_camera_windows(std::map<std::string, bool>& windows);
+    bool take_camera_windows(std::map<std::string, CameraRenderer::Window>& windows);
     // The Library panel needs a ThumbnailRenderer, which only the main thread can create
     bool wants_thumbnails() const { return wants_thumbnails_; }
 
@@ -593,7 +594,8 @@ public:
     // those that are gone are removed. Returns what must be sampled.
     std::vector<PlotSource> update_plots(const mjModel* m);
     void show_camera_window(const std::string& camera, const bool& show);
-    void show_camera_depth(const std::string& camera, const bool& depth);  // instead of the colors
+    void show_camera_depth(const std::string& camera, const bool& depth, const bool& controls);  // instead of the colors
+    void set_camera_window_resolution(const std::string& camera, const int& width, const int& height);  // 0: that of the camera
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
@@ -954,6 +956,8 @@ private:
     {
         bool open = false;
         bool depth = false;           // it shows the depth, instead of the colors
+        bool controls = true;         // below the image. Otherwise, they are over it while the mouse is over the window
+        bool controls_in_use = false;  // their list is open
         bool placed_by_user = false;  // moved, resized or docked: otherwise, it stays in its corner of the 3D view
         unsigned int texture = 0;     // of OpenGL (0: no image yet)
         int width = 0, height = 0;    // of the image
@@ -963,9 +967,10 @@ private:
         float nearest = 0, farthest = 0;  // the distances in white and in black
     };
     std::map<std::string, CameraWindow> camera_windows_;
+    std::map<std::string, std::array<int, 2>> camera_sizes_;  // the resolutions that were chosen, also of closed windows
     bool camera_windows_moved_ = false;  // Reset layout: back to their corner
     std::mutex camera_requests_mutex_;
-    std::map<std::string, bool> camera_requests_;  // see take_camera_windows()
+    std::map<std::string, CameraRenderer::Window> camera_requests_;  // see take_camera_windows()
     bool camera_requests_changed_ = false;
 
     int logo_ = -1;  // the logo of the About window, in the texture of the fonts (-1: not there yet)
@@ -1111,6 +1116,8 @@ private:
     void _update_assistant(const Frame& frame);
     void _assistant(const Frame& frame, const float view_rect[4]);
     void _camera_windows(const Frame& frame, const float view_rect[4]);
+    void _camera_window_size(const Frame& frame, const std::string& name, int& width, int& height) const;
+    void _camera_controls(const Frame& frame, const std::string& name, CameraWindow& window);
     void _camera_window(const Frame& frame, const std::string& name, CameraWindow& window, const float corner[2],
                         const float default_size[2]);
     void _update_camera_texture(CameraWindow& window, const CameraRenderer& cameras, const std::string& name);

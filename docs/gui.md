@@ -364,6 +364,7 @@ window does the same as the function in each frame.
 | Plugins panel | `set_plugin_setting()` |
 | Plugins menu (editor) | `load_plugin()`, `load_mujoco_plugins()`, `remove_plugin()`, `get_recent_plugins()`, `clear_recent_plugins()` |
 | View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_camera_window()`, `select()` |
+| Windows of the cameras | `set_camera_window()`, `set_camera_window_resolution()`, `set_camera_renderer()` |
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |
 | Messages | `log_message()`, `get_messages()`, `clear_messages()` |
 | Capture | `save_screenshot()`, `start_recording()`, `stop_recording()`, `set_image_renderer()` |
@@ -598,7 +599,8 @@ if (Simulator::is_renderer_available(RENDERER::FILAMENT))
 sim.save_screenshot("robot.png");
 ```
 
-In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulkan, or macOS (Apple silicon), and a library
+In the GUI: **Capture > Realistic images (Filament)**, or the ball below the image in the [window of a camera](sensors_and_cameras.md#cameras),
+only for that camera (`set_camera_renderer()`). It needs Linux with Vulkan, or macOS (Apple silicon), and a library
 [built with Filament](installation.md#realistic-images-filament), as it is by default.
 
 - **Transparent materials** (`MATERIAL::CRYSTAL`) reflect the light, but what is behind them is seen without distortion.
