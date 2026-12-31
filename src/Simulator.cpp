@@ -15201,7 +15201,7 @@ void Simulator::add_plugin(const std::string& name, const std::shared_ptr<Plugin
  * sim.load_plugin("driver", "plugins/libmy_driver.so");
  * @endcode
  *
- * The library must be built with this same version of mujoco_stage. It stays loaded after remove_plugin(): to use a plugin
+ * The library must be built with this same version of mujoco_stage: only the last number can be different, e.g., 2.32.1 and 2.32.4. It stays loaded after remove_plugin(): to use a plugin
  * that was built again, start the program again. It is not available if mujoco_stage is a static library.
  *
  * @warning The plugin runs its code in this program, with all its permissions: load only those that you trust.

@@ -138,6 +138,17 @@ const Loaded& open_once(const fs::path& path, const std::string& file)
     return loaded.emplace(path, std::move(result)).first->second;
 }
 
+/// What must be the same in a plugin and in this library: MUJOCO_STAGE_PLUGIN_BUILD without the last number of the version, which
+/// only changes if the public headers do not (see tests/public_headers.cmake)
+[[maybe_unused]] std::string compatible_build(const std::string& build)
+{
+    const std::size_t patch = build.find('.', build.find('.') + 1);
+    if (patch == std::string::npos)
+        return build;
+    const std::size_t rest = build.find(' ', patch);
+    return build.substr(0, patch) + (rest == std::string::npos ? "" : build.substr(rest));
+}
+
 std::string content_of(const fs::path& path)
 {
     std::ifstream in(path, std::ios::binary);
@@ -177,7 +188,7 @@ std::shared_ptr<Plugin> load_plugin_file(const std::string& file)
     if (!build || !create)
         throw std::runtime_error("The file \"" + file + "\" is not a plugin of mujoco_stage: it does not have MUJOCO_STAGE_PLUGIN().");
     // Their classes must be the same
-    if (const std::string plugin_build = build(); plugin_build != MUJOCO_STAGE_PLUGIN_BUILD)
+    if (const std::string plugin_build = build(); compatible_build(plugin_build) != compatible_build(MUJOCO_STAGE_PLUGIN_BUILD))
         throw std::runtime_error("The plugin \"" + file + "\" was built with mujoco_stage " + plugin_build + ", and this is "
                                  MUJOCO_STAGE_PLUGIN_BUILD ". Build it again with this version.");
     lock.unlock();

@@ -146,8 +146,8 @@ click removes or loads them. The editor remembers them for the next time, but it
 
 - **A plugin runs its code in your program, with all its permissions.** Load only those that you trust. Opening a model or a recording
   never loads a plugin.
-- **Build it with the same version of mujoco_stage** that loads it, and again after each update. Otherwise, it is not loaded, and the
-  error says both versions. On Windows, both must also be Release, or both Debug.
+- **Build it with the same version of mujoco_stage** that loads it. Only the last number can be different: a plugin built with 2.32.2 is
+  loaded by 2.32.5, but not by 2.33.0. Otherwise, it is not loaded, and the error says both versions. On Windows, both must also be Release, or both Debug.
 - **After you build a plugin again, start the program again.** Its library stays loaded, also after `remove_plugin()`, and
   `load_plugin()` says so instead of using the old one.
 - It is not available if mujoco_stage is a static library (`BUILD_SHARED_LIBS=OFF`).

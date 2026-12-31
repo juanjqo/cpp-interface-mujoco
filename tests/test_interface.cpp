@@ -2557,6 +2557,11 @@ static void load_plugins()
     const std::string old = message_of([&]() { mi.load_plugin("old", OLD_PLUGIN); });
     CHECK(has(old, "1.2.3"));
     CHECK(has(old, version));
+    CHECK(!message_of([&]() { mi.load_plugin("minor", MINOR_PLUGIN); }).empty());
+    CHECK(mi.get_plugin_names().empty());
+    mi.load_plugin("patch", PATCH_PLUGIN);  // only the last number of its version is different
+    CHECK(mi.get_plugin_names() == std::vector<std::string>{"patch"});
+    mi.remove_plugin("patch");
     CHECK(has(message_of([&]() { mi.load_plugin("a", NOT_A_PLUGIN); }), "is not a plugin"));
     CHECK(has(message_of([&]() { mi.load_plugin("a", "nothing.so"); }), "There is no file \"nothing.so\""));
     CHECK(has(message_of([&]() { mi.load_plugin("a", "."); }), "There is no file"));
@@ -2564,7 +2569,7 @@ static void load_plugins()
     mi.load_model(scene_with_balls(0));
     CHECK(message_of([&]() { mi.load_plugin("a", GOOD_PLUGIN); }) == "There are no joints");  // what its start() throws
     CHECK(mi.get_plugin_names().empty());
-    CHECK(mi.get_recent_plugins().size() == 1);
+    CHECK(mi.get_recent_plugins().size() == 2);  // those that were loaded
 
     // If it is built again while the program runs, the new one is not used without saying it
     mi.load_model(scene_with_balls(1));
