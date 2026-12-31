@@ -106,7 +106,6 @@ ViewFlag view_flag(const Simulator::VIEW_OPTION& option)
     case VIEW_OPTION::CONTACT_FORCES:      return {false, mjVIS_CONTACTFORCE};
     case VIEW_OPTION::TRANSPARENT:         return {false, mjVIS_TRANSPARENT};
     case VIEW_OPTION::CONVEX_HULLS:        return {false, mjVIS_CONVEXHULL};
-    case VIEW_OPTION::LIGHTS:              return {false, mjVIS_LIGHT};
     case VIEW_OPTION::TENDONS:             return {false, mjVIS_TENDON};
     case VIEW_OPTION::RANGEFINDERS:        return {false, mjVIS_RANGEFINDER};
     case VIEW_OPTION::CONSTRAINTS:         return {false, mjVIS_CONSTRAINT};
@@ -119,7 +118,8 @@ ViewFlag view_flag(const Simulator::VIEW_OPTION& option)
     case VIEW_OPTION::SUPPORT_POLYGONS:
     case VIEW_OPTION::PREVIEW_ENVIRONMENT:
     case VIEW_OPTION::WORLD_AXES:
-    case VIEW_OPTION::CAMERAS:             break;
+    case VIEW_OPTION::CAMERAS:
+    case VIEW_OPTION::LIGHTS:              break;
     }
     return {};
 }

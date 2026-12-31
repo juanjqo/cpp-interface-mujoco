@@ -854,6 +854,8 @@ void SceneBuilder::Impl::rename_light(const std::string& name, const std::string
     if (!element)
         throw std::invalid_argument("There is no light \"" + name + "\" in the scene.");
     mjs_setName(element, new_name.c_str());
+    if (!name.empty() && !new_name.empty())
+        add_renamed_element(mjOBJ_LIGHT, name, new_name);
 }
 
 void SceneBuilder::Impl::rename_body(const std::string& name, const std::string& new_name)
@@ -1048,7 +1050,7 @@ std::string SceneBuilder::Impl::duplicate(const mjtObj& type, const std::string&
             set_pose(camera->pos, camera->quat, pose, function_name);
             copy_camera(mjs_asCamera(element), camera);
             mjs_setName(camera->element, copy_name.c_str());
-            add_copied_camera(name, copy_name);
+            add_copied_element(type, name, copy_name);
             return copy_name;
         }
         if (type == mjOBJ_LIGHT)
@@ -1058,6 +1060,7 @@ std::string SceneBuilder::Impl::duplicate(const mjtObj& type, const std::string&
             set_light_pose(light, translation(pose), r*(-1.0*k_)*conj(r));
             copy_light(mjs_asLight(element), light);
             mjs_setName(light->element, copy_name.c_str());
+            add_copied_element(type, name, copy_name);
             return copy_name;
         }
         DQ site_pose = pose;
@@ -1200,9 +1203,10 @@ std::string SceneBuilder::Impl::duplicate(const mjtObj& type, const std::string&
                                                                    : renamed != renamed_bodies_.end() ? renamed->second
                                                                                                       : body;
     }
-    for (const std::string& camera : names[mjOBJ_CAMERA])
-        if (!camera.empty())
-            add_copied_camera(camera, camera + suffix);
+    for (const mjtObj& t : {mjOBJ_CAMERA, mjOBJ_LIGHT})
+        for (const std::string& n : names[t])
+            if (!n.empty())
+                add_copied_element(t, n, n + suffix);
     return copy_name;
 }
 
@@ -1461,22 +1465,29 @@ void SceneBuilder::Impl::rename_camera(const std::string& name, const std::strin
     if (!element)
         throw std::invalid_argument("There is no camera \"" + name + "\" in the scene.");
     mjs_setName(element, new_name.c_str());
-    const auto old = renamed_cameras_.extract(name);
-    renamed_cameras_[new_name] = old ? old.mapped() : name;
-    if (auto copied = copied_cameras_.extract(name))
+    add_renamed_element(mjOBJ_CAMERA, name, new_name);
+}
+
+void SceneBuilder::Impl::add_renamed_element(const mjtObj& type, const std::string& name, const std::string& new_name)
+{
+    auto &renamed = renamed_elements_[type], &copies = copied_elements_[type];
+    const auto old = renamed.extract(name);
+    renamed[new_name] = old ? old.mapped() : name;
+    if (auto copied = copies.extract(name))
     {
         copied.key() = new_name;
-        copied_cameras_.insert(std::move(copied));
+        copies.insert(std::move(copied));
     }
 }
 
-void SceneBuilder::Impl::add_copied_camera(const std::string& name, const std::string& copy_name)
+void SceneBuilder::Impl::add_copied_element(const mjtObj& type, const std::string& name, const std::string& copy_name)
 {
-    const auto copied = copied_cameras_.find(name);
-    const auto renamed = renamed_cameras_.find(name);
-    copied_cameras_[copy_name] = copied != copied_cameras_.end()     ? copied->second
-                                 : renamed != renamed_cameras_.end() ? renamed->second
-                                                                     : name;
+    const auto &renamed = renamed_elements_[type];
+    auto& copies = copied_elements_[type];
+    const auto copied = copies.find(name);
+    const auto old = renamed.find(name);
+    const std::string original = copied != copies.end() ? copied->second : old != renamed.end() ? old->second : name;
+    copies[copy_name] = original;
 }
 
 void SceneBuilder::Impl::rename_site(const std::string& name, const std::string& new_name)

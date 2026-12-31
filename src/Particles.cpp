@@ -1023,7 +1023,8 @@ Particles::Source* Particles::_find(const Simulator::LAYER_ELEMENT& type, const 
     case Simulator::LAYER_ELEMENT::REFERENCE_FRAME:  // the simulator has them
     case Simulator::LAYER_ELEMENT::TRAJECTORY:
     case Simulator::LAYER_ELEMENT::BODY:
-    case Simulator::LAYER_ELEMENT::CAMERA:          break;
+    case Simulator::LAYER_ELEMENT::CAMERA:
+    case Simulator::LAYER_ELEMENT::LIGHT:           break;
     }
     return nullptr;
 }

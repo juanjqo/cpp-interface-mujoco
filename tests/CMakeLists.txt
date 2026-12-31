@@ -112,8 +112,11 @@ set(TESTS
     body_layers
     body_layers_in_file
     camera_layers
+    light_layers
+    shape_of_lights
     shape_of_cameras
     cameras_in_window
+    lights_in_window
     body_layer_changes
     body_layers_in_cameras
     body_layers_in_window
@@ -356,6 +359,7 @@ set_tests_properties(
     trajectories_in_window
     smoke_and_sparks_in_window
     cameras_in_window
+    lights_in_window
     world_axes_in_window
     flames_in_window
     layers_in_window

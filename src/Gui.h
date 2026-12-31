@@ -220,6 +220,7 @@ public:
         bool preview_floor;        // the model has no floor, so one of those is drawn
         bool world_axes;
         bool cameras_view;
+        bool lights_view;
         Replay replay;
         bool filament;  // the images are rendered with Filament (set_image_renderer())
         ThumbnailRenderer* thumbnails;  // the images of the Library panel (nullptr: see wants_thumbnails())
@@ -526,7 +527,7 @@ public:
 
     // Viewer thread, with the viewer lock held: the selected body (-1: none)
     int selected_body() const { return selected_body_; }
-    bool has_selected_camera() const { return object_.id >= 0 && object_.type == mjOBJ_CAMERA; }
+    bool has_selected_camera_or_light() const { return object_.id >= 0 && (object_.type == mjOBJ_CAMERA || object_.type == mjOBJ_LIGHT); }
     // The selected body, or another object of the 3D view, for the outline of the view mode REALISTIC
     void selection(mjtObj& type, int& id) const
     {

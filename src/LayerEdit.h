@@ -33,15 +33,30 @@ struct LayerElement
     bool listed = true;  // in the Layers panel: not the bodies that are where their parent is, nor the zones of set_zone_listed()
 };
 
-/**
- * @brief A change of the layers asked in the GUI.
- */
 /// Whether it is part of the model, and follows the layer of the body that carries it unless it has another one
 inline bool has_parent_layer(const Simulator::LAYER_ELEMENT& type)
 {
-    return type == Simulator::LAYER_ELEMENT::BODY || type == Simulator::LAYER_ELEMENT::CAMERA;
+    return type == Simulator::LAYER_ELEMENT::BODY || type == Simulator::LAYER_ELEMENT::CAMERA || type == Simulator::LAYER_ELEMENT::LIGHT;
 }
 
+/// What it is in the model (LAYER_TYPES), or mjOBJ_UNKNOWN if it is only drawn
+inline mjtObj object_type(const Simulator::LAYER_ELEMENT& type)
+{
+    using LAYER_ELEMENT = Simulator::LAYER_ELEMENT;
+    return type == LAYER_ELEMENT::BODY     ? mjOBJ_BODY
+           : type == LAYER_ELEMENT::CAMERA ? mjOBJ_CAMERA
+           : type == LAYER_ELEMENT::LIGHT  ? mjOBJ_LIGHT
+                                           : mjOBJ_UNKNOWN;
+}
+inline Simulator::LAYER_ELEMENT layer_element(const mjtObj& type)
+{
+    using LAYER_ELEMENT = Simulator::LAYER_ELEMENT;
+    return type == mjOBJ_CAMERA ? LAYER_ELEMENT::CAMERA : type == mjOBJ_LIGHT ? LAYER_ELEMENT::LIGHT : LAYER_ELEMENT::BODY;
+}
+
+/**
+ * @brief A change of the layers asked in the GUI.
+ */
 struct LayerEdit
 {
     enum class Action { ADD, REMOVE, SHOW, HIDE, MOVE };
@@ -181,7 +196,7 @@ private:
         return std::any_of(elements.begin(), elements.end(), [&](const LayerElement& e) {
             return e.type == type && e.name == name && e.layer == layer; });
     }
-    // The bodies and cameras that had their own layer, and that now are in that of their parent. Each parent is before its children
+    // The bodies, cameras and lights that had their own layer, and that now are in that of their parent. Each parent is before its children
     void _restore_bodies(Simulator& sim, const Elements& elements, const std::string& layer) const
     {
         for (const LayerElement& element : before_)

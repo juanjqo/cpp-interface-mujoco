@@ -22,15 +22,11 @@ namespace mujoco_stage
 using WireStrip = std::vector<std::array<mjtNum, 3>>;
 
 /**
- * @brief camera_wires returns the lines of a camera, as in Blender: a pyramid from the camera to its image, with a triangle on the
- *        upper side of the image. An orthographic camera is a box.
- *
- * It is 20 cm long, unless it would be too small or too large in the view. Its shape is that of what the camera sees.
- * @param pos, mat The pose of the camera in the world, as in mjData (it looks along its -z axis).
+ * @brief wire_length returns the size in meters with which a camera or a light is drawn in the view: 20 cm, unless it would be too small or
+ *        too large there. It is 0 if it is behind the view, or in the same place.
  * @param eye That of the view (see mjv_averageCamera()).
- * @return Nothing if the camera is behind the view, or in the same place.
  */
-inline std::vector<WireStrip> camera_wires(const mjModel* m, const int& id, const mjtNum pos[3], const mjtNum mat[9], const mjvGLCamera& eye)
+inline double wire_length(const mjtNum pos[3], const mjvGLCamera& eye)
 {
     constexpr double LENGTH = 0.2;                      // m
     constexpr double SMALLEST = 0.05, LARGEST = 0.15;   // fractions of the height of the view
@@ -38,9 +34,25 @@ inline std::vector<WireStrip> camera_wires(const mjModel* m, const int& id, cons
     for (int k = 0; k < 3; k++)
         depth += eye.forward[k]*(pos[k] - eye.pos[k]);
     if (depth <= eye.frustum_near)
-        return {};
+        return 0;
     const double height_of_view = (eye.frustum_top - eye.frustum_bottom)*(eye.orthographic ? 1.0 : depth/eye.frustum_near);
-    const double length = std::clamp(LENGTH, SMALLEST*height_of_view, LARGEST*height_of_view);
+    return std::clamp(LENGTH, SMALLEST*height_of_view, LARGEST*height_of_view);
+}
+
+/**
+ * @brief camera_wires returns the lines of a camera, as in Blender: a pyramid from the camera to its image, with a triangle on the
+ *        upper side of the image. An orthographic camera is a box.
+ *
+ * Its shape is that of what the camera sees.
+ * @param pos, mat The pose of the camera in the world, as in mjData (it looks along its -z axis).
+ * @param eye That of the view (see mjv_averageCamera()).
+ * @return Nothing if the camera is behind the view, or in the same place.
+ */
+inline std::vector<WireStrip> camera_wires(const mjModel* m, const int& id, const mjtNum pos[3], const mjtNum mat[9], const mjvGLCamera& eye)
+{
+    const double length = wire_length(pos, eye);
+    if (length <= 0)
+        return {};
 
     // Half of the image, at a distance of 1
     const int* resolution = m->cam_resolution + 2*id;

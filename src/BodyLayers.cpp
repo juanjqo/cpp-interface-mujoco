@@ -23,16 +23,16 @@ namespace
 {
 const std::string LAYER_TEXT = "mujoco_stage_layer:";
 const std::string HIDDEN_TEXT = "mujoco_stage_hidden_layers";
-const std::string BODY = "body:", CAMERA = "camera:";
 }  // namespace
+
+const char* layer_type_name(const mjtObj& type) { return type == mjOBJ_CAMERA ? "camera" : type == mjOBJ_LIGHT ? "light" : "body"; }
 
 SceneTexts write_layers(const SavedLayers& layers)
 {
     std::map<std::string, std::vector<std::string>> members;
-    for (const auto& [body, layer] : layers.bodies)
-        members[layer].push_back(BODY + body);
-    for (const auto& [camera, layer] : layers.cameras)
-        members[layer].push_back(CAMERA + camera);
+    for (const mjtObj& type : LAYER_TYPES)
+        for (const auto& [element, layer] : layers.given.of(type))
+            members[layer].push_back(layer_type_name(type) + (":" + element));
     SceneTexts texts;
     for (const auto& [layer, names] : members)
         texts[LAYER_TEXT + layer] = join_items(names);
@@ -56,9 +56,12 @@ SavedLayers read_layers(const SceneTexts& texts)
         const std::string layer = name.substr(LAYER_TEXT.size());
         for (const std::string& member : split_items(data))
         {
-            const bool is_camera = member.rfind(CAMERA, 0) == 0;
-            const std::string element = is_camera ? member.substr(CAMERA.size()) : member.rfind(BODY, 0) == 0 ? member.substr(BODY.size()) : "";
-            if (layer.empty() || element.empty() || !(is_camera ? layers.cameras : layers.bodies).emplace(element, layer).second)
+            bool valid = false;
+            for (const mjtObj& type : LAYER_TYPES)
+                if (const std::string start = layer_type_name(type) + std::string(":");
+                    !layer.empty() && member.rfind(start, 0) == 0 && member.size() > start.size())
+                    valid = layers.given.of(type).emplace(member.substr(start.size()), layer).second;
+            if (!valid)
                 layers.ignored.push_back("\"" + member + "\", in the layer \"" + layer + "\"");
         }
     }
@@ -66,7 +69,7 @@ SavedLayers read_layers(const SceneTexts& texts)
 }
 
 //--------------------------------------------------------------------------------------------------
-// The layers of the bodies and the cameras
+// The layers of the bodies, the cameras and the lights
 //--------------------------------------------------------------------------------------------------
 
 BodyLayers::Given BodyLayers::given() const
@@ -83,9 +86,10 @@ BodyLayers::Given BodyLayers::needed(const mjModel* m) const
     for (int b = 1; b < m->nbody; b++)
         if (const char* name = mj_id2name(m, mjOBJ_BODY, b); name && all[b] != all[m->body_parentid[b]])
             layers.bodies[name] = all[b];
-    for (const auto& [name, layer] : layers_.cameras)
-        if (const int camera = mj_name2id(m, mjOBJ_CAMERA, name.c_str()); camera >= 0 && layer != all[m->cam_bodyid[camera]])
-            layers.cameras[name] = layer;
+    for (const mjtObj& type : CARRIED_TYPES)
+        for (const auto& [name, layer] : layers_.of(type))
+            if (const int id = mj_name2id(m, type, name.c_str()); id >= 0 && layer != all[body_of_carried(m, type, id)])
+                layers.of(type)[name] = layer;
     return layers;
 }
 
@@ -139,66 +143,69 @@ void BodyLayers::set(const mjModel* m, const int& body, const std::string& layer
         layers_.bodies[name] = layer;
 }
 
-std::string BodyLayers::of_camera(const mjModel* m, const int& camera) const
+std::string BodyLayers::of_carried(const mjModel* m, const mjtObj& type, const int& id) const
 {
-    if (const char* name = mj_id2name(m, mjOBJ_CAMERA, camera))
+    if (const char* name = mj_id2name(m, type, id))
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (const auto it = layers_.cameras.find(name); it != layers_.cameras.end())
+        const auto& layers = layers_.of(type);
+        if (const auto it = layers.find(name); it != layers.end())
             return it->second;
     }
-    return of(m, m->cam_bodyid[camera]);
+    return of(m, body_of_carried(m, type, id));
 }
 
-void BodyLayers::set_camera(const mjModel* m, const int& camera, const std::string& layer)
+void BodyLayers::set_carried(const mjModel* m, const mjtObj& type, const int& id, const std::string& layer)
 {
-    const char* name = mj_id2name(m, mjOBJ_CAMERA, camera);
+    const char* name = mj_id2name(m, type, id);
     if (!name)
         return;
-    const std::string of_body = of(m, m->cam_bodyid[camera]);
+    const std::string of_body = of(m, body_of_carried(m, type, id));
     std::lock_guard<std::mutex> lock(mutex_);
     if (layer == of_body)
-        layers_.cameras.erase(name);
+        layers_.of(type).erase(name);
     else
-        layers_.cameras[name] = layer;
+        layers_.of(type)[name] = layer;
 }
 
 void BodyLayers::empty_layer(const mjModel* m, const std::string& layer)
 {
     const Given layers = given();
-    auto is_in = [&layer](const auto& element) { return element.second == layer; };
-    if (std::none_of(layers.bodies.begin(), layers.bodies.end(), is_in) && std::none_of(layers.cameras.begin(), layers.cameras.end(), is_in))
+    if (std::none_of(std::begin(LAYER_TYPES), std::end(LAYER_TYPES), [&](const mjtObj& type) {
+            const auto& elements = layers.of(type);
+            return std::any_of(elements.begin(), elements.end(), [&layer](const auto& element) { return element.second == layer; });
+        }))
         return;
-    std::vector<int> cameras;
-    for (int i = 0; i < m->ncam; i++)
-        if (of_camera(m, i) == layer)
-            cameras.push_back(i);
+    std::vector<std::pair<mjtObj, int>> carried;
+    for (const mjtObj& type : CARRIED_TYPES)
+        for (int i = 0; i < count_of(m, type); i++)
+            if (of_carried(m, type, i) == layer)
+                carried.emplace_back(type, i);
     for (int b = 1; b < m->nbody; b++)
         if (of(m, b) == layer)
             set(m, b, Layers::DEFAULT);
-    for (const int& camera : cameras)
-        set_camera(m, camera, Layers::DEFAULT);
+    for (const auto& [type, id] : carried)
+        set_carried(m, type, id, Layers::DEFAULT);
     assign(needed(m));
 }
 
-void BodyLayers::follow_edit(const mjModel* m, const Edit& bodies, const Edit& cameras)
+void BodyLayers::follow_edit(const mjModel* m, const mjtObj& type, const std::map<std::string, std::string>& renamed,
+                             const std::map<std::string, std::string>& copied, const std::function<bool(const std::string&)>& was_removed)
 {
+    auto exists = [&](const std::string& name) { return mj_name2id(m, type, name.c_str()) >= (type == mjOBJ_BODY ? 1 : 0); };  // not the world
     std::lock_guard<std::mutex> lock(mutex_);
-    auto follow = [](std::map<std::string, std::string>& layers, const Edit& edit, const auto& exists) {
-        const std::map<std::string, std::string> before = layers;
-        for (const auto& [name, old_name] : edit.renamed)
-            layers.erase(old_name);
-        for (const auto& [name, old_name] : edit.renamed)
-            if (const auto it = before.find(old_name); it != before.end())
-                layers[name] = it->second;
-        for (auto it = layers.begin(); it != layers.end();)
-            it = exists(it->first) && !edit.was_removed(it->first) ? std::next(it) : layers.erase(it);
-        for (const auto& [name, original] : edit.copied)
-            if (const auto it = before.find(original); it != before.end() && exists(name))
-                layers[name] = it->second;
-    };
-    follow(layers_.bodies, bodies, [m](const std::string& name) { return mj_name2id(m, mjOBJ_BODY, name.c_str()) > 0; });
-    follow(layers_.cameras, cameras, [m](const std::string& name) { return mj_name2id(m, mjOBJ_CAMERA, name.c_str()) >= 0; });
+    std::map<std::string, std::string>& layers = layers_.of(type);
+    const std::map<std::string, std::string> before = layers;
+    for (const auto& [name, old_name] : renamed)
+        layers.erase(old_name);
+    for (const auto& [name, old_name] : renamed)
+        if (const auto it = before.find(old_name); it != before.end())
+            layers[name] = it->second;
+    for (auto it = layers.begin(); it != layers.end();)
+        it = exists(it->first) && !was_removed(it->first) ? std::next(it) : layers.erase(it);
+    for (const auto& [name, original] : copied)
+        if (const auto it = before.find(original); it != before.end() && exists(name))
+            layers[name] = it->second;
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -313,20 +320,25 @@ void remove_hidden_bodies(const mjModel* m, const mjData* d, const mjvOption& op
     scn.ngeom = static_cast<int>(end - scn.geoms);
 }
 
-void remove_hidden_cameras(const mjModel* m, const mjData* d, const mjvOption& options, const std::vector<char>& hidden, mjvScene& scn)
+int count_of(const mjModel* m, const mjtObj& type) { return static_cast<int>(type == mjOBJ_CAMERA ? m->ncam : m->nlight); }
+int body_of_carried(const mjModel* m, const mjtObj& type, const int& id) { return (type == mjOBJ_CAMERA ? m->cam_bodyid : m->light_bodyid)[id]; }
+
+void remove_hidden_carried(const mjModel* m, const mjData* d, const mjvOption& options, const mjtObj& type, const std::vector<char>& hidden,
+                           mjvScene& scn)
 {
-    if (hidden.empty() || !options.flags[mjVIS_CAMERA])
+    const bool is_camera = type == mjOBJ_CAMERA;
+    if (hidden.empty() || !options.flags[is_camera ? mjVIS_CAMERA : mjVIS_LIGHT])
         return;
     const double length = m->vis.scale.framelength * m->stat.meansize;
     mjvGeom* end = std::remove_if(scn.geoms, scn.geoms + scn.ngeom, [&](const mjvGeom& geom) {
         const int i = geom.objid;
-        if (geom.category != mjCAT_DECOR || i < 0 || i >= m->ncam || !hidden[static_cast<std::size_t>(i)])
+        if (geom.category != mjCAT_DECOR || i < 0 || i >= count_of(m, type) || !hidden[static_cast<std::size_t>(i)])
             return false;
-        if (geom.objtype == mjOBJ_CAMERA)
+        if (geom.objtype == type)
             return true;
         // The frames have no type: they are known by their place
-        const mjtNum center[3] = {geom.pos[0], geom.pos[1], geom.pos[2]}, *x = d->cam_xpos + 3 * i;
-        return options.frame == mjFRAME_CAMERA && geom.objtype == mjOBJ_UNKNOWN
+        const mjtNum center[3] = {geom.pos[0], geom.pos[1], geom.pos[2]}, *x = (is_camera ? d->cam_xpos : d->light_xpos) + 3 * i;
+        return options.frame == (is_camera ? mjFRAME_CAMERA : mjFRAME_LIGHT) && geom.objtype == mjOBJ_UNKNOWN
                && std::abs(mju_dist3(center, x) - 0.5 * length) < 1e-5 * (1 + mju_norm3(x));
     });
     scn.ngeom = static_cast<int>(end - scn.geoms);

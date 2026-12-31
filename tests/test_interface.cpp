@@ -39,7 +39,7 @@ ffmpeg (it is skipped without it).
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
 #include "LayerEdit.h"  // internal: the changes of the Layers panel
-#include "CameraWires.h"  // internal: how the cameras of the model are drawn
+#include "LightWires.h"  // internal: how the cameras and the lights of the model are drawn
 #include "FitView.h"  // internal: from where an object is seen whole
 #include "NearPlane.h"  // internal: from where the view draws the objects
 #include "PluginSettings.h"  // internal: their text in the files
@@ -6819,7 +6819,7 @@ static void gui_api()
     CHECK(!mi.is_editor_enabled() && mi.is_gui_enabled());
     // It shows the preview environment and the axes of the world, unless the program chooses
     using OPTION = Simulator::VIEW_OPTION;
-    for (const OPTION option : {OPTION::PREVIEW_ENVIRONMENT, OPTION::WORLD_AXES, OPTION::CAMERAS})
+    for (const OPTION option : {OPTION::PREVIEW_ENVIRONMENT, OPTION::WORLD_AXES, OPTION::CAMERAS, OPTION::LIGHTS})
     {
         mi.set_editor_enabled(false);
         CHECK(!mi.get_view_option(option));
@@ -9214,6 +9214,121 @@ static void camera_layers()
     CHECK(layer("front") == "cameras" && layer("on_hand") == "cameras" && !mi.is_layer_visible("cameras"));
 }
 
+// The same with the lights, which can have the name of a camera or of a body
+static void light_layers()
+{
+    const TestDirectory folder("mujoco_stage_test_light_layers");
+    const std::string file = (folder.path / "scene.xml").string(), recording = (folder.path / "a.mjrec").string();
+    SceneBuilder scene = scene_with_bodies();
+    scene.add_light("cam", 2*k_);  // as the camera
+    scene.add_light("on_hand", 0.1*k_, i_, false, "r_hand");
+    scene.add_light("box", 0.2*k_, i_, false, "box");  // as its body
+    Simulator mi(HEADLESS);
+    mi.load_model(scene.build());
+    auto layer = [&mi](const std::string& name) { return mi.get_layer(LAYER::LIGHT, name); };
+    CHECK(layer("cam") == "default" && layer("on_hand") == "default");
+    CHECK_THROWS(std::runtime_error, layer("none"));
+    CHECK_THROWS(std::runtime_error, mi.set_layer(LAYER::LIGHT, "none", "x"));
+    mi.set_layer(LAYER::LIGHT, "cam", "lights");
+    CHECK(layer("cam") == "lights" && mi.get_layer(LAYER::CAMERA, "cam") == "default");
+    mi.set_layer(LAYER::BODY, "r_base", "robots");
+    CHECK(layer("on_hand") == "robots");
+    mi.set_layer(LAYER::BODY, "r_base", "default");
+    mi.set_layer(LAYER::LIGHT, "on_hand", "lights");
+    mi.set_layer(LAYER::LIGHT, "box", "lights");
+    CHECK(mi.get_layer(LAYER::BODY, "box") == "default");
+    mi.set_layer_visible("lights", false);
+    const double intensity = mi.get_light_intensity("cam");
+
+    auto check = [&intensity](Simulator& sim) {
+        for (const std::string name : {"cam", "on_hand", "box"})
+            CHECK(sim.get_layer(LAYER::LIGHT, name) == "lights");
+        CHECK(sim.get_layer(LAYER::CAMERA, "cam") == "default" && sim.get_layer(LAYER::BODY, "box") == "default");
+        CHECK(!sim.is_layer_visible("lights") && sim.get_messages().empty());
+        CHECK_NEAR(sim.get_light_intensity("cam"), intensity);  // it shines the same
+    };
+    mi.save_model(file);
+    Simulator other(HEADLESS);
+    other.load_model(file);
+    check(other);
+    mi.start_state_recording(recording);
+    for (int k = 0; k < 10; k++)
+        mi.trigger_next_simulation_step();
+    mi.stop_state_recording();
+    Simulator replay(HEADLESS);
+    replay.load_state_recording(recording);
+    CHECK(replay.get_layer(LAYER::LIGHT, "cam") == "lights" && replay.get_layer(LAYER::CAMERA, "cam") == "default");
+
+    // The edits of the scene
+    std::string copy;
+    mi.edit_scene([&](SceneBuilder& s) {
+        s.rename("cam", "lamp", SceneBuilder::ELEMENT::LIGHT);
+        copy = s.duplicate("lamp", 1 + 0.5*E_*(3*k_), SceneBuilder::ELEMENT::LIGHT);
+        s.duplicate("r_base", 1 + 0.5*E_*(1.0*j_ + 0.3*k_));
+    });
+    CHECK(layer("lamp") == "lights" && layer(copy) == "lights" && layer("on_hand_2") == "lights");
+    CHECK(mi.get_layer(LAYER::CAMERA, "cam") == "default");
+    mi.edit_scene([&](SceneBuilder& s) { s.remove(copy); });
+    mi.edit_scene([&](SceneBuilder& s) { s.add_light(copy, 3*k_); });  // another one
+    CHECK(layer(copy) == "default");
+
+    // Without its layer
+    mi.remove_layer("lights");
+    CHECK(layer("lamp") == "default" && layer("on_hand") == "default" && layer("box") == "default");
+}
+
+// How a light of the model is drawn
+static void shape_of_lights()
+{
+    char error[500] = "";
+    const TestDirectory directory("mujoco_stage_test_light_wires");
+    mjModel* m = mj_loadXML(directory.write("scene.xml", R"(<mujoco><worldbody>
+        <light name="spot" cutoff="30"/>
+        <light name="sun" type="directional"/>
+        <light name="point" type="point"/>
+        <light name="image" type="image"/>
+        </worldbody></mujoco>)").c_str(), nullptr, error, sizeof(error));
+    CHECK(m != nullptr);
+    mjvGLCamera eye{};
+    eye.forward[0] = 1;
+    eye.up[2] = 1;
+    eye.frustum_near = 0.01f;
+    eye.frustum_top = 0.005f;
+    eye.frustum_bottom = -0.005f;
+    const mjtNum pos[3] = {2, 0, 0}, behind[3] = {-1, 0, 0}, dir[3] = {0, 0.6, -0.8};
+    auto wires = [&](const int& id) { return light_wires(m, id, pos, dir, eye); };
+    for (int id = 0; id < 3; id++)
+    {
+        CHECK(!wires(id).empty());
+        CHECK(light_wires(m, id, behind, dir, eye).empty());
+    }
+    CHECK(wires(3).empty());  // it is around the scene
+    // The circle of the cone has the angle of the light, and its sides start at the light
+    const std::vector<WireStrip> spot = wires(0);
+    CHECK(spot.size() == 5);
+    for (const auto& p : spot[0])
+    {
+        const double x = p[0] - 2, distance = std::hypot(x, p[1], p[2]);
+        CHECK_NEAR(distance, 0.2);
+        CHECK_NEAR((p[1]*dir[1] + p[2]*dir[2])/distance, std::cos(mjPI/6));
+    }
+    for (std::size_t i = 1; i < spot.size(); i++)
+        CHECK_NEAR(std::hypot(spot[i][0][0] - 2, spot[i][0][1], spot[i][0][2]), 0.0);
+    // A sun has a line towards where it shines, and the rest faces the view. A point light has no direction
+    const std::vector<WireStrip> sun = wires(1), point = wires(2);
+    CHECK(sun.size() == point.size() + 1);
+    CHECK_NEAR(sun.back()[1][1], 0.3*dir[1]);
+    CHECK_NEAR(sun.back()[1][2], 0.3*dir[2]);
+    for (const auto& strips : {std::vector<WireStrip>(sun.begin(), sun.end() - 1), point})
+        for (const WireStrip& strip : strips)
+            for (const auto& p : strip)
+                CHECK_NEAR(p[0], 2.0);
+    // With 90 degrees or more, it is not a cone
+    m->light_cutoff[0] = 180;
+    CHECK(wires(0).size() == point.size());
+    mj_deleteModel(m);
+}
+
 // How a camera of the model is drawn
 static void shape_of_cameras()
 {
@@ -9286,6 +9401,16 @@ static std::vector<unsigned char> colors_of(const std::filesystem::path& file)
     return colors;
 }
 
+// How many pixels change a lot: the realistic images are not always the same
+static int difference(const std::vector<unsigned char>& x, const std::vector<unsigned char>& y)
+{
+    CHECK(x.size() == y.size());
+    int count = 0;
+    for (std::size_t i = 0; i + 2 < x.size(); i += 3)
+        count += std::abs(x[i] - y[i]) + std::abs(x[i + 1] - y[i + 1]) + std::abs(x[i + 2] - y[i + 2]) > 60;
+    return count;
+}
+
 // They are drawn in the window, and their layer hides them, but not their images
 static void cameras_in_window()
 {
@@ -9313,14 +9438,6 @@ static void cameras_in_window()
             mi.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
             return colors_of(file);
         };
-        // How many pixels change a lot: the realistic images are not always the same
-        auto difference = [](const std::vector<unsigned char>& x, const std::vector<unsigned char>& y) {
-            CHECK(x.size() == y.size());
-            int count = 0;
-            for (std::size_t i = 0; i + 2 < x.size(); i += 3)
-                count += std::abs(x[i] - y[i]) + std::abs(x[i + 1] - y[i + 1]) + std::abs(x[i + 2] - y[i + 2]) > 60;
-            return count;
-        };
         mi.set_view_option(OPTION::CAMERAS, false);
         image();
         const auto clean = image();
@@ -9344,6 +9461,52 @@ static void cameras_in_window()
         mi.set_view_option(OPTION::CAMERAS, false);
         CHECK(difference(image(), from_a) > 50);
         mi.set_view_camera("");
+    }
+    CHECK(glfw_errors == 0);
+}
+
+// The same with the lights, which shine in any case
+static void lights_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    const std::filesystem::path folder = empty_folder("lights_in_window");
+    SceneBuilder scene("lights");
+    scene.add_floor("floor");
+    scene.add_light("spot", 1.0*k_ + 0.5*i_, -k_ - 0.3*i_);
+    scene.add_light("sun", 1.0*k_ - 0.5*i_, -k_, true);
+    Simulator mi;
+    mi.set_gui_enabled(false);
+    mi.load_model(scene.build());
+    using OPTION = Simulator::VIEW_OPTION;
+    std::vector<Simulator::VIEW_MODE> modes = {Simulator::VIEW_MODE::NORMAL};
+    if (Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
+        modes.push_back(Simulator::VIEW_MODE::REALISTIC);
+    mi.set_camera_view({0.5*k_, 3, 90, -25});
+    int images = 0;
+    for (const auto& mode : modes)
+    {
+        mi.set_view_mode(mode);
+        auto image = [&]() {
+            const std::filesystem::path file = folder / (std::to_string(images++) + ".png");
+            mi.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
+            return colors_of(file);
+        };
+        mi.set_view_option(OPTION::LIGHTS, false);
+        image();
+        const auto clean = image();
+        mi.set_view_option(OPTION::LIGHTS, true);
+        const int both = difference(image(), clean);
+        CHECK(both > 200);
+        mi.set_layer(LAYER::LIGHT, "sun", "lights");
+        mi.set_layer_visible("lights", false);
+        const int one = difference(image(), clean);
+        CHECK(one > 50 && one < both);
+        mi.set_view_labels(Simulator::VIEW_LABELS::LIGHTS);  // MuJoCo writes the name of the other one
+        CHECK(difference(image(), clean) > one);
+        mi.set_layer(LAYER::LIGHT, "spot", "lights");
+        CHECK(difference(image(), clean) < 20);  // nor their names, and the floor is as bright
+        mi.set_view_labels(Simulator::VIEW_LABELS::NONE);
+        mi.remove_layer("lights");
     }
     CHECK(glfw_errors == 0);
 }
@@ -10609,7 +10772,7 @@ static void view_options()
     CHECK(!mi.get_view_option(OPTION::FOG));
     mi.set_view_option(OPTION::FOG, true);  // before load_model(), and kept
     mi.set_view_option(OPTION::SKYBOX, false);
-    for (const OPTION option : {OPTION::WORLD_AXES, OPTION::CAMERAS})
+    for (const OPTION option : {OPTION::WORLD_AXES, OPTION::CAMERAS, OPTION::LIGHTS})
     {
         CHECK(!mi.get_view_option(option));
         mi.set_view_option(option, true);
@@ -10619,7 +10782,7 @@ static void view_options()
     mi.load_model("test_scene.xml");
     CHECK(mi.get_view_option(OPTION::FOG));
     CHECK(!mi.get_view_option(OPTION::SKYBOX));
-    CHECK(mi.get_view_option(OPTION::WORLD_AXES) && mi.get_view_option(OPTION::CAMERAS));
+    CHECK(mi.get_view_option(OPTION::WORLD_AXES) && mi.get_view_option(OPTION::CAMERAS) && mi.get_view_option(OPTION::LIGHTS));
 
     // Each one changes only itself
     const int count = static_cast<int>(OPTION::WORLD_AXES) + 1;
@@ -14229,6 +14392,9 @@ int main(int argc, char** argv)
         {"body_layers", body_layers},
         {"body_layers_in_file", body_layers_in_file},
         {"camera_layers", camera_layers},
+        {"light_layers", light_layers},
+        {"shape_of_lights", shape_of_lights},
+        {"lights_in_window", lights_in_window},
         {"shape_of_cameras", shape_of_cameras},
         {"cameras_in_window", cameras_in_window},
         {"body_layer_changes", body_layer_changes},

@@ -67,10 +67,11 @@ public:
     std::map<std::string, std::string> renamed_sites_;
     // The bodies that duplicate() added, by their name, and that of the original one before all the changes
     std::map<std::string, std::string> copied_bodies_;
-    // The same with the cameras: edit_scene() gives them their layers
-    std::map<std::string, std::string> renamed_cameras_;
-    std::map<std::string, std::string> copied_cameras_;
-    void add_copied_camera(const std::string& name, const std::string& copy_name);
+    // The same with the cameras and the lights, by their type: edit_scene() gives them their layers
+    std::map<mjtObj, std::map<std::string, std::string>> renamed_elements_;
+    std::map<mjtObj, std::map<std::string, std::string>> copied_elements_;
+    void add_renamed_element(const mjtObj& type, const std::string& name, const std::string& new_name);
+    void add_copied_element(const mjtObj& type, const std::string& name, const std::string& copy_name);
 
     // An object has another type of body: MuJoCo does not adapt the keyframes, so edit_scene() does it. And the objects
     // that set_body() changed, which edit_scene() leaves where they are now.

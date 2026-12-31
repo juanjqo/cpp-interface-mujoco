@@ -61,7 +61,7 @@ or to compare their sizes. A model can start with it, also in the `simulate` pro
 `<visual><global orthographic="true"/></visual>`. The cameras of the model keep their own projection. In an environment with
 walls, such as the laboratory, what is behind the point of view is not drawn, as in perspective.
 
-The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`), `PREVIEW_ENVIRONMENT`, `WORLD_AXES` and `CAMERAS` are kept when another
+The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`), `PREVIEW_ENVIRONMENT`, `WORLD_AXES`, `CAMERAS` and `LIGHTS` are kept when another
 model is loaded. The others start again with each model.
 
 ### Lights
@@ -83,18 +83,23 @@ colors too. Unlike the view options, the lights are part of the model: they are 
 the images of the cameras have them. The window draws up to 8 lights, with the headlight. The attribute `intensity` of the
 lights in the XML file has no effect on it.
 
-### The cameras of the model
+### The cameras and the lights of the model
 
-`CAMERAS` draws the cameras of the model where they are, as in Blender: a pyramid with the shape of what each one sees, and a triangle on
-its upper side. An orthographic camera is a box.
+`CAMERAS` and `LIGHTS` draw the cameras and the lights of the model where they are, as in Blender, in any [view mode](#view-modes):
+
+- A camera is a pyramid with the shape of what it sees, and a triangle on its upper side. An orthographic camera is a box.
+- A spotlight is a cone with its angle; a directional light, a sun with a line towards where it shines; and a point light, a small circle
+  with rays. A light that is turned off is fainter. The lights that are an image around the scene are nowhere, so they are not drawn.
 
 ```cpp
 sim.set_view_option(VIEW_OPTION::CAMERAS, true);   // also before load_model(). On by default in the editor.
+sim.set_view_option(VIEW_OPTION::LIGHTS, true);    // the same
 sim.set_view_camera("front");                      // the window looks from that camera. "": the free view again
 ```
 
 They are 20 cm long, unless they would be too small or too large in the view. They are only drawn, in the window and in its screenshots and
-videos, and not in the images of the cameras. The camera that is selected in the GUI is always drawn, over the objects.
+videos, and not in the images of the cameras. The camera or light that is selected in the GUI is always drawn, over the objects. In the GUI, a
+button shows and hides both (see [The GUI](gui.md)), and **Visualization** has a box for each one.
 
 ### The axes of the world
 
@@ -479,11 +484,12 @@ sim.remove_layer("constraints");              // they go back to the layer "defa
 sim.set_layer(LAYER_ELEMENT::BODY, "shelf", "obstacles");  // an object
 sim.set_layer(LAYER_ELEMENT::BODY, "arm_base", "robots");  // a robot, by its base
 sim.set_layer(LAYER_ELEMENT::CAMERA, "front", "cameras");  // a camera of the model
+sim.set_layer(LAYER_ELEMENT::LIGHT, "lamp", "lights");     // a light of the model
 ```
 
 In the window, **View > Layers** opens a [panel](gui.md#layers) to do it with the mouse.
 
-- The elements that can be in a layer are the bodies (objects and robots), the cameras of the model, the reference frames, the trajectories and trails, the
+- The elements that can be in a layer are the bodies (objects and robots), the cameras and the lights of the model, the reference frames, the trajectories and trails, the
   arrows, the texts, the zones, the ghosts and the point clouds. The type is needed because, e.g., a zone and an arrow can have the
   same name.
 - Each element is in **one layer**. At first, it is `default`, which always exists.
@@ -491,12 +497,13 @@ In the window, **View > Layers** opens a [panel](gui.md#layers) to do it with th
   hidden when its layer is shown again.
 - What hangs from a body is in its layer, unless it has another one. So a robot moves whole, and its hand can have its own layer. What
   is drawn on a robot, e.g., a zone, always has its own layer.
-- A camera of the model is in the layer of its body too, unless it has another one. Its layer hides only [its drawing](#the-cameras-of-the-model):
-  it has the same images.
+- A camera or a light of the model is in the layer of its body too, unless it has another one. Its layer hides only
+  [its drawing](#the-cameras-and-the-lights-of-the-model): the camera has the same images, and the light shines the same. A light without a name
+  cannot have its own layer.
 - What is in the world itself, e.g., the floor, is not in a layer: it is always shown.
 - The layers do not change the simulation: **a hidden body still collides**, and the cameras of the scene see it. The other elements
   of a hidden layer, which are only drawn, are not in the images of the cameras.
-- `save_model()` writes the layers of the bodies and the cameras, and whether they are hidden, and `load_model()` reads them. The other elements are not
+- `save_model()` writes the layers of the bodies, the cameras and the lights, and whether they are hidden, and `load_model()` reads them. The other elements are not
   part of the model, so neither are their layers.
 - The [recordings](simulation.md#record-and-replay-a-simulation) have the layers of everything, and what was hidden too. So a layer that
   was hidden during the simulation can be shown in the replay.

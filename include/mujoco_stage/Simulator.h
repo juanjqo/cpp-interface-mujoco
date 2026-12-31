@@ -134,9 +134,11 @@ public:
      * @brief What the window can draw (see set_view_option()), as the checkboxes of the Visualization panel of the GUI.
      *
      * - SHADOWS, REFLECTIONS, SKYBOX, HAZE, FOG: effects of the rendering.
-     * - JOINTS, ACTUATORS, INERTIAS, CONTACT_POINTS, CONTACT_FORCES, LIGHTS, TENDONS, RANGEFINDERS, CONSTRAINTS:
+     * - JOINTS, ACTUATORS, INERTIAS, CONTACT_POINTS, CONTACT_FORCES, TENDONS, RANGEFINDERS, CONSTRAINTS:
      *   the elements of the model with that name.
      * - CAMERAS: those of the model, as pyramids with the shape of what they see, and a triangle that points up. They are only drawn.
+     * - LIGHTS: those of the model: a cone with the angle of a spotlight, a sun with a line towards where a directional light shines, or a
+     *   circle with rays. They are only drawn too. A light that is an image around the scene is nowhere, so it is not drawn.
      * - TRANSPARENT: the moving bodies are translucent.
      * - CONVEX_HULLS: the meshes that collide are drawn as their convex hulls.
      * - STATIC_BODIES: the bodies that are fixed to the world.
@@ -229,7 +231,7 @@ public:
     };
 
     /**
-     * @brief What can be in a layer (see set_layer()): the bodies and the cameras of the model, and the elements that are only drawn.
+     * @brief What can be in a layer (see set_layer()): the bodies, the cameras and the lights of the model, and the elements that are only drawn.
      */
     enum class LAYER_ELEMENT
     {
@@ -241,7 +243,8 @@ public:
         GHOST,
         POINT_CLOUD,
         BODY,        ///< an object or a robot: the body and what hangs from it
-        CAMERA       ///< of the model. Only its drawing is hidden (see VIEW_OPTION::CAMERAS): it has the same images
+        CAMERA,      ///< of the model. Only its drawing is hidden (see VIEW_OPTION::CAMERAS): it has the same images
+        LIGHT        ///< of the model. Only its drawing is hidden (see VIEW_OPTION::LIGHTS): it shines the same
     };
 
     /**

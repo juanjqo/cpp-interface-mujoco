@@ -6,7 +6,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 */
 
 #include "Gui.h"
-#include "CameraWires.h"
+#include "LightWires.h"
 #include "Cameras.h"
 #include "Logo.h"
 #include "OpenUrl.h"
@@ -446,7 +446,7 @@ constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
                   BACK, FORWARD, UP, STAR, STAR_ON, EYE, EYE_CLOSED, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC,
-                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW };
+                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW, OBJECTS };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
 
@@ -706,6 +706,15 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
             const float half = 1.15f * r + (far - 1.15f * r) * (1 - y);
             draw->AddLine(c + ImVec2(-half, -h + 2 * h * y), c + ImVec2(half, -h + 2 * h * y), col, t);
         }
+        break;
+    }
+    case Icon::OBJECTS:  // the ball of VIEW_NORMAL, with the lines of VIEW_WIREFRAME
+    {
+        const float t = std::max(1.0f, 0.18f * r);
+        const ImU32 lines = ImGui::GetColorU32(color(BACKGROUND));
+        draw->AddCircleFilled(c, 1.15f * r, col);
+        draw->AddEllipse(c, ImVec2(0.5f * r, 1.15f * r), lines, 0.0f, 0, t);
+        draw->AddLine(c + ImVec2(-1.15f * r, 0), c + ImVec2(1.15f * r, 0), lines, t);
         break;
     }
     case Icon::CAMERA_VIEW:  // as in the Scene panel
@@ -2194,7 +2203,8 @@ void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
 }
 
 /**
- * @brief _view_mode_toolbar draws the buttons of Simulator::set_view_mode(), as those of Blender: a row in the
+ * @brief _view_mode_toolbar draws the button that shows the cameras and the lights in any mode, and those of
+ *        Simulator::set_view_mode(), as those of Blender: a row in the
  *        top-right corner of the 3D view, beside the navigation gizmo, or below it if the view is narrow.
  */
 void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
@@ -2203,7 +2213,8 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
     const float margin = 6.0f * content_scale_;
     const ImVec2 padding(2, 2);
     const float spacing = 1;
-    const float width = 5 * ICON_BUTTON_WIDTH * ImGui::GetFrameHeight() + 4 * spacing + 2 * padding.x;
+    const float gap = 7.0f * content_scale_;  // between that button and the modes
+    const float width = 6 * ICON_BUTTON_WIDTH * ImGui::GetFrameHeight() + 4 * spacing + gap + 2 * padding.x;
     ImVec2 corner(view_rect[2] - margin, view_rect[1] + margin);  // the top-right one of the row
     if (show_navigation_ && frame.cam.type != mjCAMERA_FIXED)  // the navigation gizmo is there
     {
@@ -2230,6 +2241,17 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
             if (icon_button(id, icon, tooltip, enabled, frame.view_mode == mode))
                 _call([mode](Simulator& sim) { sim.set_view_mode(mode); }, "The view mode was not changed");
         };
+        const bool objects = frame.cameras_view || frame.lights_view;
+        if (icon_button("##objects", Icon::OBJECTS,
+                        objects ? "The cameras and the lights are drawn, in any mode\nClick: hide them, except the selected one"
+                                : "Draw the cameras and the lights, in any mode", true, objects))
+            _call([objects](Simulator& sim) {
+                sim.set_view_option(Simulator::VIEW_OPTION::CAMERAS, !objects);
+                sim.set_view_option(Simulator::VIEW_OPTION::LIGHTS, !objects);
+            });
+        ImGui::SameLine(0, gap);
+        const float x = ImGui::GetItemRectMax().x + 0.5f * gap, y = ImGui::GetItemRectMin().y, height = ImGui::GetItemRectSize().y;
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(x, y + 0.2f * height), ImVec2(x, y + 0.8f * height), ImGui::GetColorU32(ImGuiCol_Separator));
         button("##wireframe", Icon::VIEW_WIREFRAME, VIEW_MODE::WIREFRAME, "Wireframe");
         ImGui::SameLine();
         button("##normal", Icon::VIEW_NORMAL, VIEW_MODE::NORMAL, "Normal");
@@ -6236,8 +6258,8 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
 
     // The pose, in the world or in the frame of the body. Some cameras and lights move by themselves to look at a body
     const bool can_move = name && (is_site || (is_light ? m->light_mode : m->cam_mode)[i] == mjCAMLIGHT_FIXED);
-    if (type == mjOBJ_CAMERA)
-        _element_layer(frame.layers, Simulator::LAYER_ELEMENT::CAMERA, name);
+    if (type == mjOBJ_CAMERA || (is_light && m->light_type[i] != mjLIGHT_IMAGE))
+        _element_layer(frame.layers, layer_element(static_cast<mjtObj>(type)), name);
     ImGui::SeparatorText("Pose");
     label("Relative to");
     int in_body = site_in_body_ && body > 0 ? 1 : 0;
@@ -6710,9 +6732,11 @@ void MujocoGui::_object_overlay(const Frame& frame, const float view_rect[4], co
         if (project(a, start) && project(b, end))
             draw->AddLine(start, end, col, line);
     };
-    if (object_.type == mjOBJ_CAMERA)  // its own shape, instead of other axes at the same place as those of the gizmo
+    // Its own shape, instead of other axes at the same place as those of the gizmo
+    if (object_.type == mjOBJ_CAMERA || (object_.type == mjOBJ_LIGHT && frame.m->light_type[object_.id] != mjLIGHT_IMAGE))
     {
-        for (const WireStrip& strip : camera_wires(frame.m, object_.id, pos, mat, mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1)))
+        const mjvGLCamera eye = mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1);
+        for (const WireStrip& strip : mat ? camera_wires(frame.m, object_.id, pos, mat, eye) : light_wires(frame.m, object_.id, pos, dir, eye))
             for (std::size_t k = 0; k + 1 < strip.size(); k++)
                 if (ImVec2 start, end; project(strip[k].data(), start) && project(strip[k + 1].data(), end))
                     draw->AddLine(start, end, amber, 2 * content_scale_);
@@ -6723,7 +6747,7 @@ void MujocoGui::_object_overlay(const Frame& frame, const float view_rect[4], co
             const double direction[3] = {mat[k], mat[3 + k], mat[6 + k]};
             axis(direction, 0, AXIS_COLORS[k]);
         }
-    if (dir)
+    else if (dir)
         axis(dir, object_.type == mjOBJ_JOINT ? -length : 0, amber);
     draw->AddCircleFilled(center, 4 * content_scale_, amber);
 
@@ -7373,6 +7397,8 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         ImGui::SetItemTooltip("The X axis (red) and the Y axis (green) of the world, which cross at its origin. They are only drawn.");
         checkbox("Cameras", frame.cameras_view, VIEW_OPTION::CAMERAS);
         ImGui::SetItemTooltip("Where the cameras of the model are, and where they look. The selected one is always drawn.");
+        checkbox("Lights", frame.lights_view, VIEW_OPTION::LIGHTS);
+        ImGui::SetItemTooltip("Where the lights of the model are, and where they shine. The selected one is always drawn.");
         const bool centers_of_mass = opt.flags[mjVIS_COM] != 0;
         checkbox("Center of Mass", centers_of_mass, VIEW_OPTION::CENTERS_OF_MASS);
         ImGui::Indent();
@@ -7383,7 +7409,7 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         checkbox("Support Polygon", frame.support_polygons, VIEW_OPTION::SUPPORT_POLYGONS);
         checkboxes("##elements", {VIEW_OPTION::JOINTS, VIEW_OPTION::ACTUATORS, VIEW_OPTION::INERTIAS,
                                   VIEW_OPTION::CONTACT_POINTS, VIEW_OPTION::CONTACT_FORCES, VIEW_OPTION::TRANSPARENT,
-                                  VIEW_OPTION::CONVEX_HULLS, VIEW_OPTION::LIGHTS,
+                                  VIEW_OPTION::CONVEX_HULLS,
                                   VIEW_OPTION::TENDONS, VIEW_OPTION::RANGEFINDERS, VIEW_OPTION::CONSTRAINTS,
                                   VIEW_OPTION::STATIC_BODIES, VIEW_OPTION::TEXTURES, VIEW_OPTION::PERTURBED_BODY,
                                   VIEW_OPTION::PERTURBATION_FORCES});
@@ -7599,6 +7625,7 @@ const char* layer_element_kind(const Simulator::LAYER_ELEMENT& type)
     case LAYER_ELEMENT::GHOST:           return "Ghost";
     case LAYER_ELEMENT::BODY:            return "Body";
     case LAYER_ELEMENT::CAMERA:          return "Camera";
+    case LAYER_ELEMENT::LIGHT:           return "Light";
     case LAYER_ELEMENT::POINT_CLOUD:     break;
     }
     return "Points";
@@ -7720,7 +7747,7 @@ void MujocoGui::_layers_panel(const Frame& frame)
         if (list.elements.empty())
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("The objects, robots, cameras, reference frames, trails, arrows, texts, zones, ghosts and point clouds are listed here.");
+            ImGui::TextWrapped("The objects, robots, cameras, lights, reference frames, trails, arrows, texts, zones, ghosts and point clouds are listed here.");
             ImGui::PopStyleColor();
         }
     }
@@ -7735,7 +7762,7 @@ void MujocoGui::_layer_row(const mjModel* m, const LayerList& list, const LayerE
     ImGui::PushID(element.name.c_str());
     if (ImGui::Selectable("##element") && has_parent_layer(element.type))
     {
-        const mjtObj type = element.type == Simulator::LAYER_ELEMENT::BODY ? mjOBJ_BODY : mjOBJ_CAMERA;
+        const mjtObj type = object_type(element.type);
         if (const int id = mj_name2id(m, type, element.name.c_str()); id >= (type == mjOBJ_BODY ? 1 : 0))
         {
             _select(m, type, id);
@@ -7786,7 +7813,7 @@ void MujocoGui::_layer_row(const mjModel* m, const LayerList& list, const LayerE
 }
 
 /**
- * @brief _element_layer shows the layer of a body or of a camera in the Properties panel, to change it.
+ * @brief _element_layer shows the layer of a body, a camera or a light in the Properties panel, to change it.
  */
 void MujocoGui::_element_layer(const LayerList& list, const Simulator::LAYER_ELEMENT& type, const char* name)
 {
@@ -7819,6 +7846,8 @@ void MujocoGui::_element_layer(const LayerList& list, const Simulator::LAYER_ELE
     else
         ImGui::SetItemTooltip("%s", type == Simulator::LAYER_ELEMENT::CAMERA
                                         ? "To hide its drawing with the others of its layer (Layers panel). It has the same images"
+                                        : type == Simulator::LAYER_ELEMENT::LIGHT
+                                        ? "To hide its drawing with the others of its layer (Layers panel). It shines the same"
                                         : "To hide it with the others of its layer (Layers panel), with what hangs from it");
     _new_layer_popup(list, true);
     if (const auto layer = list.layers.find(element->layer); layer != list.layers.end() && !layer->second)
