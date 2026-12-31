@@ -9735,6 +9735,32 @@ public:
         command(get_actuator_handle_from_joint(jointname), force_nm);
     }
 
+    Simulator::JOINT_ACTUATOR _get_joint_actuator(const std::string& jointname)
+    {
+        using JOINT_ACTUATOR = Simulator::JOINT_ACTUATOR;
+        const int joint = _get_single_dof_joint_handle(jointname);
+        int a = 0;
+        while (a < m_->nu && !((m_->actuator_trntype[a] == mjTRN_JOINT || m_->actuator_trntype[a] == mjTRN_JOINTINPARENT)
+                               && m_->actuator_trnid[2*a] == joint))
+            a++;
+        if (a == m_->nu)
+            return JOINT_ACTUATOR::NONE;
+        if (const int plugin = m_->actuator_plugin[a]; plugin >= 0)
+        {
+            const mjpPlugin* type = mjp_getPluginAtSlot(m_->plugin[plugin]);
+            return type && std::string(type->name) == "mujoco.pid" ? JOINT_ACTUATOR::POSITION : JOINT_ACTUATOR::OTHER;
+        }
+        const int dynamics = m_->actuator_dyntype[a], bias_type = m_->actuator_biastype[a];
+        if (m_->actuator_gaintype[a] != mjGAIN_FIXED || (bias_type != mjBIAS_NONE && bias_type != mjBIAS_AFFINE)
+            || (dynamics != mjDYN_NONE && dynamics != mjDYN_INTEGRATOR && dynamics != mjDYN_FILTER && dynamics != mjDYN_FILTEREXACT))
+            return JOINT_ACTUATOR::OTHER;
+        const mjtNum* bias = m_->actuator_biasprm + mjNBIAS*a;
+        const bool has_position = bias_type == mjBIAS_AFFINE && bias[1] != 0, has_velocity = bias_type == mjBIAS_AFFINE && bias[2] != 0;
+        if (dynamics == mjDYN_INTEGRATOR)  // it integrates the command: <intvelocity>
+            return has_position ? JOINT_ACTUATOR::VELOCITY : JOINT_ACTUATOR::OTHER;
+        return has_position ? JOINT_ACTUATOR::POSITION : has_velocity ? JOINT_ACTUATOR::VELOCITY : JOINT_ACTUATOR::FORCE;
+    }
+
     /**
      * @brief _set_joint_motor_command sets the motor command of the actuator of a joint.
      * @throws std::invalid_argument if the actuator is not a motor (it has its own feedback, as
@@ -14031,6 +14057,30 @@ std::vector<std::string> Simulator::get_joint_names(const bool& only_single_dof)
 {
     const auto model = impl_->use_model();
     return impl_->_get_joint_names(only_single_dof);
+}
+
+
+/**
+ * @brief Get what the actuator of a joint takes as its command, to know which function moves it: e.g., the velocity given to an actuator
+ *        of positions would be an angle for it
+ * @param jointname Name of a hinge or slide joint
+ * @return Its kind (see JOINT_ACTUATOR). If the joint has several actuators, it is that of the first one, which is the one that
+ *         the methods of this class command.
+ *
+ * It can be called from any thread.
+ *
+ * @code
+ * if (sim.get_joint_actuator("elbow") == Simulator::JOINT_ACTUATOR::VELOCITY)
+ *     sim.set_joint_target_velocities({"elbow"}, VectorXd::Constant(1, 0.5));
+ * @endcode
+ *
+ * @throws std::runtime_error If the joint does not exist
+ * @throws std::invalid_argument If it is not a hinge nor a slide joint
+ */
+Simulator::JOINT_ACTUATOR Simulator::get_joint_actuator(const std::string& jointname) const
+{
+    const auto model = impl_->use_model();
+    return impl_->_get_joint_actuator(jointname);
 }
 
 

@@ -33,6 +33,7 @@ The documentation of each class and method, with all its details, is at
 | `set_/get_replay_time(seconds)`, `get_replay_duration()`, `set_/get_replay_speed(speed)` | The instant of the recording / its duration / the speed (negative: backwards) |
 | `export_state_recording(recording, file, signals)` | (static) Write the joints, sensors, bodies, sites and plots of a recording in a `.csv` file |
 | `get_joint_names(only_single_dof)` | Names of all joints in the model, or only of the named hinge and slide joints |
+| `get_joint_actuator(name)` | What the actuator of a joint takes: `FORCE`, `POSITION`, `VELOCITY`, `OTHER`, or `NONE` if it has none |
 | `get_joint_positions/velocities/forces(names)` | Joint state and actuator forces (`qfrc_actuator`) |
 | `get_mass_matrix(names)` / `get_joint_bias_forces(names)` / `get_joint_gravity_forces(names)` | [Dynamics](simulation.md#dynamics-of-the-joints) of the joints: `M(q)` / `C(q, q_dot)*q_dot + g(q)` / `g(q)` |
 | `set_joint_positions(names, q)` | Teleport joints (no dynamics) |

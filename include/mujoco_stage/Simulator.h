@@ -370,6 +370,24 @@ public:
     };
 
     /**
+     * @brief What the actuator of a joint takes as its command (see get_joint_actuator()).
+     *
+     * - NONE: the joint has no actuator.
+     * - FORCE: a force or a torque, as a `<motor>`. See set_joint_target_forces().
+     * - POSITION: as a `<position>`. See set_joint_target_positions().
+     * - VELOCITY: as a `<velocity>` or an `<intvelocity>`. See set_joint_target_velocities().
+     * - OTHER: e.g., a muscle, or one of a plugin of MuJoCo.
+     */
+    enum class JOINT_ACTUATOR
+    {
+        NONE,
+        FORCE,
+        POSITION,
+        VELOCITY,
+        OTHER
+    };
+
+    /**
      * @brief How a harness pulls its body (see add_harness()).
      *
      * - ROPE: only when it is taut (longer than its length), and it never pushes.
@@ -740,6 +758,7 @@ public:
 
 
     std::vector<std::string> get_joint_names(const bool& only_single_dof = false) const;
+    JOINT_ACTUATOR get_joint_actuator(const std::string& jointname) const;
 
     // Joint space methods
     Eigen::VectorXd get_joint_positions(const std::vector<std::string>& jointnames) const;

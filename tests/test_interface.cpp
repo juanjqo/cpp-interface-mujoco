@@ -6189,6 +6189,35 @@ static void commands_and_teleports_while_running()
     CHECK(!mi.is_simulation_running());
 }
 
+static void joint_actuators()
+{
+    using ACTUATOR = Simulator::JOINT_ACTUATOR;
+    const std::vector<std::pair<std::string, ACTUATOR>> kinds = {
+        {"<motor joint='JOINT'/>", ACTUATOR::FORCE},
+        {"<position joint='JOINT' kp='10'/>", ACTUATOR::POSITION},
+        {"<position joint='JOINT' kp='10' kv='2' timeconst='0.1'/>", ACTUATOR::POSITION},
+        {"<velocity joint='JOINT' kv='2'/>", ACTUATOR::VELOCITY},
+        {"<intvelocity joint='JOINT' kp='10' actrange='-1 1'/>", ACTUATOR::VELOCITY},
+        {"<damper joint='JOINT' kv='2' ctrlrange='0 1'/>", ACTUATOR::OTHER},
+        {"", ACTUATOR::NONE}};
+    std::string bodies = "<body><freejoint name='free'/><geom size='0.1'/></body>", actuators;
+    for (std::size_t i = 0; i < kinds.size(); i++)
+    {
+        const std::string joint = "joint_" + std::to_string(i);
+        bodies += "<body pos='" + std::to_string(i + 1) + " 0 0'><joint name='" + joint + "'/><geom size='0.1'/></body>";
+        std::string actuator = kinds[i].first;
+        if (!actuator.empty())
+            actuators += actuator.replace(actuator.find("JOINT"), 5, joint);
+    }
+    Simulator mi(Simulator::DISPLAY::HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.get_joint_actuator("joint_0"));  // no model
+    mi.load_model(Model{"kinds.xml", "<mujoco><worldbody>" + bodies + "</worldbody><actuator>" + actuators + "</actuator></mujoco>", {}});
+    for (std::size_t i = 0; i < kinds.size(); i++)
+        CHECK(mi.get_joint_actuator("joint_" + std::to_string(i)) == kinds[i].second);
+    CHECK_THROWS(std::runtime_error, mi.get_joint_actuator("unknown"));
+    CHECK_THROWS(std::invalid_argument, mi.get_joint_actuator("free"));
+}
+
 static void motor_commands()
 {
     Simulator mi(HEADLESS);
@@ -16468,6 +16497,7 @@ int main(int argc, char** argv)
         {"weld_of_a_model", weld_of_a_model},
         {"real_time_simulation", real_time_simulation},
         {"commands_and_teleports_while_running", commands_and_teleports_while_running},
+        {"joint_actuators", joint_actuators},
         {"motor_commands", motor_commands},
         {"motor_commands_while_running", motor_commands_while_running},
         {"edit_scene_keeps_commands", edit_scene_keeps_commands},

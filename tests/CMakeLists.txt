@@ -218,6 +218,7 @@ set(TESTS
     weld_of_a_model
     real_time_simulation
     commands_and_teleports_while_running
+    joint_actuators
     motor_commands
     motor_commands_while_running
     edit_scene_keeps_commands
