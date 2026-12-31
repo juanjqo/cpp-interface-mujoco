@@ -25,8 +25,9 @@ struct BodyDistance
 /**
  * @brief distance_geoms returns the geometries of a body that can collide (not those that are only seen).
  * @param with_attached If those of everything attached below it are included.
+ * @param only_seen If those that cannot collide are included too.
  */
-std::vector<int> distance_geoms(const mjModel* m, const int& body, const bool& with_attached);
+std::vector<int> distance_geoms(const mjModel* m, const int& body, const bool& with_attached, const bool& only_seen = false);
 
 /**
  * @brief update_geom_poses computes the poses of some geometries from those of their bodies.

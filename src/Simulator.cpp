@@ -562,7 +562,7 @@ public:
     std::atomic<double> replay_timestep_{0};
     // The names that are of the recording: those of the program are ignored
     std::map<std::string, int> replay_clouds_;  // the index of the points of each cloud of replay_smokes_
-    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones, ghosts, clouds, flames; };
+    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements; };
     ReplayNames replay_names_;
     std::mutex replay_names_mutex_;  // a leaf
 
@@ -897,11 +897,14 @@ public:
     Layers layers_;  // before the particles, which read them
     BodyLayers body_layers_;
     bool sensor_layer_added_ = false;  // by _update_sensor_layer(), not by the program
+    bool measurement_layer_added_ = false;  // by add_measurement(), the same
     SeenModel seen_model_;  // of the viewer thread
 
     // The smoke, the sparks and the lasers
     Particles particles_{[this](const Particles::Source& source, const mjData* d, Particles::Place& place) {
         return _place_of(source, d, place);
+    }, [this](const Particles::Measurement& measurement, const mjData* d, ParticleSnapshot::Measurement& measured) {
+        return _measure(measurement, d, measured);
     }, layers_};
     ParticlePainter particle_painter_;  // of the window
 
@@ -1273,7 +1276,10 @@ public:
             });
         }
         if (!same_model)
+        {
             particles_.update_sources([](const Particles::Source& s) { return s.source == TRAIL_SOURCE::REFERENCE_FRAME; });
+            _update_measurement_layer();
+        }
         particles_.clear(d_->time);
         xfrc_before_wrenches_.assign(6 * m_->nbody, 0);
         max_steps_per_tick_ = max_steps_per_tick(m_->opt.timestep);
@@ -2070,6 +2076,7 @@ public:
         if (simulation_running_)
             _publish_state();
         _update_sensor_layer();
+        _update_measurement_layer();
 
         if (window_)
         {
@@ -2314,17 +2321,22 @@ public:
 
     /**
      * @brief _get_distance returns the distance between two bodies, with the data that read_state() gives.
+     * @param only_seen If a body has nothing that collides, what is only seen counts.
      */
     BodyDistance _get_distance(const mjData* d, const int& body, const int& other_body,
-                               const std::string& function_name) const
+                               const std::string& function_name, const bool& only_seen = false) const
     {
         // If one is attached below the other, only the geometries of the upper one itself
-        const std::vector<int> geoms = distance_geoms(m_, body, !is_attached_to(m_, other_body, body));
-        const std::vector<int> other_geoms = distance_geoms(m_, other_body, !is_attached_to(m_, body, other_body));
+        std::vector<int> geoms = distance_geoms(m_, body, !is_attached_to(m_, other_body, body));
+        std::vector<int> other_geoms = distance_geoms(m_, other_body, !is_attached_to(m_, body, other_body));
+        if (only_seen && geoms.empty())
+            geoms = distance_geoms(m_, body, !is_attached_to(m_, other_body, body), true);
+        if (only_seen && other_geoms.empty())
+            other_geoms = distance_geoms(m_, other_body, !is_attached_to(m_, body, other_body), true);
         for (const auto& [id, list] : {std::pair(body, &geoms), std::pair(other_body, &other_geoms)})
             if (list->empty())
                 throw std::runtime_error(function_name + ". The body \"" + mj_id2name(m_, mjOBJ_BODY, id)
-                                         + "\" has no geometries that collide.");
+                                         + (only_seen ? "\" has no geometries." : "\" has no geometries that collide."));
         // MuJoCo writes in the stack of the data, which the lock of read_state() also protects
         mjData* data = d == snapshot_ ? snapshot_ : d_;
         if (data == snapshot_)  // it has only the poses of the bodies
@@ -2339,6 +2351,47 @@ public:
         catch (const std::runtime_error& e)
         {
             throw std::runtime_error(function_name + ". " + e.what());
+        }
+    }
+
+    /**
+     * @brief _get_measurement returns what a measurement gives, with the data that read_state() gives, or with physics_mutex_ held.
+     * @throws std::runtime_error if it cannot be computed.
+     */
+    BodyDistance _get_measurement(const mjData* d, const Particles::Measurement& measurement, const std::string& function_name) const
+    {
+        std::array<int, 2> bodies;
+        for (int k = 0; k < 2; k++)
+        {
+            const std::string& name = k == 0 ? measurement.source_name : measurement.other_name;
+            bodies[k] = mj_name2id(m_, mjOBJ_BODY, name.c_str());
+            if (bodies[k] < 0)
+                throw std::runtime_error(function_name + ". The body \"" + name + "\" does not exist in the model.");
+        }
+        if (measurement.type == MEASUREMENT::SURFACES)
+            return _get_distance(d, bodies[0], bodies[1], function_name, true);
+        BodyDistance measured{0, bodies, {}};
+        for (int k = 0; k < 2; k++)
+            mju_copy3(measured.points[k].data(), d->xpos + 3*bodies[k]);
+        measured.distance = mju_dist3(measured.points[0].data(), measured.points[1].data());
+        return measured;
+    }
+
+    // To draw it. The caller must hold physics_mutex_
+    bool _measure(const Particles::Measurement& measurement, const mjData* d, ParticleSnapshot::Measurement& measured) const
+    {
+        try
+        {
+            const BodyDistance distance = _get_measurement(d, measurement, "");
+            measured.distance = distance.distance;
+            for (int k = 0; k < 2; k++)
+                for (int i = 0; i < 3; i++)
+                    measured.points[k][i] = static_cast<float>(distance.points[k][i]);
+            return true;
+        }
+        catch (const std::runtime_error&)  // the shape of a body changed to one that MuJoCo cannot measure
+        {
+            return false;
         }
     }
 
@@ -2971,7 +3024,7 @@ public:
                                              _gui_trajectories(), _gui_effects(particles_.smokes()), _gui_effects(particles_.flames()),
                                              _gui_effects(particles_.lasers()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
-                                             _gui_annotations(particles_.clouds()), _gui_layers(), _is_recording(),
+                                             _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT,
@@ -2997,9 +3050,13 @@ public:
                         mju_sub3(offset, point, d_->xpos + 3 * body);
                         mju_mulMatTVec3(local_point, d_->xmat + 9 * body, offset);
                     }
-                    // A site in front of it is selected instead
-                    const int site = MujocoGui::pick_site(seen, d_, opt_, scn_, pick, body >= 0 ? point : nullptr);
-                    if (site >= 0)
+                    // A site in front of it is selected instead, but not with the ruler
+                    if (gui->is_measuring() && body == 0)
+                        mju_copy3(local_point, point);
+                    const int site = gui->is_measuring() ? -1 : MujocoGui::pick_site(seen, d_, opt_, scn_, pick, body >= 0 ? point : nullptr);
+                    if (gui->is_measuring())
+                        gui->pick_to_measure(m_, body, local_point);
+                    else if (site >= 0)
                         gui->select_site(m_, site);
                     else
                         gui->select_body(body, local_point);
@@ -3973,6 +4030,19 @@ public:
     }
 
     /**
+     * @brief _update_measurement_layer removes the layer of the measurements when nothing is in it, if the program did not add it. The locks
+     *        are those of _layer_elements().
+     */
+    void _update_measurement_layer()
+    {
+        if (!measurement_layer_added_)
+            return;
+        _remove_unused_layers({Layers::MEASUREMENTS});
+        measurement_layer_added_ = layers_.exists(Layers::MEASUREMENTS);
+        layers_version_++;
+    }
+
+    /**
      * @brief _load_body_layers takes the layers that the file of a new model has, instead of those of the bodies of the previous one.
      */
     void _load_body_layers(const SceneTexts& texts)
@@ -4114,6 +4184,18 @@ public:
         std::vector<MujocoGui::Effect> list;
         for (const auto& [name, annotation] : annotations)
             list.push_back({name, annotation.enabled, 0});
+        return list;
+    }
+
+    std::vector<MujocoGui::Measurement> _gui_measurements(const ParticleSnapshot& seen)
+    {
+        std::vector<MujocoGui::Measurement> list;
+        for (const auto& [name, m] : particles_.measurements())
+        {
+            const auto it = std::find_if(seen.measurements.begin(), seen.measurements.end(), [&name = name](const auto& s) { return s.name == name; });
+            list.push_back({name, m.source_name, m.other_name, m.enabled, m.type,
+                            it == seen.measurements.end() ? std::nullopt : std::optional<double>(it->distance)});
+        }
         return list;
     }
 
@@ -6458,6 +6540,7 @@ public:
         case LAYER_ELEMENT::ZONE:        kind = "zone"; break;
         case LAYER_ELEMENT::GHOST:       kind = "ghost"; break;
         case LAYER_ELEMENT::POINT_CLOUD: kind = "point cloud"; break;
+        case LAYER_ELEMENT::MEASUREMENT: kind = "measurement"; break;
         case LAYER_ELEMENT::BODY:
         {
             const int body = m_ ? mj_name2id(m_, mjOBJ_BODY, name.c_str()) : -1;
@@ -6638,6 +6721,28 @@ public:
     {
         if (text.size() > 1000)
             throw std::invalid_argument(function_name + ". The text can have up to 1000 bytes.");
+    }
+
+    Particles::Measurement _measurement(const std::string& name, const std::string& function_name)
+    {
+        const auto measurements = particles_.measurements();
+        const auto it = measurements.find(name);
+        if (it == measurements.end())
+            throw std::runtime_error(function_name + ". The measurement \"" + name + "\" does not exist.");
+        return it->second;
+    }
+
+    // What get_distance() and get_measurement() return
+    Distance _public_distance(const BodyDistance& closest) const
+    {
+        auto name_of = [&](const int& k) -> std::string {
+            const char* name = mj_id2name(m_, mjOBJ_BODY, closest.bodies[k]);
+            return name ? name : "";
+        };
+        auto point = [&](const int& k) {
+            return DQ(0, closest.points[k][0], closest.points[k][1], closest.points[k][2]);
+        };
+        return Distance{closest.distance, point(0), point(1), name_of(0), name_of(1)};
     }
 
     Particles::Text _text(const std::string& name, const std::string& function_name)
@@ -7117,8 +7222,9 @@ public:
             const std::map<std::string, Particles::Ghost> ghosts = particles_.ghosts();
             const std::map<std::string, Particles::Cloud> clouds = particles_.clouds();
             const std::map<std::string, Particles::Flame> flames = particles_.flames();
+            const std::map<std::string, Particles::Measurement> measurements = particles_.measurements();
             if (!smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || !zones.empty() || !ghosts.empty()
-                || !clouds.empty() || !flames.empty() || recorded_smokes_ >= 0)
+                || !clouds.empty() || !flames.empty() || !measurements.empty() || recorded_smokes_ >= 0)
             {
                 ByteWriter w;
                 w.value(static_cast<std::uint64_t>(smokes.size()));
@@ -7218,6 +7324,16 @@ public:
                     w.value(flame.intensity);
                     w.value(flame.rgb);
                     w.value(static_cast<std::uint8_t>(flame.enabled));
+                }
+                w.value(static_cast<std::uint64_t>(measurements.size()));
+                for (const auto& [name, measurement] : measurements)
+                {
+                    w.text(name);
+                    w.text(measurement.source_name);
+                    w.text(measurement.other_name);
+                    w.value(static_cast<std::int32_t>(measurement.type));
+                    w.value(measurement.rgba);
+                    w.value(static_cast<std::uint8_t>(measurement.enabled));
                 }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
@@ -7442,7 +7558,7 @@ public:
             // Of the whole recording: those of the program with the same names do not appear before their time
             for (int i = recording->smokes_index(recording->steps()); i >= 0; i--)
             {
-                const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames] = _read_smokes(*recording, i);
+                const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements] = _read_smokes(*recording, i);
                 for (const auto& [name, smoke] : smokes)
                     replay_names_.smokes.insert(name);
                 for (const auto& [name, laser] : lasers)
@@ -7459,6 +7575,8 @@ public:
                     replay_names_.clouds.insert(name);
                 for (const auto& [name, flame] : flames)
                     replay_names_.flames.insert(name);
+                for (const auto& [name, measurement] : measurements)
+                    replay_names_.measurements.insert(name);
             }
         }
         replay_smokes_ = -2;  // none was applied yet
@@ -7544,6 +7662,7 @@ public:
         case LAYER_ELEMENT::TEXT:            return &ReplayNames::texts;
         case LAYER_ELEMENT::ZONE:            return &ReplayNames::zones;
         case LAYER_ELEMENT::GHOST:           return &ReplayNames::ghosts;
+        case LAYER_ELEMENT::MEASUREMENT:     return &ReplayNames::measurements;
         case LAYER_ELEMENT::POINT_CLOUD:
         case LAYER_ELEMENT::BODY:
         case LAYER_ELEMENT::CAMERA:
@@ -7706,7 +7825,7 @@ public:
             return;
         replay_smokes_ = index;
         replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;  // they have those of that moment
-        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names, ghost_names, cloud_names, flame_names;
+        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names, ghost_names, cloud_names, flame_names, measurement_names;
         {
             std::lock_guard<std::mutex> lock(replay_names_mutex_);
             smoke_names = replay_names_.smokes;
@@ -7717,8 +7836,9 @@ public:
             ghost_names = replay_names_.ghosts;
             cloud_names = replay_names_.clouds;
             flame_names = replay_names_.flames;
+            measurement_names = replay_names_.measurements;
         }
-        auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames] = _read_smokes(*replay_, index);
+        auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements] = _read_smokes(*replay_, index);
         auto set_layers = [this](const LAYER_ELEMENT& type, auto& elements) {
             for (auto& [name, element] : elements)
                 element.layer = _replay_layer(type, name);
@@ -7728,6 +7848,7 @@ public:
         set_layers(LAYER_ELEMENT::ZONE, zones);
         set_layers(LAYER_ELEMENT::GHOST, ghosts);
         set_layers(LAYER_ELEMENT::POINT_CLOUD, clouds);
+        set_layers(LAYER_ELEMENT::MEASUREMENT, measurements);
         particles_.replace_smokes(smoke_names, smokes);
         particles_.replace_lasers(laser_names, lasers);
         particles_.replace_arrows(arrow_names, arrows);
@@ -7751,6 +7872,7 @@ public:
         for (const auto& [name, cloud] : clouds)
             replay_clouds_[name] = -1;
         particles_.replace_flames(flame_names, flames);
+        particles_.replace_measurements(measurement_names, measurements);
     }
 
     /**
@@ -7855,11 +7977,12 @@ public:
             }
     }
 
-    // The smokes, the lasers, the arrows, the texts, the zones, the ghosts, the point clouds and the flames of a recording
+    // The smokes, the lasers, the arrows, the texts, the zones, the ghosts, the point clouds, the flames and the measurements of a recording
     static std::tuple<std::map<std::string, Particles::Smoke>, std::map<std::string, Particles::Laser>,
                       std::map<std::string, Particles::Arrow>, std::map<std::string, Particles::Text>,
                       std::map<std::string, Particles::Zone>, std::map<std::string, Particles::Ghost>,
-                      std::map<std::string, Particles::Cloud>, std::map<std::string, Particles::Flame>>
+                      std::map<std::string, Particles::Cloud>, std::map<std::string, Particles::Flame>,
+                      std::map<std::string, Particles::Measurement>>
     _read_smokes(const StateRecording& recording, const int& index)
     {
         std::map<std::string, Particles::Smoke> smokes;
@@ -7870,8 +7993,9 @@ public:
         std::map<std::string, Particles::Ghost> ghosts;
         std::map<std::string, Particles::Cloud> clouds;
         std::map<std::string, Particles::Flame> flames;
+        std::map<std::string, Particles::Measurement> measurements;
         if (index < 0)
-            return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames};
+            return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements};
         const std::vector<char> bytes = recording.smokes(index);
         ByteReader r(bytes);
         for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -7965,7 +8089,16 @@ public:
             flame.rgb = r.value<std::array<float, 3>>();
             flame.enabled = r.value<std::uint8_t>() != 0;
         }
-        return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames};
+        for (std::uint64_t n = r.at_end() ? 0 : r.value<std::uint64_t>(); n > 0; n--)
+        {
+            Particles::Measurement& measurement = measurements[r.text()];
+            measurement.source_name = r.text();
+            measurement.other_name = r.text();
+            measurement.type = static_cast<MEASUREMENT>(r.value<std::int32_t>());
+            measurement.rgba = r.value<std::array<float, 4>>();
+            measurement.enabled = r.value<std::uint8_t>() != 0;
+        }
+        return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements};
     }
 
     /**
@@ -8090,6 +8223,7 @@ public:
         now.ghosts = before.ghosts;
         now.clouds = before.clouds;
         now.flames = before.flames;
+        now.measurements = before.measurements;
         {
             std::lock_guard<std::mutex> lock(reference_frames_mutex_);
             for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -11741,6 +11875,138 @@ std::vector<std::string> Simulator::get_text_names() const
 }
 
 /**
+ * @brief Add a measurement: a line between two bodies, with the distance between them in meters, only drawn
+ * @param name Unique name of the measurement.
+ * @param bodyname,other_bodyname Names of the bodies, e.g., two objects, or an object and the "world", which is the floor.
+ * @param type SURFACES (default): the shortest distance between them, as get_distance(). Each one includes everything attached below it, and it
+ *        is negative if one is inside the other. ORIGINS: from the origin of the frame of one to that of the other one.
+ * @param rgba Color and opacity, between 0 and 1.
+ *
+ * It follows the bodies, also while the simulation runs, and is seen through what is in front. It is removed with any of them. The measurements
+ * are at first in the layer "measurements", to show or hide them all at once (see set_layer_visible()). save_model() does not save them.
+ *
+ * Example usage:
+ * @code
+ * sim.add_measurement("gap", "box", "table");
+ * const double gap = sim.get_measurement("gap").distance;  // the one that is seen
+ * @endcode
+ *
+ * @note With SURFACES, only the geometries that can collide count, unless a body has none. When the bodies turn, their closest points can jump
+ *       from one place to another.
+ * @throws std::invalid_argument if the name is empty or used, the color is out of range, or both are the same body.
+ * @throws std::runtime_error if a body does not exist, or the distance cannot be measured: see get_distance().
+ */
+void Simulator::add_measurement(const std::string& name,
+                                const std::string& bodyname,
+                                const std::string& other_bodyname,
+                                const MEASUREMENT& type,
+                                const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "add_measurement";
+    if (name.empty())
+        throw std::invalid_argument(function_name + ". The name cannot be empty.");
+    if (!rgba.allFinite() || rgba.minCoeff() < 0 || rgba.maxCoeff() > 1)
+        throw std::invalid_argument(function_name + ". The color must be between 0 and 1.");
+    if (bodyname == other_bodyname)
+        throw std::invalid_argument(function_name + ". Both are the body \"" + bodyname + "\".");
+    const auto model = impl_->use_model();
+    Particles::Measurement measurement;
+    measurement.source_name = bodyname;
+    measurement.other_name = other_bodyname;
+    measurement.type = type;
+    measurement.layer = Layers::MEASUREMENTS;
+    for (int k = 0; k < 4; k++)
+        measurement.rgba[k] = static_cast<float>(rgba(k));
+    impl_->read_state([&](const mjData* d) { return impl_->_get_measurement(d, measurement, function_name).distance; });
+    if (impl_->_is_replayed(&Impl::ReplayNames::measurements, name))
+        return;
+    if (!impl_->particles_.add_measurement(name, measurement))
+        throw std::invalid_argument(function_name + ". The measurement \"" + name + "\" already exists.");
+    if (impl_->layers_.add(Layers::MEASUREMENTS))
+        impl_->measurement_layer_added_ = true;
+    impl_->layers_version_++;
+}
+
+/**
+ * @brief Change between what a measurement measures
+ * @throws std::runtime_error if the measurement does not exist, or it cannot measure that: see add_measurement().
+ */
+void Simulator::set_measurement_type(const std::string& name, const MEASUREMENT& type)
+{
+    const std::string function_name = error_msg_layout_ + "set_measurement_type";
+    if (impl_->_is_replayed(&Impl::ReplayNames::measurements, name))
+        return;
+    const auto model = impl_->use_model();
+    Particles::Measurement measurement = impl_->_measurement(name, function_name);
+    measurement.type = type;
+    impl_->read_state([&](const mjData* d) { return impl_->_get_measurement(d, measurement, function_name).distance; });
+    impl_->particles_.change_measurement(name, [&](Particles::Measurement& m) { m.type = type; });
+}
+
+/**
+ * @throws std::runtime_error if the measurement does not exist.
+ */
+Simulator::MEASUREMENT Simulator::get_measurement_type(const std::string& name) const
+{
+    return impl_->_measurement(name, error_msg_layout_ + "get_measurement_type").type;
+}
+
+/**
+ * @brief Get what a measurement measures now, also if it is hidden
+ * @return The distance, its two points, and the bodies that they belong to (see Distance)
+ * @throws std::runtime_error if the measurement does not exist.
+ */
+Simulator::Distance Simulator::get_measurement(const std::string& name) const
+{
+    const std::string function_name = error_msg_layout_ + "get_measurement";
+    const auto model = impl_->use_model();
+    const Particles::Measurement measurement = impl_->_measurement(name, function_name);
+    return impl_->read_state([&](const mjData* d) {
+        return impl_->_public_distance(impl_->_get_measurement(d, measurement, function_name));
+    });
+}
+
+/**
+ * @brief Show or hide a measurement
+ * @throws std::runtime_error if the measurement does not exist.
+ */
+void Simulator::set_measurement_visible(const std::string& name, const bool& flag)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::measurements, name))
+        return;
+    if (!impl_->particles_.change_measurement(name, [&](Particles::Measurement& m) { m.enabled = flag; }))
+        throw std::runtime_error(error_msg_layout_ + "set_measurement_visible. The measurement \"" + name + "\" does not exist.");
+}
+
+/**
+ * @throws std::runtime_error if the measurement does not exist.
+ */
+bool Simulator::is_measurement_visible(const std::string& name) const
+{
+    return impl_->_measurement(name, error_msg_layout_ + "is_measurement_visible").enabled;
+}
+
+/**
+ * @throws std::runtime_error if the measurement does not exist.
+ */
+void Simulator::remove_measurement(const std::string& name)
+{
+    if (impl_->_is_replayed(&Impl::ReplayNames::measurements, name))
+        return;
+    if (!impl_->particles_.remove_measurement(name))
+        throw std::runtime_error(error_msg_layout_ + "remove_measurement. The measurement \"" + name + "\" does not exist.");
+    impl_->_update_measurement_layer();
+}
+
+std::vector<std::string> Simulator::get_measurement_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, measurement] : impl_->particles_.measurements())
+        names.push_back(name);
+    return names;
+}
+
+/**
  * @brief Add a zone: a transparent shape, e.g., a workspace, a forbidden region or a safe distance, only drawn
  * @param name Unique name of the zone.
  * @param source_name Name of the body, site or reference frame that it moves and turns with. The body "world" does not move.
@@ -12402,7 +12668,7 @@ void Simulator::remove_layer(const std::string& layer)
 
 /**
  * @return The names of all the layers, in alphabetical order. There is always one: "default". There is another one, "sensors", if the model has
- *         sensors on its sites (see set_layer()).
+ *         sensors on its sites (see set_layer()), and "measurements" while there are some (see add_measurement()).
  */
 std::vector<std::string> Simulator::get_layer_names() const
 {
@@ -12677,15 +12943,7 @@ Simulator::Distance Simulator::get_distance(const std::string& bodyname,
     if (body == other_body)
         throw std::invalid_argument(function_name + ". Both are the body \"" + bodyname + "\".");
     return impl_->read_state([&](const mjData* d) {
-        const BodyDistance closest = impl_->_get_distance(d, body, other_body, function_name);
-        auto name_of = [&](const int& k) -> std::string {
-            const char* name = mj_id2name(impl_->m_, mjOBJ_BODY, closest.bodies[k]);
-            return name ? name : "";
-        };
-        auto point = [&](const int& k) {
-            return DQ(0, closest.points[k][0], closest.points[k][1], closest.points[k][2]);
-        };
-        return Distance{closest.distance, point(0), point(1), name_of(0), name_of(1)};
+        return impl_->_public_distance(impl_->_get_distance(d, body, other_body, function_name));
     });
 }
 

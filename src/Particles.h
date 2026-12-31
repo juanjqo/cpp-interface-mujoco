@@ -119,6 +119,14 @@ struct ParticleSnapshot
         std::array<float, 3> rgb;
     };
     std::vector<Paper> papers;
+    struct Measurement  // a distance
+    {
+        std::string name;
+        std::array<Vector, 2> points;
+        double distance;
+        std::array<float, 4> rgba;
+    };
+    std::vector<Measurement> measurements;
 };
 
 /**
@@ -164,7 +172,11 @@ public:
         int body;
     };
     using PlaceOf = std::function<bool(const Source&, const mjData*, Place&)>;
-    Particles(PlaceOf place_of, const Layers& layers) : place_of_(std::move(place_of)), layers_(layers) {}
+    // The distance between two bodies, now: its points and its value. False if it cannot be computed
+    struct Measurement;
+    using Measure = std::function<bool(const Measurement&, const mjData*, ParticleSnapshot::Measurement&)>;
+    Particles(PlaceOf place_of, Measure measure, const Layers& layers)
+        : place_of_(std::move(place_of)), measure_(std::move(measure)), layers_(layers) {}
 
     struct Smoke : Source
     {
@@ -251,6 +263,15 @@ public:
         bool enabled = true;
     };
 
+    // The distance between its source, which is a body, and another body. It has no state either
+    struct Measurement : Source
+    {
+        std::string other_name;  // of the other body
+        Simulator::MEASUREMENT type = Simulator::MEASUREMENT::SURFACES;
+        std::array<float, 4> rgba{};
+        bool enabled = true;  // it is seen
+    };
+
     // The smokes: from any thread
     bool add_smoke(const std::string& name, const Smoke& smoke);  // false if the name is used
     bool set_smoke_intensity(const std::string& name, const float& intensity);  // false if it does not exist
@@ -322,6 +343,13 @@ public:
     bool remove_flame(const std::string& name);
     std::map<std::string, Flame> flames();
     void replace_flames(const std::set<std::string>& removed, const std::map<std::string, Flame>& flames);
+
+    // The measurements: from any thread
+    bool add_measurement(const std::string& name, const Measurement& measurement);                      // false if the name is used
+    bool change_measurement(const std::string& name, const std::function<void(Measurement&)>& change);  // false if it does not exist
+    bool remove_measurement(const std::string& name);
+    std::map<std::string, Measurement> measurements();
+    void replace_measurements(const std::set<std::string>& removed, const std::map<std::string, Measurement>& measurements);
 
     // The layers of the arrows, the texts, the zones, the ghosts and the point clouds: from any thread
     bool set_layer(const Simulator::LAYER_ELEMENT& type, const std::string& name, const std::string& layer);  // false if it does not exist
@@ -430,6 +458,7 @@ private:
     static void _fall_again(Paper& paper, const Vector& position, const double& time);
 
     const PlaceOf place_of_;
+    const Measure measure_;
     const Layers& layers_;
     std::mutex mutex_;  // of everything
     std::map<std::string, Smoke> smokes_;
@@ -440,6 +469,7 @@ private:
     std::map<std::string, Ghost> ghosts_;
     std::map<std::string, Cloud> clouds_;
     std::map<std::string, Flame> flames_;
+    std::map<std::string, Measurement> measurements_;
     std::atomic<long> version_{0}, vectors_version_{0}, words_version_{0}, looks_version_{0}, postures_version_{0}, points_version_{0};
     std::vector<Puff> puffs_;
     std::vector<Spark> sparks_;

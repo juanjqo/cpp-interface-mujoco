@@ -513,9 +513,9 @@ sim.set_layer_visible("sensors", false);                   // hides the other on
 In the window, **View > Layers** opens a [panel](gui.md#layers) to do it with the mouse.
 
 - The elements that can be in a layer are the bodies (objects and robots), the cameras, the lights and the sensors of the model, the reference frames, the trajectories and trails, the
-  arrows, the texts, the zones, the ghosts and the point clouds. The type is needed because, e.g., a zone and an arrow can have the
+  arrows, the texts, the measurements, the zones, the ghosts and the point clouds. The type is needed because, e.g., a zone and an arrow can have the
   same name.
-- Each element is in **one layer**. At first, it is `default`, which always exists, or `sensors` for the sensors.
+- Each element is in **one layer**. At first, it is `default`, which always exists, `sensors` for the sensors, or `measurements` for the [measurements](#measurements).
 - An element is seen if it is shown and its layer is shown too. So what was hidden on its own, e.g., with `set_zone_visible()`, stays
   hidden when its layer is shown again.
 - What hangs from a body is in its layer, unless it has another one. So a robot moves whole, and its hand can have its own layer. What
@@ -607,6 +607,28 @@ ones. If a body is attached below the other, the upper one counts alone, e.g., t
 The distance is negative if one is inside the other: it is the depth, and moving the first one by `other_point - point`
 separates them. Only the geometries that can collide count, and a mesh is its convex hull (see [how MuJoCo computes it](https://mujoco.readthedocs.io/en/stable/computation/index.html#geom-distance)). Height fields and SDFs are
 not supported.
+
+## Measurements
+
+```cpp
+//                  name   bodies          between what             color
+sim.add_measurement("gap", "box", "table", MEASUREMENT::SURFACES, {0.35, 0.85, 1, 1});  // the defaults
+const double gap = sim.get_measurement("gap").distance;  // the one that is seen
+sim.set_measurement_type("gap", MEASUREMENT::ORIGINS);
+sim.set_measurement_visible("gap", false);
+sim.remove_measurement("gap");
+```
+
+A measurement is a line between two bodies with its length, in meters, which follows them. It is seen through what is in front. In the window,
+the [ruler](gui.md#measuring-distances) adds them with two clicks.
+
+- `SURFACES` joins the closest points of the bodies, those of [`get_distance()`](#distances), with the same rules: each body includes what is attached below it,
+  and it is negative if they overlap. But if a body has nothing that collides, what is only seen counts. When the bodies turn, their closest points can jump from one place
+  to another, and between two parallel faces the line can be at any place of them.
+- `ORIGINS` joins the origins of their frames, e.g., the centers of two boxes.
+- `"world"` is the floor, and whatever else is fixed in the world without a body.
+- They are at first in the [layer](#layers) `measurements`, which exists while there are some.
+- They are drawn where the [texts](#texts) are, also in the recordings, and are removed with any of their bodies. `save_model()` does not save them.
 
 ## Support polygon
 

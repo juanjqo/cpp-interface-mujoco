@@ -77,6 +77,7 @@ const std::vector<Assistant::Tip>& other_tips()
                            "view, and drag to zoom, move or rotate the camera.", CAPPY::TIPS},
         {"camera_axes", "Click X, Y or Z in the corner of the 3D view, to look along that axis. F shows the whole scene again, or the "
                         "selected object.", CAPPY::TIPS},
+        {"measure", "How far is it? Press M and click two objects: a line shows the distance between them, also while they move.", CAPPY::TIPS},
         {"undo", "Ctrl+Z undoes the last change, and Ctrl+Y does it again. Ctrl+D duplicates the selected object.", CAPPY::NOTES},
         {"capture", "F12 saves a screenshot, and F10 starts and stops a video.", CAPPY::NOTES},
         {"drop", "You can drop a model on this window, to open it or to add it to the scene.", CAPPY::TIPS},

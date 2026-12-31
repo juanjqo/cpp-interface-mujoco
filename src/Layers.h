@@ -25,6 +25,7 @@ class Layers
 public:
     static constexpr const char* DEFAULT = "default";  // that of the elements at first. It always exists
     static constexpr const char* SENSORS = "sensors";  // that of the sensors at first. It exists if one of them is in it
+    static constexpr const char* MEASUREMENTS = "measurements";  // that of the measured distances at first, the same
 
     bool add(const std::string& layer)  // false if it exists: it stays as it is
     {

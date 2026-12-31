@@ -133,13 +133,13 @@ mjtNum geom_distance(const mjModel* m, mjData* d, const int& a, const int& b, co
 }
 }  // namespace
 
-std::vector<int> distance_geoms(const mjModel* m, const int& body, const bool& with_attached)
+std::vector<int> distance_geoms(const mjModel* m, const int& body, const bool& with_attached, const bool& only_seen)
 {
     std::vector<int> geoms;
     for (int i = 0; i < m->ngeom; i++)
     {
         const int b = m->geom_bodyid[i];
-        if ((m->geom_contype[i] || m->geom_conaffinity[i])
+        if ((only_seen || m->geom_contype[i] || m->geom_conaffinity[i])
             && (with_attached ? is_attached_to(m, b, body) : b == body))
             geoms.push_back(i);
     }

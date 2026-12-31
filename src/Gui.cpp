@@ -448,7 +448,7 @@ constexpr struct { const char* name; double scale; } MESH_UNITS[] = {
 
 enum class Icon { PLAY, PAUSE, STEP, RESET, SAVE_STATE, RESTORE_STATE, SELECT, MOVE, ROTATE, FIT, SCREENSHOT, RECORD, STOP_RECORDING,
                   BACK, FORWARD, UP, STAR, STAR_ON, EYE, EYE_CLOSED, VIEW_WIREFRAME, VIEW_NORMAL, VIEW_DYNAMIC, VIEW_COLLISION, VIEW_REALISTIC,
-                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW, OBJECTS, SENSORS };
+                  CAMERA_ZOOM, CAMERA_MOVE, CAMERA_ROTATE, PERSPECTIVE, ORTHOGRAPHIC, CAMERA_VIEW, OBJECTS, SENSORS, RULER };
 
 constexpr float ICON_BUTTON_WIDTH = 1.4f;  // of its height
 
@@ -728,6 +728,17 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
             draw->PathArcTo(corner, radius * r, -0.5f * IM_PI, 0);
             draw->PathStroke(col, std::max(1.0f, 0.24f * r));
         }
+        break;
+    }
+    case Icon::RULER:  // from corner to corner, with its marks
+    {
+        const float t = std::max(1.0f, 0.18f * r);
+        const ImVec2 along = ImVec2(0.7071f, -0.7071f) * r, side = ImVec2(0.7071f, 0.7071f) * r;
+        const ImVec2 corners[4] = {c - 1.2f * along - 0.45f * side, c + 1.2f * along - 0.45f * side,
+                                   c + 1.2f * along + 0.45f * side, c - 1.2f * along + 0.45f * side};
+        draw->AddPolyline(corners, 4, col, t, ImDrawFlags_Closed);
+        for (const float& mark : {-0.6f, 0.0f, 0.6f})
+            draw->AddLine(c + mark * along - 0.45f * side, c + mark * along + (mark == 0 ? 0.1f : -0.1f) * side, col, t);
         break;
     }
     case Icon::CAMERA_VIEW:  // as in the Scene panel
@@ -1578,6 +1589,9 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     if (selected_body_ >= frame.m->nbody)
         selected_body_ = -1;  // the scene was edited
     _update_object(frame.m);
+    measurement_names_.clear();
+    for (const Measurement& measurement : frame.measurements)
+        measurement_names_.push_back(measurement.name);
     gizmo_ = GizmoInput();  // set by the Properties panel or the gizmo
     joint_ = JointInput();
     site_ = ElementValues();
@@ -2007,11 +2021,12 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
 
     _object_overlay(frame, view_rect, view, projection);
     _drop_overlay(view_rect, view, projection);
+    _measure_overlay(frame, view_rect, view, projection);
 
     // The gizmo of the selected body, if the gizmo can move it (not while it is dragged with Ctrl)
     const int b = selected_body_;
     const bool has_pose = b > 0 && 3 * b + 2 < static_cast<int>(frame.state.xpos.size());
-    const bool show_gizmo = tool_ != Tool::SELECT && has_pose && perturb_button_ < 0
+    const bool show_gizmo = (tool_ == Tool::MOVE || tool_ == Tool::ROTATE) && has_pose && perturb_button_ < 0
                             && movable(m, b) != Movable::NONE;
     bool dragging = false;
     if (show_gizmo)
@@ -2041,7 +2056,7 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
     const bool can_move = object_.type == mjOBJ_SITE || (is_light && m->light_mode[i] == mjCAMLIGHT_FIXED)
                           || (is_camera && m->cam_mode[i] == mjCAMLIGHT_FIXED
                               && !(frame.cam.type == mjCAMERA_FIXED && frame.cam.fixedcamid == i));
-    if (tool_ != Tool::SELECT && can_move && !object_.name.empty() && 3 * i + 2 < static_cast<int>(positions.size()))
+    if ((tool_ == Tool::MOVE || tool_ == Tool::ROTATE) && can_move && !object_.name.empty() && 3 * i + 2 < static_cast<int>(positions.size()))
     {
         const int body = object_body(m, object_.type, i);
         mjtNum pos[3], quat[4], inverse_pos[3], inverse_quat[4];
@@ -2199,11 +2214,14 @@ void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
     if (ImGui::Begin("##viewport_toolbar", nullptr, flags))
     {
         if (icon_button("##select", Icon::SELECT, "Select (Q)", true, tool_ == Tool::SELECT))
-            tool_ = Tool::SELECT;
+            _choose_tool(Tool::SELECT);
         if (icon_button("##move", Icon::MOVE, "Move (W)", true, tool_ == Tool::MOVE))
-            tool_ = Tool::MOVE;
+            _choose_tool(Tool::MOVE);
         if (icon_button("##rotate", Icon::ROTATE, "Rotate (E)", true, tool_ == Tool::ROTATE))
-            tool_ = Tool::ROTATE;
+            _choose_tool(Tool::ROTATE);
+        if (icon_button("##measure", Icon::RULER, "Measure (M)\nClick two objects, to see the distance between them.\n"
+                        "The Visualization panel has the list, to hide or remove them", true, tool_ == Tool::MEASURE))
+            _choose_tool(Tool::MEASURE);
         ImGui::Separator();
         if (ImGui::Button(gizmo_local_ ? "Local" : "World"))
             gizmo_local_ = !gizmo_local_;
@@ -2515,7 +2533,14 @@ void MujocoGui::_shortcuts(const Frame& frame)
             _duplicate_selection(frame.m);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && library_drag_.object.empty())  // Esc also cancels a drag
-        deselect();
+    {
+        if (tool_ != Tool::MEASURE)
+            deselect();
+        else if (!measured_body_.empty())
+            measured_body_.clear();
+        else
+            _choose_tool(Tool::MOVE);
+    }
     if (!frame.capture_busy)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_F12, false))
@@ -2528,11 +2553,13 @@ void MujocoGui::_shortcuts(const Frame& frame)
     if (!ImGui::GetIO().KeyCtrl)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_Q, false))
-            tool_ = Tool::SELECT;
+            _choose_tool(Tool::SELECT);
         if (ImGui::IsKeyPressed(ImGuiKey_W, false))
-            tool_ = Tool::MOVE;
+            _choose_tool(Tool::MOVE);
         if (ImGui::IsKeyPressed(ImGuiKey_E, false))
-            tool_ = Tool::ROTATE;
+            _choose_tool(Tool::ROTATE);
+        if (ImGui::IsKeyPressed(ImGuiKey_M, false))
+            _choose_tool(Tool::MEASURE);
         if (ImGui::IsKeyPressed(ImGuiKey_F, false))
             _fit_view(frame.m);
         // Of the numeric keypad, as in Blender, or not
@@ -6709,6 +6736,81 @@ void MujocoGui::_drop_overlay(const float view_rect[4], const float view[16], co
     draw->AddText(corner, amber, text.c_str());
 }
 
+void MujocoGui::_choose_tool(const Tool& tool)
+{
+    tool_ = tool;
+    measured_body_.clear();
+}
+
+void MujocoGui::pick_to_measure(const mjModel* m, const int& body, const mjtNum local_point[3])
+{
+    if (body < 0)
+    {
+        show_message("Not measured: there is nothing there", "Click an object, or a floor of the scene: the one of the preview is only drawn", true);
+        return;
+    }
+    const char* name = mj_id2name(m, mjOBJ_BODY, body);
+    if (!name || !*name)
+    {
+        show_message("Not measured: this body has no name", "Give it one in the model, to measure from it", true);
+        return;
+    }
+    if (measured_body_.empty())
+    {
+        measured_body_ = name;
+        mju_copy3(measured_point_, local_point);
+        return;
+    }
+    if (measured_body_ == name)
+    {
+        show_message("It is the same object", "Click another one, or Esc to begin again", true);
+        return;
+    }
+    const std::string first = std::exchange(measured_body_, ""), pair = first + " - " + name;
+    std::string new_name = pair;
+    for (int i = 2; std::find(measurement_names_.begin(), measurement_names_.end(), new_name) != measurement_names_.end(); i++)
+        new_name = pair + " " + std::to_string(i);
+    _call([new_name, first, second = std::string(name)](Simulator& sim) {
+        sim.add_measurement(new_name, first, second);
+        sim.set_layer_visible(sim.get_layer(Simulator::LAYER_ELEMENT::MEASUREMENT, new_name), true);  // it was just asked for
+    }, "The distance was not measured");
+}
+
+/**
+ * @brief _measure_overlay says what to click with the ruler, beside the cursor, with a line from the first object.
+ */
+void MujocoGui::_measure_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16])
+{
+    if (tool_ != Tool::MEASURE)
+        return;
+    const int body = measured_body_.empty() ? -1 : mj_name2id(frame.m, mjOBJ_BODY, measured_body_.c_str());
+    if (body < 0)
+        measured_body_.clear();  // it was removed, or renamed
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const ImRect rect(view_rect[0], view_rect[1], view_rect[2], view_rect[3]);
+    if (!rect.Contains(mouse) || ImGui::GetCurrentContext()->HoveredWindow)  // a panel or a bar covers the 3D view there
+        return;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImU32 amber = ImGui::GetColorU32(color(SELECTION));
+    if (body >= 0 && 3 * body + 2 < static_cast<int>(frame.state.xpos.size()))
+    {
+        mjtNum point[3];
+        mju_rotVecQuat(point, measured_point_, frame.state.xquat.data() + 4 * body);
+        mju_addTo3(point, frame.state.xpos.data() + 3 * body);
+        float depth = 0;
+        if (ImVec2 start; project_point(point, view, projection, rect.Min, rect.GetSize(), start, depth))
+        {
+            draw->AddCircleFilled(start, 4 * content_scale_, amber);
+            draw->AddLine(start, mouse, amber, 2 * content_scale_);
+        }
+    }
+    const std::string text = body < 0 ? "Click the first object" : "From " + measured_body_ + ": click the other object";
+    const ImVec2 corner = mouse + ImVec2(16, 12) * content_scale_, padding = ImVec2(4, 2) * content_scale_;
+    draw->AddRectFilled(corner - padding, corner + ImGui::CalcTextSize(text.c_str()) + padding,
+                        ImGui::GetColorU32(color(BACKGROUND, 0.75f)), 3 * content_scale_);
+    draw->AddText(corner, amber, text.c_str());
+}
+
 /**
  * @brief _object_overlay draws over the 3D view the axes and the name of the selected object, or the axis of a joint, so
  *        that they are seen also if a body covers them. Their size on the screen is always the same.
@@ -6996,6 +7098,49 @@ void MujocoGui::_effects_section(const char* title, const std::vector<Effect>& e
                 *input = {true, effect.name, intensity};
             ImGui::Unindent();
         }
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+}
+
+/**
+ * @brief _measurements_section lists the distances of the ruler and of the program, to hide, change and remove them. Nothing if there are none.
+ */
+void MujocoGui::_measurements_section(const Frame& frame)
+{
+    if (frame.measurements.empty())
+        return;
+    ImGui::SeparatorText("Measurements");
+    ImGui::PushID("Measurements");
+    for (const Measurement& measurement : frame.measurements)
+    {
+        const std::string& name = measurement.name;
+        ImGui::PushID(name.c_str());
+        bool enabled = measurement.enabled;
+        if (ImGui::Checkbox(name.c_str(), &enabled))
+            _call([name, enabled](Simulator& sim) { sim.set_measurement_visible(name, enabled); });
+        ImGui::SetItemTooltip("Show or hide the distance from %s to %s", measurement.body.c_str(), measurement.other_body.c_str());
+        ImGui::Indent();
+        const char* remove = "Remove";
+        const float width = ImGui::CalcTextSize(remove).x + 2 * ImGui::GetStyle().FramePadding.x;
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        int type = measurement.type == Simulator::MEASUREMENT::ORIGINS;
+        if (ImGui::Combo("##type", &type, "Surfaces\0Origins\0"))
+            _call([name, type](Simulator& sim) {
+                sim.set_measurement_type(name, type ? Simulator::MEASUREMENT::ORIGINS : Simulator::MEASUREMENT::SURFACES);
+            }, "The measurement was not changed");
+        ImGui::SetItemTooltip("Surfaces: the shortest distance between them, with what is attached to each one. It is negative if they overlap.\n"
+                              "Origins: from the origin of one to that of the other");
+        ImGui::SameLine();
+        if (measurement.distance)
+            ImGui::Text("%.3f m", std::abs(*measurement.distance) < 0.0005 ? 0 : *measurement.distance);
+        else
+            ImGui::TextDisabled("Hidden");
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - width));
+        if (ImGui::Button(remove))
+            _call([name](Simulator& sim) { sim.remove_measurement(name); });
+        ImGui::Unindent();
         ImGui::PopID();
     }
     ImGui::PopID();
@@ -7413,6 +7558,7 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         ImGui::SeparatorText("Trajectories");
         _trajectories_section(frame);
 
+        _measurements_section(frame);
         _effects_section("Smoke", frame.smokes, "Whether the smoke comes out", &Simulator::set_smoke_enabled, &smoke_);
         _effects_section("Flames", frame.flames, "Light the flame or put it out", &Simulator::set_flame_enabled, &flame_);
         _effects_section("Lasers", frame.lasers, "Turn the laser on or off", &Simulator::set_laser_enabled, &laser_);
@@ -7659,6 +7805,7 @@ const char* layer_element_kind(const Simulator::LAYER_ELEMENT& type)
     case LAYER_ELEMENT::CAMERA:          return "Camera";
     case LAYER_ELEMENT::LIGHT:           return "Light";
     case LAYER_ELEMENT::SENSOR:          return "Sensor";
+    case LAYER_ELEMENT::MEASUREMENT:     return "Distance";
     case LAYER_ELEMENT::POINT_CLOUD:     break;
     }
     return "Points";
@@ -7742,6 +7889,7 @@ void MujocoGui::_layers_panel(const Frame& frame)
                 ImGui::PopStyleColor();
             const bool is_default = layer == Layers::DEFAULT;
             ImGui::SetItemTooltip("%s", is_default ? "Where everything is until it is moved to another layer"
+                                        : layer == Layers::MEASUREMENTS ? "Where the measured distances are until they are moved to another layer. Right click: remove it"
                                         : layer == Layers::SENSORS ? "Where the sensors are until they are moved to another layer. Right click: remove it"
                                                    : "Drag here what goes to this layer. Right click: remove it");
             if (ImGui::BeginDragDropTarget())
@@ -7781,7 +7929,7 @@ void MujocoGui::_layers_panel(const Frame& frame)
         if (list.elements.empty())
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("The objects, robots, cameras, lights, sensors, reference frames, trails, arrows, texts, zones, ghosts and point clouds are listed here.");
+            ImGui::TextWrapped("The objects, robots, cameras, lights, sensors, reference frames, trails, arrows, texts, measurements, zones, ghosts and point clouds are listed here.");
             ImGui::PopStyleColor();
         }
     }

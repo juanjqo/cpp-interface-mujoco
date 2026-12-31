@@ -82,6 +82,10 @@ The documentation of each class and method, with all its details, is at
 | `add_text(name, source_name, source, text, offset, size, rgba)` / `remove_text(name)` | A [text](visualization.md#texts) next to a `BODY`, a `SITE` or a `REFERENCE_FRAME`, that faces the camera, only drawn / remove it |
 | `set_text(name, text)` / `get_text(name)` / `get_text_names()` | What a text says / the names of all |
 | `set_text_visible(name, flag)` / `is_text_visible(name)` | Show or hide a text / whether it is shown |
+| `add_measurement(name, body, other_body, type, rgba)` / `remove_measurement(name)` | A [line with the distance](visualization.md#measurements) between two bodies, between their `SURFACES` or their `ORIGINS`, only drawn / remove it |
+| `get_measurement(name)` / `get_measurement_names()` | What it measures now, as `get_distance()` / the names of all |
+| `set_measurement_type(name, type)` / `get_measurement_type(name)` | Between what it measures |
+| `set_measurement_visible(name, flag)` / `is_measurement_visible(name)` | Show or hide a measurement / whether it is shown |
 | `add_zone(name, source_name, source, shape, size, rgba, pose)` / `remove_zone(name)` | A [zone](visualization.md#zones): a transparent `SPHERE`, `BOX`, `CYLINDER` or `PLANE` that moves with a `BODY`, a `SITE` or a `REFERENCE_FRAME`, only drawn / remove it |
 | `set_zone_size(name, size)` / `get_zone_size(name)` / `get_zone_names()` | The size of a zone, which depends on its shape / the names of all |
 | `set_zone_color(name, rgba)` / `get_zone_color(name)` | The color and the opacity of a zone |
@@ -98,7 +102,7 @@ The documentation of each class and method, with all its details, is at
 | `set_layer(type, name, layer)` / `get_layer(type, name)` | Move an element, e.g., a zone, a body, a camera or a light, to a [layer](visualization.md#layers), which is created if it does not exist / its layer (`"default"` at first) |
 | `set_layer_visible(layer, flag)` / `is_layer_visible(layer)` | Show or hide everything in a layer at once / whether it is shown |
 | `add_layer(layer)` / `remove_layer(layer)` / `get_layer_names()` | Add an empty layer (`set_layer()` also creates them) / remove a layer: what it has goes to `"default"` / the names of all |
-| `set_annotations_in_cameras(flag)` / `are_annotations_in_cameras()` | Whether the images of the cameras have the arrows, the texts, the zones, the ghosts and the point clouds (the default) |
+| `set_annotations_in_cameras(flag)` / `are_annotations_in_cameras()` | Whether the images of the cameras have the arrows, the texts, the measurements, the zones, the ghosts and the point clouds (the default) |
 | `set_particles_in_cameras(flag)` / `are_particles_in_cameras()` | Whether the images of the cameras have the smoke, the flames, the sparks, the confetti and the lasers (the default) |
 | `get_center_of_mass(body)` | Center of mass of a body and everything attached below it, in the world (a pure quaternion) |
 | `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |

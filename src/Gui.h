@@ -160,6 +160,17 @@ public:
     };
 
     /**
+     * @brief A distance of Simulator::add_measurement().
+     */
+    struct Measurement
+    {
+        std::string name, body, other_body;
+        bool enabled = true;
+        Simulator::MEASUREMENT type = Simulator::MEASUREMENT::SURFACES;
+        std::optional<double> distance = {};  // only if it is seen
+    };
+
+    /**
      * @brief What the Layers panel, and the Properties panel of a body, show. It is empty if they are not shown.
      */
     struct LayerList
@@ -211,6 +222,7 @@ public:
         const std::vector<Effect>& zones;
         const std::vector<Effect>& ghosts;
         const std::vector<Effect>& clouds;
+        const std::vector<Measurement>& measurements;
         const LayerList& layers;
         bool recording;      // the window is being recorded
         bool capture_busy;   // a screenshot or a video is being started or written
@@ -583,6 +595,9 @@ public:
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
+    bool is_measuring() const { return tool_ == Tool::MEASURE; }
+    // The body that was clicked with the ruler, or -1, and the point, in its frame
+    void pick_to_measure(const mjModel* m, const int& body, const mjtNum local_point[3]);
     bool take_drop_query(DropQuery& query);  // of the last frame, if any. The answer is set_drop_place()
     void set_drop_place(const mjvCamera& cam, const mjtNum* pos);  // nullptr: there is no place for it there
     // The site that is drawn under a click, in front of a point (nullptr: none), or -1. mjv_select() ignores the sites
@@ -750,8 +765,11 @@ private:
     int perturb_button_ = -1;  // the button that drags the body (-1: none)
 
     // Gizmo (ImGuizmo) and navigation gizmo (ImOGuizmo), in the 3D view
-    enum class Tool { SELECT, MOVE, ROTATE };
+    enum class Tool { SELECT, MOVE, ROTATE, MEASURE };
     Tool tool_ = Tool::MOVE;
+    std::string measured_body_;                  // the first one that was clicked with the ruler, or none
+    mjtNum measured_point_[3] = {0, 0, 0};       // where, in its frame
+    std::vector<std::string> measurement_names_;  // of the last frame
     bool gizmo_local_ = false;     // the axes of the body, instead of the world's
     bool show_navigation_ = true;
     bool navigation_pressed_ = false;  // the left button was pressed on the navigation gizmo
@@ -1098,6 +1116,9 @@ private:
     void _trajectories_section(const Frame& frame);
     void _effects_section(const char* title, const std::vector<Effect>& effects, const char* tooltip,
                           void (Simulator::*set_enabled)(const std::string&, const bool&), EffectInput* input);
+    void _measurements_section(const Frame& frame);
+    void _measure_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
+    void _choose_tool(const Tool& tool);
     void _viewport_overlay(const Frame& frame, const float view_rect[4]);
     void _viewport_toolbar(const Frame& frame, const float view_rect[4]);
     void _fit_view(const mjModel* m);  // to the selection, or to the whole scene

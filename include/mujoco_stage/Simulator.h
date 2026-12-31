@@ -249,7 +249,17 @@ public:
         BODY,        ///< an object or a robot: the body and what hangs from it
         CAMERA,      ///< of the model. Only its drawing is hidden (see VIEW_OPTION::CAMERAS): it has the same images
         LIGHT,       ///< of the model. Only its drawing is hidden (see VIEW_OPTION::LIGHTS): it shines the same
-        SENSOR       ///< of the model: a site with sensors, by the name of the site. Only its drawing is hidden: it measures the same
+        SENSOR,      ///< of the model: a site with sensors, by the name of the site. Only its drawing is hidden: it measures the same
+        MEASUREMENT  ///< a distance of add_measurement()
+    };
+
+    /**
+     * @brief Between what the distance of two bodies is measured (see add_measurement()).
+     */
+    enum class MEASUREMENT
+    {
+        SURFACES,  ///< the closest points of the bodies, as get_distance(): the free space between them
+        ORIGINS    ///< the origins of their frames, e.g., the center of a box
     };
 
     /**
@@ -918,6 +928,20 @@ public:
     bool is_text_visible(const std::string& name) const;
     void remove_text(const std::string& name);
     std::vector<std::string> get_text_names() const;
+    // Measurements: a line between two bodies with the distance between them, which follows them. Only drawn, over everything
+    void add_measurement(const std::string& name,
+                         const std::string& bodyname,
+                         const std::string& other_bodyname,
+                         const MEASUREMENT& type = MEASUREMENT::SURFACES,
+                         const Eigen::Vector4d& rgba = Eigen::Vector4d(0.35, 0.85, 1.0, 1.0));
+    void set_measurement_type(const std::string& name, const MEASUREMENT& type);
+    MEASUREMENT get_measurement_type(const std::string& name) const;
+    // What it measures now, also if it is hidden
+    Distance get_measurement(const std::string& name) const;
+    void set_measurement_visible(const std::string& name, const bool& flag);
+    bool is_measurement_visible(const std::string& name) const;
+    void remove_measurement(const std::string& name);
+    std::vector<std::string> get_measurement_names() const;
     // Zones: transparent shapes that move and turn with a body, a site or a reference frame, e.g., a workspace or a safe
     // distance. Only drawn. The size depends on the shape (see ZONE), and the pose is in the frame of the source
     void add_zone(const std::string& name,
@@ -979,7 +1003,7 @@ public:
     bool is_layer_visible(const std::string& layer) const;
     void remove_layer(const std::string& layer);  // what it has goes to "default"
     std::vector<std::string> get_layer_names() const;
-    // Whether the images of the cameras have the arrows, the texts, the zones, the ghosts and the point clouds (the default). The
+    // Whether the images of the cameras have the arrows, the texts, the measurements, the zones, the ghosts and the point clouds (the default). The
     // depth never does
     void set_annotations_in_cameras(const bool& flag);
     bool are_annotations_in_cameras() const;

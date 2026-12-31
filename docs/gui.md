@@ -36,7 +36,7 @@ model, and the version and the author of the library (a click opens About), as f
 
 | Bar | Where | What it does |
 |---|---|---|
-| **Tools** | On the left | Selects, moves and rotates the objects, and fits them to the view |
+| **Tools** | On the left | Selects, moves and rotates the objects, [measures](#measuring-distances) between them, and fits them to the view |
 | **View modes** | Above | Chooses how the scene is drawn |
 | **Navigation** | On the right, below the navigation gizmo | Moves the view, and changes its projection or its camera |
 
@@ -249,6 +249,24 @@ leaves as it moves, with the color, the width and the length that you choose. Fo
 names `gui:body:NAME` and `gui:site:NAME`, and they are removed with their body. **Visualization > Trajectories** lists all the lines, also the
 [trajectories](visualization.md#trajectories) of the program, to hide them or to start the trails again.
 
+## Measuring distances
+
+The **ruler** of the **Tools** bar (M) draws a line between two objects with the distance between them, in meters. Click the first one, and then the
+other one, which can be the floor. The line follows them, also while the simulation runs, and is seen through what is in front. Click two more
+to add another line. Esc forgets the first object, or leaves the ruler.
+
+**Visualization > Measurements** lists them with their values, those of the program too:
+
+- The checkbox hides the line, and **Remove** deletes it. All of them can be hidden at once with their [layer](#layers), `measurements`.
+- **Surfaces** is the shortest distance between the two, i.e., the free space. It is negative if they overlap. An object includes what is attached
+  to it: from the base of a robot, it is that of the whole robot.
+- **Origins** goes from the origin of one to that of the other, e.g., between the centers of two boxes.
+
+The lines are only drawn: they are removed with their objects, **Undo** does not bring them back, and they are not saved with the scene. A program does the
+same with [`add_measurement()`](visualization.md#measurements).
+
+## What the program draws
+
 If the program adds [smoke](visualization.md#smoke-and-sparks), **Visualization > Smoke** turns it on and off, and changes its intensity.
 **Visualization > Flames** and **Lasers** do the same with its [flames](visualization.md#flames) and its [lasers](visualization.md#lasers), and **Arrows**, **Texts**, **Zones**, **Ghosts** and **Point clouds**, in the same panel, show and hide its [arrows](visualization.md#arrows), its [texts](visualization.md#texts), its [zones](visualization.md#zones), its [ghosts](visualization.md#ghosts) and its [point clouds](visualization.md#point-clouds).
 
@@ -266,7 +284,7 @@ it again.
 ![The Layers panel, with the layers constraints, which is hidden, and default, and the elements of each one](images/layers.jpg)
 
 **View > Layers** opens a panel with the [layers](visualization.md#layers) and what each one has: the objects and robots, the cameras, the lights, the sensors, the
-reference frames, the trails and trajectories, the arrows, the texts, the zones, the ghosts and the point clouds, of the program or
+reference frames, the trails and trajectories, the arrows, the texts, the measurements, the zones, the ghosts and the point clouds, of the program or
 added in the window.
 
 - The **eye** of a layer hides everything in it, or shows it again. What is gray is not seen.
@@ -329,6 +347,7 @@ window does the same as the function in each frame.
 | Smoke, flames, lasers | `set_smoke_enabled()`, `set_smoke_intensity()`, `set_flame_enabled()`, `set_flame_intensity()`, `set_laser_enabled()`, `set_laser_intensity()` |
 | Arrows | `set_arrow_visible()` |
 | Texts | `set_text_visible()` |
+| Ruler, Measurements | `add_measurement()`, `set_measurement_type()`, `set_measurement_visible()`, `remove_measurement()` |
 | Zones | `set_zone_visible()` |
 | Ghosts | `set_ghost_visible()` |
 | Point clouds | `set_point_cloud_visible()` |
@@ -582,7 +601,7 @@ In the GUI: **Capture > Realistic images (Filament)**. It needs Linux with Vulka
   `metallic` and `roughness` in its [`<material>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#asset-material), normal maps (of the OpenGL kind), and lights with [`intensity`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-light-intensity).
 - **Relief and roughness maps:** `set_normal_map()` and `set_roughness_map()` give the detail of bricks, wood or fabric (see
   [Scene builder](scene_builder.md)). A box or a plane with relief is not a mirror.
-- **Lights:** those without `intensity` get one, and the headlight is dimmed so that they cast shadows. The light around the
+- **Lights:** those without `intensity` get one, also those that you add to an environment, whose lights have theirs. The headlight is dimmed so that they cast shadows. The light around the
   scene is that of a photo studio, with some soft boxes that the materials reflect (they are not in the background). The elements
   `filament.*` of the `<custom>` of a model replace those values (see [MuJoCo's documentation](https://mujoco.readthedocs.io/en/stable/programming/rendering.html#rendering-options)).
 - **What they show:** only the 3D view, without the GUI (to record the GUI too, use the view mode `REALISTIC` and the classic

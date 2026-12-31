@@ -102,6 +102,8 @@ set(TESTS
     lasers
     arrows
     texts
+    measurements
+    measurements_in_cameras
     zones
     ghosts
     point_clouds
@@ -251,6 +253,7 @@ set(TESTS
     window_screenshots
     ktx_textures_warning
     realistic_light
+    realistic_added_lights
     realistic_relief
     image_renderer
     image_renderer_in_window
@@ -336,6 +339,7 @@ if(NOT MUJOCO_STAGE_HAS_EGL)
         lasers
         arrows
         texts
+        measurements_in_cameras
         zones
         ghosts
         point_clouds

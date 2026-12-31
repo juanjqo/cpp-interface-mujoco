@@ -7088,6 +7088,42 @@ static void realistic_light()
     CHECK(configured[0] < studio[0]/2);
 }
 
+// A light without intensity, as those of the Add menu, in a scene where others have it, as the environments
+static void realistic_added_lights()
+{
+    if (!Simulator::is_renderer_available(RENDERER::FILAMENT))
+    {
+        std::cout << "SKIPPED: Filament is not available" << std::endl;
+        return;
+    }
+    const std::string xml = R"(<mujoco><visual><headlight active="0"/></visual>
+        <worldbody>
+          <light name="lamps" type="directional" dir="0 0 -1" intensity="20000"/>
+          <geom type="plane" size="5 5 0.1" rgba="0.5 0.5 0.5 1"/>
+          <camera name="camera" pos="0 0 3" resolution="64 64"/>
+        </worldbody></mujoco>)";
+    Simulator mi(CAMERAS_DISPLAY);
+    mi.set_image_renderer(RENDERER::FILAMENT);
+    mi.load_model(Model{"lights.xml", xml, {}});
+    mi.start_camera("camera", 100);
+    auto center = [&]() {
+        const auto image = wait_for_image(mi, "camera", mi.get_camera_image("camera").count + 3);
+        return pixel(image, image.height/2, image.width/2)[0];
+    };
+    const int before = center();
+    for (const bool directional : {false, true})
+    {
+        mi.edit_scene([&](SceneBuilder& s) { s.add_light("added", 2*k_, -1*k_, directional); });
+        const int lit = center();
+        CHECK(lit > before + 15);
+        mi.set_light_intensity("added", 0.1);
+        const int dim = center();
+        CHECK(dim < lit - 5 && dim >= before);
+        mi.edit_scene([](SceneBuilder& s) { s.remove("added", SceneBuilder::ELEMENT::LIGHT); });
+        CHECK(std::abs(center() - before) <= 2);
+    }
+}
+
 // The relief is lit as a surface that is really tilted, in every shape
 static void realistic_relief()
 {
@@ -8356,6 +8392,158 @@ static void texts()
         mi.trigger_next_simulation_step();
         check(k + 1);
     }
+}
+
+// A box of 0.4 m, another one of 0.2 m that is 0.7 m above the first one, and a sphere without collisions
+static SceneBuilder measured_scene()
+{
+    SceneBuilder scene = smoking_scene();
+    scene.add_box("a", 1 + 0.5*E_*(1.2*k_), {0.1, 0.1, 0.1}, SceneBuilder::BODY::KINEMATIC);
+    scene.add_sphere("ghost", 1 + 0.5*E_*(2.0*i_ + 0.2*k_), 0.1, SceneBuilder::BODY::KINEMATIC);
+    scene.set_collisions("ghost", false);
+    return scene;
+}
+
+static void measurements()
+{
+    using Names = std::vector<std::string>;
+    using TYPE = Simulator::MEASUREMENT;
+    using LAYER_TYPE = Simulator::LAYER_ELEMENT;
+    const TestDirectory folder("mujoco_stage_test_measurements");
+    const std::string file = (folder.path / "a.mjrec").string();
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.add_measurement("m", "box", "a"));  // no model
+    mi.load_model(measured_scene().build());
+    CHECK(mi.get_layer_names() == Names{"default"});
+    mi.add_measurement("m", "box", "a");
+    CHECK(mi.get_measurement_names() == Names{"m"} && mi.is_measurement_visible("m") && mi.get_measurement_type("m") == TYPE::SURFACES);
+
+    // Between the surfaces, or the origins
+    auto m = mi.get_measurement("m");
+    CHECK(std::abs(m.distance - 0.7) < 1e-6 && m.body == "box" && m.other_body == "a");
+    CHECK(std::abs(vec3(m.point)(2) - 0.4) < 1e-6 && std::abs(vec3(m.other_point)(2) - 1.1) < 1e-6);
+    CHECK_NEAR(m.distance, mi.get_distance("box", "a").distance);
+    mi.set_measurement_type("m", TYPE::ORIGINS);
+    CHECK(mi.get_measurement_type("m") == TYPE::ORIGINS);
+    CHECK_NEAR(mi.get_measurement("m").distance, 1.0);
+    CHECK_NEAR(vec3(mi.get_measurement("m").other_point)(2), 1.2);
+    mi.set_measurement_type("m", TYPE::SURFACES);
+
+    // It follows them, and is negative if they overlap
+    mi.set_body_pose("a", 1 + 0.5*E_*(0.6*k_));
+    CHECK(std::abs(mi.get_measurement("m").distance - 0.1) < 1e-6);
+    mi.set_body_pose("a", 1 + 0.5*E_*(0.45*k_));
+    CHECK(std::abs(mi.get_measurement("m").distance + 0.05) < 1e-6);
+    mi.set_body_pose("a", 1 + 0.5*E_*(1.2*k_));
+
+    // To the floor, and to what does not collide, which get_distance() does not measure
+    mi.add_measurement("floor", "a", "world");
+    CHECK(std::abs(mi.get_measurement("floor").distance - 1.1) < 1e-6);
+    CHECK_THROWS(std::runtime_error, mi.get_distance("box", "ghost"));
+    mi.add_measurement("ghost", "box", "ghost", TYPE::SURFACES, {1, 0, 0, 0.5});
+    CHECK(std::abs(mi.get_measurement("ghost").distance - 1.7) < 1e-5);
+
+    CHECK_THROWS(std::invalid_argument, mi.add_measurement("m", "box", "a"));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_measurement("", "box", "a"));
+    CHECK_THROWS(std::invalid_argument, mi.add_measurement("x", "box", "box"));
+    CHECK_THROWS(std::invalid_argument, mi.add_measurement("x", "box", "a", TYPE::SURFACES, {0, 0, 1.1, 1}));
+    CHECK_THROWS(std::runtime_error, mi.add_measurement("x", "box", "unknown"));
+    CHECK_THROWS(std::runtime_error, mi.get_measurement("x"));
+    CHECK_THROWS(std::runtime_error, mi.get_measurement_type("x"));
+    CHECK_THROWS(std::runtime_error, mi.set_measurement_type("x", TYPE::ORIGINS));
+    CHECK_THROWS(std::runtime_error, mi.set_measurement_visible("x", true));
+    CHECK_THROWS(std::runtime_error, mi.is_measurement_visible("x"));
+    CHECK_THROWS(std::runtime_error, mi.remove_measurement("x"));
+    CHECK((mi.get_measurement_names() == Names{"floor", "ghost", "m"}));
+
+    // They have their own layer while there are some
+    CHECK((mi.get_layer_names() == Names{"default", "measurements"}));
+    CHECK(mi.get_layer(LAYER_TYPE::MEASUREMENT, "m") == "measurements");
+    mi.set_layer(LAYER_TYPE::MEASUREMENT, "ghost", "others");
+    CHECK(mi.get_layer(LAYER_TYPE::MEASUREMENT, "ghost") == "others");
+    mi.remove_layer("others");
+    CHECK(mi.get_layer(LAYER_TYPE::MEASUREMENT, "ghost") == "default");
+
+    // They follow the bodies that are renamed, any of the two, and are removed with them. The file does not have them
+    const std::string xml = (folder.path / "with.xml").string(), xml_without = (folder.path / "without.xml").string();
+    mi.save_model(xml);
+    mi.edit_scene([](SceneBuilder& s) { s.rename("a", "b"); });
+    CHECK(mi.get_measurement_names().size() == 3 && mi.get_measurement("m").other_body == "b" && mi.get_measurement("floor").body == "b");
+    mi.edit_scene([](SceneBuilder& s) { s.rename("b", "a"); });
+    mi.edit_scene([](SceneBuilder& s) { s.remove("ghost"); });
+    CHECK((mi.get_measurement_names() == Names{"floor", "m"}));
+    mi.edit_scene([](SceneBuilder& s) { s.remove("a"); });
+    CHECK(mi.get_measurement_names().empty() && mi.get_layer_names() == Names{"default"});
+    mi.load_model(measured_scene().build());
+    mi.save_model(xml_without);
+    CHECK(read_binary(xml) == read_binary(xml_without));
+
+    // The layer of the program stays without them
+    mi.add_layer("measurements");
+    mi.add_measurement("m", "box", "a");
+    mi.remove_measurement("m");
+    CHECK((mi.get_layer_names() == Names{"default", "measurements"}));
+    mi.remove_layer("measurements");
+
+    // In a recording
+    mi.add_measurement("m", "box", "a", TYPE::SURFACES, {1, 0, 0, 0.5});
+    mi.start_state_recording(file);
+    for (int k = 0; k < 300; k++)
+    {
+        if (k == 100)
+            mi.add_measurement("n", "a", "world", TYPE::ORIGINS);
+        if (k == 150)
+            mi.set_measurement_type("m", TYPE::ORIGINS);
+        if (k == 200)
+            mi.remove_measurement("n");
+        if (k == 250)
+            mi.set_measurement_visible("m", false);
+        mi.set_body_pose("a", 1 + 0.5*E_*((1.2 + 0.001*k)*k_));
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+    mi.add_measurement("mine", "a", "ghost");
+    mi.load_state_recording(file);
+    for (const int k : {270, 50, 160, 100, 99, 200, 199, 0})
+    {
+        mi.set_replay_time(k*0.002);
+        CHECK((mi.get_measurement_names() == (k >= 100 && k < 200 ? Names{"m", "mine", "n"} : Names{"m", "mine"})));
+        CHECK(mi.get_measurement_type("m") == (k < 150 ? TYPE::SURFACES : TYPE::ORIGINS) && mi.is_measurement_visible("m") == (k < 250));
+        CHECK(std::abs(mi.get_measurement("m").distance - (k < 150 ? 0.7 : 1.0) - 0.001*k) < 0.002);
+        CHECK(mi.get_layer(LAYER_TYPE::MEASUREMENT, "m") == "measurements");
+        mi.remove_measurement("m");  // it does nothing: the recording has it
+    }
+}
+
+static void measurements_in_cameras()
+{
+    Simulator mi(HEADLESS);
+    mi.load_model(measured_scene().build());
+    mi.start_camera("cam", 200, true);
+    auto image = [&]() { return wait_for_image(mi, "cam", mi.get_camera_image("cam").count + 2); };
+    const auto clean = image();
+    mi.add_measurement("m", "box", "a", Simulator::MEASUREMENT::SURFACES, {0, 1, 0, 1});
+    const auto seen = image();
+    CHECK(!same_colors(seen, clean) && seen.depth == clean.depth);
+    int green = 0;
+    for (int row = 0; row < seen.height; row++)
+        for (int column = 0; column < seen.width; column++)
+            green += is_green(pixel(seen, row, column)) && !is_green(pixel(clean, row, column));
+    CHECK(green > 30);
+    mi.set_measurement_visible("m", false);
+    CHECK(same_colors(image(), clean));
+    mi.set_measurement_visible("m", true);
+    mi.set_layer_visible("measurements", false);
+    CHECK(same_colors(image(), clean));
+    mi.set_layer_visible("measurements", true);
+    CHECK(same_colors(image(), seen));
+    mi.set_annotations_in_cameras(false);
+    CHECK(same_colors(image(), clean));
+    mi.set_annotations_in_cameras(true);
+    mi.set_body_pose("a", 1 + 0.5*E_*(0.35*k_));  // inside the box, but it is seen
+    const auto inside = image();
+    mi.remove_measurement("m");
+    CHECK(!same_colors(image(), inside));
 }
 
 static void zones()
@@ -14798,6 +14986,8 @@ int main(int argc, char** argv)
         {"lasers", lasers},
         {"arrows", arrows},
         {"texts", texts},
+        {"measurements", measurements},
+        {"measurements_in_cameras", measurements_in_cameras},
         {"zones", zones},
         {"layers", layers},
         {"layer_changes", layer_changes},
@@ -14949,6 +15139,7 @@ int main(int argc, char** argv)
         {"scene_builder_colors", scene_builder_colors},
         {"ktx_textures_warning", ktx_textures_warning},
         {"realistic_light", realistic_light},
+        {"realistic_added_lights", realistic_added_lights},
         {"realistic_relief", realistic_relief},
         {"image_renderer", image_renderer},
         {"image_renderer_in_window", image_renderer_in_window},

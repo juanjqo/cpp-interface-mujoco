@@ -45,6 +45,10 @@ constexpr int max_decorations = 10000;
 // The lights of the models made for the classic renderer (see Scene::_configure()). In lux
 constexpr float scene_light = 150000;  // shared by the lights
 constexpr float headlight = 150000;    // what MuJoCo gives to a white headlight
+// Of the lights without intensity in a scene where others have it, e.g., the environments of the library. A spot is in candela:
+// at some meters, it is seen on a floor that has the light of the environment
+constexpr float added_sun = 150000;
+constexpr float added_spot = 1500000;
 constexpr float studio_light = 30000;  // of make_studio_light()
 constexpr float studio_diffuse = 0.35f; // of its light, the part that lights the diffuse colors
 
@@ -282,6 +286,7 @@ public:
             for (int i = 0; i < m_->nlight; i++)
                 if (mjrfLight* light = lights_->GetLight(i))
                     mjrf_setLightIntensity(light, scene_light / m_->nlight * brightness(m_->light_diffuse + 3*i));
+        _light_the_others();
         renderables_->SetOptions(shot.options);
         renderables_->MarkAsSelected(shot.selected_type, shot.selected_id);
         renderables_->Update(shot.data_);
@@ -411,6 +416,22 @@ private:
             std::fill(diffuse, diffuse + 3, 0.0f);
         }
         mjrf_configureSceneFromModel(scene_.get(), &model);
+    }
+
+    /**
+     * @brief _light_the_others gives an intensity to the lights without one in a scene where others have it, e.g., a spot
+     *        that is added to an environment. MuJoCo only does it if no light has an intensity, and these would be off.
+     */
+    void _light_the_others()
+    {
+        if (std::none_of(m_->light_intensity, m_->light_intensity + m_->nlight, [](const float& x) { return x > 0; }))
+            return;
+        for (int i = 0; i < m_->nlight; i++)
+        {
+            mjrfLight* light = lights_->GetLight(i);
+            if (light && m_->light_intensity[i] <= 0 && m_->light_type[i] != mjLIGHT_IMAGE)
+                mjrf_setLightIntensity(light, m_->light_type[i] == mjLIGHT_DIRECTIONAL ? added_sun : added_spot);
+        }
     }
 
     /**

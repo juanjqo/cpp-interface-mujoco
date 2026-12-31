@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "GLFW/glfw3.h"  // the OpenGL 1.1 functions
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <utility>
 
@@ -43,6 +44,7 @@ constexpr double KEPT = 0.5;                  // seconds that what vanished is k
 constexpr float FLASH_DURATION = 0.04f;
 constexpr float PI = 3.14159265f;
 constexpr float MIN_TEXT_SIZE = 0.013f;       // of the capital letters, for each meter to the camera, so that they can be read
+constexpr float MEASUREMENT_TEXT_SIZE = 0.018f;  // the same, always
 constexpr int BEAM_PARTS = 24;                // a laser is as thin as a pixel at least, so its width changes along it
 
 Vector operator+(const Vector& a, const Vector& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
@@ -53,6 +55,13 @@ float norm(const Vector& a) { return std::sqrt(dot(a, a)); }
 Vector cross(const Vector& a, const Vector& b)
 {
     return {a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]};
+}
+
+std::string measurement_text(const double& distance)
+{
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.3f m", std::abs(distance) < 0.0005 ? 0 : distance);
+    return text;
 }
 
 // The eye of the view. In an orthographic view, it is seen in the same direction from all the points, and MuJoCo puts it far away,
@@ -631,6 +640,15 @@ void Particles::update_sources(const std::function<bool(Source&)>& update)
     std::erase_if(ghosts_, [&update](auto& g) { return !update(g.second); });
     std::erase_if(clouds_, [&update](auto& c) { return !update(c.second); });
     std::erase_if(flames_, [&update](auto& f) { return !update(f.second); });
+    std::erase_if(measurements_, [&update](auto& item) {
+        Measurement& measurement = item.second;
+        Source other = measurement;
+        other.source_name = measurement.other_name;
+        if (!update(measurement) || !update(other))
+            return true;
+        measurement.other_name = other.source_name;
+        return false;
+    });
 }
 
 bool Particles::add_laser(const std::string& name, const Laser& laser)
@@ -1007,6 +1025,47 @@ void Particles::replace_flames(const std::set<std::string>& removed, const std::
         flames_[name] = flame;
 }
 
+bool Particles::add_measurement(const std::string& name, const Measurement& measurement)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return measurements_.try_emplace(name, measurement).second;
+}
+
+bool Particles::change_measurement(const std::string& name, const std::function<void(Measurement&)>& change)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = measurements_.find(name);
+    if (it == measurements_.end())
+        return false;
+    version_++;
+    change(it->second);
+    return true;
+}
+
+bool Particles::remove_measurement(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return measurements_.erase(name) > 0;
+}
+
+std::map<std::string, Particles::Measurement> Particles::measurements()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return measurements_;
+}
+
+void Particles::replace_measurements(const std::set<std::string>& removed, const std::map<std::string, Measurement>& measurements)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    for (const std::string& name : removed)
+        measurements_.erase(name);
+    for (const auto& [name, measurement] : measurements)
+        measurements_[name] = measurement;
+}
+
 Particles::Source* Particles::_find(const Simulator::LAYER_ELEMENT& type, const std::string& name)
 {
     auto find = [&name](auto& elements) -> Source* {
@@ -1020,6 +1079,7 @@ Particles::Source* Particles::_find(const Simulator::LAYER_ELEMENT& type, const 
     case Simulator::LAYER_ELEMENT::ZONE:            return find(zones_);
     case Simulator::LAYER_ELEMENT::GHOST:           return find(ghosts_);
     case Simulator::LAYER_ELEMENT::POINT_CLOUD:     return find(clouds_);
+    case Simulator::LAYER_ELEMENT::MEASUREMENT:     return find(measurements_);
     case Simulator::LAYER_ELEMENT::REFERENCE_FRAME:  // the simulator has them
     case Simulator::LAYER_ELEMENT::TRAJECTORY:
     case Simulator::LAYER_ELEMENT::BODY:
@@ -1061,6 +1121,7 @@ void Particles::empty_layer(const std::string& layer)
     empty(zones_);
     empty(ghosts_);
     empty(clouds_);
+    empty(measurements_);
 }
 
 void Particles::for_each_in_layers(const std::function<void(const Simulator::LAYER_ELEMENT&, const std::string&, const std::string&, bool, bool)>& function)
@@ -1080,6 +1141,7 @@ void Particles::for_each_in_layers(const std::function<void(const Simulator::LAY
     all(Simulator::LAYER_ELEMENT::ZONE, zones_);
     all(Simulator::LAYER_ELEMENT::GHOST, ghosts_);
     all(Simulator::LAYER_ELEMENT::POINT_CLOUD, clouds_);
+    all(Simulator::LAYER_ELEMENT::MEASUREMENT, measurements_);
 }
 
 /**
@@ -1610,6 +1672,15 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
         t.rgba = text.rgba;
         snapshot.texts.push_back(std::move(t));
     }
+    for (const auto& [name, measurement] : measurements_)
+    {
+        ParticleSnapshot::Measurement s;
+        if (!with_annotations || !measurement.enabled || !layers_.is_visible(measurement.layer) || !measure_(measurement, d, s))
+            continue;
+        s.name = name;
+        s.rgba = measurement.rgba;
+        snapshot.measurements.push_back(std::move(s));
+    }
     for (const auto& [name, zone] : zones_)
     {
         Place place;
@@ -1779,10 +1850,10 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
 
 void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds, tongues, papers] = snapshot;
+    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds, tongues, papers, measurements] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
     if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty() && zones.empty()
-         && ghosts.empty() && clouds.empty() && tongues.empty() && papers.empty())
+         && ghosts.empty() && clouds.empty() && tongues.empty() && papers.empty() && measurements.empty())
         || scn.flags[mjRND_DEPTH] || scn.flags[mjRND_SEGMENT])
         return;
 
@@ -2109,14 +2180,34 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
         glMatrixMode(GL_TEXTURE);
     }
 
+    // Letters in the plane of the image, at a point that is below them, in their middle
+    auto draw_letters = [&](const std::vector<TextQuad>& quads, const Vector& position, const float& size, const std::array<float, 4>& rgba) {
+        std::vector<Vertex> letters;
+        for (const TextQuad& q : quads)
+            for (const auto& [x, y, u, v] : {std::array{q.x0, q.y0, q.u0, q.v0}, std::array{q.x1, q.y0, q.u1, q.v0},
+                                             std::array{q.x1, q.y1, q.u1, q.v1}, std::array{q.x0, q.y1, q.u0, q.v1}})
+            {
+                const Vector p = position + size*x*right + size*y*up;
+                letters.push_back({{p[0], p[1], p[2]}, {u, v}, {0, 0, 0, byte(rgba[3])}});
+            }
+        // First the outlines, in black, so that that of a letter does not cover the previous one, and then the letters
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        draw_quads(letters);
+        for (Vertex& v : letters)
+            for (int k = 0; k < 3; k++)
+                v.rgba[k] = byte(rgba[k]);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        draw_quads(letters);
+    };
+
     // The texts, at the end, so that they can be read: from the farthest one
+    if ((!texts.empty() || !measurements.empty()) && !text_texture_)
+        text_texture_ = make_text_texture();
     if (!texts.empty())
     {
         std::sort(texts.begin(), texts.end(), [&forward](const ParticleSnapshot::Text& a, const ParticleSnapshot::Text& b) {
             return dot(forward, a.position) > dot(forward, b.position);
         });
-        if (!text_texture_)
-            text_texture_ = make_text_texture();
         glBindTexture(GL_TEXTURE_2D, text_texture_);
     }
     for (const ParticleSnapshot::Text& text : texts)
@@ -2127,23 +2218,54 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
         // Nearer to the camera, so that the floor or the body below it does not cut it
         float size = std::max(text.size, MIN_TEXT_SIZE*distance), scale;
         const Vector position = towards_eye(text.position, 2*size, scale);
-        size *= scale;
-        std::vector<Vertex> letters;
-        for (const TextQuad& q : text_quads(text.text))
-            for (const auto& [x, y, u, v] : {std::array{q.x0, q.y0, q.u0, q.v0}, std::array{q.x1, q.y0, q.u1, q.v0},
-                                             std::array{q.x1, q.y1, q.u1, q.v1}, std::array{q.x0, q.y1, q.u0, q.v1}})
+        draw_letters(text_quads(text.text), position, scale*size, text.rgba);
+    }
+
+    // The measurements, over everything: a line with its ends, and its length beside it. Their widths are always the same on the screen
+    if (!measurements.empty())
+    {
+        glDisable(GL_DEPTH_TEST);
+        for (const ParticleSnapshot::Measurement& s : measurements)
+        {
+            const auto& [start, end] = s.points;
+            const std::array<float, 4> black = {0, 0, 0, 0.7f*s.rgba[3]};
+            std::vector<Vertex> shapes;
+            const bool is_line = norm(end - start) > 1e-6f;
+            for (const bool outline : {true, false})
             {
-                const Vector p = position + size*x*right + size*y*up;
-                letters.push_back({{p[0], p[1], p[2]}, {u, v}, {0, 0, 0, byte(text.rgba[3])}});
+                if (is_line)
+                    add_beam(shapes, start, end, eye, right, 0, outline ? 6.0f : 3.5f, false, outline ? black : s.rgba);
+                for (const Vector& p : s.points)
+                {
+                    const float size = (outline ? 0.0105f : 0.0075f)*norm(eye - p);
+                    add_quad(shapes, p, size*right, size*up, outline ? black : s.rgba);
+                }
             }
-        // First the outlines, in black, so that that of a letter does not cover the previous one, and then the letters
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        draw_quads(letters);
-        for (Vertex& v : letters)
-            for (int k = 0; k < 3; k++)
-                v.rgba[k] = byte(text.rgba[k]);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-        draw_quads(letters);
+            use_half(shapes, 0, true);
+            glBindTexture(GL_TEXTURE_2D, texture_);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            draw_quads(shapes);
+
+            const Vector middle = 0.5f*(start + end);
+            const float distance = -dot(forward, eye - middle);
+            if (distance <= 0)
+                continue;
+            const float size = MEASUREMENT_TEXT_SIZE*distance;
+            const std::vector<TextQuad> quads = text_quads(measurement_text(s.distance));
+            float half_width = 0;
+            for (const TextQuad& q : quads)
+                half_width = std::max(half_width, q.x1);
+            // Above the line, or on its right side if it is vertical
+            float x = -dot(end - start, up), y = dot(end - start, right);
+            const float length = std::hypot(x, y);
+            x = length > 1e-6f ? x/length : 0;
+            y = length > 1e-6f ? y/length : 1;
+            const float side = y < 0 || (y < 0.05f && x < 0) ? -1.0f : 1.0f;
+            const float away = std::abs(x)*half_width + std::abs(y)*0.5f + 0.7f;
+            const Vector position = middle + size*side*away*x*right + size*(side*away*y - 0.5f)*up;
+            glBindTexture(GL_TEXTURE_2D, text_texture_);
+            draw_letters(quads, position, size, s.rgba);
+        }
     }
 
     glPopMatrix();
