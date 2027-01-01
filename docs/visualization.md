@@ -155,15 +155,16 @@ they cannot be selected. In the GUI, use **Visualization > World axes**.
 ### The move guide
 
 In perspective, it is easy to lose where an object is while it is moved. With `MOVE_GUIDE`, while something is dragged with Move in the GUI, a
-vertical dashed line goes from it to the first surface below, with a circle there and the distance:
+vertical dashed line goes from it to the first surface below, with a circle there and its position:
 
 ```cpp
 sim.set_view_option(VIEW_OPTION::MOVE_GUIDE, true);   // also before load_model(). On by default in the editor.
 ```
 
 - It is drawn for all that Move moves: bodies, sites, cameras, lights, and the joints and geometries of a robot that is being made.
-- The distance is from the lowest point of the body, with what it carries, to the surface below its origin. It is 0 when it rests there, and
-  negative when it is lower. Only the geometries that collide count, unless the body has none. What has no size is measured from its origin.
+- The position is that of its origin in the world, in meters: X and Y are those of the circle too, and Z is the height of the origin, not that
+  over the surface.
+- Only the geometries that collide count as a surface, without those of the body that is moved and of what it carries.
 - With nothing below, the line goes to the floor of the preview, or to z = 0, also upwards if the object is under the floor.
 
 In the GUI, use **Visualization > Move guide**.

@@ -337,6 +337,7 @@ set(TESTS
     fit_distance_to_points
     place_dropped_objects
     shape_of_move_guide
+    turn_in_steps
     trails_of_a_replay
     recording_from_several_threads
     replay_in_window

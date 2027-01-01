@@ -139,10 +139,13 @@ axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or d
 
 While something is moved in the editor, a dashed line goes from it to the first surface below, with a circle there, to see where it is:
 
-![A mug is moved over a table: a vertical dashed line ends in a circle on the table, with the distance](images/move_guide.jpg)
+![A mug is moved over a table: a vertical dashed line ends in a circle on the table, with the position of the mug](images/move_guide.jpg)
 
-The number is the distance from the lowest point of the object to that surface: 0 if it rests on it, and negative if it is lower. Only what
-collides counts. See the [move guide](visualization.md#the-move-guide), also to have it in your own programs.
+The numbers are the position of its origin in the world, in meters. Without the line (**Visualization > Move guide**), how far it is moved is
+written beside it instead. See the [move guide](visualization.md#the-move-guide), also to have it in your own programs.
+
+To turn an object by an exact angle, e.g., 90 degrees, hold **Shift** while you drag a ring of the gizmo: the angle has whole degrees. They go
+one by one while the mouse is slow, and five by five while it is fast. The angle is written where the drag started, and it starts at 0 in each drag.
 
 With **Scale** (S, as in Blender), the gizmo makes the selected object or site larger or smaller: drag a handle to change it along one of its own
 axes, or the one in the center to change all of them. The axes that its shape needs to keep equal change together, e.g., those of the radius of a cylinder.
@@ -394,7 +397,8 @@ If the program adds [smoke](visualization.md#smoke-and-sparks), **Visualization 
 For exact values, the **Pose** fields of the Properties panel set the position (m) and the rotation of those bodies,
 as in Blender, CoppeliaSim and Omniverse: drag a value, or double-click it to type one. The rotation is shown as Euler
 XYZ angles in degrees (about the world X, then Y, then Z axes: roll, pitch and yaw, as Blender's and Omniverse's
-default) or as a quaternion. The **Joints** panel has a slider per hinge and slide joint, within its limits, which is also in
+default) or as a quaternion. **Move to origin** takes the object to the position 0, 0, 0, without rotation: `DQ(1)`, also in the frame of a
+body if the pose is relative to it. An object whose origin is in its center is then half under the floor. The **Joints** panel has a slider per hinge and slide joint, within its limits, which is also in
 the **Properties** of the joint: click it in the Scene panel. It moves
 the joint as `set_joint_positions()` does, holds it there while dragged, and then its actuator (and the program) move
 it again.

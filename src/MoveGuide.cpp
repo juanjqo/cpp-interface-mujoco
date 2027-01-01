@@ -89,7 +89,7 @@ bool find_move_guide(const mjModel* m, const mjData* d, const MovedElement& elem
                            : element.type == mjOBJ_LIGHT  ? d->light_xpos + 3*id
                                                           : element.pos);
 
-    // How high it is. The geometries that move with it are not below it
+    // Where its middle is. The geometries that move with it are not below it
     std::vector<char> own(static_cast<std::size_t>(m->ngeom), 0);
     mjtNum low = std::numeric_limits<mjtNum>::max(), high = std::numeric_limits<mjtNum>::lowest();
     if (element.type == mjOBJ_BODY)
@@ -163,7 +163,6 @@ bool find_move_guide(const mjModel* m, const mjData* d, const MovedElement& elem
         }
     }
     mju_normalize3(guide.normal);
-    guide.height = low - guide.ground[2];
     return true;
 }
 

@@ -33,6 +33,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "LibraryFolder.h"
 #include "Messages.h"
 #include "MoveGuide.h"
+#include "TurnSteps.h"
 #include "RobotLibrary.h"
 #include "SelectionBox.h"
 #include "Signals.h"
@@ -842,6 +843,15 @@ private:
     bool gizmo_hovered_ = false;   // the gizmos or the toolbar take the mouse
     GizmoInput gizmo_;
     MovedElement moved_element_;
+    struct Turn  // the drag of a ring of Rotate
+    {
+        bool active = false;
+        mjtNum start[4] = {1, 0, 0, 0};  // the orientation when it started
+        mjtNum axis[3] = {0, 0, 0};      // in the world. Zero until the mouse moves
+        TurnSteps steps;
+    };
+    Turn turn_;
+    bool _manipulate(const float view[16], const float projection[16], mjtNum pos[3], mjtNum quat[4]);
     void _move_guide_label(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
 
     // The Pose fields of the Properties panel: the values shown for transform_body_, kept while

@@ -30,7 +30,6 @@ struct MoveGuide
     mjtNum point[3];   // the origin of what is moved
     mjtNum ground[3];  // the point below it, on the first surface
     mjtNum normal[3];  // of that surface
-    double height;     // from the surface to the lowest point of what is moved (negative: it is lower)
 };
 
 /**
@@ -40,8 +39,7 @@ struct MoveGuide
  * @param is_hidden Whether a body is not drawn. Its geometries do not count.
  * @return false if nothing is moved, or it no longer exists.
  *
- * The lowest point of a body is that of its geometries that collide, with those of the bodies that it carries, or of all of them if none
- * does: the height is 0 when it rests on the surface. That of the elements without a size is their origin.
+ * It is below the origin, also if the origin is at the base of an object that rests on the surface.
  */
 bool find_move_guide(const mjModel* m, const mjData* d, const MovedElement& element, const double& floor_height,
                      const std::function<bool(const int& body)>& is_hidden, MoveGuide& guide);

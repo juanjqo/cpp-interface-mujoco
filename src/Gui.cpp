@@ -2275,6 +2275,86 @@ bool MujocoGui::_is_scaled(const mjModel* m, const int& body, mjtNum mat[9]) con
     return true;
 }
 
+/**
+ * @brief _manipulate draws the handles of Move or Rotate at a pose, and changes it if they are dragged. The angle of Rotate is counted from where the
+ *        drag started, with whole degrees while Shift is down (see TurnSteps), and it is written where the drag started.
+ * @return true if the pose changed.
+ */
+bool MujocoGui::_manipulate(const float view[16], const float projection[16], mjtNum pos[3], mjtNum quat[4])
+{
+    const ImGuizmo::MODE mode = gizmo_local_ ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
+    float matrix[16], change[16];
+    pose_to_matrix(pos, quat, matrix);
+    if (tool_ == Tool::MOVE)
+    {
+        const bool is_moved = ImGuizmo::Manipulate(view, projection, ImGuizmo::TRANSLATE, mode, matrix);
+        if (is_moved)
+            matrix_to_pose(matrix, pos, quat);
+        return is_moved;
+    }
+
+    const bool has_change = ImGuizmo::Manipulate(view, projection, ImGuizmo::ROTATE, mode, matrix, change);
+    const bool is_dragged = ImGuizmo::IsUsing();
+    if (is_dragged && !turn_.active)
+    {
+        turn_ = Turn();
+        turn_.active = true;
+        mju_copy4(turn_.start, quat);
+    }
+    const bool is_last = turn_.active && !is_dragged;  // the button was released: this is the last change
+    if (!turn_.active || (is_last && !has_change))
+    {
+        turn_.active = false;
+        return false;
+    }
+
+    double degrees = 0;
+    if (has_change)
+    {
+        mjtNum unused[3], turned[4];  // in the world, with the noise of float values
+        matrix_to_pose(change, unused, turned);
+        if (mju_norm3(turn_.axis) == 0)
+        {
+            // That of the ring that is dragged: an axis of the world or of the object, or the direction of the view for the outer one
+            mjtNum axes[9], best = 0;
+            const mjtNum world[4] = {1, 0, 0, 0}, to_eye[3] = {view[2], view[6], view[10]};
+            mju_quat2Mat(axes, gizmo_local_ ? turn_.start : world);
+            for (int k = 0; k < 4; k++)
+            {
+                mjtNum axis[3] = {axes[k % 3], axes[3 + k % 3], axes[6 + k % 3]};
+                if (k == 3)
+                    mju_copy3(axis, to_eye);
+                const mjtNum along = std::abs(mju_dot3(axis, turned + 1));
+                if (along > best*(1 + 1e-3))  // the first ones have priority
+                {
+                    best = along;
+                    mju_copy3(turn_.axis, axis);
+                }
+            }
+            mju_normalize3(turn_.axis);
+        }
+        degrees = 2*std::atan2(mju_dot3(turn_.axis, turned + 1), turned[0])*180/mjPI;
+    }
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool is_turned = turn_.steps.update(degrees, io.DeltaTime, io.KeyShift);
+    if (is_turned)
+    {
+        mjtNum rotation[4];
+        mju_axisAngle2Quat(rotation, turn_.axis, turn_.steps.angle()*mjPI/180);
+        mju_mulQuat(quat, rotation, turn_.start);
+        mju_normalize4(quat);
+    }
+    turn_.active = is_dragged;
+
+    char text[32];
+    std::snprintf(text, sizeof(text), io.KeyShift ? "%.0f deg" : "%.2f deg", turn_.steps.angle() + 0.0);
+    const ImVec2 padding = ImVec2(4, 2)*content_scale_, corner = io.MouseClickedPos[0] + ImVec2(14, 14)*content_scale_;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(corner - padding, corner + ImGui::CalcTextSize(text) + padding, ImGui::GetColorU32(color(BACKGROUND, 0.75f)), 3*content_scale_);
+    draw->AddText(corner, ImGui::GetColorU32(ImGuiCol_Text), text);
+    return is_turned;
+}
+
 void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
 {
     gizmo_hovered_ = false;
@@ -2316,6 +2396,10 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
     style.Colors[ImGuizmo::DIRECTION_Y] = style.Colors[ImGuizmo::PLANE_Y] = y_color;
     style.Colors[ImGuizmo::DIRECTION_Z] = style.Colors[ImGuizmo::PLANE_Z] = z_color;
     style.Colors[ImGuizmo::SELECTION] = color(SELECTION);
+    // How far it is moved, beside the handles: _move_guide_label() writes where it is instead, and _manipulate(), the angle
+    const float text_alpha = tool_ == Tool::MOVE && !frame.move_guide_view ? 1.0f : 0.0f;
+    style.Colors[ImGuizmo::TEXT] = ImVec4(1, 1, 1, text_alpha);
+    style.Colors[ImGuizmo::TEXT_SHADOW] = ImVec4(0, 0, 0, text_alpha);
 
     _selection_box(frame, view_rect, view, projection);
     _measurement_outline(frame, view_rect, view, projection);
@@ -2331,15 +2415,16 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
     bool dragging = false;
     if (show_gizmo)
     {
-        float matrix[16];
-        pose_to_matrix(frame.state.xpos.data() + 3 * b, frame.state.xquat.data() + 4 * b, matrix);
+        mjtNum pos[3], quat[4];
+        mju_copy3(pos, frame.state.xpos.data() + 3 * b);
+        mju_copy4(quat, frame.state.xquat.data() + 4 * b);
         ImGuizmo::PushID(b);
-        if (ImGuizmo::Manipulate(view, projection, tool_ == Tool::MOVE ? ImGuizmo::TRANSLATE : ImGuizmo::ROTATE,
-                                 gizmo_local_ ? ImGuizmo::LOCAL : ImGuizmo::WORLD, matrix))
+        if (_manipulate(view, projection, pos, quat))
         {
             gizmo_.moved = true;
             gizmo_.body = b;
-            matrix_to_pose(matrix, gizmo_.pos, gizmo_.quat);
+            mju_copy3(gizmo_.pos, pos);
+            mju_copy4(gizmo_.quat, quat);
         }
         dragging = ImGuizmo::IsUsing();
         if (dragging && tool_ == Tool::MOVE)
@@ -2366,13 +2451,10 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
             light_quat(frame.state.light_dir.data() + 3 * i, quat);
         else
             mju_mat2Quat(quat, rotations.data() + 9 * i);
-        float matrix[16];
-        pose_to_matrix(positions.data() + 3 * i, quat, matrix);
+        mju_copy3(pos, positions.data() + 3 * i);
         ImGuizmo::PushID(m->nbody + i + (is_camera ? m->nsite : is_light ? m->nsite + m->ncam : 0));
-        if (ImGuizmo::Manipulate(view, projection, tool_ == Tool::MOVE ? ImGuizmo::TRANSLATE : ImGuizmo::ROTATE,
-                                 gizmo_local_ ? ImGuizmo::LOCAL : ImGuizmo::WORLD, matrix))
+        if (_manipulate(view, projection, pos, quat))
         {
-            matrix_to_pose(matrix, pos, quat);
             mju_negPose(inverse_pos, inverse_quat, frame.state.xpos.data() + 3 * body, frame.state.xquat.data() + 4 * body);
             mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, pos, quat);
             mju_normalize4(site_.quat);
@@ -2531,13 +2613,10 @@ void MujocoGui::_joint_gizmo(const Frame& frame, const float view[16], const flo
         mju_rotVecQuat(axis, edit.joint.axis, frame_quat);
         mju_quatZ2Vec(joint_quat_, axis);
     }
-    float matrix[16];
-    pose_to_matrix(pos, joint_quat_, matrix);
+    mju_copy4(quat, joint_quat_);
     ImGuizmo::PushID(m->nbody + m->nsite + m->ncam + m->nlight + j);
-    if (ImGuizmo::Manipulate(view, projection, is_move ? ImGuizmo::TRANSLATE : ImGuizmo::ROTATE,
-                             gizmo_local_ ? ImGuizmo::LOCAL : ImGuizmo::WORLD, matrix))
+    if (_manipulate(view, projection, pos, quat))
     {
-        matrix_to_pose(matrix, pos, quat);
         // Without the noise of the float values of the gizmo
         auto clean = [](mjtNum values[3]) {
             for (int k = 0; k < 3; k++)
@@ -2635,13 +2714,9 @@ void MujocoGui::_geometry_gizmo(const Frame& frame, const float view[16], const 
     const mjtNum *body_pos = s.xpos.data() + 3 * m->geom_bodyid[g], *body_quat = s.xquat.data() + 4 * m->geom_bodyid[g];
     mjtNum pos[3], quat[4], inverse_pos[3], inverse_quat[4];
     mju_mulPose(pos, quat, body_pos, body_quat, edit.pos, edit.quat);
-    float matrix[16];
-    pose_to_matrix(pos, quat, matrix);
     ImGuizmo::PushID(m->nbody + m->nsite + m->ncam + m->nlight + m->njnt + g);
-    if (ImGuizmo::Manipulate(view, projection, tool_ == Tool::MOVE ? ImGuizmo::TRANSLATE : ImGuizmo::ROTATE,
-                             gizmo_local_ ? ImGuizmo::LOCAL : ImGuizmo::WORLD, matrix))
+    if (_manipulate(view, projection, pos, quat))
     {
-        matrix_to_pose(matrix, pos, quat);
         mju_negPose(inverse_pos, inverse_quat, body_pos, body_quat);
         mju_mulPose(edit.pos, edit.quat, inverse_pos, inverse_quat, pos, quat);
         mju_normalize4(edit.quat);
@@ -2725,7 +2800,7 @@ void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
             _choose_tool(Tool::SELECT);
         if (icon_button("##move", Icon::MOVE, "Move (W)", true, tool_ == Tool::MOVE, size))
             _choose_tool(Tool::MOVE);
-        if (icon_button("##rotate", Icon::ROTATE, "Rotate (R)", true, tool_ == Tool::ROTATE, size))
+        if (icon_button("##rotate", Icon::ROTATE, "Rotate (R)\nHold Shift to turn in whole degrees: 1 by 1 if the mouse is slow, 5 by 5 if it is fast", true, tool_ == Tool::ROTATE, size))
             _choose_tool(Tool::ROTATE);
         if (icon_button("##axes", gizmo_local_ ? Icon::LOCAL_AXES : Icon::WORLD_AXES,
                         gizmo_local_ ? "Local axes: Move and Rotate follow those of the object.\nClick to use those of the world"
@@ -8522,8 +8597,8 @@ void MujocoGui::_scale_gizmo(const Frame& frame, const float view_rect[4], const
 }
 
 /**
- * @brief _move_guide_label writes the height of what is being moved, beside the circle of its guide (see VIEW_OPTION::MOVE_GUIDE), which is a
- *        part of the scene.
+ * @brief _move_guide_label writes the position in the world of the origin of what is being moved, beside the circle of its guide (see
+ *        VIEW_OPTION::MOVE_GUIDE), which is a part of the scene.
  */
 void MujocoGui::_move_guide_label(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16])
 {
@@ -8532,18 +8607,23 @@ void MujocoGui::_move_guide_label(const Frame& frame, const float view_rect[4], 
     const ImVec2 origin(view_rect[0], view_rect[1]), size(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
     ImVec2 ground;
     float depth = 0;
-    if (!project_point(frame.move_guide->ground, view, projection, origin, size, ground, depth))
+    const MoveGuide& guide = *frame.move_guide;
+    // The surface can be behind the view, e.g., when it looks up
+    if (!project_point(guide.ground, view, projection, origin, size, ground, depth)
+        && !project_point(guide.point, view, projection, origin, size, ground, depth))
         return;
-    const std::string text = distance_label(frame.move_guide->height);
-    const ImVec2 padding = ImVec2(4, 2) * content_scale_, text_size = ImGui::CalcTextSize(text.c_str());
-    // The circle can be out of the view: the distance is then at its edge
+    auto shown = [&guide](const int& k) { return std::abs(guide.point[k]) < 0.0005 ? 0 : guide.point[k]; };  // without "-0.000"
+    char text[128];
+    std::snprintf(text, sizeof(text), "X %.3f  Y %.3f  Z %.3f m", shown(0), shown(1), shown(2));
+    const ImVec2 padding = ImVec2(4, 2) * content_scale_, text_size = ImGui::CalcTextSize(text);
+    // The circle can be out of the view: the position is then at its edge
     const ImVec2 low = origin + padding * 2, high = origin + size - text_size - padding * 2;
     ImVec2 corner = ground + ImVec2(20, 8) * content_scale_;
     corner.x = std::max(low.x, std::min(high.x, corner.x));
     corner.y = std::max(low.y, std::min(high.y, corner.y));
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddRectFilled(corner - padding, corner + text_size + padding, ImGui::GetColorU32(color(BACKGROUND, 0.75f)), 3 * content_scale_);
-    draw->AddText(corner, ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+    draw->AddText(corner, ImGui::GetColorU32(ImGuiCol_Text), text);
 }
 
 /**
@@ -9266,6 +9346,19 @@ bool MujocoGui::_pose_fields(const int& type, const int& id, const mjtNum p[3], 
         euler_rotation_ = mode == 0;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Euler XYZ: rotations about the world X, then Y, then Z axes (roll, pitch, yaw)");
+    if (editable)
+    {
+        if (ImGui::Button("Move to origin", ImVec2(-FLT_MIN, 0)))
+        {
+            moved = true;
+            mju_zero3(new_pos);
+            mju_zero4(new_quat);
+            new_quat[0] = 1;
+            transform_editing_ = false;
+        }
+        ImGui::SetItemTooltip("To the position 0, 0, 0 %s, without rotation", type == mjOBJ_GEOM ? "of its body"
+                              : type != mjOBJ_BODY && site_in_body_ ? "of what it is relative to" : "of the world");
+    }
     return moved;
 }
 

@@ -192,7 +192,7 @@ public:
      * - WORLD_AXES: the X axis (red) and the Y axis (green) of the world, which cross at its origin, as in Blender. They are only
      *   drawn too.
      * - MOVE_GUIDE: while something is dragged with Move in the GUI, a vertical dashed line from it to the first surface below, with a circle
-     *   there and the distance from its lowest point.
+     *   there and the position of its origin in the world.
      */
     enum class VIEW_OPTION
     {

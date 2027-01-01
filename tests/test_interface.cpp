@@ -32,6 +32,7 @@ ffmpeg (it is skipped without it).
 #include "Assistant.h"  // internal: when the assistant of the GUI speaks
 #include "Cursors.h"  // internal: those that move and rotate the camera
 #include "MoveGuide.h"  // internal: the line to the floor of what is moved in the GUI
+#include "TurnSteps.h"  // internal: the angle of what is turned in the GUI
 #include "WorldAxes.h"  // internal: the lines of the axes of the world
 #include "ViewDrag.h"  // internal: how the mouse moves it
 #include "LibraryFolder.h"  // internal: the models of a folder
@@ -16418,8 +16419,8 @@ static void shape_of_move_guide()
         auto find = [&](const mjtObj& type, const char* name) {
             return find_move_guide(m, d, {type, mj_name2id(m, type, name)}, 0, shown, guide);
         };
-        auto is = [&guide](const double& ground, const double& height) {
-            return std::abs(guide.ground[2] - ground) < 1e-6 && std::abs(guide.height - height) < 1e-6;
+        auto is = [&guide](const double& ground, const double& height) {  // of the surface, and of the origin
+            return std::abs(guide.ground[2] - ground) < 1e-6 && std::abs(guide.point[2] - height) < 1e-6;
         };
         auto put = [&](const char* name, const double& x, const double& z) {
             mjtNum* qpos = d->qpos + m->jnt_qposadr[m->body_jntadr[mj_name2id(m, mjOBJ_BODY, name)]];
@@ -16434,36 +16435,36 @@ static void shape_of_move_guide()
         for (const double& z : {0.75, 0.75 - 1e-5, 0.74})
         {
             put("cup", 0, z);
-            CHECK(find(mjOBJ_BODY, "cup") && is(0.75, z - 0.75));
+            CHECK(find(mjOBJ_BODY, "cup") && is(0.75, z));
         }
         put("cup", 1, 0.5);  // beside the table
         CHECK(find(mjOBJ_BODY, "cup") && is(0, 0.5) && guide.point[0] == 1 && guide.ground[0] == 1);
         put("cup", 1, -0.5);  // under the floor, also if it is only drawn
         CHECK(find(mjOBJ_BODY, "cup") && is(0, -0.5) && guide.normal[2] == 1);
         // With what it carries, and without what does not collide
-        CHECK(find(mjOBJ_BODY, "ball") && is(0.75, 2 - 0.25 - 0.75));
-        CHECK(find(mjOBJ_BODY, "drawn") && is(0, 0.9));
-        CHECK(find(mjOBJ_BODY, "mesh") && std::abs(guide.ground[2]) < 1e-6 && std::abs(guide.height - 0.7) < 1e-6);
+        CHECK(find(mjOBJ_BODY, "ball") && is(0.75, 2));
+        CHECK(find(mjOBJ_BODY, "drawn") && is(0, 1));
+        CHECK(find(mjOBJ_BODY, "mesh") && std::abs(guide.ground[2]) < 1e-6);
         // An object is over the one that carries it, and the table, over the floor
-        CHECK(find(mjOBJ_BODY, "vase") && is(0.75, 0));
-        CHECK(find(mjOBJ_BODY, "table") && is(0, 0.65));
+        CHECK(find(mjOBJ_BODY, "vase") && is(0.75, 0.75));
+        CHECK(find(mjOBJ_BODY, "table") && is(0, 0.7));
         // What has no size
-        CHECK(find(mjOBJ_SITE, "high") && is(0.75, 0.75) && guide.point[0] == 0.1);
+        CHECK(find(mjOBJ_SITE, "high") && is(0.75, 1.5) && guide.point[0] == 0.1);
         CHECK(find(mjOBJ_CAMERA, "camera") && is(0, 2) && guide.point[1] == 2);
         CHECK(find(mjOBJ_LIGHT, "light") && is(0, 1.5));
         CHECK(find(mjOBJ_SITE, "over_ramp") && std::abs(guide.ground[2] - (1 + 0.1/std::cos(mjPI/6))) < 1e-6
               && std::abs(guide.normal[0] - 0.5) < 1e-6);
         // A geometry and a joint, before they are released
-        CHECK(find_move_guide(m, d, {mjOBJ_GEOM, mj_name2id(m, mjOBJ_GEOM, "vase"), {0.2, 0, 1.05}, {0, 0, 0.2}}, 0, shown, guide) && is(0.75, 0.2));
+        CHECK(find_move_guide(m, d, {mjOBJ_GEOM, mj_name2id(m, mjOBJ_GEOM, "vase"), {0.2, 0, 1.05}, {0, 0, 0.2}}, 0, shown, guide) && is(0.75, 1.05));
         CHECK(find_move_guide(m, d, {mjOBJ_JOINT, 0, {3, 3, 0.4}}, 0, shown, guide) && is(0, 0.4));
         // The table is hidden, and the floor that is only drawn is lower
         const int table = mj_name2id(m, mjOBJ_BODY, "table");
         CHECK(find_move_guide(m, d, {mjOBJ_SITE, mj_name2id(m, mjOBJ_SITE, "high")}, -1, [&](const int& body) { return body == table; }, guide));
-        CHECK(floor.empty() ? is(-1, 2.5) : is(0, 1.5));
+        CHECK(floor.empty() ? is(-1, 1.5) : is(0, 1.5));
     }
 
     // The dashes go from the surface to the origin, and they are as large in the view near and far
-    MoveGuide guide = {{1, 2, 1.5}, {1, 2, 0.5}, {0, 0, 1}, 1};
+    MoveGuide guide = {{1, 2, 1.5}, {1, 2, 0.5}, {0, 0, 1}};
     auto length = [](const WireStrip& strip) { return std::abs(strip.back()[2] - strip.front()[2]); };
     double near_dash = 0;
     for (const double& distance : {2.0, 20.0})
@@ -16499,6 +16500,66 @@ static void shape_of_move_guide()
         CHECK(move_guide_wires(guide, eye).size() < 300);
         guide.point[2] = 1.5;
     }
+}
+
+// The angle of what is turned with the gizmo of the GUI
+static void turn_in_steps()
+{
+    constexpr double FRAME = 1.0/60;
+    // Turns at a speed, in degrees per second. It returns the steps that the angle made
+    auto turn = [&](TurnSteps& steps, const double& degrees, const double& speed, const bool& with_steps) {
+        std::vector<double> changes;
+        const int frames = static_cast<int>(std::ceil(std::abs(degrees)/speed/FRAME));
+        for (int i = 0; i < frames; i++)
+        {
+            const double before = steps.angle();
+            if (steps.update(degrees/frames, FRAME, with_steps))
+                changes.push_back(steps.angle() - before);
+        }
+        return changes;
+    };
+    auto stop = [&](TurnSteps& steps, const bool& with_steps) {  // the mouse does not move
+        bool changed = false;
+        for (int i = 0; i < 60; i++)
+            changed |= steps.update(0, FRAME, with_steps);
+        return changed;
+    };
+    for (const double& sign : {1.0, -1.0})
+    {
+        // Without steps, it is that of the mouse
+        TurnSteps free;
+        turn(free, sign*37.3, 90, false);
+        CHECK(std::abs(free.angle() - sign*37.3) < 1e-9);
+        // They start in the middle of the drag: whole degrees at once, and they stay when they end
+        CHECK(free.update(0, FRAME, true) && free.angle() == sign*37);
+        CHECK(!stop(free, true) && !stop(free, false) && free.angle() == sign*37);
+
+        // Slow: all the degrees
+        TurnSteps slow;
+        const std::vector<double> ones = turn(slow, sign*12.2, 10, true);
+        CHECK(slow.angle() == sign*12 && ones.size() == 12);
+        for (const double& change : ones)
+            CHECK(change == sign);
+
+        // Fast: multiples of 5, once it is fast. It does not move by itself when the mouse stops
+        TurnSteps fast;
+        const std::vector<double> fives = turn(fast, sign*91.5, 120, true);
+        CHECK(fast.angle() == sign*90 && fives.back() == sign*5);
+        CHECK(!stop(fast, true) && fast.angle() == sign*90);
+        // And then one by one from there, also back
+        turn(fast, sign*3.1, 10, true);
+        CHECK(fast.angle() == sign*93);
+        for (const double& change : turn(fast, -sign*4, 10, true))
+            CHECK(change == -sign);
+        CHECK(fast.angle() == sign*89);
+        // From there, the next multiple of 5 is never against the mouse
+        for (const double& change : turn(fast, sign*40, 100, true))
+            CHECK(change*sign > 0);
+        CHECK(std::fmod(fast.angle(), 5) == 0);
+    }
+    // A time of zero, as in the first frame
+    TurnSteps steps;
+    CHECK(!steps.update(0, 0, true) && steps.update(2, 0, true) && steps.angle() == 2);
 }
 
 static void recording_from_several_threads()
@@ -18106,6 +18167,7 @@ int main(int argc, char** argv)
         {"library_robots_in_window", library_robots_in_window},
         {"place_dropped_objects", place_dropped_objects},
         {"shape_of_move_guide", shape_of_move_guide},
+        {"turn_in_steps", turn_in_steps},
         {"trails_of_a_replay", trails_of_a_replay},
         {"recording_from_several_threads", recording_from_several_threads},
         {"replay_in_window", replay_in_window},
