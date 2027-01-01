@@ -896,6 +896,28 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
     return pressed && enabled;
 }
 
+// Only the section headers are grey. Lists and menus keep the blue of the selection.
+bool property_header(const char* name)
+{
+    ImGui::PushStyleColor(ImGuiCol_Header, color(0x2B2D31));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, color(0x36393F));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, color(0x3E4249));
+    const bool open = ImGui::CollapsingHeader(name, ImGuiTreeNodeFlags_DefaultOpen);
+    ImGui::PopStyleColor(3);
+    return open;
+}
+
+// The same axis tag for editable and read-only values. Keep the letter as well as the color.
+void axis_tag(const ImVec2& p, const float& width, const char* name, const ImU32& axis)
+{
+    const float h = ImGui::GetFrameHeight();
+    const float stripe = std::max(1.0f, std::round(0.10f * h));
+    const ImVec2 size = ImGui::CalcTextSize(name);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(p, p + ImVec2(stripe, h), axis, ImGui::GetStyle().FrameRounding, ImDrawFlags_RoundLeft);
+    draw->AddText(p + ImVec2((width + stripe - size.x) * 0.5f, (h - size.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), name);
+}
+
 /**
  * @brief vector_row shows a labeled row of read-only values, each with a colored axis tag.
  */
@@ -918,15 +940,12 @@ void vector_row(const char* label, const mjtNum* values, const int& n, const cha
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float tag = h * 0.9f;
         draw->AddRectFilled(p, p + ImVec2(width, h), ImGui::GetColorU32(ImGuiCol_FrameBg), rounding);
-        draw->AddRectFilled(p, p + ImVec2(tag, h), colors[i], rounding, ImDrawFlags_RoundLeft);
-        const ImVec2 name_size = ImGui::CalcTextSize(names[i]);
-        draw->AddText(p + ImVec2((tag - name_size.x) * 0.5f, (h - name_size.y) * 0.5f),
-                      IM_COL32(255, 255, 255, 235), names[i]);
+        axis_tag(p, tag, names[i], colors[i]);
         char text[32];
         std::snprintf(text, sizeof(text), "%.4f", values[i]);
         const ImVec2 text_size = ImGui::CalcTextSize(text);
         draw->PushClipRect(p + ImVec2(tag, 0), p + ImVec2(width, h), true);
-        draw->AddText(p + ImVec2(tag + ImGui::GetStyle().FramePadding.x, (h - text_size.y) * 0.5f),
+        draw->AddText(p + ImVec2(tag + std::max(0.0f, (width - tag - text_size.x) * 0.5f), (h - text_size.y) * 0.5f),
                       ImGui::GetColorU32(ImGuiCol_Text), text);
         draw->PopClipRect();
         ImGui::Dummy(ImVec2(width, h));
@@ -1068,10 +1087,9 @@ void edit_row(const char* label, mjtNum* values, const int& n, const char* const
         if (i > 0)
             ImGui::SameLine(0, spacing);
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        draw->AddRectFilled(p, p + ImVec2(tag, h), colors[i], ImGui::GetStyle().FrameRounding, ImDrawFlags_RoundLeft);
-        const ImVec2 name_size = ImGui::CalcTextSize(names[i]);
-        draw->AddText(p + ImVec2((tag - name_size.x) * 0.5f, (h - name_size.y) * 0.5f), IM_COL32(255, 255, 255, 235),
-                      names[i]);
+        const float rounding = ImGui::GetStyle().FrameRounding;
+        draw->AddRectFilled(p, p + ImVec2(tag + rounding, h), ImGui::GetColorU32(ImGuiCol_FrameBg), rounding, ImDrawFlags_RoundLeft);
+        axis_tag(p, tag, names[i], colors[i]);
         ImGui::Dummy(ImVec2(tag, h));
         ImGui::SameLine(0, 0);
         ImGui::PushID(i);
@@ -6722,14 +6740,14 @@ void MujocoGui::_properties_panel(const Frame& frame)
         if (b > 0)
             _element_layer(frame.layers, Simulator::LAYER_ELEMENT::BODY, mj_id2name(m, mjOBJ_BODY, b));
 
-        if (ImGui::CollapsingHeader("Pose", ImGuiTreeNodeFlags_DefaultOpen))
+        if (property_header("Pose"))
             _pose_section(frame, b);
 
         if ((_was_added(m, mjOBJ_BODY, b) || _can_duplicate(m, mjOBJ_BODY, b))
-            && ImGui::CollapsingHeader("Object", ImGuiTreeNodeFlags_DefaultOpen))
+            && property_header("Object"))
             _object_section(m, b);
 
-        if (_can_set_material(m, mjOBJ_BODY, b) && ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen))
+        if (_can_set_material(m, mjOBJ_BODY, b) && property_header("Material"))
         {
             if (!(is_object(m, b) && _was_added(m, mjOBJ_BODY, b)))  // it is with its shape
                 _color_rows(m, mjOBJ_BODY, b);
@@ -6739,7 +6757,7 @@ void MujocoGui::_properties_panel(const Frame& frame)
 
         // The floor, etc., which are not selected with a click, or the shapes of a link
         if (((b == 0 && is_editor_ && m->body_geomnum[0] > 0) || (m->body_geomnum[b] > 1 && _was_added(m, mjOBJ_BODY, b)))
-            && ImGui::CollapsingHeader("Geometries", ImGuiTreeNodeFlags_DefaultOpen))
+            && property_header("Geometries"))
             for (int g = m->body_geomadr[b]; g < m->body_geomadr[b] + m->body_geomnum[b]; g++)
             {
                 ImGui::PushID(g);
@@ -6752,10 +6770,10 @@ void MujocoGui::_properties_panel(const Frame& frame)
             }
 
         for (const Harness& harness : frame.harnesses)
-            if (harness.body == b && ImGui::CollapsingHeader("Harness", ImGuiTreeNodeFlags_DefaultOpen))
+            if (harness.body == b && property_header("Harness"))
                 _harness_section(harness);
 
-        if (b > 0 && ImGui::CollapsingHeader("Trails", ImGuiTreeNodeFlags_DefaultOpen))
+        if (b > 0 && property_header("Trails"))
             _trails_section(frame, b);
 
         for (int i = 0; i < m->ncam; i++)
@@ -6769,7 +6787,7 @@ void MujocoGui::_properties_panel(const Frame& frame)
                 show_camera_window(name, open);
         }
 
-        if (ImGui::CollapsingHeader("Body", ImGuiTreeNodeFlags_DefaultOpen))
+        if (property_header("Body"))
         {
             const char* kind = b == 0 ? "world" : has_free_joint(m, b) ? "free (floating base)"
                                                 : m->body_mocapid[b] >= 0 ? "kinematic" : "fixed or jointed";
