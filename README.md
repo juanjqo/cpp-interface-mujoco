@@ -89,22 +89,39 @@ cd build/examples && ./demo
 
 ## Usage
 
+With the library installed, copy these two files to an empty folder. `main.cpp` shows a robot arm of the library, so you do not need any model:
+
 ```cpp
 #include <mujoco_stage/Simulator.h>
+#include <mujoco_stage/robots/GenericManipulatorRobot.h>
 
 int main()
 {
+    const auto robot = mujoco_stage::robots::GenericManipulatorRobot::description();
+
     mujoco_stage::Simulator sim;
-    sim.load_model("robot.xml");
-    sim.run(500, [] {});  // the function is your control loop, here at 500 Hz. It ends when the window is closed
+    sim.load_model(robot.model);  // or your own file: sim.load_model("robot.xml")
+    sim.run(500, [] {});          // your control loop, at 500 Hz
 }
 ```
 
-In the `CMakeLists.txt` of your project, with the name of your program instead of `my_program`:
+`CMakeLists.txt`:
 
 ```cmake
+cmake_minimum_required(VERSION 3.22)
+project(my_program CXX)
+
 find_package(mujoco_stage REQUIRED)
-target_link_libraries(my_program PRIVATE mujoco_stage::mujoco_stage)
+add_executable(my_program main.cpp)
+target_link_libraries(my_program PRIVATE mujoco_stage::generic_robots)
+```
+
+Then build it, and run it until you close the window:
+
+```shell
+cmake -B build
+cmake --build build
+./build/my_program
 ```
 
 Then see [how to move a robot arm](https://juanjqo.github.io/mujoco_stage/first_program.html), and the [basic examples](https://juanjqo.github.io/mujoco_stage/basic_examples.html): short programs

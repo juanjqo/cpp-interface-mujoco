@@ -2,35 +2,48 @@
 First program
 =============
 
-This program opens a window, with a GUI to inspect the model, and simulates it in real time until the window is closed:
+With the library :doc:`installed <installation>`, copy these two files to an empty folder. The first one is ``main.cpp``:
 
 .. code-block:: cpp
 
    #include <mujoco_stage/Simulator.h>
+   #include <mujoco_stage/robots/GenericManipulatorRobot.h>
 
    int main()
    {
+       const auto robot = mujoco_stage::robots::GenericManipulatorRobot::description();
+
        mujoco_stage::Simulator sim;
-       sim.load_model("robot.xml");
-       sim.run(500, [] {});
+       sim.load_model(robot.model);  // or your own file: sim.load_model("robot.xml")
+       sim.run(500, [] {});          // your control loop, at 500 Hz
    }
 
-``robot.xml`` is your model, in the format of MuJoCo. ``run()`` calls your function, which is still empty, at 500 Hz.
-
-Add these lines to the ``CMakeLists.txt`` of your project, with the name of your program instead of ``my_program``:
+And this is ``CMakeLists.txt``:
 
 .. code-block:: cmake
 
+   cmake_minimum_required(VERSION 3.22)
+   project(my_program CXX)
+
    find_package(mujoco_stage REQUIRED)
-   target_link_libraries(my_program PRIVATE mujoco_stage::mujoco_stage)
-   # for the robots of the library, such as the arm below
+   add_executable(my_program main.cpp)
    target_link_libraries(my_program PRIVATE mujoco_stage::generic_robots)
+
+Then build it, and run it:
+
+.. code-block:: shell
+
+   cmake -B build
+   cmake --build build
+   ./build/my_program
+
+It opens a window with a robot arm and a GUI to inspect it, and simulates it in real time until you close the window. The arm is in the
+library, so you do not need any model. ``run()`` calls your function, which is still empty, at 500 Hz.
 
 Move a robot arm
 ----------------
 
-You do not need a file to start: the library has some robots. The function is now the control loop, which moves the joints around
-their initial positions:
+The function is now the control loop, which moves the joints around their initial positions:
 
 .. literalinclude:: ../examples/basics/robot_arm.cpp
    :language: cpp
