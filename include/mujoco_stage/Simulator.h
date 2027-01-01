@@ -191,6 +191,8 @@ public:
      *   of robots. They are only drawn: they are not saved in the model, and nothing collides with that floor.
      * - WORLD_AXES: the X axis (red) and the Y axis (green) of the world, which cross at its origin, as in Blender. They are only
      *   drawn too.
+     * - MOVE_GUIDE: while something is dragged with Move in the GUI, a vertical dashed line from it to the first surface below, with a circle
+     *   there and the distance from its lowest point.
      */
     enum class VIEW_OPTION
     {
@@ -221,7 +223,8 @@ public:
         PREVIEW_ENVIRONMENT,
         WORLD_AXES,
         SENSORS,
-        JOINT_AXES
+        JOINT_AXES,
+        MOVE_GUIDE
     };
 
     /**

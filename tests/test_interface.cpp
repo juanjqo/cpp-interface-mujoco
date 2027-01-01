@@ -31,6 +31,7 @@ ffmpeg (it is skipped without it).
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
 #include "Assistant.h"  // internal: when the assistant of the GUI speaks
 #include "Cursors.h"  // internal: those that move and rotate the camera
+#include "MoveGuide.h"  // internal: the line to the floor of what is moved in the GUI
 #include "WorldAxes.h"  // internal: the lines of the axes of the world
 #include "ViewDrag.h"  // internal: how the mouse moves it
 #include "LibraryFolder.h"  // internal: the models of a folder
@@ -8010,7 +8011,7 @@ static void gui_api()
     CHECK(!mi.is_editor_enabled() && mi.is_gui_enabled());
     // It shows the preview environment and the axes of the world, unless the program chooses
     using OPTION = Simulator::VIEW_OPTION;
-    for (const OPTION option : {OPTION::PREVIEW_ENVIRONMENT, OPTION::WORLD_AXES, OPTION::CAMERAS, OPTION::LIGHTS})
+    for (const OPTION option : {OPTION::PREVIEW_ENVIRONMENT, OPTION::WORLD_AXES, OPTION::CAMERAS, OPTION::LIGHTS, OPTION::MOVE_GUIDE})
     {
         mi.set_editor_enabled(false);
         CHECK(!mi.get_view_option(option));
@@ -13442,7 +13443,7 @@ static void view_options()
     CHECK(!mi.get_view_option(OPTION::FOG));
     mi.set_view_option(OPTION::FOG, true);  // before load_model(), and kept
     mi.set_view_option(OPTION::SKYBOX, false);
-    for (const OPTION option : {OPTION::WORLD_AXES, OPTION::CAMERAS, OPTION::LIGHTS, OPTION::JOINT_AXES})
+    for (const OPTION option : {OPTION::WORLD_AXES, OPTION::CAMERAS, OPTION::LIGHTS, OPTION::JOINT_AXES, OPTION::MOVE_GUIDE})
     {
         CHECK(!mi.get_view_option(option));
         mi.set_view_option(option, true);
@@ -13453,10 +13454,10 @@ static void view_options()
     CHECK(mi.get_view_option(OPTION::FOG));
     CHECK(!mi.get_view_option(OPTION::SKYBOX));
     CHECK(mi.get_view_option(OPTION::WORLD_AXES) && mi.get_view_option(OPTION::CAMERAS) && mi.get_view_option(OPTION::LIGHTS));
-    CHECK(mi.get_view_option(OPTION::JOINT_AXES) && !mi.get_view_option(OPTION::JOINTS));
+    CHECK(mi.get_view_option(OPTION::JOINT_AXES) && !mi.get_view_option(OPTION::JOINTS) && mi.get_view_option(OPTION::MOVE_GUIDE));
 
     // Each one changes only itself
-    const int count = static_cast<int>(OPTION::JOINT_AXES) + 1;
+    const int count = static_cast<int>(OPTION::MOVE_GUIDE) + 1;
     auto all = [&]() {
         std::vector<bool> values;
         for (int i = 0; i < count; i++)
@@ -16371,6 +16372,135 @@ static void place_dropped_objects()
     CHECK(std::abs(ray[0] - 1) < 1e-6 && std::abs(start[1] + 0.2) < 1e-6 && std::abs(start[2] - 1.9) < 1e-6);
 }
 
+// The line from what is moved in the GUI to what is below it
+static void shape_of_move_guide()
+{
+    const std::string xml = R"(<mujoco>
+      <asset><mesh name='tetra' vertex='0 0 -0.3  0.2 0 0  -0.2 0.2 0  -0.2 -0.2 0'/></asset>
+      <worldbody>
+        @FLOOR@
+        <geom type='box' size='5 5 0.1' pos='0 0 3' contype='0' conaffinity='0'/>
+        <body name='table' pos='0 0 0.7'>
+          <geom type='box' size='0.5 0.5 0.05'/>
+          <body name='vase' pos='0.2 0 0.05'><geom name='vase' type='cylinder' size='0.05 0.1' pos='0 0 0.1'/></body>
+        </body>
+        <body name='ball' pos='0 0 2'><freejoint/><geom size='0.1'/>
+          <geom type='box' size='0.01 0.01 0.5' contype='0' conaffinity='0'/>
+          <body name='carried' pos='0.3 0 0'><geom type='capsule' size='0.05 0.2'/></body></body>
+        <body name='cup' pos='0 0 0.75'><freejoint/><geom type='cylinder' size='0.04 0.05' pos='0 0 0.05'/></body>
+        <body name='drawn' pos='2 0 1'><geom type='box' size='0.1 0.1 0.2' euler='90 0 0' contype='0' conaffinity='0'/></body>
+        <body name='mesh' pos='3 0 1'><freejoint/><geom type='mesh' mesh='tetra'/></body>
+        <body name='ramp' pos='5 0 1' euler='0 30 0'><geom type='box' size='0.5 0.5 0.1'/></body>
+        <site name='high' pos='0.1 0.1 1.5'/>
+        <site name='over_ramp' pos='5 0 2'/>
+        <camera name='camera' pos='2 2 2'/>
+        <light name='light' pos='-2 2 1.5'/>
+      </worldbody></mujoco>)";
+    using ModelPtr = std::unique_ptr<mjModel, decltype(&mj_deleteModel)>;
+    using DataPtr = std::unique_ptr<mjData, decltype(&mj_deleteData)>;
+    auto shown = [](const int&) { return false; };
+    for (const std::string floor : {"<geom name='floor' type='plane' size='0 0 1'/>", ""})
+    {
+        std::string text = xml;
+        text.replace(text.find("@FLOOR@"), 7, floor);
+        char error[500] = "";
+        mjSpec* spec = mj_parseXMLString(text.c_str(), nullptr, error, sizeof(error));
+        const ModelPtr model(spec ? mj_compile(spec, nullptr) : nullptr, mj_deleteModel);
+        mj_deleteSpec(spec);
+        CHECK(model != nullptr);
+        if (!model)
+            return;
+        mjModel* const m = model.get();
+        const DataPtr data(mj_makeData(m), mj_deleteData);
+        mjData* const d = data.get();
+        mj_forward(m, d);
+        MoveGuide guide;
+        auto find = [&](const mjtObj& type, const char* name) {
+            return find_move_guide(m, d, {type, mj_name2id(m, type, name)}, 0, shown, guide);
+        };
+        auto is = [&guide](const double& ground, const double& height) {
+            return std::abs(guide.ground[2] - ground) < 1e-6 && std::abs(guide.height - height) < 1e-6;
+        };
+        auto put = [&](const char* name, const double& x, const double& z) {
+            mjtNum* qpos = d->qpos + m->jnt_qposadr[m->body_jntadr[mj_name2id(m, mjOBJ_BODY, name)]];
+            qpos[0] = x;
+            qpos[2] = z;
+            mj_forward(m, d);
+        };
+        CHECK(!find_move_guide(m, d, MovedElement(), 0, shown, guide));
+        CHECK(!find_move_guide(m, d, {mjOBJ_BODY, static_cast<int>(m->nbody)}, 0, shown, guide));
+
+        // The cup rests on the table, and the origin is at its base: also if it is a bit inside, as the contacts leave it
+        for (const double& z : {0.75, 0.75 - 1e-5, 0.74})
+        {
+            put("cup", 0, z);
+            CHECK(find(mjOBJ_BODY, "cup") && is(0.75, z - 0.75));
+        }
+        put("cup", 1, 0.5);  // beside the table
+        CHECK(find(mjOBJ_BODY, "cup") && is(0, 0.5) && guide.point[0] == 1 && guide.ground[0] == 1);
+        put("cup", 1, -0.5);  // under the floor, also if it is only drawn
+        CHECK(find(mjOBJ_BODY, "cup") && is(0, -0.5) && guide.normal[2] == 1);
+        // With what it carries, and without what does not collide
+        CHECK(find(mjOBJ_BODY, "ball") && is(0.75, 2 - 0.25 - 0.75));
+        CHECK(find(mjOBJ_BODY, "drawn") && is(0, 0.9));
+        CHECK(find(mjOBJ_BODY, "mesh") && std::abs(guide.ground[2]) < 1e-6 && std::abs(guide.height - 0.7) < 1e-6);
+        // An object is over the one that carries it, and the table, over the floor
+        CHECK(find(mjOBJ_BODY, "vase") && is(0.75, 0));
+        CHECK(find(mjOBJ_BODY, "table") && is(0, 0.65));
+        // What has no size
+        CHECK(find(mjOBJ_SITE, "high") && is(0.75, 0.75) && guide.point[0] == 0.1);
+        CHECK(find(mjOBJ_CAMERA, "camera") && is(0, 2) && guide.point[1] == 2);
+        CHECK(find(mjOBJ_LIGHT, "light") && is(0, 1.5));
+        CHECK(find(mjOBJ_SITE, "over_ramp") && std::abs(guide.ground[2] - (1 + 0.1/std::cos(mjPI/6))) < 1e-6
+              && std::abs(guide.normal[0] - 0.5) < 1e-6);
+        // A geometry and a joint, before they are released
+        CHECK(find_move_guide(m, d, {mjOBJ_GEOM, mj_name2id(m, mjOBJ_GEOM, "vase"), {0.2, 0, 1.05}, {0, 0, 0.2}}, 0, shown, guide) && is(0.75, 0.2));
+        CHECK(find_move_guide(m, d, {mjOBJ_JOINT, 0, {3, 3, 0.4}}, 0, shown, guide) && is(0, 0.4));
+        // The table is hidden, and the floor that is only drawn is lower
+        const int table = mj_name2id(m, mjOBJ_BODY, "table");
+        CHECK(find_move_guide(m, d, {mjOBJ_SITE, mj_name2id(m, mjOBJ_SITE, "high")}, -1, [&](const int& body) { return body == table; }, guide));
+        CHECK(floor.empty() ? is(-1, 2.5) : is(0, 1.5));
+    }
+
+    // The dashes go from the surface to the origin, and they are as large in the view near and far
+    MoveGuide guide = {{1, 2, 1.5}, {1, 2, 0.5}, {0, 0, 1}, 1};
+    auto length = [](const WireStrip& strip) { return std::abs(strip.back()[2] - strip.front()[2]); };
+    double near_dash = 0;
+    for (const double& distance : {2.0, 20.0})
+    {
+        mjvGLCamera eye{};
+        eye.pos[0] = static_cast<float>(1 - distance);
+        eye.pos[1] = 2;
+        eye.forward[0] = 1;
+        eye.up[2] = 1;
+        eye.frustum_bottom = -0.05f;
+        eye.frustum_top = 0.05f;
+        eye.frustum_near = 0.1f;
+        eye.frustum_far = 100;
+        std::vector<WireStrip> strips = move_guide_wires(guide, eye);
+        CHECK(strips.size() > 2);
+        const WireStrip circle = strips.back();
+        strips.pop_back();
+        CHECK(strips.front().front()[2] == 0.5 && strips.back().back()[2] <= 1.5 + 1e-9);
+        CHECK(1.5 - strips.back().back()[2] <= length(strips.front()) + 1e-9);
+        for (std::size_t i = 1; i < strips.size(); i++)
+            CHECK(std::abs(strips[i].front()[2] - strips[i - 1].back()[2] - length(strips.front())) < 1e-9);
+        for (const auto& p : circle)
+            CHECK(p[2] > 0.5 && p[2] < 0.5 + 0.1*distance);
+        if (near_dash > 0)
+            CHECK(std::abs(length(strips.front()) - 10*near_dash) < 1e-6);
+        near_dash = length(strips.front());
+        eye.forward[0] = -1;  // behind the view
+        CHECK(move_guide_wires(guide, eye).empty());
+        eye.forward[0] = 1;
+        guide.point[2] = -0.5;  // it goes up to the surface
+        CHECK(move_guide_wires(guide, eye).front().back()[2] < 0.5);
+        guide.point[2] = 1e5;
+        CHECK(move_guide_wires(guide, eye).size() < 300);
+        guide.point[2] = 1.5;
+    }
+}
+
 static void recording_from_several_threads()
 {
     // The program plots, draws, writes messages and commands from its threads
@@ -17975,6 +18105,7 @@ int main(int argc, char** argv)
         {"fit_distance_to_points", fit_distance_to_points},
         {"library_robots_in_window", library_robots_in_window},
         {"place_dropped_objects", place_dropped_objects},
+        {"shape_of_move_guide", shape_of_move_guide},
         {"trails_of_a_replay", trails_of_a_replay},
         {"recording_from_several_threads", recording_from_several_threads},
         {"replay_in_window", replay_in_window},

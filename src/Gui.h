@@ -32,6 +32,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "LayerEdit.h"
 #include "LibraryFolder.h"
 #include "Messages.h"
+#include "MoveGuide.h"
 #include "RobotLibrary.h"
 #include "SelectionBox.h"
 #include "Signals.h"
@@ -242,6 +243,8 @@ public:
         bool lights_view;
         bool sensors_view;
         bool joints_view;
+        bool move_guide_view;
+        const std::optional<MoveGuide>& move_guide;  // of moved_element()
         bool large_tools;  // the buttons of the three bars of the 3D view
         Replay replay;
         bool filament;  // the images are rendered with Filament (set_image_renderer())
@@ -654,6 +657,8 @@ public:
     const PerturbInput& perturb_input() const { return perturb_; }
     // The pose given to a body with the gizmo or the Pose fields of the Properties panel
     const GizmoInput& gizmo_input() const { return gizmo_; }
+    // What is being dragged with the handles of Move, in the last frame
+    const MovedElement& moved_element() const { return moved_element_; }
     const JointInput& joint_input() const { return joint_; }
     // The pose (in the frame of its body) and the shape given to a site, a camera or a light in the last frame, with the gizmo
     // or in the Properties panel
@@ -836,6 +841,8 @@ private:
     mjtNum joint_quat_[4] = {1, 0, 0, 0};  // the axes of that gizmo, in the world: z is that of the joint
     bool gizmo_hovered_ = false;   // the gizmos or the toolbar take the mouse
     GizmoInput gizmo_;
+    MovedElement moved_element_;
+    void _move_guide_label(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
 
     // The Pose fields of the Properties panel: the values shown for transform_body_, kept while
     // they are edited. The Euler angles are only computed again when the orientation of the body

@@ -61,8 +61,8 @@ or to compare their sizes. A model can start with it, also in the `simulate` pro
 `<visual><global orthographic="true"/></visual>`. The cameras of the model keep their own projection. In an environment with
 walls, such as the laboratory, what is behind the point of view is not drawn, as in perspective.
 
-The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`), `PREVIEW_ENVIRONMENT`, `WORLD_AXES`, `CAMERAS`, `LIGHTS`, `SENSORS` and
-`JOINT_AXES` are kept when another model is loaded. The others start again with each model.
+The effects of the rendering (`SHADOWS`, `REFLECTIONS`, `SKYBOX`, `HAZE`, `FOG`), `PREVIEW_ENVIRONMENT`, `WORLD_AXES`, `CAMERAS`, `LIGHTS`, `SENSORS`,
+`JOINT_AXES` and `MOVE_GUIDE` are kept when another model is loaded. The others start again with each model.
 
 ### Lights
 
@@ -151,6 +151,22 @@ sim.set_view_option(VIEW_OPTION::WORLD_AXES, true);   // also before load_model(
 They are at z = 0, they have the same width near and far, and they vanish towards the horizon. They are only drawn, in the window and in its
 screenshots and videos: they are not in the model, in the file that `save_model()` writes or in the images of the cameras of the model, and
 they cannot be selected. In the GUI, use **Visualization > World axes**.
+
+### The move guide
+
+In perspective, it is easy to lose where an object is while it is moved. With `MOVE_GUIDE`, while something is dragged with Move in the GUI, a
+vertical dashed line goes from it to the first surface below, with a circle there and the distance:
+
+```cpp
+sim.set_view_option(VIEW_OPTION::MOVE_GUIDE, true);   // also before load_model(). On by default in the editor.
+```
+
+- It is drawn for all that Move moves: bodies, sites, cameras, lights, and the joints and geometries of a robot that is being made.
+- The distance is from the lowest point of the body, with what it carries, to the surface below its origin. It is 0 when it rests there, and
+  negative when it is lower. Only the geometries that collide count, unless the body has none. What has no size is measured from its origin.
+- With nothing below, the line goes to the floor of the preview, or to z = 0, also upwards if the object is under the floor.
+
+In the GUI, use **Visualization > Move guide**.
 
 ### Models without a light or a floor
 

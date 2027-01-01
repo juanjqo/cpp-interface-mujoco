@@ -137,6 +137,13 @@ simulation runs (free bodies are released with zero velocity). Fixed bodies, sit
 0): then they start where they were placed. The **navigation gizmo**, in the top-right corner, shows the
 axes of the world (X, Y, Z), as in Blender: click an axis to look along it, or drag the gizmo to turn the camera.
 
+While something is moved in the editor, a dashed line goes from it to the first surface below, with a circle there, to see where it is:
+
+![A mug is moved over a table: a vertical dashed line ends in a circle on the table, with the distance](images/move_guide.jpg)
+
+The number is the distance from the lowest point of the object to that surface: 0 if it rests on it, and negative if it is lower. Only what
+collides counts. See the [move guide](visualization.md#the-move-guide), also to have it in your own programs.
+
 With **Scale** (S, as in Blender), the gizmo makes the selected object or site larger or smaller: drag a handle to change it along one of its own
 axes, or the one in the center to change all of them. The axes that its shape needs to keep equal change together, e.g., those of the radius of a cylinder.
 The origin of the object stays where it is, and its density too, so the mass changes as its volume. The yellow box shows the new size of an object with meshes until
@@ -644,7 +651,7 @@ sim.show_assistant_message("The robot reached the target", Simulator::MESSAGE::I
 
 ![Cappy celebrates, with its arms up and confetti, that the robot reached the target, and sleeps](images/assistant_poses.jpg)
 
-![Cappy dressed as Gauss, as Mozart, and as Beethoven, with a musical note](images/assistant_composers.jpg)
+![Cappy dressed as Gauss, as Mozart, and as Beethoven, with his red cravat and a musical note](images/assistant_composers.jpg)
 
 Among the [examples](examples.md), `solar_system`, `sun_earth_moon`, `tennis_racket`, `free_flying_robot` and `gui` use it.
 

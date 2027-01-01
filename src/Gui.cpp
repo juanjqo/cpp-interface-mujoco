@@ -2278,6 +2278,7 @@ bool MujocoGui::_is_scaled(const mjModel* m, const int& body, mjtNum mat[9]) con
 void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
 {
     gizmo_hovered_ = false;
+    moved_element_ = MovedElement();
     const mjModel* m = frame.m;
     const ImVec2 origin(view_rect[0], view_rect[1]);
     const ImVec2 size(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
@@ -2341,6 +2342,8 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
             matrix_to_pose(matrix, gizmo_.pos, gizmo_.quat);
         }
         dragging = ImGuizmo::IsUsing();
+        if (dragging && tool_ == Tool::MOVE)
+            moved_element_ = {mjOBJ_BODY, b};
         gizmo_hovered_ = ImGuizmo::IsOver() || dragging;
         ImGuizmo::PopID();
     }
@@ -2377,6 +2380,8 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
             site_.type = static_cast<mjtObj>(object_.type);
             site_.id = i;
         }
+        if (ImGuizmo::IsUsing() && tool_ == Tool::MOVE)
+            moved_element_ = {object_.type, i};
         gizmo_hovered_ = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
         ImGuizmo::PopID();
     }
@@ -2387,6 +2392,7 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
     else
         scaling_ = false;
     _selection_mark(frame, view_rect, view, projection);
+    _move_guide_label(frame, view_rect, view, projection);
     if (dragging)
         gizmo_body_ = b;
     else if (gizmo_dragging_)
@@ -2559,6 +2565,12 @@ void MujocoGui::_joint_gizmo(const Frame& frame, const float view[16], const flo
         draft_.changed = true;
     }
     joint_dragging_ = ImGuizmo::IsUsing();
+    if (joint_dragging_ && is_move)
+    {
+        moved_element_ = {mjOBJ_JOINT, j};
+        mju_rotVecQuat(pos, edit.pos, frame_quat);
+        mju_add3(moved_element_.pos, pos, frame_pos);
+    }
     gizmo_hovered_ = gizmo_hovered_ || ImGuizmo::IsOver() || joint_dragging_;
     ImGuizmo::PopID();
 }
@@ -2641,6 +2653,16 @@ void MujocoGui::_geometry_gizmo(const Frame& frame, const float view[16], const 
         draft_.changed = true;
     }
     geometry_dragging_ = ImGuizmo::IsUsing();
+    if (geometry_dragging_ && tool_ == Tool::MOVE)
+    {
+        SceneEdit now;
+        read_geometry(m, g, now);
+        mjtNum in_body[3];
+        mju_sub3(in_body, edit.pos, now.pos);
+        moved_element_ = {mjOBJ_GEOM, g};
+        mju_rotVecQuat(moved_element_.shift, in_body, body_quat);
+        mju_mulPose(moved_element_.pos, quat, body_pos, body_quat, edit.pos, edit.quat);
+    }
     gizmo_hovered_ = gizmo_hovered_ || ImGuizmo::IsOver() || geometry_dragging_;
     ImGuizmo::PopID();
 }
@@ -7967,6 +7989,13 @@ bool project_point(const mjtNum p[3], const float view[16], const float projecti
     point = origin + ImVec2(0.5f + 0.5f * clip[0] / depth, 0.5f - 0.5f * clip[1] / depth) * size;
     return true;
 }
+
+std::string distance_label(const double& distance)
+{
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.3f m", std::abs(distance) < 0.0005 ? 0 : distance);
+    return text;
+}
 }  // namespace
 
 /**
@@ -8493,6 +8522,31 @@ void MujocoGui::_scale_gizmo(const Frame& frame, const float view_rect[4], const
 }
 
 /**
+ * @brief _move_guide_label writes the height of what is being moved, beside the circle of its guide (see VIEW_OPTION::MOVE_GUIDE), which is a
+ *        part of the scene.
+ */
+void MujocoGui::_move_guide_label(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16])
+{
+    if (!frame.move_guide)
+        return;
+    const ImVec2 origin(view_rect[0], view_rect[1]), size(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
+    ImVec2 ground;
+    float depth = 0;
+    if (!project_point(frame.move_guide->ground, view, projection, origin, size, ground, depth))
+        return;
+    const std::string text = distance_label(frame.move_guide->height);
+    const ImVec2 padding = ImVec2(4, 2) * content_scale_, text_size = ImGui::CalcTextSize(text.c_str());
+    // The circle can be out of the view: the distance is then at its edge
+    const ImVec2 low = origin + padding * 2, high = origin + size - text_size - padding * 2;
+    ImVec2 corner = ground + ImVec2(20, 8) * content_scale_;
+    corner.x = std::max(low.x, std::min(high.x, corner.x));
+    corner.y = std::max(low.y, std::min(high.y, corner.y));
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(corner - padding, corner + text_size + padding, ImGui::GetColorU32(color(BACKGROUND, 0.75f)), 3 * content_scale_);
+    draw->AddText(corner, ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+}
+
+/**
  * @brief _selection_mark draws the origin of the selected object over the 3D view: an orange point in a white ring, with a circle of red and
  *        white dashes between them if the physics moves it.
  */
@@ -8880,16 +8934,6 @@ void MujocoGui::_effects_section(const char* title, const std::vector<Effect>& e
     }
     ImGui::PopID();
 }
-
-namespace
-{
-std::string distance_label(const double& distance)
-{
-    char text[32];
-    std::snprintf(text, sizeof(text), "%.3f m", std::abs(distance) < 0.0005 ? 0 : distance);
-    return text;
-}
-}  // namespace
 
 void MujocoGui::_select_measurement(const std::string& name)
 {
@@ -9643,6 +9687,9 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         checkbox("Joint axes", frame.joints_view, VIEW_OPTION::JOINT_AXES);
         ImGui::SetItemTooltip("The joints of the model, with an arrow towards where their positions grow, also through the bodies. The selected one is "
                               "always drawn.\nThose of MuJoCo, below, are cylinders, that the bodies hide.");
+        checkbox("Move guide", frame.move_guide_view, VIEW_OPTION::MOVE_GUIDE);
+        ImGui::SetItemTooltip("While something is dragged with Move: a dashed line to the first surface below, with a circle there,\n"
+                              "and the distance from its lowest point, which is 0 when it rests on the surface.");
         bool site_axes = opt.frame == mjFRAME_SITE;
         if (ImGui::Checkbox("Site axes", &site_axes))
             _call([site_axes](Simulator& sim) { sim.set_site_frame_view(site_axes); });

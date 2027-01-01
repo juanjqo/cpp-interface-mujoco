@@ -944,7 +944,7 @@ public:
         bool shown = false, chosen = false;
         operator bool() const { return shown; }
     };
-    EditorOption preview_view_, world_axes_, cameras_view_, lights_view_, sensors_view_;
+    EditorOption preview_view_, world_axes_, cameras_view_, lights_view_, sensors_view_, move_guide_view_;
     EditorOption joints_view_;  // not in an editor either: a robot would be covered by them
     bool large_tools_ = false;  // see set_large_tools_enabled()
     EditorOption* _editor_option(const VIEW_OPTION& option)
@@ -957,6 +957,7 @@ public:
         case VIEW_OPTION::LIGHTS:              return &lights_view_;
         case VIEW_OPTION::SENSORS:             return &sensors_view_;
         case VIEW_OPTION::JOINT_AXES:          return &joints_view_;
+        case VIEW_OPTION::MOVE_GUIDE:          return &move_guide_view_;
         default:                               return nullptr;
         }
     }
@@ -3047,6 +3048,27 @@ public:
         return lines;
     }
 
+    /**
+     * @brief _get_move_guide_lines returns the lines of VIEW_OPTION::MOVE_GUIDE, for the camera of scn_: light ones over a dark border, to be seen on
+     *        any floor. The caller must hold viewer_mutex_.
+     */
+    std::vector<Polyline> _get_move_guide_lines(const MoveGuide& guide) const
+    {
+        std::vector<Polyline> lines;
+        const std::vector<WireStrip> strips = move_guide_wires(guide, mjv_averageCamera(scn_.camera, scn_.camera + 1));
+        for (const bool border : {true, false})
+            for (const WireStrip& strip : strips)
+            {
+                Polyline& line = lines.emplace_back();
+                line.rgba = border ? std::array<float, 4>{0.05f, 0.05f, 0.05f, 0.6f} : std::array<float, 4>{0.96f, 0.96f, 0.96f, 1};
+                line.line_width = (border ? 4.0f : 2.0f)*pixel_scale_;
+                line.through = 0.35f;
+                for (const auto& p : strip)
+                    line.points.insert(line.points.end(), {static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2])});
+            }
+        return lines;
+    }
+
     // With which MuJoCo draws the scene: it writes the names of the cameras and lights, and draws their frames, only with its own drawings of them
     mjvOption _with_objects(mjvOption options) const
     {
@@ -3311,6 +3333,7 @@ public:
                 hidden_carried[type] = _hidden_carried(type);
             const std::vector<char>& hidden_sites = hidden_carried[mjOBJ_SITE];
             std::vector<Polyline> object_lines;
+            std::optional<MoveGuide> move_guide;  // of what is dragged in the GUI
             const mjModel* seen = m_;
             {
                 std::lock_guard<std::mutex> physics_lock(physics_mutex_);
@@ -3342,6 +3365,10 @@ public:
                     any_hidden = any_hidden || !ids.empty();
                 }
                 object_lines = _get_object_wires(hidden_carried, hidden);
+                if (MoveGuide guide; gui && move_guide_view_
+                                     && find_move_guide(m_, d_, gui->moved_element(), preview_.floor_height(),
+                                                        [&hidden](const int& body) { return is_hidden(hidden, body); }, guide))
+                    move_guide = guide;
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
                 // Its scene is also that of the cameras, which see the hidden bodies: it takes the frames, joints, etc. of this one
                 std::vector<mjvGeom> decorations;
@@ -3392,6 +3419,9 @@ public:
                 std::vector<Polyline> axes = _get_world_axes();  // below the trajectories
                 axes.insert(axes.end(), std::make_move_iterator(object_lines.begin()), std::make_move_iterator(object_lines.end()));
                 polylines.insert(polylines.begin(), std::make_move_iterator(axes.begin()), std::make_move_iterator(axes.end()));
+                if (move_guide)
+                    for (Polyline& line : _get_move_guide_lines(*move_guide))
+                        polylines.push_back(std::move(line));
             }
             for (const auto& [name, frame] : frames)
                 _draw_reference_frame(name, frame);
@@ -3475,7 +3505,7 @@ public:
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
-                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, large_tools_,
+                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, move_guide_view_, move_guide, large_tools_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT, camera_renderers_,
                                              thumbnails_.get()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
@@ -10895,17 +10925,17 @@ Simulator::VIEW_MODE Simulator::get_view_mode() const
  * @endcode
  *
  * It only changes the drawing. The effects of the rendering (SHADOWS, REFLECTIONS, SKYBOX, HAZE and FOG),
- * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS, SENSORS and JOINT_AXES can be set before load_model(), and are kept when another model is
- * loaded. The others start again with each model. All of them are kept when the scene is edited.
+ * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS, SENSORS, JOINT_AXES and MOVE_GUIDE can be set before load_model(), and are kept when another
+ * model is loaded. The others start again with each model. All of them are kept when the scene is edited.
  *
- * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS and SENSORS are off by default, except in an editor (see set_editor_enabled()), and JOINT_AXES is always off. The floor of the first one
+ * PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS, SENSORS and MOVE_GUIDE are off by default, except in an editor (see set_editor_enabled()), and JOINT_AXES is always off. The floor of the first one
  * is at z = 0, or at the lowest point of the model if a good part of it is below. They are in the screenshots and videos of the
  * window, and not in the images of the cameras of the model.
  *
  * SENSORS also hides the sites of the sensors when it is turned off. By default, a program draws those sites, and not the sensors.
  *
  * @throws std::runtime_error If no model is loaded (except the effects of the rendering, PREVIEW_ENVIRONMENT, WORLD_AXES, CAMERAS, LIGHTS,
- *         SENSORS and JOINT_AXES)
+ *         SENSORS, JOINT_AXES and MOVE_GUIDE)
  */
 void Simulator::set_view_option(const VIEW_OPTION& option, const bool& flag)
 {
@@ -16000,6 +16030,7 @@ bool Simulator::is_gui_enabled() const
  * changes that are not saved.
  * A model without a light or a floor is shown with some that are only drawn (see VIEW_OPTION::PREVIEW_ENVIRONMENT), and the axes of
  * the world, the cameras, the lights and the sensors of the model are drawn too (see VIEW_OPTION::WORLD_AXES, CAMERAS, LIGHTS and SENSORS).
+ * While something is moved, a line shows what is below it (see VIEW_OPTION::MOVE_GUIDE).
  *
  * Enable it only in programs that do not depend on what the model has: the user can change it, or open another one, in
  * should_close_window(). A program that controls a robot can save its scene with File > Save, or with save_model(),
@@ -16014,7 +16045,7 @@ void Simulator::set_editor_enabled(const bool& flag)
     impl_->editor_enabled_ = flag;
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     for (Impl::EditorOption* option : {&impl_->preview_view_, &impl_->world_axes_, &impl_->cameras_view_, &impl_->lights_view_,
-                                       &impl_->sensors_view_})
+                                       &impl_->sensors_view_, &impl_->move_guide_view_})
         if (!option->chosen)
             option->shown = flag;
     if (!impl_->frames_chosen_)
