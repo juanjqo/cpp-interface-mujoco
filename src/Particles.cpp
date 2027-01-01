@@ -2235,6 +2235,11 @@ void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleS
     glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_POLYGON_BIT | GL_LIGHTING_BIT
                  | GL_TEXTURE_BIT);
     glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+#ifdef __APPLE__
+    // The GUI leaves its buffer of indices bound, since this context does not have the vertex array objects that hold it in the other
+    // systems. The indices of glDrawElements() would be read from it, and not from the memory
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+#endif
     if (!texture_)
         texture_ = make_texture();
     glDisable(GL_LIGHTING);
