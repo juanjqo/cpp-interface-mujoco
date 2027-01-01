@@ -5646,7 +5646,19 @@ public:
             }
             const DQ pose = pose_from_mujoco(entry.redo.pos, entry.redo.quat);
             const Vector3d size(edit.size[0], edit.size[1], edit.size[2]);
+            // A joint fixes first a free body to the world, where it is now. It is undone with the scene before it
+            bool is_fixed = false;
+            if (edit.type == mjOBJ_JOINT)
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                const int body = mj_name2id(m_, mjOBJ_BODY, edit.parent.c_str());
+                is_fixed = body > 0 && m_->body_jntnum[body] > 0 && m_->jnt_type[m_->body_jntadr[body]] == mjJNT_FREE;
+                if (is_fixed)
+                    entry.state = _named_state(m_, d_);
+            }
             _edit_scene([&](SceneBuilder& scene) {
+                if (is_fixed)
+                    scene.set_body(edit.parent, SceneBuilder::BODY::FIXED);
                 if (edit.type == mjOBJ_CAMERA)
                     scene.add_camera(name, pose, edit.parent, edit.fovy, edit.resolution[0], edit.resolution[1]);
                 else if (edit.type == mjOBJ_JOINT)
@@ -5680,7 +5692,7 @@ public:
                     scene.add_box(name, pose, size, SceneBuilder::BODY::FREE, rgba, 1.0);
                     scene.set_shape(name, _site_shape(edit.shape), size);
                 }
-            });
+            }, is_fixed ? &previous : nullptr);
             if (is_mesh)
                 show_up_to(reach);
             break;
@@ -10707,6 +10719,9 @@ void Simulator::stop_simulation()
  * }
  * sim.stop_simulation();
  * @endcode
+ *
+ * The window also responds to the mouse and the keyboard once per cycle: for what is done only now and then, e.g., once per second, count the
+ * cycles instead of giving a low frequency.
  *
  * It returns when the window is closed, or when the function calls stop_simulation(), which ends the loop after that cycle. In HEADLESS mode, there
  * is no window to close, so this is the only way to end it, besides an exception. The pause of the GUI does not end it: the function is still called.

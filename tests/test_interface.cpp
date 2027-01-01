@@ -6422,6 +6422,64 @@ static void add_four_bar(SceneBuilder& scene, const DQ& x_base)
     scene.add_connection("loop", "coupler_end", "rocker_end");
 }
 
+// What is saved is also for other programs of MuJoCo, e.g., its simulate: they have the same joints, and these move in the same way
+static void saved_files_in_mujoco()
+{
+    using JOINT = SceneBuilder::JOINT;
+    const TestDirectory folder("mujoco_stage_test_saved_files_in_mujoco");
+    auto check_same = [&](Simulator& mi, const std::string& file) {
+        char error[1000] = "";
+        const std::unique_ptr<mjModel, void (*)(mjModel*)> m(mj_loadXML(file.c_str(), nullptr, error, sizeof(error)), mj_deleteModel);
+        if (!m)
+            throw std::runtime_error(error);
+        CHECK(std::string(error).empty());  // nor warnings
+        const std::unique_ptr<mjData, void (*)(mjData*)> d(mj_makeData(m.get()), mj_deleteData);
+        const int home = mj_name2id(m.get(), mjOBJ_KEY, "home");
+        CHECK(home >= 0);
+        mj_resetDataKeyframe(m.get(), d.get(), home);
+        mi.reset_simulation("home");
+        for (int i = 0; i < 500; i++)
+        {
+            mj_step(m.get(), d.get());
+            mi.trigger_next_simulation_step();
+        }
+        const auto joints = mi.get_joint_names(true);
+        CHECK(!joints.empty());
+        for (const std::string& joint : joints)
+        {
+            const int id = mj_name2id(m.get(), mjOBJ_JOINT, joint.c_str());
+            CHECK(id >= 0);
+            CHECK(std::abs(d->qpos[m->jnt_qposadr[id]] - mi.get_joint_positions({joint})(0)) < 1e-9);
+        }
+    };
+
+    // A complete scene: a robot, a robot made of objects, an asset with textures, and what only mujoco_stage knows (the layers)
+    SceneBuilder builder("scene");
+    builder.add_floor();
+    builder.add_robot(meshed_robot(), "a_", 1 + 0.5*E_*(2*i_));
+    builder.add_asset("chair", "chair", 1 + 0.5*E_*(3*j_));
+    add_four_bar(builder, 1 + 0.5*E_*(1*k_));
+    builder.add_box("plank", 1 + 0.5*E_*(-1*j_ + 1*k_), {0.02, 0.05, 0.2}, BODY::FREE);
+    Simulator mi(HEADLESS);
+    mi.load_model(builder.build());
+    mi.edit_scene([](SceneBuilder& scene) {
+        scene.set_body("plank", BODY::FIXED);
+        scene.add_joint("hinge", "plank", JOINT::HINGE, 0.2*k_ + 0.05*i_, j_);
+    });
+    mi.set_layer(Simulator::LAYER_ELEMENT::BODY, "chair", "furniture");
+    mi.set_layer_visible("furniture", false);
+    const std::string scene_file = (folder.path / "scene.xml").string(), robot_file = (folder.path / "robot.xml").string();
+    mi.save_model(scene_file);
+    mi.save_robot("base", robot_file);
+    check_same(mi, scene_file);
+
+    // Only the robot
+    Simulator robot(HEADLESS);
+    robot.load_model(robot_file);
+    CHECK(robot.get_joint_names(true).size() == 3);
+    check_same(robot, robot_file);
+}
+
 static void closed_chains()
 {
     using ELEMENT = SceneBuilder::ELEMENT;
@@ -6634,6 +6692,30 @@ static void edit_scene_joints()
     CHECK(mi.get_joint_names(true) == joints);
     CHECK_NEAR(pose_error(mi.get_site_pose("tip"), tip_of_the_arm_of_objects(0, 0)), 0.0);
     CHECK_NEAR(pose_error(mi.get_base_pose("crate"), x_crate), 0.0);
+
+    // A free object that falls is fixed where it is now, and then a joint moves it: what Add > Joint does in the GUI
+    {
+        Simulator falling(HEADLESS);
+        SceneBuilder scene("falling");
+        scene.add_box("plank", 1 + 0.5*E_*(2*k_), {0.02, 0.05, 0.2}, BODY::FREE, {1, 1, 1, 1}, 3.0);
+        falling.load_model(scene.build());
+        falling.set_base_twist("plank", DQ(0, 1, 2, 0.5) + E_*(0.3*i_));
+        for (int i = 0; i < 100; i++)
+            falling.trigger_next_simulation_step();
+        const DQ x_plank = falling.get_body_pose("plank");
+        falling.edit_scene([](SceneBuilder& s) {
+            s.set_body("plank", BODY::FIXED);
+            s.add_joint("hinge", "plank", JOINT::HINGE, 0.2*k_, j_);
+        });
+        CHECK(pose_error(falling.get_body_pose("plank"), x_plank) < 1e-9);
+        CHECK(std::abs(falling.get_mass_matrix({"hinge"})(0, 0) - 3.0*((0.02*0.02 + 0.2*0.2)/3 + 0.2*0.2)) < 1e-6);  // it keeps its mass
+        CHECK((falling.get_joint_names(true) == std::vector<std::string>{"hinge"}));
+        for (int i = 0; i < 200; i++)
+            falling.trigger_next_simulation_step();
+        CHECK(std::abs(falling.get_joint_positions({"hinge"})(0)) > 1e-3);
+        const DQ pin = 1 + 0.5*E_*(0.2*k_);
+        CHECK((translation(falling.get_body_pose("plank")*pin) - translation(x_plank*pin)).q.norm() < 1e-9);
+    }
 
     // The arm keeps its state when it is moved to another body, and the command of its motors
     const VectorXd q = vec({0.3, -0.4});
@@ -17924,6 +18006,7 @@ int main(int argc, char** argv)
         {"scene_builder_robot_with_meshes", scene_builder_robot_with_meshes},
         {"save_model", save_model},
         {"save_model_from_memory", save_model_from_memory},
+        {"saved_files_in_mujoco", saved_files_in_mujoco},
         {"failed_edits_keep_the_simulation", failed_edits_keep_the_simulation},
         {"scene_builder_robot_from_file", scene_builder_robot_from_file},
         {"scene_builder_robot_from_file_with_several", scene_builder_robot_from_file_with_several},

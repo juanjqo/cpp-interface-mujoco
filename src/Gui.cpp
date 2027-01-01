@@ -1082,19 +1082,23 @@ int actuated_joint(const mjModel* m, const int& b)
 
 /**
  * @brief joint_problem says why a joint cannot be added to a body, and what to do. It is empty if it can. The same for the next ones.
+ * @param is_fixed The body is free, and is fixed first (see MujocoGui::_is_fixed_by_joint()).
  */
-std::string joint_problem(const mjModel* m, const int& body)
+std::string joint_problem(const mjModel* m, const int& body, const bool& is_fixed)
 {
     if (body <= 0)
         return "The world does not move: select a body first";
     if (!mj_id2name(m, mjOBJ_BODY, body))
         return "The body has no name in the model";
-    if (has_free_joint(m, body))
-        return "This body is free: it is not joined to anything.\nDrop it on the body that carries it, in the Scene panel, or make it fixed";
+    if (has_free_joint(m, body) && !is_fixed)
+        return "This body is free: it is not joined to anything.\nDrop it on the body that carries it, in the Scene panel";
     if (m->body_mocapid[body] >= 0)
         return "This body is kinematic: make it fixed first";
     return "";
 }
+
+const char* const FIXED_BY_JOINT = ".\nThe body is free: it is first fixed to the world, where it is now.\n"
+                                   "To join it to another body, drop it on that one before, in the Scene panel";
 
 std::string actuator_problem(const mjModel* m, const int& joint)
 {
@@ -5754,7 +5758,8 @@ void MujocoGui::_add_joint_menu(const mjModel* m, const int& body)
 {
     using JOINT = SceneBuilder::JOINT;
     const char* name = mj_id2name(m, mjOBJ_BODY, body);
-    const std::string problem = joint_problem(m, body);
+    const bool is_fixed = _is_fixed_by_joint(m, body);
+    const std::string problem = joint_problem(m, body, is_fixed);
     const bool valid = problem.empty();
     if (body > 0)
         ImGui::TextDisabled("To move %s with respect to %s", body_label(m, body).c_str(), body_label(m, m->body_parentid[body]).c_str());
@@ -5776,7 +5781,7 @@ void MujocoGui::_add_joint_menu(const mjModel* m, const int& body)
             _request_edit(edit);
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", valid ? j.help : problem.c_str());
+            ImGui::SetTooltip("%s%s", valid ? j.help : problem.c_str(), is_fixed ? FIXED_BY_JOINT : "");
     }
 }
 
@@ -5959,6 +5964,15 @@ int MujocoGui::_body_to_add(const mjModel* m) const
 int MujocoGui::_joint_to_add(const mjModel* m) const
 {
     return object_.id >= 0 && object_.type == mjOBJ_JOINT ? object_.id : actuated_joint(m, _body_to_add(m));
+}
+
+/**
+ * @brief _is_fixed_by_joint says whether a body is free, as the new objects are, and can be fixed to the world to add a joint to it: one that
+ *        has its Type in the Properties panel.
+ */
+bool MujocoGui::_is_fixed_by_joint(const mjModel* m, const int& body) const
+{
+    return body > 0 && has_free_joint(m, body) && is_object(m, body) && _was_added(m, mjOBJ_BODY, body);
 }
 
 /**
@@ -12242,13 +12256,13 @@ const HelpTopic& help_topic(const Simulator::HELP& topic)
          {"Joint", mjOBJ_JOINT,
           "It lets a body move with respect to the one that carries it, as an elbow does between the arm and the forearm. Without a joint, a body that is "
           "on another one is fixed to it.",
-          {"In the Scene panel, drop the body that will move on the one that carries it. To join it to the world, make it fixed instead (Type, in the Properties panel).",
+          {"In the Scene panel, drop the body that will move on the one that carries it. Without this step, it is joined to the world, e.g., as a pendulum or a door.",
            "Select the body that will move, and choose a joint.",
            "Its axis is at first the z axis of the body. Move it with the gizmo (W), turn it (R), or change it in the Properties panel, which also has its limits."},
           {{AddIcon::HINGE, "Hinge", "It turns about an axis, e.g., a door, a wheel or an elbow."},
            {AddIcon::SLIDE, "Slide", "It moves along an axis, e.g., a drawer or a lift."},
            {AddIcon::BALL, "Ball", "It turns in any direction about a point, e.g., a shoulder. The actuators of the Add menu cannot move it."}},
-          "No body is selected, or the selected one is free or kinematic: those are not joined to anything.",
+          "No body is selected, or the selected one is kinematic, or it is free and has several shapes: those are not joined to anything.",
           "A joint swings freely until it has an actuator: see Actuator."}},
         {HELP::ACTUATOR,
          {"Actuator", mjOBJ_ACTUATOR,
@@ -12368,8 +12382,8 @@ void MujocoGui::_help_window(const mjModel* m)
         switch (help_)
         {
         case HELP::JOINT:
-            problem = joint_problem(m, body);
-            ready = ", to move " + place;
+            problem = joint_problem(m, body, _is_fixed_by_joint(m, body));
+            ready = ", to move " + place + (_is_fixed_by_joint(m, body) ? FIXED_BY_JOINT : "");
             break;
         case HELP::ACTUATOR:
             problem = actuator_problem(m, _joint_to_add(m));

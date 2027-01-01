@@ -84,3 +84,16 @@ foreach(example IN LISTS EXAMPLES)
     # Building a single example (e.g., from an IDE) must also copy the models
     add_dependencies(${example} copy_example_models)
 endforeach()
+
+# The basic examples of the web page (docs/basic_examples.rst), which shows these files: basic_scene, basic_pendulum, ...
+set(BASIC_EXAMPLES scene pendulum sensor camera step_by_step edit_scene record)
+if(MUJOCO_STAGE_BUILD_ROBOTS)
+    list(APPEND BASIC_EXAMPLES robot_arm read_state draw)
+endif()
+foreach(example IN LISTS BASIC_EXAMPLES)
+    add_executable(basic_${example} basics/${example}.cpp)
+    target_link_libraries(basic_${example} PRIVATE mujoco_stage::mujoco_stage)
+    if(MUJOCO_STAGE_BUILD_ROBOTS)
+        target_link_libraries(basic_${example} PRIVATE mujoco_stage::generic_robots)
+    endif()
+endforeach()

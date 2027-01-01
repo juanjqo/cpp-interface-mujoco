@@ -1,5 +1,8 @@
 # Examples
 
+The shortest ones, with a single idea each, are the [basic examples](https://juanjqo.github.io/mujoco_stage/basic_examples.html), in
+`examples/basics`. These are the complete ones.
+
 They are built with the library. To run them:
 
 ```shell

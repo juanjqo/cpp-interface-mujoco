@@ -300,10 +300,10 @@ sim.add_library_folder("/home/user/mujoco_menagerie");
 In the [editor](#editor), a robot is made of objects that carry each other, with joints between them:
 
 1. Add the links with **Add > Object**, and give them their shape, size and mass. Place them as they are when the joints are at 0.
-2. In the Scene panel, drop each link on the body that carries it. It stays where it is in the world, and it is then fixed to that body. **On**, in the
+2. In the Scene panel, drop each link on the body that carries it (one that is joined to the world, as a pendulum, does not need it: see the next step). It stays where it is in the world, and it is then fixed to that body. **On**, in the
    Properties panel, does the same. To take it off, drop it on the world.
 3. Select a link, and choose **Add > Joint** (or right-click the link): a **hinge**, a **slide** or a **ball**. Its axis is at first the z axis of the
-   link, through its origin.
+   link, through its origin. The new objects are free: if one is still in the world, the joint first fixes it there, where it is now.
 4. Place the axis with the gizmo: W moves it, and R turns it. The Properties panel has its exact position and direction in the frame of the link, **Along X**,
    **Along Y** and **Along Z**, its limits, its damping, its friction and its armature (the inertia of its motor).
 5. With the joint selected, choose **Add > Actuator**: a **motor** (its command is a torque or a force), or one of **position** or of **velocity**. Its name and its
@@ -311,6 +311,9 @@ In the [editor](#editor), a robot is made of objects that carry each other, with
 6. In the **Joints** panel, move the joints to where the robot starts, and press **Set as home**. **Simulation > Reset to keyframe > home** takes them back there, and
    the actuators of position hold them. **Reset** takes them to 0.
 7. Right-click the base, and choose **Save only this as...** (or **File > Save only ... as...**), to use the robot in other scenes.
+
+Both files, that of the robot and that of the complete scene (**File > Save**), are MuJoCo XML files: its `simulate` opens them too, if its version is that of
+mujoco_stage or a later one. An old one may not know what is in them (e.g., 3.3.6 does not open the actuators nor the `.ktx` textures).
 
 The links can be changed at any moment, as the objects: their shape, size, color and mass (only that of the link, without those that it carries), and their pose, with the gizmo or in the
 Properties panel. A link moves with its joints and with what it carries, and its joints keep their positions. To make a robot with a floating base, change the **Type** of its base to **Free**. The Scale tool is not for the links.

@@ -18,7 +18,7 @@ as unit dual quaternions, using [DQ Robotics](https://dqrobotics.github.io).
 Programs that use the library can be written in C++17.
 
 **Web page: [juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/)**, with the [installation](https://juanjqo.github.io/mujoco_stage/installation.html), a
-[first program](https://juanjqo.github.io/mujoco_stage/first_program.html), the [guides](https://juanjqo.github.io/mujoco_stage/guides.html), the [examples](https://juanjqo.github.io/mujoco_stage/gallery.html)
+[first program](https://juanjqo.github.io/mujoco_stage/first_program.html), [basic examples](https://juanjqo.github.io/mujoco_stage/basic_examples.html), the [guides](https://juanjqo.github.io/mujoco_stage/guides.html), the [examples](https://juanjqo.github.io/mujoco_stage/gallery.html)
 and the [API reference](https://juanjqo.github.io/mujoco_stage/api/).
 
 **Try it in your browser**, without installing anything: the [solar system](https://juanjqo.github.io/mujoco_stage/live/solar_system.html),
@@ -89,95 +89,33 @@ cd build/examples && ./demo
 
 ## Usage
 
+```cpp
+#include <mujoco_stage/Simulator.h>
+
+int main()
+{
+    mujoco_stage::Simulator sim;
+    sim.load_model("robot.xml");
+    sim.run(500, [] {});  // the function is your control loop, here at 500 Hz. It ends when the window is closed
+}
+```
+
+In the `CMakeLists.txt` of your project, with the name of your program instead of `my_program`:
+
 ```cmake
 find_package(mujoco_stage REQUIRED)
-target_link_libraries(${YOUR_LIBRARY} PRIVATE mujoco_stage::mujoco_stage)
-# for the generic robot models (GenericManipulatorRobot below); it also links the library
-target_link_libraries(${YOUR_LIBRARY} PRIVATE mujoco_stage::generic_robots)
+target_link_libraries(my_program PRIVATE mujoco_stage::mujoco_stage)
 ```
 
-The physics runs in real time in its own thread, and the window draws itself. Your program is only the control loop, which can be written in two ways.
-
-**With `run()`**, the shortest one. It calls your function at a frequency, until the window is closed:
-
-```cpp
-#include <mujoco_stage/Simulator.h>
-#include <mujoco_stage/robots/GenericManipulatorRobot.h>
-
-using DQ_robotics::DQ;
-using Eigen::VectorXd;
-using mujoco_stage::RobotDescription;
-using mujoco_stage::Simulator;
-using mujoco_stage::robots::GenericManipulatorRobot;
-
-int main()
-{
-    const RobotDescription robot = GenericManipulatorRobot::description();
-
-    Simulator sim;
-    sim.load_model(robot.model);  // or, for your own model file: sim.load_model("my_robot.xml")
-
-    const std::vector<std::string>& joints = robot.joint_names;
-    sim.reset_simulation(robot.home_keyframe);  // initial configuration from a keyframe
-    const VectorXd q_home = sim.get_joint_positions(joints);
-
-    sim.run(500, [&]()  // your control loop: 500 Hz
-    {
-        VectorXd q = sim.get_joint_positions(joints);
-        VectorXd q_ref = q_home + VectorXd::Constant(joints.size(), 0.2*sin(sim.get_simulation_time()));
-        sim.set_joint_target_positions(joints, q_ref);  // drives the position actuators
-
-        DQ x = sim.get_site_pose(robot.end_effector_sites.at(0));  // site pose as a unit dual quaternion
-    });
-}
-```
-
-**With your own loop**, e.g., to end it with another condition. This program does the same:
-
-```cpp
-#include <mujoco_stage/Simulator.h>
-#include <mujoco_stage/robots/GenericManipulatorRobot.h>
-
-using DQ_robotics::DQ;
-using Eigen::VectorXd;
-using mujoco_stage::RobotDescription;
-using mujoco_stage::Simulator;
-using mujoco_stage::robots::GenericManipulatorRobot;
-
-int main()
-{
-    const RobotDescription robot = GenericManipulatorRobot::description();
-
-    Simulator sim;
-    sim.load_model(robot.model);  // or, for your own model file: sim.load_model("my_robot.xml")
-
-    const std::vector<std::string>& joints = robot.joint_names;
-    sim.reset_simulation(robot.home_keyframe);  // initial configuration from a keyframe
-    const VectorXd q_home = sim.get_joint_positions(joints);
-
-    sim.start_simulation();
-
-    sim.set_control_period(0.002);  // your control loop: 500 Hz
-    while (!sim.should_close_window())  // also processes the window events
-    {
-        VectorXd q = sim.get_joint_positions(joints);
-        VectorXd q_ref = q_home + VectorXd::Constant(joints.size(), 0.2*sin(sim.get_simulation_time()));
-        sim.set_joint_target_positions(joints, q_ref);  // drives the position actuators
-
-        DQ x = sim.get_site_pose(robot.end_effector_sites.at(0));  // site pose as a unit dual quaternion
-        sim.wait_for_next_cycle();  // waits for what is left of the 2 ms
-    }
-    sim.stop_simulation();
-}
-```
-
-To advance the simulation one step at a time, see [Real time and stepped simulation](docs/simulation.md#real-time-and-stepped-simulation).
+Then see [how to move a robot arm](https://juanjqo.github.io/mujoco_stage/first_program.html), and the [basic examples](https://juanjqo.github.io/mujoco_stage/basic_examples.html): short programs
+with a single idea each, e.g., build a scene, read a sensor or see what a camera sees.
 
 ## Guides
 
 | Guide | What it explains |
 |---|---|
 | [Installation](https://juanjqo.github.io/mujoco_stage/installation.html) | Prerequisites, installation with and without sudo, options of the build, Docker, Debian package |
+| [Basic examples](https://juanjqo.github.io/mujoco_stage/basic_examples.html) | Short programs, with a single idea each |
 | [Examples](docs/examples.md) | What each example shows |
 | [Simulation and robot state](docs/simulation.md) | Real time and stepped simulation, headless mode, joint commands and dynamics, sites, floating bases, models in memory |
 | [Sensors and cameras](docs/sensors_and_cameras.md) | Reading sensors and images, and adding them to a scene |

@@ -1134,6 +1134,7 @@ private:
     void _request_edit(const SceneEdit& edit);
     int _body_to_add(const mjModel* m) const;
     int _joint_to_add(const mjModel* m) const;
+    bool _is_fixed_by_joint(const mjModel* m, const int& body) const;
     void _help_item(const Simulator::HELP& topic);
     void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);
     void _add_sensor_menu(const Frame& frame, const int& body);

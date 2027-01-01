@@ -272,6 +272,7 @@ set(TESTS
     scene_builder_robot_with_meshes
     save_model
     save_model_from_memory
+    saved_files_in_mujoco
     failed_edits_keep_the_simulation
     scene_builder_robot_from_file
     scene_builder_robot_from_file_with_several

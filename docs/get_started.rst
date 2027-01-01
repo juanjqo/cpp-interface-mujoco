@@ -6,9 +6,9 @@ Get started
    :alt: A capybara with glasses, and a cup of coffee on its head
    :class: capybara dark-light
 
-Two steps, on Ubuntu, macOS or Windows:
+Three steps, on Ubuntu, macOS or Windows:
 
-.. grid:: 1 2 2 2
+.. grid:: 1 2 3 3
    :gutter: 3
 
    .. grid-item-card:: 1. Installation
@@ -23,6 +23,12 @@ Two steps, on Ubuntu, macOS or Windows:
 
       Move a robot arm in real time, with a few lines of code.
 
+   .. grid-item-card:: 3. Basic examples
+      :link: basic_examples
+      :link-type: doc
+
+      Short programs, with a single idea each: a scene, a joint, a sensor, a camera, etc.
+
 Then see the :doc:`guides <guides>` and the :doc:`examples <gallery>`.
 
 .. toctree::
@@ -30,3 +36,4 @@ Then see the :doc:`guides <guides>` and the :doc:`examples <gallery>`.
 
    installation
    first_program
+   basic_examples
