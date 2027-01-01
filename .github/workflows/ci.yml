@@ -101,9 +101,6 @@ jobs:
           test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/roboto/NOTICE"
           test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/unitree_mujoco/LICENSE"
           test -f "${{ runner.temp }}/install/share/applications/mujoco_stage.desktop"
-          test -f "${{ runner.temp }}/install/lib/libmujoco_stage_umirobot.so"
-          test -f "${{ runner.temp }}/install/share/mujoco_stage/models/umirobot/LICENSE"
-          test -f "${{ runner.temp }}/install/share/mujoco_stage/models/umirobot/scene.xml"
           test -f "${{ runner.temp }}/install/share/icons/hicolor/512x512/apps/mujoco_stage.png"
           grep -q "^Exec=\"${{ runner.temp }}/install/bin/mujoco_stage_editor\"" \
             "${{ runner.temp }}/install/share/applications/mujoco_stage_editor.desktop"
@@ -195,7 +192,6 @@ jobs:
           test -f "${{ runner.temp }}/install/lib/cmake/mujoco_stage/mujoco_stageConfig.cmake"
           test -f "${{ runner.temp }}/install/lib/libmujoco_stage.dylib"
           test -f "${{ runner.temp }}/install/lib/libmujoco_stage_generic_robots.dylib"
-          test -f "${{ runner.temp }}/install/lib/libmujoco_stage_umirobot.dylib"
           test -f "${{ runner.temp }}/install/lib/mujoco_stage/libmujoco_filament.dylib"
           # The app of the editor finds the library
           APP="${{ runner.temp }}/install/Applications/mujoco_stage_editor.app"
@@ -269,6 +265,5 @@ jobs:
           test -f C:/install/lib/cmake/mujoco_stage/DQRoboticsWindows.cmake
           test -f C:/install/bin/mujoco_stage.dll
           test -f C:/install/bin/mujoco_stage_generic_robots.dll
-          test -f C:/install/bin/mujoco_stage_umirobot.dll
           test -f C:/install/bin/mujoco.dll
           test -f C:/install/bin/glfw3.dll

@@ -4,7 +4,7 @@
 # library (no files needed at runtime), each with a description class (e.g.,
 # GenericQuadrupedRobot::description()). The examples and the tests use them.
 #
-# The UMIRobot is in its own library, at the end of this file, because its model is under the GPL.
+# The models of real robots are in mujoco_stage_robots (https://github.com/juanjqo/mujoco_stage_robots)
 #
 # Models of other real robots (e.g., the Unitree B1 and Z1) are in mujoco_stage_robots
 # (https://github.com/juanjqo/mujoco_stage_robots), a package built on this library.
@@ -54,6 +54,7 @@ target_include_directories(${ROBOTS_TARGET} PUBLIC
 )
 # Public: the descriptions are loaded with Simulator
 target_link_libraries(${ROBOTS_TARGET} PUBLIC ${PROJECT_NAME})
+target_link_libraries(${PROJECT_NAME}_all INTERFACE ${ROBOTS_TARGET})  # mujoco_stage::mujoco_stage
 
 if(APPLE)
     set_target_properties(${ROBOTS_TARGET} PROPERTIES INSTALL_RPATH "@loader_path")
@@ -67,47 +68,7 @@ install(TARGETS ${ROBOTS_TARGET}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
-install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} PATTERN UMIRobot.h EXCLUDE)
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 # The generic humanoid has the data (not the meshes) of the Unitree G1 model of unitree_mujoco
 install(FILES ${PROJECT_SOURCE_DIR}/cmake/third_party/unitree_mujoco/LICENSE
         DESTINATION ${CMAKE_INSTALL_DOCDIR}/third_party/unitree_mujoco)
-
-#---------------------------------------------------------------------------------------------------
-# The UMIRobot: mujoco_stage::umirobot. Its model is under the
-# GPL-3.0-or-later (models/umirobot/LICENSE), so it is not in the library of the generic robots:
-# only the programs that link this one have to follow that license
-#---------------------------------------------------------------------------------------------------
-if(MUJOCO_STAGE_BUILD_UMIROBOT)
-    set(UMIROBOT_TARGET ${PROJECT_NAME}_umirobot)
-    set(UMIROBOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/models/umirobot)
-    add_library(${UMIROBOT_TARGET} src/UMIRobot.cpp)
-    add_library(mujoco_stage::umirobot ALIAS ${UMIROBOT_TARGET})
-    set_target_properties(${UMIROBOT_TARGET} PROPERTIES EXPORT_NAME umirobot WINDOWS_EXPORT_ALL_SYMBOLS ON)
-    file(GLOB umirobot_meshes RELATIVE ${UMIROBOT_DIR} CONFIGURE_DEPENDS ${UMIROBOT_DIR}/assets/*.obj)
-    mujoco_stage_embed_model(${UMIROBOT_TARGET}
-        FUNCTION  umirobot
-        DIRECTORY ${UMIROBOT_DIR}
-        MAIN      umirobot.xml
-        ASSETS    umirobot_metal.xml umirobot_robot.xml ${umirobot_meshes}
-    )
-    target_include_directories(${UMIROBOT_TARGET} PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    )
-    target_link_libraries(${UMIROBOT_TARGET} PUBLIC ${PROJECT_NAME})
-    if(APPLE)
-        set_target_properties(${UMIROBOT_TARGET} PROPERTIES INSTALL_RPATH "@loader_path")
-    elseif(UNIX)
-        set_target_properties(${UMIROBOT_TARGET} PROPERTIES INSTALL_RPATH "$ORIGIN")
-    endif()
-    install(TARGETS ${UMIROBOT_TARGET}
-        EXPORT ${PROJECT_NAME}Targets
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    )
-    install(FILES include/mujoco_stage/robots/UMIRobot.h
-            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mujoco_stage/robots)
-    # The files too, with their license, for the programs that load a scene from a file (e.g., sas_robot_driver_mujoco)
-    install(DIRECTORY ${UMIROBOT_DIR} DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}/models)
-endif()

@@ -15,6 +15,7 @@ set(EXAMPLES
     solar_system
     tennis_racket
     free_flying_robot
+    laboratory
 )
 # Examples that use the robots library (MUJOCO_STAGE_BUILD_ROBOTS=ON)
 set(ROBOT_EXAMPLES
@@ -46,11 +47,6 @@ if(MUJOCO_STAGE_BUILD_ROBOTS)
     list(APPEND EXAMPLES ${ROBOT_EXAMPLES})
 endif()
 
-# With the UMIRobot (MUJOCO_STAGE_BUILD_UMIROBOT=ON), whose model is under the GPL
-if(TARGET mujoco_stage::umirobot)
-    list(APPEND EXAMPLES laboratory)
-endif()
-
 # The solver of quadratic programs of free_flying_robot: qpOASES, with the C++ interface of the Marinho Lab. The installed package
 # (libmarinholab-solver-qpoases) is used if found, otherwise it is built from source. Only the example uses it: it is not installed
 find_package(marinholab_solver_qpoases QUIET)
@@ -75,9 +71,6 @@ foreach(example IN LISTS EXAMPLES)
     else()
         target_link_libraries(${example} PRIVATE mujoco_stage::mujoco_stage)
     endif()
-    if(example STREQUAL "laboratory")
-        target_link_libraries(${example} PRIVATE mujoco_stage::umirobot)
-    endif()
     if(example STREQUAL "free_flying_robot")
         target_link_libraries(${example} PRIVATE marinholab::solvers::qpoases)
     endif()
@@ -93,7 +86,4 @@ endif()
 foreach(example IN LISTS BASIC_EXAMPLES)
     add_executable(basic_${example} basics/${example}.cpp)
     target_link_libraries(basic_${example} PRIVATE mujoco_stage::mujoco_stage)
-    if(MUJOCO_STAGE_BUILD_ROBOTS)
-        target_link_libraries(basic_${example} PRIVATE mujoco_stage::generic_robots)
-    endif()
 endforeach()

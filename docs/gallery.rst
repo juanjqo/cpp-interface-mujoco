@@ -33,7 +33,7 @@ They are built with the library, in ``build/examples``. These are some of them: 
       :img-top: images/laboratory.jpg
       :link: https://github.com/juanjqo/mujoco_stage/blob/main/examples/laboratory.cpp
 
-      The UMIRobot on a bench, in a room made for the realistic images.
+      A room made for the realistic images, here with the UMIRobot of mujoco_stage_robots on the bench.
 
    .. grid-item-card:: welding
       :img-top: _static/welding.jpg

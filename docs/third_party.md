@@ -12,11 +12,6 @@ its license notice when a thread is created. The example `free_flying_robot` use
 G1 model of [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco) (BSD-3-Clause, see
 [its license](../cmake/third_party/unitree_mujoco/LICENSE)). It is not a product of Unitree Robotics.
 
-The model of the [UMIRobot](https://github.com/mmmarinho/umirobot), of Murilo Marques Marinho, is under the GPL-3.0-or-later (see
-[its license](../robots/models/umirobot/LICENSE)). Only the library `mujoco_stage_umirobot` contains it, which the program
-`mujoco_stage_editor` links: with it, that program is distributed under the GPL-3.0-or-later. Its
-files are installed in `share/mujoco_stage/models/umirobot`, with the license.
-
 The [assets](scene_builder.md#assets), and the laboratory, the Christmas scene, the solar system and the cup of coffee of the examples, were made for this
 project, with the scripts of `tools/laboratory`, `tools/christmas`, `tools/solar_system` and `tools/coffee_cup`, and have its license. Suzanne is the monkey of [Blender](https://www.blender.org).
 

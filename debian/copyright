@@ -34,16 +34,6 @@ License: CC-BY-4.0
 Comment: The capybaras of the logo, of the assistant of the GUI and of the
  web page. The first two are embedded in the library.
 
-Files: robots/models/umirobot/*
-Copyright: 2020-2023 Murilo Marques Marinho
-           2026 Juan Jose Quiroz Omana
-License: GPL-3.0+
-Comment: The UMIRobot (https://github.com/mmmarinho/umirobot). The library
- libmujoco_stage_umirobot.so has these files inside, and they
- are in /usr/share/mujoco_stage/models/umirobot. The program
- mujoco_stage_editor links that library, so it is distributed under
- the GPL-3.0+.
-
 License: LGPL-3.0+
  This package is free software; you can redistribute it and/or modify it
  under the terms of the GNU Lesser General Public License as published by
@@ -57,20 +47,6 @@ License: LGPL-3.0+
  .
  On Debian systems, the complete text of the GNU Lesser General Public
  License version 3 can be found in "/usr/share/common-licenses/LGPL-3".
-
-License: GPL-3.0+
- This package is free software; you can redistribute it and/or modify it
- under the terms of the GNU General Public License as published by the Free
- Software Foundation; either version 3 of the License, or (at your option)
- any later version.
- .
- This package is distributed in the hope that it will be useful, but
- WITHOUT ANY WARRANTY; without even the implied warranty of
- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
- Public License for more details.
- .
- On Debian systems, the complete text of the GNU General Public License
- version 3 can be found in "/usr/share/common-licenses/GPL-3".
 
 License: CC-BY-4.0
  Attribution 4.0 International

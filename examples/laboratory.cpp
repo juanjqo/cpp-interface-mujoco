@@ -9,17 +9,18 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 /**
 Laboratory example: a room made for the realistic images (Filament), with different materials and their maps.
 
-The model (laboratory_scene/laboratory.xml) was made in Blender (see its README.md), and the program puts a UMIRobot of aluminium
-on the bench. It saves an image, laboratory.png, and shows the room in the window, where the robot moves.
+The model (laboratory_scene/laboratory.xml) was made in Blender (see its README.md). The program saves an image, laboratory.png, and
+shows the room in the window.
+
+It can also put a UMIRobot of aluminium on the bench, which moves. Its model is in mujoco_stage_robots
+(https://github.com/juanjqo/mujoco_stage_robots): give its file,
+  ./laboratory ~/git/mujoco_stage_robots/models/umirobot/umirobot_metal.xml
 
 It needs a library built with MUJOCO_STAGE_BUILD_FILAMENT (the default), and Vulkan on Linux.
-
-The model of the UMIRobot is under the GPL-3.0-or-later, and so is this program if it is distributed built.
 */
 
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/SceneBuilder.h"
-#include "mujoco_stage/robots/UMIRobot.h"
 #include <atomic>
 #include <cmath>
 #include <csignal>
@@ -34,7 +35,6 @@ using Eigen::VectorXd;
 using mujoco_stage::RobotDescription;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
-using mujoco_stage::robots::UMIRobot;
 using RENDERER = Simulator::RENDERER;
 
 static std::atomic_bool kill_this_process(false);
@@ -57,7 +57,7 @@ static VectorXd movement(const double& t)
     return q;
 }
 
-int main()
+int main(int argc, char** argv)
 {
     std::signal(SIGINT, sig_int_handler);
     if (!Simulator::is_renderer_available(RENDERER::FILAMENT))
@@ -68,26 +68,30 @@ int main()
     }
 
     //--------------------------------------------------------------------------------------------
-    // The laboratory, and a robot on its bench
+    // The laboratory, and a robot on its bench, if its file is given
     //--------------------------------------------------------------------------------------------
     Simulator sim(Simulator::DISPLAY::WINDOW, "", 1600, 900);
     sim.load_model("laboratory_scene/laboratory.xml");
+    const std::string robot_file = argc > 1 ? argv[1] : "";
     RobotDescription robot;
-    sim.edit_scene([&robot](SceneBuilder& scene)
+    if (!robot_file.empty())
     {
-        const DQ r = cos(-0.45) + k_*sin(-0.45);
-        const DQ p = -0.22*i_ + 0.55*j_ + 0.902*k_;
-        robot = scene.add_robot(UMIRobot::description(UMIRobot::FINISH::METAL), "umirobot_", r + 0.5*E_*p*r);
-        // Brushed, as the frame of the bench
-        for (int link = 1; link <= 5; link++)
+        sim.edit_scene([&](SceneBuilder& scene)
         {
-            const std::string body = "umirobot_UMIRobot_link_" + std::to_string(link);
-            scene.set_normal_map(body, "laboratory_scene/brushed_normal.png");
-            scene.set_roughness_map(body, "laboratory_scene/brushed_roughness.png");
-        }
-    });
-    sim.set_joint_positions(robot.joint_names, movement(0));
-    sim.set_joint_target_positions(robot.joint_names, movement(0));
+            const DQ r = cos(-0.45) + k_*sin(-0.45);
+            const DQ p = -0.22*i_ + 0.55*j_ + 0.902*k_;
+            robot = scene.add_robot_from_file(robot_file, "umirobot_", r + 0.5*E_*p*r);
+            // Brushed, as the frame of the bench
+            for (int link = 1; link <= 5; link++)
+            {
+                const std::string body = "umirobot_UMIRobot_link_" + std::to_string(link);
+                scene.set_normal_map(body, "laboratory_scene/brushed_normal.png");
+                scene.set_roughness_map(body, "laboratory_scene/brushed_roughness.png");
+            }
+        });
+        sim.set_joint_positions(robot.joint_names, movement(0));
+        sim.set_joint_target_positions(robot.joint_names, movement(0));
+    }
 
     // Only the image: the menu View shows the panels again
     using PANEL = Simulator::PANEL;
@@ -104,13 +108,14 @@ int main()
     sim.set_view_mode(Simulator::VIEW_MODE::REALISTIC);  // the window
 
     //--------------------------------------------------------------------------------------------
-    // The robot moves until the window is closed
+    // Until the window is closed. The robot, if there is one, moves
     //--------------------------------------------------------------------------------------------
     sim.start_simulation();
     sim.set_control_period(0.002);
     while (!sim.should_close_window() && !kill_this_process)
     {
-        sim.set_joint_target_positions(robot.joint_names, movement(sim.get_simulation_time()));
+        if (!robot_file.empty())
+            sim.set_joint_target_positions(robot.joint_names, movement(sim.get_simulation_time()));
         sim.wait_for_next_cycle();
     }
 }

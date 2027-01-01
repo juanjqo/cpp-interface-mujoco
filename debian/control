@@ -49,8 +49,7 @@ Description: C++ toolkit for MuJoCo: scenes, robot simulation and visualization
  .
  This package ships the libraries, their headers and the CMake package
  mujoco_stage, with mujoco_stage_embed_model() and the targets
- mujoco_stage::mujoco_stage, mujoco_stage::generic_robots and
- mujoco_stage::umirobot (the model of the UMIRobot is under the
- GPL-3.0-or-later). It also has the MuJoCo 4.2 shared library it is built with (libmujoco.so), with the licenses of MuJoCo and its bundled
+ mujoco_stage::mujoco_stage, mujoco_stage::core and
+ mujoco_stage::generic_robots. It also has the MuJoCo 4.2 shared library it is built with (libmujoco.so), with the licenses of MuJoCo and its bundled
  libraries, and Filament, for the realistic images (libmujoco_filament.so, of
  the release of MuJoCo), which needs Vulkan.

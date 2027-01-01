@@ -29,7 +29,7 @@ The robots are now in a namespace of their own. To use the names without their n
 | `find_package(dqrobotics-interface-mujoco)` | `find_package(mujoco_stage)` |
 | `dqrobotics_extensions::interface-mujoco` | `mujoco_stage::mujoco_stage` |
 | `dqrobotics_extensions::interface-mujoco-generic-robots` | `mujoco_stage::generic_robots` |
-| `dqrobotics_extensions::interface-mujoco-umirobot` | `mujoco_stage::umirobot` |
+| `dqrobotics_extensions::interface-mujoco-umirobot` | `mujoco_stage_robots::umirobot`, of [mujoco_stage_robots](#version-247) |
 | `dq_mujoco_embed_model()` | `mujoco_stage_embed_model()` |
 | `DQ_MUJOCO_BUILD_...` (options of the build) | `MUJOCO_STAGE_BUILD_...` |
 
@@ -46,7 +46,7 @@ The models of real robots, `cpp-interface-mujoco-robots`, are now `mujoco_stage_
 | 1.x | 2.0 |
 |---|---|
 | `libdqrobotics-interface-mujoco` (Debian package) | `libmujoco-stage` |
-| `share/dqrobotics-interface-mujoco/models/umirobot` | `share/mujoco_stage/models/umirobot` |
+| `share/dqrobotics-interface-mujoco/models/umirobot` | `share/mujoco_stage_robots/models/umirobot` |
 
 From version 2.1, the editor `mujoco_editor` is `mujoco_stage_editor`. It keeps the recent files and the favorites. The previous
 program is not removed: `sudo rm /usr/local/bin/mujoco_editor`.
@@ -66,6 +66,25 @@ sudo rm -r /usr/local/include/dqrobotics_extensions/interfaces/mujoco /usr/local
     /usr/local/share/dqrobotics-interface-mujoco /usr/local/share/doc/dqrobotics-interface-mujoco
 ```
 
+## Version 2.47
+
+The UMIRobot is now in [mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots), from its version 2.1, with the other real robots. Its model is under the GPL, so this
+project, with its editor, is now only under the LGPL. The header, the class and the names of the joints are the same. Install mujoco_stage_robots, and change:
+
+| Until 2.46 | From 2.47 |
+|---|---|
+| `find_package(mujoco_stage)` | `find_package(mujoco_stage_robots)`, which also finds mujoco_stage |
+| `mujoco_stage::umirobot` | `mujoco_stage_robots::umirobot` |
+| `share/mujoco_stage/models/umirobot` | `share/mujoco_stage_robots/models/umirobot` |
+
+Installing 2.47 does not remove the previous files, except with the Debian package. With the default folder, `/usr/local`:
+
+```shell
+sudo rm -r /usr/local/lib/libmujoco_stage_umirobot.so /usr/local/share/mujoco_stage/models/umirobot
+```
+
+Besides, `mujoco_stage::mujoco_stage` now has the generic robots too. `mujoco_stage::generic_robots` still works.
+
 ## Changing the names automatically
 
 In the folder of a program that is in a git repository, without changes to commit:
@@ -75,7 +94,7 @@ git grep -lE 'DQ_Mujoco|interfaces/mujoco|interface-mujoco|dq_mujoco|DQ_MUJOCO' 
     s{dqrobotics_extensions/interfaces/mujoco/DQ_MujocoInterface}{mujoco_stage/Simulator}g;
     s{dqrobotics_extensions/interfaces/mujoco/(DQ_Mujoco)?}{mujoco_stage/}g;
     s{dqrobotics_extensions::interface-mujoco-generic-robots}{mujoco_stage::generic_robots}g;
-    s{dqrobotics_extensions::interface-mujoco-umirobot}{mujoco_stage::umirobot}g;
+    s{dqrobotics_extensions::interface-mujoco-umirobot}{mujoco_stage_robots::umirobot}g;
     s{dqrobotics_extensions::interface-mujoco-robots}{mujoco_stage_robots::mujoco_stage_robots}g;
     s{dqrobotics_extensions::interface-mujoco(?!-)}{mujoco_stage::mujoco_stage}g;
     s{dqrobotics-interface-mujoco-robots( +1\.[0-9.]+)?}{"mujoco_stage_robots" . ($1 ? " 2.0" : "")}ge;

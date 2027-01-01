@@ -3,5 +3,4 @@
 cmake_language(DEFER CALL set_target_properties
     mujoco_stage
     mujoco_stage_generic_robots
-    mujoco_stage_umirobot
     PROPERTIES SOVERSION ${DEBIAN_SOVERSION})

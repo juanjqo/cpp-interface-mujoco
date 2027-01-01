@@ -28,9 +28,6 @@ ffmpeg (it is skipped without it).
 #include "mujoco_stage/robots/GenericDifferentialRobot.h"
 #include "mujoco_stage/robots/GenericHumanoidRobot.h"
 #include "mujoco_stage/robots/GenericManipulatorRobot.h"
-#ifdef HAS_UMIROBOT
-#include "mujoco_stage/robots/UMIRobot.h"
-#endif
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
 #include "Assistant.h"  // internal: when the assistant of the GUI speaks
 #include "Cursors.h"  // internal: those that move and rotate the camera
@@ -1480,98 +1477,6 @@ static void generic_manipulator_kinematics()
         CHECK(same_pose_error(arm.fkm(q), mi.get_site_pose(effector)) < 1e-9);
     }
 }
-
-#ifdef HAS_UMIROBOT
-static void umirobot()
-{
-    DQ_SerialManipulatorDH arm = UMIRobot::kinematics();
-    auto same_pose_error = [](const DQ& a, const DQ& b)
-    {
-        return std::min(vec8(a - b).norm(), vec8(a + b).norm());
-    };
-    for (const auto& finish : {UMIRobot::FINISH::PLASTIC, UMIRobot::FINISH::METAL})
-    {
-        const RobotDescription robot = UMIRobot::description(finish);
-        CHECK(robot.joint_names.size() == 5 && arm.get_dim_configuration_space() == 5);
-        Simulator mi(HEADLESS);
-        mi.load_model(robot.model);
-        mi.reset_simulation(robot.home_keyframe);
-        const std::string& effector = robot.end_effector_sites.at(0);
-
-        // fkm(q) is the pose of the end_effector site (the angles of the XML have 6 digits)
-        std::mt19937 generator(5);
-        std::uniform_real_distribution<double> uniform(-M_PI/2, M_PI/2);
-        for (int k = 0; k < 50; k++)
-        {
-            VectorXd q(5);
-            for (int i = 0; i < 5; i++)
-                q(i) = uniform(generator);
-            mi.set_joint_positions(robot.joint_names, q);
-            CHECK(same_pose_error(arm.fkm(q), mi.get_site_pose(effector)) < 1e-5);
-        }
-
-        // With q = 0, the arm is along x
-        mi.set_joint_positions(robot.joint_names, VectorXd::Zero(5));
-        CHECK(same_pose_error(rotation(mi.get_site_pose(effector)), 0.5*(1 + i_ - j_ + k_)) < 1e-5);
-
-        // The sides of the base are along the axes: those of its mesh, by their area
-        const TestDirectory directory("mujoco_stage_test_umirobot");
-        directory.write("robot.xml", robot.model.xml);
-        for (const auto& [name, content] : robot.model.assets)
-        {
-            std::filesystem::create_directories((directory.path / name).parent_path());
-            std::ofstream(directory.path / name, std::ios::binary).write(reinterpret_cast<const char*>(content.data()), content.size());
-        }
-        char error[500] = "";
-        mjModel* m = mj_loadXML((directory.path / "robot.xml").string().c_str(), nullptr, error, sizeof(error));
-        CHECK(m != nullptr);
-        mjData* d = mj_makeData(m);
-        mj_forward(m, d);
-        double sides = 0, aligned = 0;
-        const int base = mj_name2id(m, mjOBJ_BODY, "UMIRobot_link_1");
-        for (int g = m->body_geomadr[base]; g < m->body_geomadr[base] + m->body_geomnum[base]; g++)
-        {
-            const int mesh = m->geom_dataid[g];
-            for (int f = m->mesh_faceadr[mesh]; f < m->mesh_faceadr[mesh] + m->mesh_facenum[mesh]; f++)
-            {
-                mjtNum corners[3][3], u[3], v[3], n[3];
-                for (int k = 0; k < 3; k++)
-                {
-                    const float* vertex = m->mesh_vert + 3*(m->mesh_vertadr[mesh] + m->mesh_face[3*f + k]);
-                    const mjtNum p[3] = {vertex[0], vertex[1], vertex[2]};
-                    mju_mulMatVec3(corners[k], d->geom_xmat + 9*g, p);
-                }
-                mju_sub3(u, corners[1], corners[0]);
-                mju_sub3(v, corners[2], corners[0]);
-                mju_cross(n, u, v);
-                const double area = mju_normalize3(n);
-                if (area == 0 || std::abs(n[2]) > 0.05)
-                    continue;
-                sides += area;
-                if (std::max(std::abs(n[0]), std::abs(n[1])) > std::cos(0.5*M_PI/180))
-                    aligned += area;
-            }
-        }
-        mj_deleteData(d);
-        mj_deleteModel(m);
-        CHECK(sides > 0 && aligned > 0.7*sides);
-
-        // Its actuators move it, and it can be placed in a scene
-        SceneBuilder scene;
-        const DQ x = 1 + 0.5*E_*(0.3*i_ + 0.5*k_);
-        const RobotDescription placed = scene.add_robot(robot, "umi_", x);
-        Simulator other(HEADLESS);
-        other.load_model(scene.build());
-        const VectorXd target = vec({0.3, 0.4, -0.3, 0.5, 0.2});
-        other.set_joint_target_positions(placed.joint_names, target);
-        for (int i = 0; i < 1500; i++)
-            other.trigger_next_simulation_step();
-        const VectorXd q = other.get_joint_positions(placed.joint_names);
-        CHECK((q - target).norm() < 0.06);
-        CHECK(same_pose_error(x*arm.fkm(q), other.get_site_pose(placed.end_effector_sites.at(0))) < 1e-5);
-    }
-}
-#endif
 
 static void generic_humanoid_kinematics()
 {
@@ -16342,9 +16247,6 @@ static void library_robots_in_window()
     std::map<std::string, RobotDescription> all = {
         {"Arm", robots::GenericManipulatorRobot::description()}, {"Quadruped", robots::GenericQuadrupedRobot::description()},
         {"Humanoid", robots::GenericHumanoidRobot::description()}, {"Base", robots::GenericDifferentialRobot::description()}};
-#ifdef HAS_UMIROBOT
-    all["UMIRobot"] = robots::UMIRobot::description();
-#endif
     Simulator mi;
     for (const auto& [name, robot] : all)
         mi.add_library_robot(name, robot);
@@ -17983,9 +17885,6 @@ int main(int argc, char** argv)
         {"generic_manipulator_kinematics", generic_manipulator_kinematics},
         {"scene_builder_assets", scene_builder_assets},
         {"scene_builder_environments", scene_builder_environments},
-#ifdef HAS_UMIROBOT
-        {"umirobot", umirobot},
-#endif
         {"generic_quadruped_kinematics", generic_quadruped_kinematics},
         {"generic_humanoid_description", generic_humanoid_description},
         {"generic_humanoid_kinematics", generic_humanoid_kinematics},

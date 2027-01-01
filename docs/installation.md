@@ -152,7 +152,6 @@ With `--test`, it ends with the time of the build and of the tests, to compare c
 | `-DMUJOCO_STAGE_BUILD_EXAMPLES=OFF` | The examples |
 | `-DMUJOCO_STAGE_BUILD_TESTS=OFF` | The tests |
 | `-DMUJOCO_STAGE_BUILD_ROBOTS=OFF` | The [robots library](robots.md) (embedded robot models) |
-| `-DMUJOCO_STAGE_BUILD_UMIROBOT=OFF` | Only the [UMIRobot](robots.md#umirobot), whose model is under the GPL |
 | `-DMUJOCO_STAGE_BUILD_EDITOR=OFF` | The [editor](gui.md#editor) (`mujoco_stage_editor`) |
 | `-DMUJOCO_STAGE_BUILD_FILAMENT=OFF` | The [realistic images](#realistic-images-filament) (Filament) |
 | `-DCMAKE_INSTALL_PREFIX=<folder>` | Nothing: it is where to install the library. The default is that of the system (`/usr/local` on Linux) |

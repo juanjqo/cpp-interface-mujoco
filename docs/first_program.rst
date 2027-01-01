@@ -27,7 +27,7 @@ And this is ``CMakeLists.txt``:
 
    find_package(mujoco_stage REQUIRED)
    add_executable(my_program main.cpp)
-   target_link_libraries(my_program PRIVATE mujoco_stage::generic_robots)
+   target_link_libraries(my_program PRIVATE mujoco_stage::mujoco_stage)
 
 Then build it, and run it:
 

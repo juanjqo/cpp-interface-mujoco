@@ -19,10 +19,6 @@ if(APPLE)
     target_link_libraries(test_interface PRIVATE "-framework CoreFoundation")  # screens_change_in_window
 endif()
 add_dependencies(test_interface copy_test_models)
-if(TARGET mujoco_stage::umirobot)
-    target_link_libraries(test_interface PRIVATE mujoco_stage::umirobot)
-    target_compile_definitions(test_interface PRIVATE HAS_UMIROBOT)
-endif()
 # Some internal classes are tested too (those of the plots and of the preview environment, which uses MuJoCo)
 target_include_directories(test_interface PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}"
@@ -365,9 +361,6 @@ set(TESTS
     library_folders_in_window
     library_robots_in_window
 )
-if(TARGET mujoco_stage::umirobot)
-    list(APPEND TESTS umirobot)
-endif()
 if(NOT MUJOCO_STAGE_HAS_EGL)
     # Cameras in HEADLESS mode need EGL, which macOS does not have
     list(REMOVE_ITEM TESTS

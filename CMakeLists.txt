@@ -5,7 +5,6 @@
 #        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
 #      To build only the library, add: -DMUJOCO_STAGE_BUILD_EXAMPLES=OFF -DMUJOCO_STAGE_BUILD_TESTS=OFF
 #      To skip the robots library (embedded robot models), add: -DMUJOCO_STAGE_BUILD_ROBOTS=OFF
-#      To skip the UMIRobot, whose model is under the GPL, add: -DMUJOCO_STAGE_BUILD_UMIROBOT=OFF
 #      To build without the realistic images (Filament, a download of 30 MB), add: -DMUJOCO_STAGE_BUILD_FILAMENT=OFF
 #
 #   2. Build the library, examples and tests
@@ -24,10 +23,7 @@
 # Then, in another CMake project:
 #   find_package(mujoco_stage REQUIRED)
 #   target_link_libraries(my_app PRIVATE mujoco_stage::mujoco_stage)
-# and, to use the generic robot models (e.g., GenericQuadrupedRobot::description()):
-#   target_link_libraries(my_app PRIVATE mujoco_stage::generic_robots)
-# or, to use the UMIRobot (its model is under the GPL-3.0-or-later):
-#   target_link_libraries(my_app PRIVATE mujoco_stage::umirobot)
+# It has the library (mujoco_stage::core) and the generic robots (mujoco_stage::generic_robots, e.g., GenericQuadrupedRobot::description()).
 # The package also provides mujoco_stage_embed_model(), to embed models in a target. Models of other real
 # robots are in mujoco_stage_robots (https://github.com/juanjqo/mujoco_stage_robots).
 #---------------------------------------------------------------------------------------------------
@@ -41,7 +37,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(mujoco_stage
-        VERSION 2.46.1
+        VERSION 2.47.0
         DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
         HOMEPAGE_URL "https://github.com/juanjqo/mujoco_stage"
         LANGUAGES CXX)
@@ -63,7 +59,6 @@ endif()
 option(MUJOCO_STAGE_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(MUJOCO_STAGE_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 option(MUJOCO_STAGE_BUILD_ROBOTS "Build the generic robots library (generic robot models embedded in the library)" ON)
-option(MUJOCO_STAGE_BUILD_UMIROBOT "Build the library of the UMIRobot, whose model is under the GPL (needs the robots library)" ON)
 # Only where the release of MuJoCo has its library (see cmake/Filament.cmake)
 set(FILAMENT_BY_DEFAULT OFF)
 if(BUILD_SHARED_LIBS AND ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|aarch64|arm64)$")
@@ -117,8 +112,13 @@ add_library(${PROJECT_NAME}
     src/Thumbnails.cpp
     src/ViewMode.cpp
 )
-add_library(mujoco_stage::mujoco_stage ALIAS ${PROJECT_NAME})
-set_target_properties(${PROJECT_NAME} PROPERTIES EXPORT_NAME mujoco_stage)
+add_library(mujoco_stage::core ALIAS ${PROJECT_NAME})
+set_target_properties(${PROJECT_NAME} PROPERTIES EXPORT_NAME core)
+# What the programs link, mujoco_stage::mujoco_stage: the library and, if they are built, the generic robots (see robots/CMakeLists.txt).
+add_library(${PROJECT_NAME}_all INTERFACE)
+add_library(mujoco_stage::mujoco_stage ALIAS ${PROJECT_NAME}_all)
+set_target_properties(${PROJECT_NAME}_all PROPERTIES EXPORT_NAME mujoco_stage)
+target_link_libraries(${PROJECT_NAME}_all INTERFACE ${PROJECT_NAME})
 if(WIN32)
     # The headers do not say which symbols the DLL exports, so it exports all of them, as on Linux
     set_target_properties(${PROJECT_NAME} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
@@ -312,7 +312,7 @@ endif()
 include(CMakePackageConfigHelpers)
 set(CONFIG_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME})
 
-install(TARGETS ${PROJECT_NAME}
+install(TARGETS ${PROJECT_NAME} ${PROJECT_NAME}_all
     EXPORT ${PROJECT_NAME}Targets
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -356,7 +356,7 @@ if(UNIX AND NOT APPLE)
     install(FILES apps/linux/mujoco_stage.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps)
 endif()
 
-# Generic robots library: mujoco_stage::generic_robots (same export set)
+# Generic robots library: mujoco_stage::generic_robots (same export set), which is also in mujoco_stage::mujoco_stage
 if(MUJOCO_STAGE_BUILD_ROBOTS)
     add_subdirectory(robots)
 endif()
@@ -397,11 +397,6 @@ if(MUJOCO_STAGE_BUILD_EDITOR)
     if(MUJOCO_STAGE_BUILD_ROBOTS)  # for its Library panel
         target_link_libraries(mujoco_stage_editor PRIVATE mujoco_stage::generic_robots)
         target_compile_definitions(mujoco_stage_editor PRIVATE HAS_GENERIC_ROBOTS)
-        # The model of the UMIRobot is under the GPL-3.0-or-later: so is this program with it, when it is distributed
-        if(MUJOCO_STAGE_BUILD_UMIROBOT)
-            target_link_libraries(mujoco_stage_editor PRIVATE mujoco_stage::umirobot)
-            target_compile_definitions(mujoco_stage_editor PRIVATE HAS_UMIROBOT)
-        endif()
     endif()
     # Finds the library when both are installed
     file(RELATIVE_PATH LIBRARY_FROM_BIN ${CMAKE_INSTALL_FULL_BINDIR} ${CMAKE_INSTALL_FULL_LIBDIR})

@@ -43,8 +43,8 @@ and the [API reference](https://juanjqo.github.io/mujoco_stage/api/).
 - **Record and replay**: keep a simulation in a file, and see it again from any instant and point of view, or export it to CSV
 - **GUI and editor**: inspect and move the robots, plot signals, record videos, and edit models with `mujoco_stage_editor`
 - **Drawing and measuring**: frames, trajectories, centers of mass, contacts, distances and support polygons
-- **Robots library**: generic arms, quadrupeds, humanoids and mobile bases, with their DQ Robotics kinematics,
-  and the [UMIRobot](docs/robots.md#umirobot) (GPL). Models of other real robots are in [mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots)
+- **Robots library**: generic arms, quadrupeds, humanoids and mobile bases, with their DQ Robotics kinematics.
+  Models of real robots, such as the UR3e and the [UMIRobot](https://mmmarinho.github.io/UMIRobot/), are in [mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots)
 
 The [editor](docs/gui.md#editor), with two robots of [mujoco_menagerie](https://github.com/google-deepmind/mujoco_menagerie) in the industrial
 plant of [mujoco_stage_assets](https://github.com/juanjqo/mujoco_stage_assets):
@@ -113,7 +113,7 @@ project(my_program CXX)
 
 find_package(mujoco_stage REQUIRED)
 add_executable(my_program main.cpp)
-target_link_libraries(my_program PRIVATE mujoco_stage::generic_robots)
+target_link_libraries(my_program PRIVATE mujoco_stage::mujoco_stage)
 ```
 
 Then build it, and run it until you close the window:
@@ -163,8 +163,7 @@ and are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 ## License
 
 Copyright (C) 2025-2026 Juan Jose Quiroz Omana. Licensed under the [LGPL-3.0-or-later](LICENSE), which supplements
-the [GPL-3.0](COPYING). The model of the UMIRobot, which is in a library of its own, is under the
-[GPL-3.0-or-later](robots/models/umirobot/LICENSE), and so is `mujoco_stage_editor` when it is distributed with it.
+the [GPL-3.0](COPYING).
 The capybaras have [their own license](docs/_static/capybaras/LICENSE.txt), CC BY 4.0 (see [Credits](#credits)).
 
 This project uses [MuJoCo](https://github.com/google-deepmind/mujoco),

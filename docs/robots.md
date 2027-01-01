@@ -5,7 +5,7 @@ a robot by including its header, with no model files to ship or find at runtime.
 `mujoco_stage::robots`. Each one provides a `RobotDescription`, with the model and the names needed to use it, so that they are not hardcoded:
 
 ```cmake
-target_link_libraries(${YOUR_LIBRARY} PRIVATE mujoco_stage::generic_robots)
+target_link_libraries(${YOUR_LIBRARY} PRIVATE mujoco_stage::mujoco_stage)
 ```
 
 ```cpp
@@ -74,6 +74,14 @@ in [`robots/CMakeLists.txt`](../robots/CMakeLists.txt). Configure with `-DMUJOCO
 [mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots): a package built on this one, with
 the same kind of classes (description and kinematics) and the models next to them.
 
+**What each target of CMake has.** Most programs only need the first one:
+
+| Target | What it has |
+|---|---|
+| `mujoco_stage::mujoco_stage` | The library and the generic robots |
+| `mujoco_stage::core` | Only the library, without robots |
+| `mujoco_stage::generic_robots` | The same as the first one. It is the name that the programs needed until the version 2.46 |
+
 **Your own models** can be embedded the same way: the installed package provides `mujoco_stage_embed_model()`.
 
 ```cmake
@@ -93,28 +101,10 @@ namespace mujoco_stage::embedded_models { Model my_robot(); }
 sim.load_model(mujoco_stage::embedded_models::my_robot());
 ```
 
-## UMIRobot
+## Real robots
 
-The [UMIRobot](https://mmmarinho.github.io/UMIRobot/), the open-{software, hardware} low-cost robotic manipulator for education of
-Murilo M. Marinho, has a library of its own, because its model is under the
-[GPL-3.0-or-later](../robots/models/umirobot/LICENSE): a program that links it and is distributed has to follow that license. The
-other libraries of this project do not contain it, and are under the LGPL-3.0-or-later. The program
-[`mujoco_stage_editor`](gui.md#editor) links it, to show it in its Library panel, so it follows the GPL when it is distributed.
-`-DMUJOCO_STAGE_BUILD_UMIROBOT=OFF` skips it, also in the editor.
+[mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots) has the models of real robots, with the same interface: the Unitree B1 and Z1, the
+Universal Robots UR3e, and the [UMIRobot](https://mmmarinho.github.io/UMIRobot/), the low-cost arm for education of Murilo M. Marinho.
 
-```cmake
-target_link_libraries(${YOUR_LIBRARY} PRIVATE mujoco_stage::umirobot)
-```
-
-```cpp
-#include <mujoco_stage/robots/UMIRobot.h>
-
-const auto robot = scene.add_robot(UMIRobot::description(), "umirobot_");             // in plastic, with its colors
-const auto metal = scene.add_robot(UMIRobot::description(UMIRobot::FINISH::METAL), "metal_", x);  // of aluminium
-DQ_SerialManipulatorDH arm = UMIRobot::kinematics();
-```
-
-It has 5 joints, `UMIRobot_joint_1` to `UMIRobot_joint_5`, with position actuators, the site `end_effector` and the keyframe
-`home`. It has no gripper and no collisions. Its files are also installed, in
-`share/mujoco_stage/models/umirobot`, for the programs that load a scene from a file (`scene.xml`). See
-[its README](../robots/models/umirobot/README.md) for their source.
+Until the version 2.46, the UMIRobot was in this project. To update a program that uses it, see
+[the changes of the version 2.47](migration.md#version-247).

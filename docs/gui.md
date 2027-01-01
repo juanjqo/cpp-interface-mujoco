@@ -264,8 +264,9 @@ The images are rendered the first time that they are seen, in their own thread: 
 
 ### Robots
 
-`mujoco_stage_editor` has the [generic robots](robots.md) and the [UMIRobot](robots.md#umirobot) in the category **Robots**. Another program adds the robots that it wants,
-such as those of the robots library, of [mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots), or its own:
+`mujoco_stage_editor` has the [generic robots](robots.md) in the category **Robots**. For real ones, add the folder `models` of a copy of
+[mujoco_stage_robots](https://github.com/juanjqo/mujoco_stage_robots) (see [Your folders](#your-folders)). Another program adds the robots that it wants,
+such as those of the robots library, of mujoco_stage_robots, or its own:
 
 ```cpp
 sim.add_library_robot("Generic manipulator", GenericManipulatorRobot::description(), "An arm with 6 joints");

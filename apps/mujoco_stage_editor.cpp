@@ -20,9 +20,6 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <mujoco_stage/robots/GenericManipulatorRobot.h>
 #include <mujoco_stage/robots/GenericQuadrupedRobot.h>
 #endif
-#ifdef HAS_UMIROBOT
-#include <mujoco_stage/robots/UMIRobot.h>  // its model is under the GPL-3.0-or-later
-#endif
 #ifdef IS_MACOS_APP
 #include "macos/opened_files.h"
 #endif
@@ -120,9 +117,6 @@ int main(int argc, char** argv)
         sim.add_library_robot("Generic quadruped", robots::GenericQuadrupedRobot::description(), "Four legs with 2 joints each");
         sim.add_library_robot("Generic humanoid", robots::GenericHumanoidRobot::description(), "29 joints, as those of the Unitree G1");
         sim.add_library_robot("Generic differential", robots::GenericDifferentialRobot::description(), "A mobile base with two wheels");
-#endif
-#ifdef HAS_UMIROBOT
-        sim.add_library_robot("UMIRobot", robots::UMIRobot::description(), "A low-cost arm with 5 joints, by Murilo M. Marinho (GPL-3.0-or-later)");
 #endif
         if (file.empty())
             load_new_scene(sim);
