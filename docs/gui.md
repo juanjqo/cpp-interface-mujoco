@@ -391,7 +391,7 @@ same with [`add_measurement()`](visualization.md#measurements).
 
 ## Callouts and texts
 
-![A callout that points at a crate, with its text in a yellow outline, and its properties at the right](images/callouts.jpg)
+![A callout of a crate, with its text on a dark card, and its properties at the right: its style, its font and its three colors](images/callouts.jpg)
 
 A [callout](visualization.md#callouts) explains a part of the scene, as in a video: a text on the screen, with a line to an object. To add one:
 
@@ -403,7 +403,7 @@ A [callout](visualization.md#callouts) explains a part of the scene, as in a vid
 **Add > Text > Text on the screen** adds a text without an object, e.g., a title.
 
 A click on a text selects it, and **Del** removes it. Its **Properties** are its text, its object, whether the frame is also around what hangs from it,
-its [font](visualization.md#fonts) (one of the library, or **From a file...**), its size, its color and its position. The **Scene** panel lists all of them in
+its [style](visualization.md#styles-of-the-callouts), its [font](visualization.md#fonts) (one of the library, or **From a file...**), its size, its colors (the main one, that of the line and that of the text) and its position. The **Scene** panel lists all of them in
 the group **Callouts and texts**, those of the program too. A right click on the group hides, shows or deletes all of them.
 
 They are only drawn, and **Undo** does not bring them back. They are [saved with the scene](visualization.md#what-is-saved-with-the-scene). A program does the same with
@@ -501,7 +501,7 @@ window does the same as the function in each frame.
 | Arrows | `set_arrow_visible()` |
 | Texts | `set_text_visible()` |
 | Callouts, Screen texts | `set_callout_visible()`, `set_screen_text_visible()` |
-| Add > Text, and the properties of a callout or a text | `add_callout()`, `add_screen_text()`, `set_callout_text()`, `set_callout_position()`, `set_callout_font()`, ... |
+| Add > Text, and the properties of a callout or a text | `add_callout()`, `add_screen_text()`, `set_callout_text()`, `set_callout_position()`, `set_callout_style()`, `set_callout_font()`, ... |
 | Ruler, Measurements | `add_measurement()`, `set_measurement_type()`, `set_measurement_color()`, `set_measurement_visible()`, `remove_measurement()` |
 | Zones | `set_zone_visible()` |
 | Ghosts | `set_ghost_visible()` |

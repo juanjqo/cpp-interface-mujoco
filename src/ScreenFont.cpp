@@ -209,7 +209,7 @@ void ScreenFont::measure(const std::string& text, const float& size, float& widt
     height = data_->scale(size)*(data_->ascent - data_->descent + data_->line*static_cast<float>(lines.size() - 1));
 }
 
-TextBitmap ScreenFont::draw(const std::string& text, const float& size) const
+TextBitmap ScreenFont::draw(const std::string& text, const float& size, const bool& centered, const bool& outlined) const
 {
     const float scale = data_->scale(size);
     const std::vector<Line> lines = _lines(text, size);
@@ -226,7 +226,7 @@ TextBitmap ScreenFont::draw(const std::string& text, const float& size) const
     for (std::size_t i = 0; i < lines.size(); i++)
     {
         const int baseline = bitmap.margin + static_cast<int>(std::lround(scale*(data_->ascent + data_->line*static_cast<float>(i))));
-        const float start = static_cast<float>(bitmap.margin) + 0.5f*(text_width - lines[i].width);
+        const float start = static_cast<float>(bitmap.margin) + (centered ? 0.5f*(text_width - lines[i].width) : 0);
         for (const Line::Letter& l : lines[i].letters)
         {
             const float x = start + l.x, left = std::floor(x), shift = x - left;
@@ -253,7 +253,7 @@ TextBitmap ScreenFont::draw(const std::string& text, const float& size) const
     // Around each covered pixel, a disc with smooth sides
     std::vector<unsigned char> outline(covered.size());
     const int reach = static_cast<int>(std::ceil(radius));
-    for (int dy = -reach; dy <= reach; dy++)
+    for (int dy = -reach; dy <= reach && outlined; dy++)
         for (int dx = -reach; dx <= reach; dx++)
         {
             const float weight = std::clamp(radius + 0.5f - std::hypot(static_cast<float>(dx), static_cast<float>(dy)), 0.0f, 1.0f);

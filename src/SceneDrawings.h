@@ -47,7 +47,7 @@ struct SavedView
 /**
  * What is only drawn, by its name:
  *
- *     <text name="mujoco_stage_callout:tool" data="site=tool; text=The tool; position=0.2 0.3; size=32; color=1 1 1 1; font=:mono"/>
+ *     <text name="mujoco_stage_callout:tool" data="site=tool; text=The tool; position=0.2 0.3; size=32; color=1 1 1 1; font=:mono; style=card"/>
  *     <text name="mujoco_stage_screen_text:title" data="text=My demo; position=0.5 0.1; size=48; color=1 1 1 1"/>
  *     <text name="mujoco_stage_measurement:gap" data="from=box; to=shelf; type=surfaces; color=1 0.8 0.2 1"/>
  */

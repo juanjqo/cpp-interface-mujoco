@@ -488,11 +488,43 @@ sim.remove_callout("tool");
 - The **size of the font** is in pixels of a view with a height of 1080. It follows the height of the view, so a large window and a small one show
   the same. It does not go below 11 pixels, to be read.
 - The **font** is one of the [five of the library](#fonts), or a TrueType or OpenType file (`.ttf`, `.otf`).
-- The **color** is that of the text, the line and the frame, with its opacity. They have a black outline, to be seen on any background.
+- The **color** is that of the text, the line and the frame, with its opacity. They have a black outline, to be seen on any background. Each part can have
+  its own one: see [the styles](#styles-of-the-callouts).
 - The frame is around what is seen of the **body**, or also of what hangs from it with `set_callout_with_children()`. That of a **site** or a
   **reference frame** is small, around its origin. With the text `""`, only the frame is seen.
 - It is drawn over everything, so what is in front does not hide it. It is not seen while its object is out of the view.
 - It is removed with its body, site or reference frame.
+
+### Styles of the callouts
+
+![The same scene with each style. FRAME: corners around the crate, and all the text with the color. CARD: the text on a dark card with a bar of the color. UNDERLINE: a line of the color under the title. LABEL: the title on a dark card, and the rest on a label of the color](_static/callout_styles.jpg)
+
+```cpp
+using STYLE = Simulator::CALLOUT_STYLE;
+// The first line of the text is the title
+sim.set_callout_text("tool", "End effector\nheight: 0.21 m");
+sim.set_callout_style("tool", STYLE::CARD);
+
+// The three colors
+sim.set_callout_color("tool", {1, 0.3, 0.55, 1});
+sim.set_callout_line_color("tool", {1, 0.8, 0.2, 1});
+sim.set_callout_text_color("tool", {0.9, 0.95, 1, 1});
+
+// The line and the text have those of the style again
+sim.reset_callout_colors("tool");
+```
+
+| `CALLOUT_STYLE` | `set_callout_color()` | Line, if it is not chosen | Text, if it is not chosen |
+|---|---|---|---|
+| `FRAME` (default) | The line along the text | The same color | The same color |
+| `CARD` | The bar of the card | White | White |
+| `UNDERLINE` | The line under the title | The same color | White |
+| `LABEL` | The label | White | White |
+
+- `set_callout_line_color()` is for the line to the object, and for what marks it: the corners of its frame, or a ring in the middle of what is seen of it.
+- In all of them but `FRAME`, the first line is larger than the others, and a ring marks the body itself: `set_callout_with_children()` has no effect.
+- The text on the label of `LABEL` is always black or white, what is read better. `set_callout_text_color()` is for its title.
+- The colors that are chosen stay when the style changes.
 
 ### Texts on the screen
 
@@ -713,13 +745,13 @@ In the file, they are custom texts, which MuJoCo ignores. So its `simulate` and 
 
 ```xml
 <custom>
-  <!-- Written by mujoco_stage 2.51.0 (...) -->
+  <!-- Written by mujoco_stage 2.52.0 (...) -->
   <text name="mujoco_stage_layer:obstacles"
         data="body:box; body:shelf"/>
   <text name="mujoco_stage_callout:tool"
-        data="site=tool; text=The tool; position=0.2 0.3; size=32"/>
+        data="site=tool; text=The tool; position=0.2 0.3; style=card"/>
   <text name="mujoco_stage_view" data="mode=wireframe; haze=false"/>
-  <text name="mujoco_stage_version" data="2.51.0"/>
+  <text name="mujoco_stage_version" data="2.52.0"/>
 </custom>
 ```
 

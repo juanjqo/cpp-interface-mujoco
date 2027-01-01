@@ -200,6 +200,9 @@ public:
         Simulator::TRAIL_SOURCE source = Simulator::TRAIL_SOURCE::BODY;  // of a callout
         std::string source_name;
         bool with_children = false;
+        Simulator::CALLOUT_STYLE style = Simulator::CALLOUT_STYLE::FRAME;
+        std::array<float, 4> line_rgba{}, text_rgba{};  // of a callout: as they are seen
+        bool has_own_colors = false;                    // the line or the text has one that is not that of the style
         std::optional<std::array<float, 4>> place = {};  // of its text, if it is seen: left, top, right and bottom, as the position
     };
 

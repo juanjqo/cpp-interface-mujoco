@@ -21,6 +21,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -315,6 +316,10 @@ public:
         std::array<float, 4> rgba{};
         std::shared_ptr<const ScreenFont> font = ScreenFont::get(Simulator::FONT::SANS);
         bool with_children = false;  // the frame of a callout: with what hangs from its body
+        Simulator::CALLOUT_STYLE style = Simulator::CALLOUT_STYLE::FRAME;  // of a callout
+        std::optional<std::array<float, 4>> line_rgba = {}, text_rgba = {};  // of a callout. None: those of its style
+        std::array<float, 4> line_color() const;
+        std::array<float, 4> text_color() const;
         bool enabled = true;         // it is seen
         bool from_file = false;      // as in Measurement
     };

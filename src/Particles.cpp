@@ -24,6 +24,17 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 namespace mujoco_stage
 {
 
+std::array<float, 4> Particles::Caption::line_color() const
+{
+    const bool is_white = style == Simulator::CALLOUT_STYLE::CARD || style == Simulator::CALLOUT_STYLE::LABEL;
+    return line_rgba.value_or(is_white ? std::array<float, 4>{1, 1, 1, rgba[3]} : rgba);
+}
+
+std::array<float, 4> Particles::Caption::text_color() const
+{
+    return text_rgba.value_or(style == Simulator::CALLOUT_STYLE::FRAME ? rgba : std::array<float, 4>{1, 1, 1, rgba[3]});
+}
+
 namespace
 {
 
@@ -2166,7 +2177,8 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
         {
             if (!with_captions || !caption.enabled || !layers_.is_visible(caption.layer))
                 continue;
-            ScreenCaption c{name, caption.text, caption.position, caption.size, caption.rgba, caption.font, type == CAPTION::CALLOUT, -1, {}};
+            ScreenCaption c{name, caption.text, caption.position, caption.size, caption.rgba, caption.font, type == CAPTION::CALLOUT, caption.style,
+                            caption.line_color(), caption.text_color(), caption.text_rgba.has_value(), -1, {}};
             if (c.is_callout)
             {
                 Place place;
@@ -2174,7 +2186,8 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
                     continue;
                 c.body = place.body;
                 if (caption.source == Simulator::TRAIL_SOURCE::BODY)
-                    c.target = target_points_.find(m, d, place.body, caption.with_children);
+                    // The middle of a whole robot can be in the air: what has no frame points at the body
+                    c.target = target_points_.find(m, d, place.body, caption.with_children && caption.style == Simulator::CALLOUT_STYLE::FRAME);
                 if (c.target.empty())  // a place
                     c.target.push_back({static_cast<float>(place.position[0]), static_cast<float>(place.position[1]), static_cast<float>(place.position[2])});
             }

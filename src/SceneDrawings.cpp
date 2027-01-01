@@ -32,6 +32,7 @@ using VIEW_FRAMES = Simulator::VIEW_FRAMES;
 using VIEW_LABELS = Simulator::VIEW_LABELS;
 using VIEW_GROUP = Simulator::VIEW_GROUP;
 using MEASUREMENT = Simulator::MEASUREMENT;
+using CALLOUT_STYLE = Simulator::CALLOUT_STYLE;
 
 // The words of the file for each value
 template <typename T>
@@ -61,6 +62,8 @@ const Words<VIEW_LABELS> LABELS = {
     {VIEW_LABELS::CONTACTS, "contacts"}, {VIEW_LABELS::CONTACT_FORCES, "contact_forces"}, {VIEW_LABELS::ISLANDS, "islands"}};
 const Words<VIEW_GROUP> GROUPS = {{VIEW_GROUP::GEOMETRIES, "geometry_groups"}, {VIEW_GROUP::SITES, "site_groups"},
                                   {VIEW_GROUP::JOINTS, "joint_groups"}};
+const Words<CALLOUT_STYLE> STYLES = {{CALLOUT_STYLE::FRAME, "frame"}, {CALLOUT_STYLE::CARD, "card"}, {CALLOUT_STYLE::UNDERLINE, "underline"},
+                                     {CALLOUT_STYLE::LABEL, "label"}};
 const Words<MEASUREMENT> MEASUREMENTS = {{MEASUREMENT::SURFACES, "surfaces"}, {MEASUREMENT::ORIGINS, "origins"}};
 
 template <typename T>
@@ -151,6 +154,12 @@ std::string write_caption(const SavedCaption& saved, const bool& is_callout)
     items.push_back("color=" + text_of_all(caption.rgba));
     if (!saved.font.empty())
         items.push_back("font=" + saved.font);
+    if (is_callout && caption.style != CALLOUT_STYLE::FRAME)
+        items.push_back("style=" + word_of(STYLES, caption.style));
+    if (is_callout && caption.line_rgba)
+        items.push_back("line_color=" + text_of_all(*caption.line_rgba));
+    if (is_callout && caption.text_rgba)
+        items.push_back("text_color=" + text_of_all(*caption.text_rgba));
     if (caption.with_children)
         items.push_back("with_children=true");
     if (!caption.enabled)
@@ -186,6 +195,17 @@ SavedCaption read_caption(const std::string& data, const bool& is_callout)
             caption.rgba = floats_of<4>(value);
         else if (key == "font")
             saved.font = value;
+        else if (key == "line_color")
+            caption.line_rgba = floats_of<4>(value);
+        else if (key == "text_color")
+            caption.text_rgba = floats_of<4>(value);
+        else if (key == "style")
+        {
+            // One of a later version has the usual one
+            for (const auto& [style, word] : STYLES)
+                if (value == word)
+                    caption.style = style;
+        }
         else if (key == "with_children")
             caption.with_children = flag_of(value);
         else if (key == "visible")

@@ -4780,6 +4780,9 @@ public:
                 });
                 load(what, [&, &name = name] {
                     const auto& c = caption.rgba;
+                    for (const auto& other : {caption.line_rgba, caption.text_rgba})
+                        if (other)
+                            _color({(*other)[0], (*other)[1], (*other)[2], (*other)[3]}, "");
                     _add_caption(type, name, caption, {caption.position[0], caption.position[1]}, caption.size, {c[0], c[1], c[2], c[3]}, "");
                     use_layer(caption.layer);
                 });
@@ -5037,7 +5040,8 @@ public:
             {
                 const bool is_callout = type == CAPTION::CALLOUT;
                 list.push_back({{is_callout, name}, c.text, c.position, c.size, c.rgba, c.font->type(), c.font->file(), c.enabled,
-                                c.source, is_callout ? c.source_name : "", c.with_children});
+                                c.source, is_callout ? c.source_name : "", c.with_children, c.style,
+                                c.line_color(), c.text_color(), c.line_rgba || c.text_rgba});
                 for (const CaptionPainter::Seen& seen : caption_painter_.seen())
                     if (seen.is_callout == is_callout && seen.name == name)
                         list.back().place = {seen.left, seen.top, seen.right, seen.bottom};
@@ -8671,6 +8675,15 @@ public:
                         w.value(static_cast<std::uint8_t>(caption.enabled));
                     }
                 }
+                for (const auto& [name, caption] : callouts)  // since 2.52
+                {
+                    w.value(static_cast<std::int32_t>(caption.style));
+                    for (const auto& color : {caption.line_rgba, caption.text_rgba})
+                    {
+                        w.value(static_cast<std::uint8_t>(color.has_value()));
+                        w.value(color.value_or(std::array<float, 4>{}));
+                    }
+                }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
                 recorded_vectors_ = vectors_version;
@@ -9649,6 +9662,20 @@ public:
                 caption.with_children = r.value<std::uint8_t>() != 0;
                 caption.enabled = r.value<std::uint8_t>() != 0;
             }
+        for (auto& [name, caption] : callouts)
+        {
+            if (r.at_end())
+                break;
+            if (const int style = r.value<std::int32_t>(); style > 0 && style <= static_cast<int>(CALLOUT_STYLE::LABEL))
+                caption.style = static_cast<CALLOUT_STYLE>(style);
+            for (auto* color : {&caption.line_rgba, &caption.text_rgba})
+            {
+                const bool is_chosen = r.value<std::uint8_t>() != 0;
+                const auto rgba = r.value<std::array<float, 4>>();
+                if (is_chosen)
+                    *color = rgba;
+            }
+        }
         return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens, screen_texts, callouts};
     }
 
@@ -14286,7 +14313,7 @@ std::vector<std::string> Simulator::get_screen_text_names() const
  * @param position Of the middle of the text, from the top left corner of the 3D view (0, 0) to the bottom right one (1, 1). The text never
  *        leaves the view, and it does not move with the object.
  * @param font_size In pixels of a view with a height of 1080, from 1 to 500. It follows the height of the 3D view, down to 11 pixels.
- * @param rgba Color and opacity of the text, the line and the frame, between 0 and 1. They have a black outline.
+ * @param rgba Color and opacity of the text, the line and the frame, between 0 and 1. They have a black outline. See also set_callout_style().
  *
  * The frame and the line follow the object, over everything, also while the simulation runs or the camera moves. The frame is around what is
  * seen of the body, or also of what hangs from it (see set_callout_with_children()). That of a site or a reference frame is small, around its
@@ -14368,7 +14395,10 @@ Eigen::Vector2d Simulator::get_callout_position(const std::string& name) const
 /**
  * @brief Change the color of a callout
  * @param name Name of the callout.
- * @param rgba Color and opacity, between 0 and 1, of the text, the line and the frame. They have a black outline.
+ * @param rgba Color and opacity, between 0 and 1. It is that of the bar, the line under the text or the label (see CALLOUT_STYLE).
+ *
+ * With the style FRAME, it is also that of the text, the line to the object and the frame, and with UNDERLINE, that of the line to the object and
+ * the ring, unless they have another one: see set_callout_line_color() and set_callout_text_color().
  * @throws std::invalid_argument if it is out of range.
  * @throws std::runtime_error if the callout does not exist.
  */
@@ -14386,6 +14416,82 @@ Vector4d Simulator::get_callout_color(const std::string& name) const
 {
     const std::array<float, 4> c = impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "get_callout_color").rgba;
     return {c[0], c[1], c[2], c[3]};
+}
+
+/**
+ * @brief Change the color of the line of a callout, from the text to the object, and of the frame or the ring of the object
+ * @param name Name of the callout.
+ * @param rgba Color and opacity, between 0 and 1.
+ *
+ * Without it, the line is white with the styles CARD and LABEL, and it has the color of set_callout_color() with FRAME and UNDERLINE. The color
+ * that is chosen here stays when the style changes, until reset_callout_colors().
+ *
+ * Example usage:
+ * @code
+ * sim.set_callout_style("crate", Simulator::CALLOUT_STYLE::CARD);
+ * sim.set_callout_color("crate", {1, 0.8, 0.2, 1});         // the bar
+ * sim.set_callout_line_color("crate", {1, 0.8, 0.2, 1});    // the line and the ring
+ * sim.set_callout_text_color("crate", {0.9, 0.95, 1, 1});   // the text
+ * @endcode
+ *
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::set_callout_line_color(const std::string& name, const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "set_callout_line_color";
+    const std::array<float, 4> color = Impl::_color(rgba, function_name);
+    impl_->_change_caption(Impl::CAPTION::CALLOUT, name, function_name, [&](Particles::Caption& c) { c.line_rgba = color; });
+}
+
+/**
+ * @brief Get the color of the line of a callout: the one that was chosen, or that of its style
+ * @throws std::runtime_error if the callout does not exist.
+ */
+Vector4d Simulator::get_callout_line_color(const std::string& name) const
+{
+    const std::array<float, 4> c = impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "get_callout_line_color").line_color();
+    return {c[0], c[1], c[2], c[3]};
+}
+
+/**
+ * @brief Change the color of the text of a callout
+ * @param name Name of the callout.
+ * @param rgba Color and opacity, between 0 and 1. With the style LABEL, it is that of the first line: the text on the label is always black or
+ *        white, what is read better.
+ *
+ * Without it, the text is white, but with the style FRAME, where it has the color of set_callout_color(). The color that is chosen here stays when the style changes, until reset_callout_colors().
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::set_callout_text_color(const std::string& name, const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "set_callout_text_color";
+    const std::array<float, 4> color = Impl::_color(rgba, function_name);
+    impl_->_change_caption(Impl::CAPTION::CALLOUT, name, function_name, [&](Particles::Caption& c) { c.text_rgba = color; });
+}
+
+/**
+ * @brief Get the color of the text of a callout: the one that was chosen, or that of the first line with its style
+ * @throws std::runtime_error if the callout does not exist.
+ */
+Vector4d Simulator::get_callout_text_color(const std::string& name) const
+{
+    const std::array<float, 4> c = impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "get_callout_text_color").text_color();
+    return {c[0], c[1], c[2], c[3]};
+}
+
+/**
+ * @brief Give the line and the text of a callout the colors of its style again. That of set_callout_color() stays
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::reset_callout_colors(const std::string& name)
+{
+    const std::string function_name = error_msg_layout_ + "reset_callout_colors";
+    impl_->_change_caption(Impl::CAPTION::CALLOUT, name, function_name, [&](Particles::Caption& c) {
+        c.line_rgba.reset();
+        c.text_rgba.reset();
+    });
 }
 
 /**
@@ -14465,11 +14571,44 @@ std::string Simulator::get_callout_font(const std::string& name) const
 }
 
 /**
+ * @brief Choose how a callout looks: with a frame around the object (the default), or a ring on it and a text with the look of a video
+ * @param name Name of the callout.
+ * @param style See CALLOUT_STYLE.
+ *
+ * In all of them but FRAME, the first line of the text is its title, with the size of set_callout_font_size(), and the other lines are smaller.
+ * The color of set_callout_color() is that of the bar, of the line under the title or of the label. The line to the object and the text have those
+ * of the style, or others: see set_callout_line_color() and set_callout_text_color().
+ * The ring is in the middle of what is seen of the body, without what hangs from it: set_callout_with_children() is only for the frame.
+ *
+ * Example usage:
+ * @code
+ * sim.add_callout("crate", "crate", Simulator::TRAIL_SOURCE::BODY, "Crate\nmass: 2 kg", {0.75, 0.2});
+ * sim.set_callout_style("crate", Simulator::CALLOUT_STYLE::CARD);
+ * sim.set_callout_color("crate", {1, 0.8, 0.2, 1});
+ * @endcode
+ *
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::set_callout_style(const std::string& name, const CALLOUT_STYLE& style)
+{
+    const std::string function_name = error_msg_layout_ + "set_callout_style";
+    impl_->_change_caption(Impl::CAPTION::CALLOUT, name, function_name, [&](Particles::Caption& c) { c.style = style; });
+}
+
+/**
+ * @throws std::runtime_error if the callout does not exist.
+ */
+Simulator::CALLOUT_STYLE Simulator::get_callout_style(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "get_callout_style").style;
+}
+
+/**
  * @brief Choose what the frame of a callout has inside
  * @param name Name of the callout.
  * @param flag true: the body and what hangs from it, e.g., the whole robot with its base. false (default): only the body.
  *
- * It has no effect on those of a site or a reference frame, which are places.
+ * It has no effect on those of a site or a reference frame, which are places, nor with the styles without a frame (see CALLOUT_STYLE).
  * @throws std::runtime_error if the callout does not exist.
  */
 void Simulator::set_callout_with_children(const std::string& name, const bool& flag)

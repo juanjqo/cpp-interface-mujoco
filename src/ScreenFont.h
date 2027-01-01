@@ -18,7 +18,7 @@ namespace mujoco_stage
 {
 
 /**
- * @brief TextBitmap is a text in white, with a black outline: the gray and the opacity of each pixel, in rows from top to bottom.
+ * @brief TextBitmap is a text in white, with a black outline if it has one: the gray and the opacity of each pixel, in rows from top to bottom.
  */
 struct TextBitmap
 {
@@ -51,8 +51,8 @@ public:
 
     /// The width and the height of a text (UTF-8) with its lines, in pixels, without the margin. The size is that of the font
     void measure(const std::string& text, const float& size, float& width, float& height) const;
-    /// Its lines are centered. A letter that the font does not have is that of Roboto, or a "?"
-    TextBitmap draw(const std::string& text, const float& size) const;
+    /// Its lines are centered, or start at the left. A letter that the font does not have is that of Roboto, or a "?"
+    TextBitmap draw(const std::string& text, const float& size, const bool& centered = true, const bool& outlined = true) const;
 
 private:
     ScreenFont();

@@ -312,6 +312,18 @@ public:
     };
 
     /**
+     * @brief How a callout looks (see set_callout_style()). "Its color" is that of set_callout_color(). The line to the object and the text can
+     *        have others: see set_callout_line_color() and set_callout_text_color().
+     */
+    enum class CALLOUT_STYLE
+    {
+        FRAME,      ///< the corners of a frame around the object, and all the text with its color: the default
+        CARD,       ///< the text on a dark card, with a bar of its color at a side
+        UNDERLINE,  ///< the text with a thick line of its color, without a card
+        LABEL       ///< the first line of the text on a dark card, and the others on a label of its color
+    };
+
+    /**
      * @brief Between what the distance of two bodies is measured (see add_measurement()).
      */
     enum class MEASUREMENT
@@ -1120,14 +1132,21 @@ public:
     std::string get_callout_text(const std::string& name) const;
     void set_callout_position(const std::string& name, const Eigen::Vector2d& position);
     Eigen::Vector2d get_callout_position(const std::string& name) const;
-    void set_callout_color(const std::string& name, const Eigen::Vector4d& rgba);  // of the text, the line and the frame
+    void set_callout_color(const std::string& name, const Eigen::Vector4d& rgba);  // see CALLOUT_STYLE
     Eigen::Vector4d get_callout_color(const std::string& name) const;
+    void set_callout_line_color(const std::string& name, const Eigen::Vector4d& rgba);  // and of its frame or its ring
+    Eigen::Vector4d get_callout_line_color(const std::string& name) const;
+    void set_callout_text_color(const std::string& name, const Eigen::Vector4d& rgba);
+    Eigen::Vector4d get_callout_text_color(const std::string& name) const;
+    void reset_callout_colors(const std::string& name);  // the line and the text have those of the style again
     void set_callout_font_size(const std::string& name, const double& font_size);
     double get_callout_font_size(const std::string& name) const;
     void set_callout_font(const std::string& name, const FONT& font);
     void set_callout_font(const std::string& name, const std::string& file);  // as set_screen_text_font()
     FONT get_callout_font_type(const std::string& name) const;
     std::string get_callout_font(const std::string& name) const;
+    void set_callout_style(const std::string& name, const CALLOUT_STYLE& style);
+    CALLOUT_STYLE get_callout_style(const std::string& name) const;
     void set_callout_with_children(const std::string& name, const bool& flag);  // whether its frame also has what hangs from the body, e.g., a robot
     bool is_callout_with_children(const std::string& name) const;
     void set_callout_visible(const std::string& name, const bool& flag);

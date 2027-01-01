@@ -10,6 +10,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 #ifndef GL_TEXTURE_CUBE_MAP  // of OpenGL 1.3: gl.h of Windows only has 1.1
 #define GL_TEXTURE_CUBE_MAP 0x8513
@@ -245,14 +246,14 @@ bool frame_on_screen(const mjvScene& scn, const mjrRect& view, const std::vector
 
 }  // namespace
 
-const CaptionPainter::Texture& CaptionPainter::_texture(const ScreenCaption& caption, const int& size)
+const CaptionPainter::Texture& CaptionPainter::_texture(const std::shared_ptr<const ScreenFont>& text_font, const Words& words)
 {
-    auto& [texture, font] = textures_[{caption.text, caption.font.get(), size}];
+    auto& [texture, font] = textures_[{words.text, text_font.get(), words.size, words.centered, words.outlined}];
     texture.used = true;
     if (texture.id)
         return texture;
-    font = caption.font;  // its address is not used again while the texture exists
-    const TextBitmap bitmap = font->draw(caption.text, static_cast<float>(size));
+    font = text_font;  // its address is not used again while the texture exists
+    const TextBitmap bitmap = font->draw(words.text, static_cast<float>(words.size), words.centered, words.outlined);
     texture.width = bitmap.width;
     texture.height = bitmap.height;
     texture.margin = bitmap.margin;
@@ -268,6 +269,171 @@ const CaptionPainter::Texture& CaptionPainter::_texture(const ScreenCaption& cap
     glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, bitmap.width, bitmap.height, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, bitmap.pixels.data());
     glPopClientAttrib();
     return texture;
+}
+
+void CaptionPainter::_draw_words(const std::shared_ptr<const ScreenFont>& font, const Words& words, const float& text_left, const float& text_top,
+                                 const std::array<float, 4>& rgba)
+{
+    const Texture& texture = _texture(font, words);
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, texture.id);
+    const float left = std::round(text_left) - static_cast<float>(texture.margin);
+    const float top = std::round(text_top) + static_cast<float>(texture.margin);
+    const float right = left + static_cast<float>(texture.width), bottom = top - static_cast<float>(texture.height);
+    glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+    glBegin(GL_QUADS);
+    for (const auto& [px, py, s, t] : {std::array{left, top, 0.0f, 0.0f}, std::array{right, top, 1.0f, 0.0f},
+                                       std::array{right, bottom, 1.0f, 1.0f}, std::array{left, bottom, 0.0f, 1.0f}})
+    {
+        glTexCoord2f(s, t);
+        glVertex2f(px, py);
+    }
+    glEnd();
+}
+
+void CaptionPainter::_draw_card(const ScreenCaption& caption, const float& width, const float& height, const std::array<float, 4>& target)
+{
+    using STYLE = Simulator::CALLOUT_STYLE;
+    using Color = std::array<float, 4>;
+    const float alpha = caption.rgba[3];
+    const Color white = {1, 1, 1, alpha}, gray = {0.86f, 0.9f, 0.95f, alpha}, card = {0.06f, 0.085f, 0.125f, 0.86f*alpha};
+    const auto black = [](const Color& c) { return Color{0, 0, 0, 0.45f*c[3]}; };  // around something with that color
+    // The first line is the title, and the others are smaller
+    const std::size_t end_of_title = std::min(caption.text.find('\n'), caption.text.size());
+    const std::string title = caption.text.substr(0, end_of_title), details = caption.text.substr(std::min(end_of_title + 1, caption.text.size()));
+    constexpr float MIN_SIZE = 11;  // pixels, so that it can be read
+
+    struct Layout
+    {
+        int title_size, details_size;
+        float title_width = 0, title_height = 0, details_width = 0, details_height = 0;
+        float bar;       // the thickness of what has the color: the bar, the line, or the label without details
+        float pad_x, pad_y;
+        float width, height;
+    };
+    const auto lay_out = [&](const float& size) {
+        Layout l{};
+        l.title_size = std::max(static_cast<int>(size + 0.01f), 4);
+        l.details_size = std::min(std::max(static_cast<int>(0.6f*size + 0.01f), static_cast<int>(MIN_SIZE)), l.title_size);
+        if (!title.empty())
+            caption.font->measure(title, static_cast<float>(l.title_size), l.title_width, l.title_height);
+        if (!details.empty())
+            caption.font->measure(details, static_cast<float>(l.details_size), l.details_width, l.details_height);
+        const bool is_line = caption.style == STYLE::UNDERLINE;
+        l.bar = std::round(std::max((caption.style == STYLE::CARD ? 0.2f : 0.11f)*size, 2.0f));
+        l.pad_x = std::round((is_line ? 0.08f : 0.38f)*size);
+        l.pad_y = std::round((is_line ? 0.04f : 0.14f)*size);
+        l.width = std::ceil(std::max(l.title_width, l.details_width)) + 2*l.pad_x + (caption.style == STYLE::CARD ? l.bar : 0);
+        l.height = std::ceil(l.title_height) + 2*l.pad_y;
+        if (caption.style == STYLE::CARD)
+            l.height += std::ceil(l.details_height);
+        else
+            l.height += is_line || details.empty() ? l.bar + std::ceil(l.details_height) : std::ceil(l.details_height) + l.pad_y;
+        return l;
+    };
+    float size = std::max(caption.size*height/1080, MIN_SIZE);
+    const float border = 0.5f*size;  // from the sides of the view
+    Layout l = lay_out(size);
+    // A long one is smaller: all of it is in the view
+    for (int i = 0; i < 4 && (l.width > width - 2*border || l.height > height - 2*border) && l.title_size > 4; i++)
+        l = lay_out(size *= std::clamp(std::min((width - 2*border)/l.width, (height - 2*border)/l.height), 0.05f, 0.97f));
+    const float x = std::clamp(caption.position[0]*width, std::min(border + 0.5f*l.width, 0.5f*width), std::max(width - border - 0.5f*l.width, 0.5f*width));
+    const float y = std::clamp((1 - caption.position[1])*height, std::min(border + 0.5f*l.height, 0.5f*height), std::max(height - border - 0.5f*l.height, 0.5f*height));
+    Rect box;
+    box.left = std::round(x - 0.5f*l.width);
+    box.bottom = std::round(y - 0.5f*l.height);
+    box.right = box.left + l.width;
+    box.top = box.bottom + l.height;
+
+    // The ring, in the middle of what is seen of the object
+    const Pixel center = {0.5f*(std::max(target[0], 0.0f) + std::min(target[2], width)), 0.5f*(std::max(target[1], 0.0f) + std::min(target[3], height))};
+    const float line = std::max(0.06f*size, 1.5f), outline = std::max(0.05f*size, 1.0f), radius = std::max(0.27f*size, 5.0f);
+    const Color& ink = caption.line_rgba;
+    std::vector<std::pair<Pixel, Pixel>> lines;
+    const float under_title = box.top - l.pad_y - std::ceil(l.title_height);  // where the color of UNDERLINE and LABEL starts
+    if (!caption.text.empty() && (center.x < box.left || center.x > box.right || center.y < box.bottom || center.y > box.top))
+    {
+        Pixel start = {std::clamp(center.x, box.left, box.right), std::clamp(center.y, box.bottom, box.top)};
+        if (caption.style == STYLE::UNDERLINE)
+        {
+            // From the end of the line, and around the text if the object is above it or below it
+            const Pixel end = {center.x > 0.5f*(box.left + box.right) ? box.right : box.left, under_title - 0.5f*l.bar};
+            if (center.x > box.left && center.x < box.right)
+            {
+                start = {end.x, start.y};
+                lines.push_back({end, start});
+            }
+            else
+                start = end;
+        }
+        const float length = std::hypot(center.x - start.x, center.y - start.y);
+        if (length > radius)
+            lines.push_back({start, {center.x + (start.x - center.x)*radius/length, center.y + (start.y - center.y)*radius/length}});
+    }
+    constexpr int SIDES = 32;
+    for (int i = 0; i < SIDES; i++)
+    {
+        const auto at = [&](const int& k) {
+            const float angle = 2*static_cast<float>(mjPI)*static_cast<float>(k)/SIDES;
+            return Pixel{center.x + radius*std::cos(angle), center.y + radius*std::sin(angle)};
+        };
+        lines.push_back({at(i), at(i + 1)});
+    }
+
+    std::vector<CornerVertex> vertices;
+    const auto add_rect = [&](const Rect& r, const Color& c) {
+        for (const auto& [px, py] : {std::pair(r.left, r.top), std::pair(r.right, r.top), std::pair(r.right, r.bottom), std::pair(r.left, r.bottom)})
+            vertices.push_back({px, py, {to_byte(c[0]), to_byte(c[1]), to_byte(c[2]), to_byte(c[3])}});
+    };
+    for (const bool is_outline : {true, false})
+    {
+        for (const auto& [a, b] : lines)
+            add_line(vertices, a, b, line + (is_outline ? 2*outline : 0), is_outline ? black(ink) : ink);
+        add_disc(vertices, center, 0.4f*radius + (is_outline ? outline : 0), is_outline ? black(ink) : ink);
+    }
+    const float text_left = box.left + l.pad_x;
+    float title_left = text_left, details_top = under_title;
+    Color details_color = caption.has_text_color ? caption.text_rgba : gray;
+    if (!caption.text.empty())
+    {
+        if (caption.style == STYLE::CARD)
+        {
+            // The bar is on the side of the object
+            const bool at_right = center.x > box.right;
+            add_rect(box, card);
+            add_rect(at_right ? Rect{box.right - l.bar, box.bottom, box.right, box.top} : Rect{box.left, box.bottom, box.left + l.bar, box.top}, caption.rgba);
+            title_left += at_right ? 0 : l.bar;
+        }
+        else if (caption.style == STYLE::UNDERLINE)
+        {
+            add_rect({box.left - outline, under_title - l.bar - outline, box.right + outline, under_title + outline}, black(caption.rgba));
+            add_rect({box.left, under_title - l.bar, box.right, under_title}, caption.rgba);
+            details_top -= l.bar;
+        }
+        else
+        {
+            const float edge = details.empty() ? box.bottom + l.bar : under_title - std::floor(0.5f*l.pad_y);
+            add_rect({box.left, edge, box.right, box.top}, card);
+            add_rect({box.left, box.bottom, box.right, edge}, caption.rgba);
+            // Black or white, what is read better on the color
+            const auto linear = [&](const int& k) { return std::pow(caption.rgba[static_cast<std::size_t>(k)], 2.2f); };
+            const bool is_light = 0.2126f*linear(0) + 0.7152f*linear(1) + 0.0722f*linear(2) > 0.3f;
+            details_color = is_light ? Color{0.05f, 0.07f, 0.1f, alpha} : white;
+            details_top = 0.5f*(edge + box.bottom) + 0.5f*std::ceil(l.details_height);
+        }
+    }
+    glDisable(GL_TEXTURE_2D);
+    glVertexPointer(2, GL_FLOAT, sizeof(CornerVertex), &vertices[0].x);
+    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(CornerVertex), vertices[0].rgba);
+    glDrawArrays(GL_QUADS, 0, static_cast<GLsizei>(vertices.size()));
+    if (caption.text.empty())
+        return;
+    const bool outlined = caption.style == STYLE::UNDERLINE;  // the others have a background
+    if (!title.empty())
+        _draw_words(caption.font, {title, l.title_size, false, outlined}, title_left, box.top - l.pad_y, caption.text_rgba);
+    if (!details.empty())
+        _draw_words(caption.font, {details, l.details_size, false, outlined}, title_left, details_top, details_color);
+    seen_.push_back({caption.name, true, box.left/width, 1 - box.top/height, box.right/width, 1 - box.bottom/height});
 }
 
 void CaptionPainter::draw(const mjvScene& scn, const mjrRect& view, const std::vector<ScreenCaption>& captions)
@@ -319,6 +485,12 @@ void CaptionPainter::draw(const mjvScene& scn, const mjrRect& view, const std::v
             {
                 if (!frame_on_screen(scn, view, caption.target, frame))
                     continue;
+                if (caption.style != Simulator::CALLOUT_STYLE::FRAME)
+                {
+                    if (frame.right >= 0 && frame.left <= width && frame.top >= 0 && frame.bottom <= height)
+                        _draw_card(caption, width, height, {frame.left, frame.bottom, frame.right, frame.top});
+                    continue;
+                }
                 // Around it, and not too small
                 const float middle_x = 0.5f*(frame.left + frame.right), middle_y = 0.5f*(frame.bottom + frame.top);
                 const float half_x = std::max(0.5f*(frame.right - frame.left) + 0.3f*size, 0.6f*size);
@@ -350,6 +522,7 @@ void CaptionPainter::draw(const mjvScene& scn, const mjrRect& view, const std::v
             {
                 const float line = std::max(static_cast<float>(pixels)/14, 1.5f);
                 std::vector<std::pair<Pixel, Pixel>> lines;
+                std::optional<std::pair<Pixel, Pixel>> underline;
                 // The corners of the frame
                 const float arm = std::clamp(0.28f*std::min(frame.right - frame.left, frame.top - frame.bottom), 0.3f*size, 0.9f*size);
                 for (const int sx : {-1, 1})
@@ -367,7 +540,7 @@ void CaptionPainter::draw(const mjvScene& scn, const mjrRect& view, const std::v
                 {
                     const float bar = middle.y < y ? y - half_y - 0.1f*size : y + half_y + 0.1f*size;
                     const Pixel start = {std::clamp(middle.x, x - half_x, x + half_x), bar};
-                    lines.push_back({{x - half_x, bar}, {x + half_x, bar}});
+                    underline = {{x - half_x, bar}, {x + half_x, bar}};
                     const float dx = middle.x - start.x, dy = middle.y - start.y;
                     has_line = start.x < frame.left || start.x > frame.right || start.y < frame.bottom || start.y > frame.top;
                     if (has_line)
@@ -384,9 +557,12 @@ void CaptionPainter::draw(const mjvScene& scn, const mjrRect& view, const std::v
                 const float outline = std::max(0.06f*static_cast<float>(pixels), 1.0f);
                 for (const bool black : {true, false})
                 {
-                    const std::array<float, 4> rgba = black ? std::array<float, 4>{0, 0, 0, 0.45f*caption.rgba[3]} : caption.rgba;
+                    const auto color = [&](const std::array<float, 4>& c) { return black ? std::array<float, 4>{0, 0, 0, 0.45f*c[3]} : c; };
+                    const std::array<float, 4> rgba = color(caption.line_rgba);
                     for (const auto& [a, b] : lines)
                         add_line(vertices, a, b, line + (black ? 2*outline : 0), rgba);
+                    if (underline)
+                        add_line(vertices, underline->first, underline->second, line + (black ? 2*outline : 0), color(caption.rgba));
                     if (has_line)
                         add_disc(vertices, end, 1.5f*line + (black ? outline : 0), rgba);
                 }
@@ -397,23 +573,7 @@ void CaptionPainter::draw(const mjvScene& scn, const mjrRect& view, const std::v
             }
 
             if (!caption.text.empty())
-            {
-                const Texture& texture = _texture(caption, pixels);
-                glEnable(GL_TEXTURE_2D);
-                glBindTexture(GL_TEXTURE_2D, texture.id);
-                const float left = std::round(x - half_x) - static_cast<float>(texture.margin);
-                const float top = std::round(y + half_y) + static_cast<float>(texture.margin);
-                const float right = left + static_cast<float>(texture.width), bottom = top - static_cast<float>(texture.height);
-                glColor4f(caption.rgba[0], caption.rgba[1], caption.rgba[2], caption.rgba[3]);
-                glBegin(GL_QUADS);
-                for (const auto& [px, py, s, t] : {std::array{left, top, 0.0f, 0.0f}, std::array{right, top, 1.0f, 0.0f},
-                                                   std::array{right, bottom, 1.0f, 1.0f}, std::array{left, bottom, 0.0f, 1.0f}})
-                {
-                    glTexCoord2f(s, t);
-                    glVertex2f(px, py);
-                }
-                glEnd();
-            }
+                _draw_words(caption.font, {caption.text, pixels}, x - half_x, y + half_y, caption.is_callout ? caption.text_rgba : caption.rgba);
         }
 
         for (const GLenum matrix : {GL_TEXTURE, GL_PROJECTION, GL_MODELVIEW})

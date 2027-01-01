@@ -15,6 +15,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <tuple>
 #include <vector>
 #include "ScreenFont.h"
+#include "mujoco_stage/Simulator.h"
 #include "mujoco/mujoco.h"
 
 namespace mujoco_stage
@@ -32,6 +33,10 @@ struct ScreenCaption
     std::array<float, 4> rgba;
     std::shared_ptr<const ScreenFont> font;
     bool is_callout = false;
+    Simulator::CALLOUT_STYLE style = Simulator::CALLOUT_STYLE::FRAME;
+    std::array<float, 4> line_rgba{};  // of the line of a callout, and of what is around its object
+    std::array<float, 4> text_rgba{};  // of a callout
+    bool has_text_color = false;       // it was chosen, so all the text has it. Otherwise, a style can use others for the small one
     int body = -1;  // that it points at, or that has the site. -1: none
     std::vector<std::array<float, 3>> target;  // points around it, in the world
 };
@@ -82,10 +87,21 @@ private:
         int width = 0, height = 0, margin = 0;
         bool used = false;  // in this frame
     };
-    using Key = std::tuple<std::string, const ScreenFont*, int>;  // the text, its font and its size
+    struct Words
+    {
+        std::string text;
+        int size;  // of the font, in pixels
+        bool centered = true, outlined = true;
+    };
+    using Key = std::tuple<std::string, const ScreenFont*, int, bool, bool>;  // the values of Words, and the font
     std::map<Key, std::pair<Texture, std::shared_ptr<const ScreenFont>>> textures_;
     std::vector<Seen> seen_;
-    const Texture& _texture(const ScreenCaption& caption, const int& size);
+    const Texture& _texture(const std::shared_ptr<const ScreenFont>& font, const Words& words);
+    /// left and top are those of the text, in pixels of the view
+    void _draw_words(const std::shared_ptr<const ScreenFont>& font, const Words& words, const float& left, const float& top,
+                     const std::array<float, 4>& rgba);
+    /// Those of all the styles but FRAME. The caption points at the middle of a rectangle: its left, its bottom, its right and its top
+    void _draw_card(const ScreenCaption& caption, const float& width, const float& height, const std::array<float, 4>& target);
 };
 
 }  // namespace mujoco_stage

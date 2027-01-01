@@ -9589,7 +9589,29 @@ void MujocoGui::_caption_properties(const Frame& frame, const Caption& caption)
             _select(frame.m, type, object);
             reveal_selection_ = true;
         }
-        if (caption.source == Simulator::TRAIL_SOURCE::BODY)
+        label("Style");
+        using STYLE = Simulator::CALLOUT_STYLE;
+        struct Style
+        {
+            STYLE style;
+            const char *name, *help;
+        };
+        constexpr Style STYLES[] = {{STYLE::FRAME, "Frame", "The corners of a frame around the object, and all the text with its color"},
+                                    {STYLE::CARD, "Card", "The text on a dark card, with a bar of its color"},
+                                    {STYLE::UNDERLINE, "Underline", "The text with a line of its color, without a card"},
+                                    {STYLE::LABEL, "Label", "The first line on a dark card, and the others on a label of its color"}};
+        const Style* current = std::find_if(std::begin(STYLES), std::end(STYLES), [&](const Style& s) { return s.style == caption.style; });
+        if (ImGui::BeginCombo("##style", current != std::end(STYLES) ? current->name : ""))
+        {
+            for (const Style& s : STYLES)
+            {
+                if (ImGui::Selectable(s.name, s.style == caption.style))
+                    _call([name = id.name, style = s.style](Simulator& sim) { sim.set_callout_style(name, style); });
+                ImGui::SetItemTooltip("%s", s.help);
+            }
+            ImGui::EndCombo();
+        }
+        if (caption.source == Simulator::TRAIL_SOURCE::BODY && caption.style == STYLE::FRAME)
         {
             label("Frame");
             bool with_children = caption.with_children;
@@ -9605,14 +9627,29 @@ void MujocoGui::_caption_properties(const Frame& frame, const Caption& caption)
     if (ImGui::DragFloat("##size", &font_size, 0.5f, 1, 500, "%.0f", ImGuiSliderFlags_AlwaysClamp))
         _set_caption<double>(id, &Simulator::set_callout_font_size, &Simulator::set_screen_text_font_size, font_size);
     ImGui::SetItemTooltip("In pixels of a view with a height of 1080. It follows the height of the view");
-    label("Color");
-    std::array<float, 4> rgba = caption.rgba;
-    if (ImGui::ColorEdit4("##color", rgba.data(), ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf))
+    using SetColor = void (Simulator::*)(const std::string&, const Eigen::Vector4d&);
+    auto edit_color = [&](const char* name, const char* item, std::array<float, 4> rgba, const SetColor& of_callout) {
+        label(name);
+        if (ImGui::ColorEdit4(item, rgba.data(), ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf))
+        {
+            Eigen::Vector4d color;
+            for (int k = 0; k < 4; k++)
+                color(k) = std::clamp(rgba[k], 0.0f, 1.0f);
+            _set_caption<Eigen::Vector4d>(id, of_callout, &Simulator::set_screen_text_color, color);
+        }
+    };
+    edit_color("Color", "##color", caption.rgba, &Simulator::set_callout_color);
+    if (id.is_callout)
     {
-        Eigen::Vector4d color;
-        for (int k = 0; k < 4; k++)
-            color(k) = std::clamp(rgba[k], 0.0f, 1.0f);
-        _set_caption<Eigen::Vector4d>(id, &Simulator::set_callout_color, &Simulator::set_screen_text_color, color);
+        edit_color("Line color", "##line_color", caption.line_rgba, &Simulator::set_callout_line_color);
+        edit_color("Text color", "##text_color", caption.text_rgba, &Simulator::set_callout_text_color);
+        if (caption.has_own_colors)
+        {
+            label("");
+            if (ImGui::Button("Colors of the style", ImVec2(-FLT_MIN, 0)))
+                _call([name = id.name](Simulator& sim) { sim.reset_callout_colors(name); });
+            ImGui::SetItemTooltip("The line and the text have those of the style again");
+        }
     }
     label("Position");
     std::array<float, 2> position = caption.position;

@@ -14,11 +14,13 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <mujoco_stage/SceneBuilder.h>
 #include <mujoco_stage/Simulator.h>
 #include <mujoco_stage/robots/GenericManipulatorRobot.h>
+#include <algorithm>
 #include <cmath>
 #include <exception>
 #include <format>
 #include <iostream>
 #include <string>
+#include <vector>
 
 using DQ_robotics::E_;
 using DQ_robotics::i_;
@@ -65,6 +67,11 @@ int main(int argc, char** argv)
             for (const std::string& name : sim.get_callout_names())
                 sim.set_callout_font(name, argv[1]);
 
+        // How they look. The first color is that of the callout, and the line and the text have those of the style, unless they have others
+        using STYLE = Simulator::CALLOUT_STYLE;
+        const std::vector<STYLE> styles = {STYLE::FRAME, STYLE::CARD, STYLE::UNDERLINE, STYLE::LABEL};
+        sim.set_callout_line_color("crate", {1.0, 1.0, 1.0, 0.8});
+
         const VectorXd q_home = sim.get_joint_positions(robot.joint_names);
         sim.run(500, [&]()
         {
@@ -79,6 +86,10 @@ int main(int argc, char** argv)
             sim.set_callout_visible("robot", t > 1.5);
             sim.set_callout_visible("tip", t > 3);
             sim.set_callout_visible("crate", t > 4.5);
+            // Another style every 5 seconds
+            const STYLE style = styles.at(static_cast<std::size_t>(std::max(t - 3, 0.0)/5) % styles.size());
+            for (const std::string& name : sim.get_callout_names())
+                sim.set_callout_style(name, style);
             const double height = sim.get_site_pose(tip).translation().q(3);
             sim.set_callout_text("tip", std::format("End effector\nheight: {:.2f} m", height));
         });

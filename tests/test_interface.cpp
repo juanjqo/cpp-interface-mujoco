@@ -10483,6 +10483,36 @@ static void callouts()
     mi.set_callout_font("1", "");
     CHECK(mi.get_callout_font_type("1") == FONT::SANS);
 
+    // The style, and the colors that are not chosen, which are those of the style
+    using STYLE = Simulator::CALLOUT_STYLE;
+    const Eigen::Vector4d red(1, 0, 0, 0.5), white(1, 1, 1, 0.5), blue(0, 0, 1, 1), green(0, 1, 0, 1);
+    CHECK(mi.get_callout_style("1") == STYLE::FRAME);
+    mi.set_callout_color("1", red);
+    for (const STYLE style : {STYLE::CARD, STYLE::UNDERLINE, STYLE::LABEL, STYLE::FRAME})
+    {
+        mi.set_callout_style("1", style);
+        CHECK(mi.get_callout_style("1") == style && mi.get_callout_color("1") == red);
+        CHECK(mi.get_callout_line_color("1") == (style == STYLE::FRAME || style == STYLE::UNDERLINE ? red : white));
+        CHECK(mi.get_callout_text_color("1") == (style == STYLE::FRAME ? red : white));
+    }
+    mi.set_callout_line_color("1", blue);
+    CHECK(mi.get_callout_line_color("1") == blue && mi.get_callout_text_color("1") == red);
+    mi.set_callout_text_color("1", green);
+    mi.set_callout_style("1", STYLE::CARD);
+    CHECK(mi.get_callout_line_color("1") == blue && mi.get_callout_text_color("1") == green && mi.get_callout_color("1") == red);
+    CHECK_THROWS(std::invalid_argument, mi.set_callout_line_color("1", {0, 0, 2, 1}));
+    CHECK_THROWS(std::invalid_argument, mi.set_callout_text_color("1", {0, 0, 0, -1}));
+    CHECK(mi.get_callout_line_color("1") == blue && mi.get_callout_text_color("1") == green);
+    mi.reset_callout_colors("1");
+    CHECK(mi.get_callout_line_color("1") == white && mi.get_callout_text_color("1") == white && mi.get_callout_color("1") == red);
+    CHECK_THROWS(std::runtime_error, mi.set_callout_style("4", STYLE::CARD));
+    CHECK_THROWS(std::runtime_error, mi.get_callout_style("4"));
+    CHECK_THROWS(std::runtime_error, mi.set_callout_line_color("4", red));
+    CHECK_THROWS(std::runtime_error, mi.get_callout_line_color("4"));
+    CHECK_THROWS(std::runtime_error, mi.set_callout_text_color("4", red));
+    CHECK_THROWS(std::runtime_error, mi.get_callout_text_color("4"));
+    CHECK_THROWS(std::runtime_error, mi.reset_callout_colors("4"));
+
     // What is wrong changes nothing
     CHECK_THROWS(std::invalid_argument, mi.add_callout("1", "a", TRAIL::BODY, "x", {0, 0}));  // already exists
     CHECK_THROWS(std::invalid_argument, mi.add_screen_text("title", "x", {0, 0}));
@@ -10544,10 +10574,16 @@ static void callouts()
     for (int k = 0; k < 300; k++)
     {
         if (k == 100)
+        {
             mi.add_callout("a", "top", TRAIL::SITE, "Ñ", {0, 0});
+            mi.set_callout_style("c", STYLE::LABEL);
+            mi.set_callout_line_color("c", blue);
+        }
         if (k == 200)
         {
             mi.remove_callout("a");
+            mi.reset_callout_colors("c");
+            mi.set_callout_text_color("c", green);
             mi.set_callout_position("c", {0.5, 0.5});
             mi.set_screen_text_visible("s", false);
         }
@@ -10566,6 +10602,10 @@ static void callouts()
         CHECK((mi.get_callout_names() == (k >= 100 && k < 200 ? Names{"a", "c", "mine"} : Names{"c", "mine"})));
         CHECK(mi.get_text("t") == words(k) && mi.get_screen_text("s") == "s" + words(k) && mi.get_callout_text("c") == "c" + words(k));
         CHECK((mi.get_callout_position("c") - (k < 200 ? Eigen::Vector2d(0.1, 0.2) : Eigen::Vector2d(0.5, 0.5))).norm() < 1e-6);
+        CHECK(mi.get_callout_style("c") == (k < 100 ? STYLE::FRAME : STYLE::LABEL));
+        const Eigen::Vector4d own(1, 0, 0, 1), plain(1, 1, 1, 1);
+        CHECK(mi.get_callout_line_color("c") == (k < 100 ? own : k < 200 ? blue : plain));
+        CHECK(mi.get_callout_text_color("c") == (k < 100 ? own : k < 200 ? plain : green));
         CHECK(mi.is_screen_text_visible("s") == (k < 200) && mi.get_screen_text_font_size("s") == 40);
         CHECK(mi.get_screen_text_font_type("s") == FONT::SERIF && mi.get_callout_font_type("c") == FONT::CUSTOM);
         CHECK(mi.get_callout_font("c") == font && mi.is_callout_with_children("c") && mi.get_callout_color("c") == Eigen::Vector4d(1, 0, 0, 1));
@@ -11341,6 +11381,8 @@ static void drawings_in_file()
     mi.set_callout_font("box", FONT::MONO);
     mi.set_callout_with_children("box", true);
     mi.set_callout_visible("box", false);
+    mi.set_callout_style("box", Simulator::CALLOUT_STYLE::UNDERLINE);
+    mi.set_callout_line_color("box", {0, 0.5, 1, 0.5});
     mi.set_layer(LAYER::CALLOUT, "box", "notes");
     mi.set_layer_visible("notes", false);
     mi.add_reference_frame("frame");
@@ -11364,6 +11406,8 @@ static void drawings_in_file()
         CHECK(sim.get_callout_text("box") == odd && (sim.get_callout_position("box") - Eigen::Vector2d(0.25, 0.75)).norm() < 1e-6);
         CHECK(sim.get_callout_font_size("box") == 40 && (sim.get_callout_color("box") - Vector4d(1, 0.5, 0.25, 0.75)).norm() < 1e-6);
         CHECK(sim.get_callout_font_type("box") == FONT::MONO && sim.is_callout_with_children("box") && !sim.is_callout_visible("box"));
+        CHECK(sim.get_callout_style("box") == Simulator::CALLOUT_STYLE::UNDERLINE);
+        CHECK(sim.get_callout_line_color("box") == Vector4d(0, 0.5, 1, 0.5) && sim.get_callout_text_color("box") == Vector4d(1, 1, 1, 0.75));
         CHECK(sim.get_layer(LAYER::CALLOUT, "box") == "notes" && !sim.is_layer_visible("notes"));
         CHECK(sim.get_screen_text_names() == std::vector<std::string>{"title"} && sim.get_screen_text("title").empty());
         CHECK(std::filesystem::equivalent(sim.get_screen_text_font("title"), place / "assets/Cousine-Regular.ttf"));
@@ -18028,6 +18072,58 @@ static void callouts_in_window()
         take();
         CHECK(area(true).count == 0);
     }
+
+    // The styles without a frame: a ring on the object, a line to it, and each color where it has to be. They follow the box
+    using STYLE = Simulator::CALLOUT_STYLE;
+    auto count = [&](const auto& is_color, const double& left, const double& top, const double& right, const double& bottom) {
+        int n = 0;
+        for (int row = static_cast<int>(top*image.height); row < static_cast<int>(bottom*image.height); row++)
+            for (int column = static_cast<int>(left*image.width); column < static_cast<int>(right*image.width); column++)
+                n += is_color(pixel(image, row, column));
+        return n;
+    };
+    auto is_magenta = [](const auto& p) { return p[0] > 130 && p[2] > 130 && p[1] < 90; };
+    auto is_yellow = [](const auto& p) { return p[0] > 130 && p[1] > 130 && p[2] < 90; };
+    auto is_cyan = [](const auto& p) { return p[0] < 90 && p[1] > 130 && p[2] > 130; };
+    mi.set_camera_view({0.5*k_, 2, 20, -25});
+    mi.set_body_pose("box", 1 + 0.5*E_*(0.5*k_));
+    mi.add_callout("c", "box", TRAIL::BODY, "HHH\nHH", {0.2, 0.2}, 60, magenta);
+    std::vector<std::vector<unsigned char>> looks;
+    for (const STYLE style : {STYLE::CARD, STYLE::UNDERLINE, STYLE::LABEL})
+    {
+        mi.set_callout_style("c", style);
+        mi.reset_callout_colors("c");
+        take();
+        // The main color is next to the text. The line and the ring have it too with UNDERLINE
+        CHECK(count(is_magenta, 0, 0, 0.4, 0.4) > 50);
+        CHECK((count(is_magenta, 0.42, 0.42, 0.58, 0.58) > 10) == (style == STYLE::UNDERLINE));
+        mi.set_callout_line_color("c", {1, 1, 0, 1});
+        mi.set_callout_text_color("c", {0, 1, 1, 1});
+        take();
+        CHECK(std::find(looks.begin(), looks.end(), image.rgb) == looks.end());
+        looks.push_back(image.rgb);
+        CHECK(count(is_magenta, 0, 0, 0.4, 0.4) > 50 && count(is_magenta, 0.42, 0.42, 0.58, 0.58) == 0);
+        CHECK(count(is_yellow, 0.42, 0.42, 0.58, 0.58) > 10 && count(is_cyan, 0, 0, 0.4, 0.4) > 50);
+        mi.set_body_pose("box", 1 + 0.5*E_*(0.3*j_ + 0.5*k_));
+        take();
+        CHECK(count(is_yellow, 0.46, 0.46, 0.54, 0.54) == 0 && count(is_yellow, 0.3, 0.42, 0.44, 0.6) > 10);  // on the left
+        // A long text is smaller, and all of it is in the view
+        mi.set_callout_text("c", std::string(50, 'H') + "\nHH");
+        take();
+        for (const auto& [left, top, right, bottom] : {std::array{0.0, 0.0, 0.01, 1.0}, std::array{0.99, 0.0, 1.0, 1.0}, std::array{0.0, 0.0, 1.0, 0.01}})
+            CHECK(count(is_cyan, left, top, right, bottom) + count(is_magenta, left, top, right, bottom) == 0);
+        CHECK(count(is_cyan, 0, 0, 1, 0.5) > 50);
+        // Without a text, only the ring. And nothing if the box is out of the view
+        mi.set_callout_text("c", "");
+        take();
+        CHECK(count(is_yellow, 0, 0, 1, 1) > 10 && count(is_magenta, 0, 0, 1, 1) + count(is_cyan, 0, 0, 1, 1) == 0);
+        mi.set_callout_text("c", "HHH\nHH");
+        mi.set_body_pose("box", 1 + 0.5*E_*(50*j_));
+        take();
+        CHECK(count(is_yellow, 0, 0, 1, 1) + count(is_magenta, 0, 0, 1, 1) + count(is_cyan, 0, 0, 1, 1) == 0);
+        mi.set_body_pose("box", 1 + 0.5*E_*(0.5*k_));
+    }
+    mi.remove_callout("c");
 
     // With the GUI, which lists them, also while they are removed
     mi.set_gui_enabled(true);
