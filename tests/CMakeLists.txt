@@ -227,6 +227,8 @@ set(TESTS
     weld_after_edits
     weld_of_a_model
     control_period
+    run_loop
+    run_loop_in_window
     control_loop_in_real_time
     real_time_simulation
     commands_and_teleports_while_running
@@ -455,6 +457,7 @@ set_tests_properties(
     physics_panel_in_window
     library_folders_in_window
     library_robots_in_window
+    run_loop_in_window
     PROPERTIES LABELS window
 )
 

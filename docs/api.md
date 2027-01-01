@@ -19,6 +19,7 @@ The documentation of each class and method, with all its details, is at
 | `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
 | `get_real_time_factor()` | Simulated time per wall-clock time over the last 0.5 s (0 when not running) |
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
+| `run(frequency_hz, callback)` | Run the simulation in real time and [call a function at a frequency](simulation.md#the-rate-of-your-loop), until the window is closed or the function calls `stop_simulation()` |
 | `set_control_period(period)` / `get_control_period()` | [The period of your loop](simulation.md#the-rate-of-your-loop), in seconds. By default, it is the timestep of the model |
 | `wait_for_next_cycle()` | At the end of each cycle of your loop, wait until the next one |
 | `get_version()` | (static) Version of the library (major.minor.patch), defined in `CMakeLists.txt` |

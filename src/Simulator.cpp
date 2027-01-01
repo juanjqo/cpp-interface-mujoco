@@ -481,6 +481,8 @@ public:
     std::atomic<bool> restart_control_clock_{true};
     std::unique_ptr<marinholab::sas::core::Clock> control_clock_;
     double control_clock_period_{0};
+    bool in_run_{false};  // see run()
+    std::atomic<bool> stopped_by_program_{false};  // with stop_simulation(), and not with the pause of the GUI
 
     // State published by the physics thread after each step, read by the getters while running
     mjData* snapshot_ = nullptr;
@@ -10664,6 +10666,7 @@ void Simulator::start_simulation()
     impl_->_start_simulation();
     impl_->stepped_by_program_ = false;  // the GUI can pause and play it again
     impl_->restart_control_clock_ = true;  // a new loop
+    impl_->stopped_by_program_ = false;
 }
 
 /**
@@ -10671,12 +10674,86 @@ void Simulator::start_simulation()
  *
  * The state is kept: the simulation can be started again, stepped with
  * trigger_next_simulation_step(), or reset. Calling it when the simulation is not running does
- * nothing. load_model() and the destructor also stop it.
+ * nothing. load_model() and the destructor also stop it. In the function of run(), it ends the loop.
  */
 void Simulator::stop_simulation()
 {
     impl_->plugins_.check_not_in_before_step("stop_simulation");
     impl_->_stop_simulation();
+    impl_->stopped_by_program_ = true;
+}
+
+/**
+ * @brief Run the simulation in real time, and call a function at a frequency, until the window is closed
+ * @param frequency_hz How many times per second the function is called, e.g., 500: in Hz, and not a period in seconds as in set_control_period()
+ * @param callback Each cycle of the loop: read the state of the robots and command them
+ *
+ * @code
+ * sim.load_model(robot.model);
+ * sim.run(500, [&]()
+ * {
+ *     sim.set_joint_target_positions(joints, controller(sim.get_joint_positions(joints)));
+ * });
+ * @endcode
+ *
+ * It is the same as this loop, which a program can write instead to do something else in it:
+ * @code
+ * sim.start_simulation();
+ * sim.set_control_period(1.0/500);
+ * while (!sim.should_close_window())
+ * {
+ *     callback();
+ *     sim.wait_for_next_cycle();
+ * }
+ * sim.stop_simulation();
+ * @endcode
+ *
+ * It returns when the window is closed, or when the function calls stop_simulation(), which ends the loop after that cycle. In HEADLESS mode, there
+ * is no window to close, so this is the only way to end it, besides an exception. The pause of the GUI does not end it: the function is still called.
+ *
+ * It stops the simulation at the end, also if the function throws an exception, which the program then receives. If the simulation was already running, it goes on,
+ * unless the function stopped it. Call it from the main thread, since it processes the events of the window.
+ *
+ * @throws std::invalid_argument If the frequency is not between 1 Hz and 1e6 Hz, or if there is no function
+ * @throws std::runtime_error If no model is loaded, if it is called in the function of another run(), or from a plugin
+ */
+void Simulator::run(const double& frequency_hz, const std::function<void()>& callback)
+{
+    const std::string function_name = error_msg_layout_ + "run";
+    if (!(frequency_hz >= 1 && frequency_hz <= 1e6))
+        throw std::invalid_argument(function_name + ". The frequency must be between 1 Hz and 1e6 Hz, e.g., 500. It is not a period in seconds.");
+    if (!callback)
+        throw std::invalid_argument(function_name + ". There is no function to call.");
+    _check_model();
+    if (impl_->plugins_.is_in_a_call())
+        throw std::runtime_error(function_name + ". A plugin cannot call it, since it does not return until the window is closed.");
+    if (impl_->in_run_)
+        throw std::runtime_error(function_name + ". It is already running: it cannot be called in its own function.");
+
+    const bool was_running = is_simulation_running();
+    set_control_period(1 / frequency_hz);
+    start_simulation();
+    auto finish = [&]() {
+        impl_->in_run_ = false;
+        if (!was_running)
+            stop_simulation();
+    };
+    impl_->in_run_ = true;
+    try
+    {
+        while (!should_close_window() && !impl_->stopped_by_program_)
+        {
+            callback();
+            if (!impl_->stopped_by_program_)
+                wait_for_next_cycle();
+        }
+    }
+    catch (...)
+    {
+        finish();
+        throw;
+    }
+    finish();
 }
 
 /**

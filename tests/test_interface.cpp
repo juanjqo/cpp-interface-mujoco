@@ -7085,6 +7085,113 @@ static void control_period()
     CHECK_NEAR(other.get_control_period(), 0.001);
 }
 
+static void run_loop()
+{
+    Simulator mi(HEADLESS);
+    int cycles = 0;
+    auto count_to = [&](const int& last) {
+        return [&mi, &cycles, last]() {
+            if (++cycles == last)
+                mi.stop_simulation();
+        };
+    };
+    CHECK_THROWS(std::runtime_error, mi.run(500, count_to(1)));  // no model
+    mi.load_model("test_scene.xml");
+    for (const double wrong : {0.0, -500.0, 0.002, 1e7, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+        CHECK_THROWS(std::invalid_argument, mi.run(wrong, count_to(1)));
+    CHECK_THROWS(std::invalid_argument, mi.run(500, nullptr));
+    CHECK(cycles == 0);
+    CHECK(!mi.is_simulation_running());
+
+    // It runs the simulation, and stop_simulation() ends it after that cycle
+    bool was_running = false;
+    mi.run(500, [&]() {
+        was_running = mi.is_simulation_running();
+        CHECK_NEAR(mi.get_control_period(), 0.002);
+        count_to(20)();
+    });
+    CHECK(was_running);
+    CHECK(cycles == 20);
+    CHECK(!mi.is_simulation_running());
+    CHECK(mi.get_simulation_time() > 0);
+
+    // Again, and with the simulation stopped and started in the function, which does not end it
+    cycles = 0;
+    mi.run(1000, [&]() {
+        if (cycles == 5)
+        {
+            mi.stop_simulation();
+            mi.trigger_next_simulation_step();
+            mi.start_simulation();
+        }
+        count_to(10)();
+    });
+    CHECK(cycles == 10);
+
+    // An exception of the function stops the simulation, and run() can be called again
+    CHECK_THROWS(std::logic_error, mi.run(500, []() { throw std::logic_error("of the program"); }));
+    CHECK(!mi.is_simulation_running());
+
+    // Not in its own function
+    bool refused = false;
+    mi.run(500, [&]() {
+        try
+        {
+            mi.run(500, []() {});
+        }
+        catch (const std::runtime_error&)
+        {
+            refused = true;
+        }
+        mi.stop_simulation();
+    });
+    CHECK(refused);
+
+    // If the simulation was running, it goes on, unless the function stops it
+    mi.start_simulation();
+    CHECK_THROWS(std::logic_error, mi.run(500, []() { throw std::logic_error("of the program"); }));
+    CHECK(mi.is_simulation_running());
+    mi.run(500, [&]() { mi.stop_simulation(); });
+    CHECK(!mi.is_simulation_running());
+
+    // Neither from a plugin
+    const auto plugin = std::make_shared<FunctionPlugin>();
+    int refused_plugin = 0;
+    plugin->on_update = [&](Simulator& sim) {
+        try
+        {
+            sim.run(500, []() {});
+        }
+        catch (const std::runtime_error&)
+        {
+            refused_plugin++;
+        }
+    };
+    mi.add_plugin("plugin", plugin);
+    cycles = 0;
+    mi.run(500, count_to(3));
+    CHECK(cycles == 3);
+    CHECK(refused_plugin > 0);
+}
+
+static void run_loop_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    Simulator mi;
+    mi.load_model("test_scene.xml");
+    int cycles = 0;
+    mi.run(200, [&]() {
+        if (++cycles == 30)
+            mi.close_window();
+    });
+    CHECK(cycles == 30);
+    CHECK(mi.should_close_window());
+    CHECK(!mi.is_simulation_running());
+    mi.run(200, [&]() { cycles++; });  // the window is already closed
+    CHECK(cycles == 30);
+    CHECK(glfw_errors == 0);
+}
+
 static void control_loop_in_real_time()
 {
     using clock = std::chrono::steady_clock;
@@ -7149,6 +7256,19 @@ static void control_loop_in_real_time()
     const double first = seconds_of([&]() { mi.wait_for_next_cycle(); });
     CHECK(first > 0.09 && first < 0.15);
     mi.stop_simulation();
+
+    // run() does the same
+    int cycles = 0;
+    const double t = mi.get_simulation_time();
+    const double in_run = seconds_of([&]() {
+        mi.run(100, [&]() {
+            sleep_for(0.005);
+            if (++cycles == 51)
+                mi.stop_simulation();
+        });
+    });
+    CHECK(std::abs(in_run - 0.505) < 0.05);
+    CHECK(std::abs(mi.get_simulation_time() - t - 0.505) < 0.05);
 }
 
 static void real_time_simulation()
@@ -17688,6 +17808,8 @@ int main(int argc, char** argv)
         {"weld_of_a_model", weld_of_a_model},
         {"real_time_simulation", real_time_simulation},
         {"control_period", control_period},
+        {"run_loop", run_loop},
+        {"run_loop_in_window", run_loop_in_window},
         {"control_loop_in_real_time", control_loop_in_real_time},
         {"commands_and_teleports_while_running", commands_and_teleports_while_running},
         {"joint_actuators", joint_actuators},

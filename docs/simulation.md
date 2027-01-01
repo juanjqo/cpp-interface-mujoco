@@ -27,7 +27,21 @@ or use `start_simulation()`.
 
 ### The rate of your loop
 
-`set_control_period()` says how often your loop runs, and `wait_for_next_cycle()`, at the end of each cycle, waits until the next one:
+The shortest way is `run()`, which starts the simulation in real time and calls your function at a frequency, in Hz, until the window is closed:
+
+```cpp
+sim.run(500, [&]()
+{
+    sim.set_joint_target_positions(joints, controller(sim.get_joint_positions(joints)));
+});
+```
+
+- It does not return until the loop ends, and then it stops the simulation. `sim.stop_simulation()`, in your function, ends it too. **Without a window, this is the
+  only way to end it**, besides an exception.
+- The pause of the GUI does not end it: your function is still called.
+- If your function throws an exception, the simulation stops and your program receives it.
+
+To write the loop yourself, `set_control_period()` says how often it runs, and `wait_for_next_cycle()`, at the end of each cycle, waits until the next one:
 
 ```cpp
 sim.start_simulation();
@@ -44,7 +58,7 @@ sim.stop_simulation();
   period, the next one starts at the next multiple of it.
 - Without `set_control_period()`, the period is the [timestep](#timestep) of the model. In stepped mode, this is real time.
 - It is the time of the clock: the loop goes on while the simulation is paused in the GUI.
-- It is optional: to run as fast as possible, or to follow another clock, such as that of a robot, do not call it.
+- It is optional: to run as fast as possible, or to follow another clock, such as that of a robot, write the loop without it.
 - Call it from one thread, that of the loop.
 
 ### Threads of your program

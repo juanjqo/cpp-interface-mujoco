@@ -624,6 +624,9 @@ public:
     void set_control_period(const double& period);
     double get_control_period() const;
     void wait_for_next_cycle();
+    // All of it in one call: run the simulation in real time, and call a function at a frequency (at least 1 Hz) until the window is closed, or
+    // until the function calls stop_simulation()
+    void run(const double& frequency_hz, const std::function<void()>& callback);
 
     // How MuJoCo computes each step. RK4 is the most accurate one for bodies that turn freely, e.g., in space
     void set_integrator(const SceneBuilder::INTEGRATOR& integrator);
