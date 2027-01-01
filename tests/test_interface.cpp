@@ -9058,6 +9058,7 @@ static void air_trails_in_window()
     // The recording has its style. After a jump too
     mi.load_state_recording(file);
     mi.set_replay_time(mi.get_replay_duration());
+    image();  // some colors of the first image of a scene can differ by 1/255
     CHECK(image() == still);
     mi.set_replay_time(0.11);
     const std::string replayed = image();
@@ -17545,10 +17546,14 @@ static void view_layouts()
     };
     const auto whole = size_of_view();
     CHECK(red_pixels() == 0);
+    // With a large scale of the screen, the two cameras take more: a view has at least 250 pixels by that scale, or a half
+    float scale = 1, scale_y = 1;
+    glfwGetMonitorContentScale(glfwGetPrimaryMonitor(), &scale, &scale_y);
+    const double one = std::min(0.6, 1 - std::min(0.5, 250*scale/whole[0]));
     // The columns and the rows that each one has, and its cameras, in order: those of the model, once
     const std::vector<std::tuple<LAYOUT, double, double, Names>> layouts = {
         {LAYOUT::SIDE_BY_SIDE, 0.5, 1.0, {"cam"}}, {LAYOUT::STACKED, 1.0, 0.5, {"cam"}},
-        {LAYOUT::ONE_AND_TWO, 0.6, 1.0, {"cam", "away"}}, {LAYOUT::FOUR, 0.5, 0.5, {"cam", "away", ""}}};
+        {LAYOUT::ONE_AND_TWO, one, 1.0, {"cam", "away"}}, {LAYOUT::FOUR, 0.5, 0.5, {"cam", "away", ""}}};
     for (const auto& [layout, columns, rows, cameras] : layouts)
     {
         mi.set_view_layout(layout);

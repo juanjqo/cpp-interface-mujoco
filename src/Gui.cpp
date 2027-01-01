@@ -2892,23 +2892,24 @@ void MujocoGui::_dock_layout(const unsigned int& dockspace_id)
 {
     // Scene, joints and sensors (tabs) and visualization on the left, properties and profiler on the
     // right, and the 3D view in the center
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    // Without the bars of this frame: WorkSize has those of the previous one, and the first frame has none
+    const ImVec2 work_size = static_cast<ImGuiViewportP*>(ImGui::GetMainViewport())->GetBuildWorkRect().GetSize();
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(dockspace_id, viewport->WorkSize);
+    ImGui::DockBuilderSetNodeSize(dockspace_id, work_size);
     // Widths for the contents of the panels, but at most a share of the window
-    const float width = std::max(1.0f, viewport->WorkSize.x);
+    const float width = std::max(1.0f, work_size.x);
     const float left_ratio = std::clamp(300.0f * content_scale_ / width, 0.15f, 0.28f);
     const float right_ratio = std::clamp(340.0f * content_scale_ / (width * (1 - left_ratio)), 0.2f, 0.4f);
     ImGuiID center = dockspace_id;
     // The plots, below all of them: without plots, the others take their place. A row of plots fits
-    const float plots_height = std::clamp(13*ImGui::GetFontSize()/ImGui::GetMainViewport()->WorkSize.y, 0.25f, 0.45f);
+    const float plots_height = std::clamp(13*ImGui::GetFontSize()/std::max(1.0f, work_size.y), 0.25f, 0.45f);
     const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, plots_height, nullptr, &center);
     const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, left_ratio, nullptr, &center);
     const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, right_ratio, nullptr, &center);
     // The messages and the library, below the 3D view: the panels of the sides keep their height, and the plots have their own
     // place. A few lines fit, or a row of images. The place of the plots is not in the center anymore.
-    const float center_height = std::max(1.0f, viewport->WorkSize.y * (1 - plots_height));
+    const float center_height = std::max(1.0f, work_size.y * (1 - plots_height));
     const float messages_height = std::clamp((show_library_ ? 15.0f : 10.5f) * ImGui::GetFontSize() / center_height, 0.2f, 0.45f);
     const ImGuiID below_view = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, messages_height, nullptr, &center);
     ImGuiID left_top = left;
