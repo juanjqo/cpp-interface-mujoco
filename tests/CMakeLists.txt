@@ -200,6 +200,14 @@ set(TESTS
     kinematic_body_while_running
     scene_builder_collisions
     scene_builder_objects_on_bodies
+    scene_builder_joints
+    actuator_gains_of_the_scene
+    links_of_a_robot
+    geometries_of_a_link
+    closed_chains
+    save_robot
+    edit_scene_joints
+    edit_scene_joints_of_a_file
     scene_builder_object_on_a_body_with_a_class
     scene_builder_friction
     scene_builder_materials
@@ -218,6 +226,10 @@ set(TESTS
     weld_while_running
     weld_after_edits
     weld_of_a_model
+    control_period
+    run_loop
+    run_loop_in_window
+    control_loop_in_real_time
     real_time_simulation
     commands_and_teleports_while_running
     joint_actuators
@@ -445,6 +457,7 @@ set_tests_properties(
     physics_panel_in_window
     library_folders_in_window
     library_robots_in_window
+    run_loop_in_window
     PROPERTIES LABELS window
 )
 
@@ -457,6 +470,7 @@ endif()
 set_tests_properties(
     edit_scene_while_running
     kinematic_body_while_running
+    control_loop_in_real_time
     real_time_simulation
     harness_while_running
     replay_in_real_time

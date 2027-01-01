@@ -245,6 +245,100 @@ sim.reset_simulation("home");
 
 In the editor, **Add folder...** adds the models of a repository to the [Library panel](gui.md#your-folders).
 
+## Making a robot
+
+A robot can be made of objects: each link is an object, on the body that carries it, and a joint lets it move. For example, an arm with two
+links:
+
+```cpp
+using JOINT = SceneBuilder::JOINT;
+using ACTUATOR = SceneBuilder::ACTUATOR;
+
+scene.add_box("base", 1 + 0.5*E_*(0.05*k_), {0.05, 0.05, 0.05});
+scene.add_capsule("upper", 1 + 0.5*E_*(0.15*k_), 0.02, 0.1, BODY::FIXED, gray, 0.5, "base");   // 0.5 kg, in the frame of the base
+scene.add_capsule("lower", 1 + 0.5*E_*(0.2*k_), 0.02, 0.1, BODY::FIXED, gray, 0.3, "upper");
+scene.add_site("tip", 1 + 0.5*E_*(0.1*k_), 0.01, {1, 0, 0, 1}, "lower");
+
+scene.add_joint("shoulder", "upper", JOINT::HINGE, -0.1*k_, j_);  // a point of its axis and its direction, in the frame of "upper"
+scene.add_joint("elbow", "lower", JOINT::HINGE, -0.1*k_, j_);
+for (const std::string joint : {"shoulder", "elbow"})
+{
+    scene.set_joint_limits(joint, -1.5, 1.5);                              // rad
+    scene.set_joint_damping(joint, 0.1);
+    scene.set_joint_armature(joint, 0.01);                                 // the inertia of the motor
+    scene.add_actuator(joint + "_motor", joint, ACTUATOR::POSITION, 100, 5);  // kp, kv
+}
+
+sim.load_model(scene.build());
+sim.set_joint_target_positions({"shoulder", "elbow"}, q);
+```
+
+- **A joint** is between a body and the one that carries it, or the world (e.g., a door). It moves the body with everything on it. The pose
+  that the body was given is that of the joint at 0. `HINGE` turns about the axis, `SLIDE` moves along it, and `BALL` turns in any direction
+  about the point.
+- **To join objects that are already in the scene**, also `FREE` ones, `attach_body("link", x, "base")` puts an object, or a whole robot, on
+  another body, at the pose `x` in the frame of that body. It keeps its joints, sensors, actuators and welds.
+- **In the [editor](gui.md#making-a-robot)**, the same is done with the mouse.
+- **Actuators:** `MOTOR` takes torques (`set_joint_target_forces()`, `set_joint_motor_commands()`), `POSITION` takes positions
+  (`set_joint_target_positions()`) and `VELOCITY`, velocities (`set_joint_target_velocities()`). A joint without an actuator swings freely.
+  `set_actuator_gains("elbow_motor", 200, 10)` changes its gains.
+- **Home:** `set_home_positions({"shoulder", "elbow"}, q)` sets where the joints are after `sim.reset_simulation("home")`.
+- **Changing a link:** `set_shape()`, `set_color()` and `set_mass()` work as with the [objects](#changing-objects). The mass is only that of the link,
+  without those that it carries. `sim.set_initial_pose()` places it, with its joints where they are. `set_body("base", BODY::FREE)` makes a robot with a floating base.
+- **Collisions:** a link does not collide with the one that carries it, since their shapes usually overlap at the joint. It does with the others.
+- `set_joint_axis()` and `set_joint_friction()` change the rest of a joint. `remove("elbow")` removes a joint, with its actuators and sensors:
+  its body is then fixed. If a tendon uses a joint, it cannot be removed nor renamed.
+- All of it works in a loaded scene too, in `edit_scene()`: the joints keep their positions and velocities.
+
+### Links with several shapes
+
+A link, or any other object, can have more shapes, which move with it. Each one has a number in its body, from 0, in the order in which they were added:
+
+```cpp
+using SHAPE = SceneBuilder::SITE_SHAPE;
+
+const int motor = scene.add_geometry("upper", SHAPE::CYLINDER, {0.03, 0.03, 0}, 1 - 0.5*E_*(0.1*k_), gray, 0.2);  // 0.2 kg, in the frame of "upper"
+scene.set_geometry_shape("upper", motor, SHAPE::BOX, {0.03, 0.03, 0.03});
+scene.set_geometry_pose("upper", motor, 1 - 0.5*E_*(0.12*k_));  // also of a mesh
+scene.set_color("upper", {0.1, 0.1, 0.1, 1}, motor);
+scene.remove_geometry("upper", motor);
+```
+
+- The mass, the center of mass and the inertia of the link are those of its shapes, each one with its own mass, 0 if none is given. If the file of a robot gives
+  the inertia of a link, it stays as it is: change its mass with `set_mass()`.
+- A mesh is not a geometry that can be added. `add_mesh()` makes a body of it, which can be on a link too.
+
+### Closed chains
+
+The bodies of a model are a tree, so a mechanism with a loop, such as a four-bar linkage or a parallel gripper, is made open, and then closed with a connection. It keeps
+two sites, one on each body, at the same point:
+
+```cpp
+// The crank and the rocker are on the base, and the coupler is on the crank, each one with its joint
+scene.add_site("coupler_end", 1 + 0.5*E_*(0.2*k_), 0.01, {1, 0, 0, 1}, "coupler");
+scene.add_site("rocker_end", 1 + 0.5*E_*(0.1*k_), 0.01, {1, 0, 0, 1}, "rocker");
+scene.add_connection("loop", "coupler_end", "rocker_end");
+```
+
+- The bodies can still turn about that point in any direction, as with a ball joint. In a linkage in a plane, the other joints keep it in the plane.
+- **Place the links with the two sites together.** Otherwise, the simulation pulls one to the other when it starts.
+- It is a constraint of the simulation, which is a little soft: with large forces, the sites can be some tenths of a millimeter apart. `set_joint_positions()` does not
+  know of it, so give all the joints of the loop positions that close it.
+- The two bodies do not collide with each other. `remove("loop")` removes the connection, and its sites stay. It is also removed with any of its sites.
+
+### Saving a robot
+
+```cpp
+sim.save_robot("base", "robots/my_arm.xml");           // from a loaded scene: the root body of the robot, and all that it carries
+
+SceneBuilder other;
+other.add_robot_from_file("robots/my_arm.xml", "left_");
+```
+
+The file has only the robot: its links, joints, actuators, sensors, welds and connections, and its "home" keyframe, with its meshes and textures next to it. The floor, the
+lights and the other objects are left out, and also what joins the robot to them. It is at the origin, with its height and its orientation. The names are those that it has in
+the scene, also with their prefix. In a folder of the [Library panel](gui.md#your-folders), it appears there at once.
+
 ## Changing objects
 
 What is in the scene can be renamed, copied and changed, also in a loaded scene with `edit_scene()`:
@@ -261,10 +355,11 @@ scene.set_mass("crate", 0.5);                               // also with several
 scene.set_body("crate", BODY::KINEMATIC);                   // in edit_scene(), it stays where it is now
 ```
 
-- The last four are for objects with one geometry, as those of `add_box()`. A body with joints, or with several geometries, is
-  not one of them.
+- `set_shape()` and `set_body()` are for bodies with one geometry, as those of `add_box()` (with more, see [Links with several shapes](#links-with-several-shapes)), and `scale()` for those without joints. `set_body()` is not for
+  a body that is moved by joints.
 - If two elements of different types have the same name, the last argument chooses one:
   `scene.remove("target", SceneBuilder::ELEMENT::SITE)`.
+- `rename()` and `remove()` are also for the [joints and the actuators](#making-a-robot), and `remove()` for the welds and the connections. `duplicate()` copies them with their body.
 - To move or change a site, a camera or a light of a loaded scene, `sim.set_site_properties()`, `sim.set_camera_properties()` and
   `sim.set_light_properties()` are faster: they do not recompile it.
 

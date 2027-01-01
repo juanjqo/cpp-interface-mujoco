@@ -18,7 +18,6 @@ No model file is needed.
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/GenericManipulatorRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -33,7 +32,6 @@ using DQ_robotics::E_;
 using Eigen::MatrixXd;
 using Eigen::Vector4d;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
 using mujoco_stage::robots::GenericManipulatorRobot;
@@ -121,8 +119,7 @@ int main()
     DQ correction(0);        // the weight bends the arm a little
     sim.start_simulation();
 
-    Clock clock(T);
-    clock.init();
+    sim.set_control_period(T);
     while (!sim.should_close_window() && !kill_this_process)
     {
         const double t = sim.get_simulation_time();
@@ -163,7 +160,7 @@ int main()
         q += T*q_dot;
         sim.set_joint_target_positions(arm.joint_names, q);
 
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     sim.stop_simulation();
     return 0;

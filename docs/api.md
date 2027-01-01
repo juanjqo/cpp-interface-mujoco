@@ -11,6 +11,7 @@ The documentation of each class and method, with all its details, is at
 | `cut_object(name, plane)` / `cut_object(name, plane, inside_rgba)` | [Cut an object](scene_builder.md#cutting-an-object) in two with a plane, also while the simulation runs. It returns the name of the new piece |
 | `edit_scene(edit)` | Edit the loaded scene with a `SceneBuilder` (add/remove objects, lights, sites, robots), also while it runs; the state is kept |
 | `save_model(file)` | Save the loaded scene, with its changes, in an MJCF file, and its meshes and textures next to it (see [Editor](gui.md#editor)) |
+| `save_robot(body, file)` | Save only a robot, or an object, of the scene, to add it to others: its root body, with all that it carries. See [Saving a robot](scene_builder.md#saving-a-robot) |
 | `open_file(file)` | In an editor, open a model or a recording as **File > Open** does: it asks before it loses changes that are not saved |
 | `get_recent_files()` / `clear_recent_files()`, `set_favorite_folder(folder, flag)` / `get_favorite_folders()`, `set_file_history(file)` | The files opened or saved last, and the favorite folders, of the [File menu](gui.md#editor) / keep them in a file for the next time |
 | `add_library_folder(folder)`, `remove_library_folder(folder)`, `get_library_folders()` | The folders with models of the [Library panel](gui.md#your-folders) |
@@ -18,6 +19,9 @@ The documentation of each class and method, with all its details, is at
 | `start_simulation()` / `stop_simulation()` / `is_simulation_running()` | Run the simulation in real time in a physics thread / stop it (the state is kept) / whether it runs |
 | `get_real_time_factor()` | Simulated time per wall-clock time over the last 0.5 s (0 when not running) |
 | `trigger_next_simulation_step()` | Advance the simulation by one timestep (`mj_step`), when it is not running in real time |
+| `run(frequency_hz, callback)` | Run the simulation in real time and [call a function at a frequency](simulation.md#the-rate-of-your-loop), until the window is closed or the function calls `stop_simulation()` |
+| `set_control_period(period)` / `get_control_period()` | [The period of your loop](simulation.md#the-rate-of-your-loop), in seconds. By default, it is the timestep of the model |
+| `wait_for_next_cycle()` | At the end of each cycle of your loop, wait until the next one |
 | `get_version()` | (static) Version of the library (major.minor.patch), defined in `CMakeLists.txt` |
 | `get_simulation_time()` | Simulation time in seconds |
 | `set_integrator(integrator)` / `get_integrator()` | [How MuJoCo computes each step](simulation.md#integrator): `SceneBuilder::INTEGRATOR::EULER`, `RK4`, `IMPLICIT` or `IMPLICITFAST` |
@@ -51,7 +55,7 @@ The documentation of each class and method, with all its details, is at
 | `set_camera_window_resolution(name, width, height)` | The resolution of the images of that window (0 and 0: that of the camera), without changing the camera |
 | `get_wrench(site)` / `get_touch(site)` / `get_range(site)` | A force/torque sensor (`f + E_*tau`, in its frame), a touch sensor (N), a rangefinder (m, -1: nothing) |
 | `get_body_pose(name)` / `set_body_pose(name, x)` | Body pose as a unit dual quaternion / move a `KINEMATIC` body (a MuJoCo mocap body) |
-| `set_initial_pose(body, x)` | Where a body of the world starts, also after a reset and in `save_model()`. A `FIXED` one (e.g., the base of an arm) moves at once |
+| `set_initial_pose(body, x)` | Where a body of the world starts, also after a reset and in `save_model()`. A `FIXED` one (e.g., the base of an arm) moves at once, and also a link of a robot, with its joints where they are |
 | `set_external_wrench(body, w)` / `get_external_wrench(body)` | Apply a [wrench](simulation.md#wrenches-of-the-bodies) (`f + E_*tau`, expressed in the body frame, about its origin) until it is `DQ(0)` or the simulation is reset / the one that is applied |
 | `get_contact_wrench(body)` | The wrench of all the contacts of a body and what is attached below it, expressed in the body frame, about its origin |
 | `get_/set_site_properties(name)`, `get_/set_camera_properties(name)`, `get_/set_light_properties(name)` | The pose, shape, color, etc. of a site, a camera or a light. They change at once, without recompiling the scene, and are kept by `reset_simulation()`, `edit_scene()` and `save_model()` |
@@ -140,7 +144,7 @@ The documentation of each class and method, with all its details, is at
 | `show_assistant_message(text, type)` / `show_assistant_message(text, type, cappy)` | Make [Cappy](gui.md#cappy-the-assistant), the assistant of the GUI, say something / with the capybara that you choose. It is also in the Messages panel |
 | `show_assistant_tip()` / `close_assistant_tip()` / `get_assistant_tip()` | Ask Cappy for a tip / close it / what it says now |
 | `log_message(text, type)` / `get_messages()` / `clear_messages()` | Write a message in the Messages panel of the GUI / those of the program, the window and MuJoCo (see [Messages](gui.md#messages)) / forget them |
-| `select(name, type)` / `get_selected_body()` | Select a body, a site, a camera or a light in the GUI (empty name: nothing) / the selected body |
+| `select(name, type)` / `get_selected_body()` | Select a body, a site, a camera, a light or a joint in the GUI (empty name: nothing) / the selected body |
 | `plot(name, value)` | Plot a number or a vector of the program in the [Plots](gui.md#plots) panel of the GUI |
 | `plot_joint(name, signal)` / `plot_sensor(name)` | Plot the position, the velocity or the force of a joint / a sensor, at every step |
 | `remove_plot(name)` / `remove_plots()` / `set_plot_time(seconds)` / `set_plots_frozen(flag)` / `save_plots(file)` | Remove plots / the time that they show / freeze them / save them in a `.csv` file |
@@ -162,6 +166,17 @@ The documentation of each class and method, with all its details, is at
 | `add_mesh(name, x, file, body, rgba, mass, scale, parent, origin)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull). `origin` is the point of the file placed at `x` |
 | `add_plane(name, x, half_sizes, body, rgba)` | A plane, `FIXED` or `KINEMATIC`, with its normal along the z axis of `x` (its contacts are infinite) |
 | `add_terrain(name, x, heights, resolution, rgba)` | An uneven terrain, from a matrix with its heights on a grid centered at `x` |
+| `attach_body(name, x, parent)` | Move an object or a robot, with everything on it, to another body. See [Making a robot](scene_builder.md#making-a-robot) |
+| `add_joint(name, body, type, position, axis)` | A joint (`HINGE`, `SLIDE` or `BALL`) between a body and the one that carries it |
+| `set_joint_axis(name, position, axis)` / `set_joint_limits(name, min, max)` | Where its axis is, in the frame of its body / between which positions it moves (rad or m) |
+| `set_joint_damping/friction/armature(name, value)` | Its damping / its dry friction / the inertia of its motor |
+| `add_actuator(name, joint, type, gain, damping)` | What moves a joint: a `MOTOR`, or an actuator of `POSITION` or `VELOCITY` |
+| `set_actuator_gains(name, gain, damping)` | Change the gains of an actuator, also of one of a robot |
+| `set_home_positions(joints, q)` | Where the joints are at the "home" keyframe, held there by their actuators of `POSITION` |
+| `add_geometry(body, shape, size, pose, rgba, mass)` | One more shape for a body, which moves with it. It returns its number in the body |
+| `set_geometry_shape(body, geometry, shape, size)` / `set_geometry_pose(body, geometry, pose)` | Change one of the geometries of a body, by its number / place it, in the frame of the body |
+| `remove_geometry(body, geometry)` | Remove one of the geometries of a body, but not its only one |
+| `add_connection(name, site, other_site)` | Keep two sites at the same point, to [close a kinematic chain](scene_builder.md#closed-chains) |
 | `add_weld(name, body, other_body)` | A weld between two bodies, disabled at first (see `set_weld_enabled()`) |
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
 | `set_color(name, rgba, geometry)` | The color of an object, a body of a robot or a geometry (e.g., the floor). `geometry` is the number of only one of the geometries of the body |
@@ -183,8 +198,8 @@ The documentation of each class and method, with all its details, is at
 | `add_robot(robot, prefix, x, parent)` | A robot (e.g., of the robots library), placed at `x` in the world, or mounted at `x` on the body `parent`; returns its description in the scene |
 | `add_robot_from_file(file, prefix, x, parent, root_body)` | A robot from an MJCF file, with its meshes and textures. `root_body` chooses it if the file has more bodies attached to its world |
 | `add_model_from_file(file, prefix, x)` | All the bodies of an MJCF file, e.g., a robot or a table with objects, with its world frame at `x`; returns the names of those attached to the world |
-| `remove(name, type)` | Remove an object, site, sensor (by its site), camera, light, weld, the floor, or a robot (by its prefixed root body) |
-| `rename(name, new_name, type)` | Rename a body, a site, a camera or a light, wherever the scene uses it |
+| `remove(name, type)` | Remove an object, site, sensor (by its site), camera, light, weld, the floor, a robot (by its prefixed root body), a joint or an actuator |
+| `rename(name, new_name, type)` | Rename a body, a site, a camera, a light, a joint or an actuator, wherever the scene uses it |
 | `duplicate(name, x, type)` | Add a copy of an object, a robot, a site, a camera or a light at `x`; returns its name |
 | `scale(name, factors)` / `scale(name, factor)` | Make an object, also with meshes, or a site larger or smaller, with the same density: not a robot, a floor or an environment |
 | `set_shape(name, shape, size)` / `set_mass(name, mass)` / `set_body(name, body)` | Change an object: its shape and size / its mass, also with several geometries / whether it is `FIXED`, `KINEMATIC` or `FREE` |

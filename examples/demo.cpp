@@ -37,7 +37,6 @@ No model file is needed.
 #include "mujoco_stage/robots/GenericManipulatorRobot.h"
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
 #include <dqrobotics/robot_modeling/DQ_WholeBody.h>
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -59,7 +58,6 @@ using DQ_robotics::E_;
 using Eigen::MatrixXd;
 using Eigen::Vector4d;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::RobotDescription;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
@@ -543,8 +541,7 @@ int main(int argc, char** argv)
     update_controllers(0.0);
     sim.start_simulation();
     double next_print_time = 0.0, previous_time = 0.0;
-    Clock clock(SAMPLING_TIME);
-    clock.init();
+    sim.set_control_period(SAMPLING_TIME);
     while (!sim.should_close_window() && !kill_this_process)
     {
         const double t = sim.get_simulation_time();
@@ -571,7 +568,7 @@ int main(int argc, char** argv)
                       << sim.get_real_time_factor() << ")" << std::endl;
             next_print_time += 1.0;
         }
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     sim.stop_simulation();
     return 0;

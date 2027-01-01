@@ -90,20 +90,19 @@ cd build/examples && ./demo
 ## Usage
 
 ```cmake
-find_package(marinholab_sas_core REQUIRED)
 find_package(mujoco_stage REQUIRED)
 target_link_libraries(${YOUR_LIBRARY} PRIVATE mujoco_stage::mujoco_stage)
 # for the generic robot models (GenericManipulatorRobot below); it also links the library
-target_link_libraries(${YOUR_LIBRARY} PRIVATE
-    mujoco_stage::generic_robots
-    marinholab::sas::core
-)
+target_link_libraries(${YOUR_LIBRARY} PRIVATE mujoco_stage::generic_robots)
 ```
+
+The physics runs in real time in its own thread, and the window draws itself. Your program is only the control loop, which can be written in two ways.
+
+**With `run()`**, the shortest one. It calls your function at a frequency, until the window is closed:
 
 ```cpp
 #include <mujoco_stage/Simulator.h>
 #include <mujoco_stage/robots/GenericManipulatorRobot.h>
-#include <marinholab/sas/core/sas_clock.hpp>
 
 using DQ_robotics::DQ;
 using Eigen::VectorXd;
@@ -122,10 +121,43 @@ int main()
     sim.reset_simulation(robot.home_keyframe);  // initial configuration from a keyframe
     const VectorXd q_home = sim.get_joint_positions(joints);
 
-    sim.start_simulation();  // the physics runs in real time in its own thread; the window draws itself
+    sim.run(500, [&]()  // your control loop: 500 Hz
+    {
+        VectorXd q = sim.get_joint_positions(joints);
+        VectorXd q_ref = q_home + VectorXd::Constant(joints.size(), 0.2*sin(sim.get_simulation_time()));
+        sim.set_joint_target_positions(joints, q_ref);  // drives the position actuators
 
-    marinholab::sas::core::Clock clock(0.002);  // your control loop: 500 Hz
-    clock.init();
+        DQ x = sim.get_site_pose(robot.end_effector_sites.at(0));  // site pose as a unit dual quaternion
+    });
+}
+```
+
+**With your own loop**, e.g., to end it with another condition. This program does the same:
+
+```cpp
+#include <mujoco_stage/Simulator.h>
+#include <mujoco_stage/robots/GenericManipulatorRobot.h>
+
+using DQ_robotics::DQ;
+using Eigen::VectorXd;
+using mujoco_stage::RobotDescription;
+using mujoco_stage::Simulator;
+using mujoco_stage::robots::GenericManipulatorRobot;
+
+int main()
+{
+    const RobotDescription robot = GenericManipulatorRobot::description();
+
+    Simulator sim;
+    sim.load_model(robot.model);  // or, for your own model file: sim.load_model("my_robot.xml")
+
+    const std::vector<std::string>& joints = robot.joint_names;
+    sim.reset_simulation(robot.home_keyframe);  // initial configuration from a keyframe
+    const VectorXd q_home = sim.get_joint_positions(joints);
+
+    sim.start_simulation();
+
+    sim.set_control_period(0.002);  // your control loop: 500 Hz
     while (!sim.should_close_window())  // also processes the window events
     {
         VectorXd q = sim.get_joint_positions(joints);
@@ -133,14 +165,13 @@ int main()
         sim.set_joint_target_positions(joints, q_ref);  // drives the position actuators
 
         DQ x = sim.get_site_pose(robot.end_effector_sites.at(0));  // site pose as a unit dual quaternion
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();  // waits for what is left of the 2 ms
     }
     sim.stop_simulation();
 }
 ```
 
-(`#include <marinholab/sas/core/sas_clock.hpp>` and link `marinholab::sas::core` for the `Clock`; any other way of
-pacing the loop works too.)
+To advance the simulation one step at a time, see [Real time and stepped simulation](docs/simulation.md#real-time-and-stepped-simulation).
 
 ## Guides
 

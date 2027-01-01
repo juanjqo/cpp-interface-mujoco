@@ -25,7 +25,6 @@ freely slowly changes with them (17% in one minute, in a similar case).
 */
 
 #include "mujoco_stage/Simulator.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
 #include <csignal>
@@ -43,7 +42,6 @@ using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::Vector3d;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::Model;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
@@ -254,8 +252,7 @@ int main()
         std::vector<double> first(RACKETS.size(), 0);
         VectorXd previous = VectorXd::Constant(static_cast<int>(RACKETS.size()), SPEED);
         double previous_time = 0;
-        Clock clock(TIMESTEP);
-        clock.init();
+        sim.set_control_period(TIMESTEP);
         while (!sim.should_close_window() && !kill_this_process)
         {
             if (sim.get_simulation_time() < previous_time)  // it was reset in the GUI
@@ -293,7 +290,7 @@ int main()
             }
             previous = speeds;
             sim.plot("speed about the axis (rad/s). Inertia: 0 smallest, 1 intermediate, 2 largest", speeds);
-            clock.update_and_sleep();
+            sim.wait_for_next_cycle();
         }
     }
     catch (const std::exception& e)

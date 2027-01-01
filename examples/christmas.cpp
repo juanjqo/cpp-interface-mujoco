@@ -28,7 +28,6 @@ The window is drawn with the realistic images (Filament), if they are available.
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/GenericHumanoidRobot.h"
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -48,7 +47,6 @@ using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::Vector4d;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::Model;
 using mujoco_stage::RobotDescription;
 using mujoco_stage::SceneBuilder;
@@ -634,8 +632,7 @@ int main(int argc, char** argv)
 
         sim.start_simulation();
         double previous_time = 0;
-        Clock clock(SAMPLING_TIME);
-        clock.init();
+        sim.set_control_period(SAMPLING_TIME);
         while (!sim.should_close_window() && !kill_this_process)
         {
             const double t = sim.get_simulation_time();
@@ -643,7 +640,7 @@ int main(int argc, char** argv)
                 start();
             previous_time = t;
             update(t);
-            clock.update_and_sleep();
+            sim.wait_for_next_cycle();
         }
         sim.stop_simulation();
     }

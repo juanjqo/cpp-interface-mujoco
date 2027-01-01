@@ -11,7 +11,7 @@ only processes the window events (mouse, resize, close) there.
 | | Real time: `start_simulation()` ... `stop_simulation()` | Stepped: `trigger_next_simulation_step()` |
 |---|---|---|
 | Who advances the time | A physics thread, which keeps the simulation time equal to the wall-clock time | Your program, one timestep per call |
-| Your loop | Runs at its own rate (e.g., 500 Hz with a sas `Clock`), like the control loop of a real robot | Must pace itself if it should run in real time; otherwise the simulation runs as fast as possible |
+| Your loop | Runs at [its own rate](#the-rate-of-your-loop) (e.g., 500 Hz), like the control loop of a real robot | Must pace itself if it should run in real time; otherwise the simulation runs as fast as possible |
 | Getters (`get_*`) | Read the state published after the last step: they never wait for a step (about 1 µs) | Read the current state |
 | Commands (`set_joint_target_*`) | Applied before the next step | Applied at the next `trigger_next_simulation_step()` |
 | Teleports (`set_joint_positions`, `set_base_pose`, `reset_simulation`, ...) | Take effect at once (they wait for the step in progress) | Take effect at once |
@@ -22,8 +22,44 @@ window overlay show the simulated time per wall-clock time. `trigger_next_simula
 simulation runs in real time, and `load_model()` stops it.
 
 In stepped mode, nothing slows the loop down: without pacing, the simulation runs as fast as the computer allows. To
-step it in real time, pace the loop (e.g., with a sas `Clock`, as in [`twist_open_loop`](../examples/twist_open_loop.cpp)),
+step it in real time, end each cycle with `wait_for_next_cycle()`, as in [`twist_open_loop`](../examples/twist_open_loop.cpp),
 or use `start_simulation()`.
+
+### The rate of your loop
+
+The shortest way is `run()`, which starts the simulation in real time and calls your function at a frequency, in Hz, until the window is closed:
+
+```cpp
+sim.run(500, [&]()
+{
+    sim.set_joint_target_positions(joints, controller(sim.get_joint_positions(joints)));
+});
+```
+
+- It does not return until the loop ends, and then it stops the simulation. `sim.stop_simulation()`, in your function, ends it too. **Without a window, this is the
+  only way to end it**, besides an exception.
+- The pause of the GUI does not end it: your function is still called.
+- If your function throws an exception, the simulation stops and your program receives it.
+
+To write the loop yourself, `set_control_period()` says how often it runs, and `wait_for_next_cycle()`, at the end of each cycle, waits until the next one:
+
+```cpp
+sim.start_simulation();
+sim.set_control_period(0.002);  // seconds: 500 Hz
+while (!sim.should_close_window())
+{
+    sim.set_joint_target_positions(joints, controller(sim.get_joint_positions(joints)));
+    sim.wait_for_next_cycle();
+}
+sim.stop_simulation();
+```
+
+- It waits for what is left of the period, so the time that your controller takes does not make the loop slower. If a cycle takes longer than the
+  period, the next one starts at the next multiple of it.
+- Without `set_control_period()`, the period is the [timestep](#timestep) of the model. In stepped mode, this is real time.
+- It is the time of the clock: the loop goes on while the simulation is paused in the GUI.
+- It is optional: to run as fast as possible, or to follow another clock, such as that of a robot, write the loop without it.
+- Call it from one thread, that of the loop.
 
 ### Threads of your program
 

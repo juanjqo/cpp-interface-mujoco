@@ -34,7 +34,6 @@ Run it from the directory that contains the folder solar_system_scene (the build
 
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/SceneBuilder.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -52,7 +51,6 @@ using DQ_robotics::j_;
 using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::Vector4d;
-using marinholab::sas::core::Clock;
 using mujoco_stage::Model;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
@@ -415,8 +413,7 @@ int main(int argc, char** argv)
 
         // Stepped mode: the forces are those of the positions of each step
         double previous_time = 0;
-        Clock clock(TIMESTEP);
-        clock.init();
+        sim.set_control_period(TIMESTEP);
         while (!sim.should_close_window() && !kill_this_process)
         {
             if (sim.get_simulation_time() < previous_time)  // it was reset in the GUI
@@ -445,7 +442,7 @@ int main(int argc, char** argv)
                     say("A year of " + PLANETS[k].name + ": " + days_text(DAYS_PER_SECOND*previous_time) + " (real: "
                         + days_text(PLANETS[k].year) + ")");
             }
-            clock.update_and_sleep();
+            sim.wait_for_next_cycle();
         }
     }
     catch (const std::exception& e)

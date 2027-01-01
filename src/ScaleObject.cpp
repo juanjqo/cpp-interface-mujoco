@@ -103,13 +103,18 @@ mjtNum volume_factor(const int& type, const mjtNum size[3], const mjtNum factors
     return volume(scaled)/volume(size);
 }
 
+bool has_joints(const mjModel* m, const int& body)
+{
+    for (int j = 0; j < m->njnt; j++)
+        if (m->jnt_type[j] != mjJNT_FREE && hangs_from(m, m->jnt_bodyid[j], body))
+            return true;
+    return false;
+}
+
 bool can_scale(const mjModel* m, const int& body)
 {
-    if (body <= 0 || body >= m->nbody)
+    if (body <= 0 || body >= m->nbody || has_joints(m, body))
         return false;
-    for (int j = 0; j < m->njnt; j++)
-        if (hangs_from(m, m->jnt_bodyid[j], body) && !(m->jnt_type[j] == mjJNT_FREE && m->jnt_bodyid[j] == body))
-            return false;
     for (int i = 0; i < m->nlight; i++)
         if (m->light_type[i] == mjLIGHT_IMAGE && hangs_from(m, m->light_bodyid[i], body))
             return false;

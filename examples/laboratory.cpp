@@ -20,7 +20,6 @@ The model of the UMIRobot is under the GPL-3.0-or-later, and so is this program 
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/UMIRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
 #include <csignal>
@@ -32,7 +31,6 @@ using DQ_robotics::j_;
 using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::RobotDescription;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
@@ -109,11 +107,10 @@ int main()
     // The robot moves until the window is closed
     //--------------------------------------------------------------------------------------------
     sim.start_simulation();
-    Clock clock(0.002);
-    clock.init();
+    sim.set_control_period(0.002);
     while (!sim.should_close_window() && !kill_this_process)
     {
         sim.set_joint_target_positions(robot.joint_names, movement(sim.get_simulation_time()));
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
 }

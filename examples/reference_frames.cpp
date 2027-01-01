@@ -22,7 +22,6 @@ directory.
 
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/robots/GenericManipulatorRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
 #include <csignal>
@@ -35,7 +34,6 @@ using DQ_robotics::j_;
 using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::RobotDescription;
 using mujoco_stage::Simulator;
 using mujoco_stage::robots::GenericManipulatorRobot;
@@ -92,8 +90,7 @@ int main()
     sim.start_simulation();
 
     // Control loop at 500 Hz
-    Clock clock(0.002);
-    clock.init();
+    sim.set_control_period(0.002);
     while (!sim.should_close_window() && !kill_this_process)
     {
         const double t = sim.get_simulation_time();
@@ -113,7 +110,7 @@ int main()
         const DQ x = sim.get_site_pose(robot.end_effector_sites.at(0));
         sim.set_reference_frame_pose("x", x);
 
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     sim.stop_simulation();
     return 0;

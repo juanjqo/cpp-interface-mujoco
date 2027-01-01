@@ -131,7 +131,7 @@ once. The force is only applied while dragging.
 The **gizmo** moves (W) and rotates (R) the selected body with handles, in the world or body axes
 (with the **Tools** bar, whose button with three axes chooses between them; Q hides it). It moves free bodies (objects, floating bases),
 kinematic bodies, and fixed bodies attached to the world, such as the base of a fixed robot, which moves the whole
-robot, and sites, cameras and lights; bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
+robot, and sites, cameras and lights, and the axis of a [joint](#making-a-robot). In the [editor](#editor), it also moves the links of the robots; otherwise, bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
 simulation runs (free bodies are released with zero velocity). Fixed bodies, sites, cameras and lights keep their new pose, also in `edit_scene()`;
 `reset_simulation()` puts free and kinematic bodies back, unless they were moved before the simulation started (at time
 0): then they start where they were placed. The **navigation gizmo**, in the top-right corner, shows the
@@ -281,9 +281,46 @@ sim.add_library_folder("/home/user/mujoco_menagerie");
 - The files named `scene*` are left out if the folder has others, since they are the same robot with a floor and lights.
 - A file named `environment_*`, such as `environment_kitchen.xml`, is an [environment](scene_builder.md#environments), and is also in the
   category **Environments**. It is added at the origin, and replaces the floor and the lights of the scene.
+- A [robot that is saved](#making-a-robot) in one of the folders appears there at once.
 - Right-click the folder to read it again, if its files changed, or to remove it from the panel. Its files are never changed.
 
 `mujoco_stage_editor` keeps the folders for the next time, with the recent files (see [Editor](#editor)).
+
+## Making a robot
+
+In the [editor](#editor), a robot is made of objects that carry each other, with joints between them:
+
+1. Add the links with **Add > Object**, and give them their shape, size and mass. Place them as they are when the joints are at 0.
+2. In the Scene panel, drop each link on the body that carries it. It stays where it is in the world, and it is then fixed to that body. **On**, in the
+   Properties panel, does the same. To take it off, drop it on the world.
+3. Select a link, and choose **Add > Joint** (or right-click the link): a **hinge**, a **slide** or a **ball**. Its axis is at first the z axis of the
+   link, through its origin.
+4. Place the axis with the gizmo: W moves it, and R turns it. The Properties panel has its exact position and direction in the frame of the link, **Along X**,
+   **Along Y** and **Along Z**, its limits, its damping, its friction and its armature (the inertia of its motor).
+5. With the joint selected, choose **Add > Actuator**: a **motor** (its command is a torque or a force), or one of **position** or of **velocity**. Its name and its
+   gains are in the properties of the joint. The gains that it has at first are for the inertia that it moves: change them if you add more links after it.
+6. In the **Joints** panel, move the joints to where the robot starts, and press **Set as home**. **Simulation > Reset to keyframe > home** takes them back there, and
+   the actuators of position hold them. **Reset** takes them to 0.
+7. Right-click the base, and choose **Save only this as...** (or **File > Save only ... as...**), to use the robot in other scenes.
+
+The links can be changed at any moment, as the objects: their shape, size, color and mass (only that of the link, without those that it carries), and their pose, with the gizmo or in the
+Properties panel. A link moves with its joints and with what it carries, and its joints keep their positions. To make a robot with a floating base, change the **Type** of its base to **Free**. The Scale tool is not for the links.
+
+**More shapes.** With a link selected, **Add > Geometry of a body** adds a box, a sphere, a cylinder, a capsule or an ellipsoid to it, at its end along its z axis and with
+its density. It is then selected: the gizmo moves it (W) and turns it (R) on the link, the Properties panel has its shape, its sizes, its pose and its color, and Del removes it.
+The **Geometries** of a link, in its properties, list all of them, also in the robots of a file. When a shape changes, the mass stays the same: that of the link is in its
+properties, and changes all its shapes in proportion.
+
+**Closed chains.** To close a loop, such as that of a four-bar linkage, place the links with their ends together, select one of the two that meet, and choose **Add > Connection**
+and the other one. It keeps two sites, one on each link, at the same point, where the links are the closest. The properties of each site say how far it is from the other one. If
+you move one, **Bring the other site here** puts both at the same point again, without moving the links, and **Delete the connection** leaves the sites. Press play to see it move.
+
+**The saved robot** has only its links and what is on them, without the floor, the lights and the other objects. The window proposes the first folder of the [Library](#your-folders), where
+the robot appears at once. Otherwise, add its folder with **Add folder...**.
+
+A link does not collide with the one that carries it.
+Everything can be undone, and it also works with the links and the joints of a robot of a file. Without the editor, only with what was added in the window. In the code, see
+[Making a robot](scene_builder.md#making-a-robot).
 
 ## Undo and redo
 
@@ -397,13 +434,16 @@ window does the same as the function in each frame.
 |---|---|
 | Play, pause, step, reset | `start_simulation()`, `stop_simulation()`, `trigger_next_simulation_step()`, `reset_simulation()` |
 | Save state, restore state | `get_state()`, `set_state()` |
-| File, Edit | `load_model()`, `save_model()`, `close_window()`, `undo()`, `redo()` |
+| File, Edit | `load_model()`, `save_model()`, `save_robot()`, `close_window()`, `undo()`, `redo()` |
 | Recent files and favorite folders | `get_recent_files()`, `clear_recent_files()`, `set_favorite_folder()`, `get_favorite_folders()`, `set_file_history()` |
 | The folders of the Library panel | `add_library_folder()`, `remove_library_folder()`, `get_library_folders()` |
 | The robots of the Library panel | `add_library_robot()`, `remove_library_robot()`, `get_library_robots()` |
 | Add, delete, duplicate, rename, move to another body, change an object | `edit_scene()` with the [scene builder](scene_builder.md#changing-objects) |
+| Drop a body on another one, Add > Joint, Add > Actuator, and their properties | `edit_scene()` with [`attach_body()`, `add_joint()`, `add_actuator()`, `set_joint_axis()`, `set_actuator_gains()`, ...](scene_builder.md#making-a-robot) |
+| Add > Geometry of a body, Add > Connection, and the properties of a geometry | `edit_scene()` with [`add_geometry()`, `set_geometry_shape()`, `set_geometry_pose()`, `remove_geometry()`](scene_builder.md#links-with-several-shapes) and [`add_connection()`](scene_builder.md#closed-chains) |
 | Gizmo and Pose fields: free and kinematic bodies | `set_base_pose()`, `set_body_pose()`; before the simulation starts, `set_initial_pose()` |
-| Gizmo and Pose fields: fixed bodies | `set_initial_pose()` |
+| Gizmo and Pose fields: fixed bodies, and links in the editor | `set_initial_pose()` |
+| Set as home, only in an editor | `edit_scene()` with `set_home_positions()` |
 | Pose and values of a site, a camera or a light | `set_site_properties()`, `set_camera_properties()`, `set_light_properties()`, `set_light_intensity()` |
 | Ctrl + drag while the simulation runs | `set_external_wrench()`, with the force that you compute, expressed in the body frame |
 | Joints panel, position of a joint in Properties | `set_joint_positions()` |
@@ -486,9 +526,9 @@ The simulation is paused, so the model is edited as it starts. Add what you need
 gizmo or in the Properties panel, and save it with **File > Save** (Ctrl+S). The first time, it asks for the name of a new
 file, so that the original is not replaced by accident. Play the simulation to try the model, and reset it to go on.
 
-In the editor, the sites, cameras and lights of the model can also be changed, moved to another body and deleted, and the bodies of
-the world (e.g., an object or a whole robot) renamed and deleted, and the floor deleted. The shape, the friction, etc. can be changed only in objects with
-one geometry, and the mass also in those with several, without joints other than a free one. The material can be changed in any body with a name, also in those of a robot,
+In the editor, the sites, cameras and lights of the model can also be changed, moved to another body and deleted, and the bodies (e.g., an object, a link or a whole
+robot) and their joints too, and the floor deleted. The shape, the friction, etc. can be changed only in the objects and the links with
+one geometry, and the mass also in those with several. The material can be changed in any body with a name, also in those of a robot,
 and in the floor: select the world in the Scene panel, and then the floor in the Properties panel. The **File** menu can also open another model or make a
 new scene, and the window asks before it loses changes that are not saved. You can also drop an XML file on the
 window, which asks whether to add it to the scene or to open it, or a mesh to add it, or use **File > Open recent**.

@@ -103,9 +103,10 @@ inline void set_headlight_intensity(ElementValues& values, const float& intensit
 /**
  * @brief The bodies that can be placed by their pose: FREE bodies (a free joint: objects, floating bases),
  *        KINEMATIC bodies (mocap), and FIXED bodies attached to the world (e.g., the base of a
- *        fixed robot, which moves the whole robot). The others (NONE) are moved by their joints.
+ *        fixed robot, which moves the whole robot). The others are a LINK: on another body, or moved by joints. Its place in the body that
+ *        carries it is part of the model. NONE: the world, or not a body.
  */
-enum class Movable { NONE, FREE, KINEMATIC, FIXED };
+enum class Movable { NONE, FREE, KINEMATIC, FIXED, LINK };
 
 inline Movable movable(const mjModel* m, const int& body)
 {
@@ -117,7 +118,64 @@ inline Movable movable(const mjModel* m, const int& body)
         return Movable::FREE;
     if (m->body_parentid[body] == 0 && m->body_jntnum[body] == 0)
         return Movable::FIXED;
-    return Movable::NONE;
+    return Movable::LINK;
+}
+
+/// Whether the pose of a body is part of the state of the simulation, which goes back to where it starts
+inline bool has_own_pose(const Movable& type)
+{
+    return type == Movable::FREE || type == Movable::KINEMATIC;
+}
+
+/**
+ * @brief move_by_joints moves a frame as the joints of a body move it, as mj_kinematics() does.
+ * @param end Only the joints before this one.
+ * @param pos,quat That of the body with its joints at 0, and then that with them at qpos.
+ */
+inline void move_by_joints(const mjModel* m, const mjtNum* qpos, const int& body, const int& end, mjtNum pos[3], mjtNum quat[4])
+{
+    for (int j = m->body_jntadr[body]; j < end; j++)
+    {
+        const int q = m->jnt_qposadr[j];
+        mjtNum anchor[3], arm[3], turn[4], turned[4];
+        if (m->jnt_type[j] == mjJNT_SLIDE)
+        {
+            mju_rotVecQuat(arm, m->jnt_axis + 3 * j, quat);
+            mju_addToScl3(pos, arm, qpos[q] - m->qpos0[q]);
+            continue;
+        }
+        mju_rotVecQuat(arm, m->jnt_pos + 3 * j, quat);
+        mju_add3(anchor, pos, arm);
+        if (m->jnt_type[j] == mjJNT_BALL)
+        {
+            mju_copy4(turn, qpos + q);
+            mju_normalize4(turn);
+        }
+        else
+            mju_axisAngle2Quat(turn, m->jnt_axis + 3 * j, qpos[q] - m->qpos0[q]);
+        mju_mulQuat(turned, quat, turn);
+        mju_copy4(quat, turned);
+        mju_rotVecQuat(arm, m->jnt_pos + 3 * j, quat);
+        mju_sub3(pos, anchor, arm);
+    }
+    mju_normalize4(quat);
+}
+
+/**
+ * @brief place_link gives a LINK the place in the body that carries it with which its pose is another one, with its joints where they are.
+ * @param d Its qpos, and the pose of the body that carries it, are those of now.
+ * @param pos,quat In the world.
+ */
+inline void place_link(mjModel* m, const mjData* d, const int& body, const mjtNum pos[3], const mjtNum quat[4])
+{
+    const int parent = m->body_parentid[body];
+    mjtNum motion_pos[3] = {0, 0, 0}, motion_quat[4] = {1, 0, 0, 0}, inverse_pos[3], inverse_quat[4], at_zero_pos[3], at_zero_quat[4];
+    move_by_joints(m, d->qpos, body, m->body_jntadr[body] + m->body_jntnum[body], motion_pos, motion_quat);
+    mju_negPose(inverse_pos, inverse_quat, motion_pos, motion_quat);
+    mju_mulPose(at_zero_pos, at_zero_quat, pos, quat, inverse_pos, inverse_quat);
+    mju_negPose(inverse_pos, inverse_quat, d->xpos + 3 * parent, d->xquat + 4 * parent);
+    mju_mulPose(m->body_pos + 3 * body, m->body_quat + 4 * body, inverse_pos, inverse_quat, at_zero_pos, at_zero_quat);
+    mju_normalize4(m->body_quat + 4 * body);
 }
 
 /**

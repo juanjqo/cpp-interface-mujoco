@@ -23,7 +23,6 @@ get_range() and get_wrench(), by the names of their sites.
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/GenericManipulatorRobot.h"
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
 #include <csignal>
@@ -36,7 +35,6 @@ using DQ_robotics::j_;
 using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::RobotDescription;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
@@ -93,8 +91,7 @@ int main()
     //--------------------------------------------------------------------------------------------
     sim.start_simulation();
     const VectorXd q_arm_home = sim.get_joint_positions(arm.joint_names);
-    Clock clock(0.002);  // control loop at 500 Hz
-    clock.init();
+    sim.set_control_period(0.002);  // control loop at 500 Hz
     double next_print_time = 0.5;
     std::cout << std::fixed << std::setprecision(2);
     while (!sim.should_close_window() && !kill_this_process)
@@ -126,7 +123,7 @@ int main()
             next_print_time += 0.5;
         }
 
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     sim.stop_simulation();
     return 0;

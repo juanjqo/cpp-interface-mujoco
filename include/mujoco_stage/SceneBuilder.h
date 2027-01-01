@@ -93,8 +93,8 @@ public:
 
     /**
      * @brief The type of an element of the scene, for the methods that find it by its name. ANY is the first one with that
-     *        name, in this order: a body (an object or a robot), a site, a camera and a light. It is only needed if two
-     *        elements of different types have the same name.
+     *        name, in this order: a body (an object or a robot), a site, a camera, a light, a joint and an actuator. It is only
+     *        needed if two elements of different types have the same name. CONSTRAINT is a weld or a connection, for remove().
      */
     enum class ELEMENT
     {
@@ -102,7 +102,38 @@ public:
         BODY,
         SITE,
         CAMERA,
-        LIGHT
+        LIGHT,
+        JOINT,
+        ACTUATOR,
+        CONSTRAINT
+    };
+
+    /**
+     * @brief How a joint lets its body move with respect to the body that carries it (add_joint()).
+     *
+     * - HINGE: it turns about an axis. Its position is an angle, in radians.
+     * - SLIDE: it moves along an axis. Its position is a distance, in meters.
+     * - BALL: it turns in any direction about a point.
+     */
+    enum class JOINT
+    {
+        HINGE,
+        SLIDE,
+        BALL
+    };
+
+    /**
+     * @brief What an actuator does with its command (add_actuator()). q is the position of its joint.
+     *
+     * - MOTOR: applies it, as a torque (or a force, in a SLIDE joint): gain*command. See Simulator::set_joint_target_forces().
+     * - POSITION: takes the joint to it: gain*(command - q) - damping*dq/dt. See Simulator::set_joint_target_positions().
+     * - VELOCITY: moves the joint at it: gain*(command - dq/dt). See Simulator::set_joint_target_velocities().
+     */
+    enum class ACTUATOR
+    {
+        MOTOR,
+        POSITION,
+        VELOCITY
     };
 
     /**
@@ -283,14 +314,45 @@ public:
     std::vector<std::string> add_model_from_file(const std::string& file, const std::string& prefix,
                                                  const DQ_robotics::DQ& pose = DQ_robotics::DQ(1));
 
+    // Robots made of objects: each link is an object, on the body that carries it, and a joint lets it move.
+    // Move an object or a robot, with everything on it, to another body (the world if it is empty)
+    void attach_body(const std::string& name, const DQ_robotics::DQ& pose, const std::string& parent_body = "");
+    // A joint between a body and the one that carries it. The position and the axis are in the frame of the body that it moves
+    void add_joint(const std::string& name, const std::string& body, const JOINT& type,
+                   const DQ_robotics::DQ& position = DQ_robotics::DQ(0),
+                   const DQ_robotics::DQ& axis = DQ_robotics::k_);
+    void set_joint_axis(const std::string& name, const DQ_robotics::DQ& position, const DQ_robotics::DQ& axis);
+    // In radians or meters. From -infinity to infinity: without limits
+    void set_joint_limits(const std::string& name, const double& min, const double& max);
+    void set_joint_damping(const std::string& name, const double& damping);
+    void set_joint_friction(const std::string& name, const double& friction);
+    void set_joint_armature(const std::string& name, const double& armature);
+    // What moves a joint with the commands of the program, e.g., of Simulator::set_joint_target_positions()
+    void add_actuator(const std::string& name, const std::string& joint, const ACTUATOR& type,
+                      const double& gain = 1.0, const double& damping = 0.0);
+    void set_actuator_gains(const std::string& name, const double& gain, const double& damping = 0.0);
+    // Where the joints are after Simulator::reset_simulation("home")
+    void set_home_positions(const std::vector<std::string>& joints, const Eigen::VectorXd& positions);
+    // More shapes for an object or a link, which move with it. They are found by their number: 0, 1, ... The pose is in the frame of
+    // the body, and add_geometry() returns the number of the new one
+    int add_geometry(const std::string& body, const SITE_SHAPE& shape, const Eigen::Vector3d& size,
+                     const DQ_robotics::DQ& pose = DQ_robotics::DQ(1),
+                     const Eigen::Vector4d& rgba = Eigen::Vector4d(0.7, 0.7, 0.7, 1.0),
+                     const double& mass = 0.0);
+    void set_geometry_shape(const std::string& body, const int& geometry, const SITE_SHAPE& shape, const Eigen::Vector3d& size);
+    void set_geometry_pose(const std::string& body, const int& geometry, const DQ_robotics::DQ& pose);
+    void remove_geometry(const std::string& body, const int& geometry);
+    // Closes a kinematic chain, e.g., a four-bar linkage: the points of two sites, on different bodies, are always together
+    void add_connection(const std::string& name, const std::string& site, const std::string& other_site);
+
     // A weld between two bodies (or a body and the "world"), e.g., of a gripper and an object. It starts
     // disabled: Simulator::set_weld_enabled() holds the bodies as they are, and releases them
     void add_weld(const std::string& name, const std::string& body, const std::string& other_body);
 
-    // Remove an object, a site, a sensor (by its site), a camera, a light, a weld, the floor, or a robot
-    // (by the prefixed name of its root body)
+    // Remove an object, a site, a sensor (by its site), a camera, a light, a weld, a connection, the floor, a robot
+    // (by the prefixed name of its root body), a joint (its body stays where it is, fixed) or an actuator
     void remove(const std::string& name, const ELEMENT& type = ELEMENT::ANY);
-    // Change the name of a body, a site, a camera or a light, and wherever the scene uses it
+    // Change the name of a body, a site, a camera, a light, a joint or an actuator, and wherever the scene uses it
     void rename(const std::string& name, const std::string& new_name, const ELEMENT& type = ELEMENT::ANY);
     // Add a copy of a site, a camera or a light, on the same body, or of a body of the world with everything on it (an
     // object or a robot). Returns its name: box_2 for a copy of box

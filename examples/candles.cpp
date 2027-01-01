@@ -20,7 +20,6 @@ No model file is needed.
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/GenericManipulatorRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -36,7 +35,6 @@ using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
 using mujoco_stage::robots::GenericManipulatorRobot;
@@ -128,8 +126,7 @@ int main()
     constexpr double T = 0.002, COME = 1.5, DOWN = 0.6, WAIT = 0.4, UP = 0.6, EACH = COME + DOWN + WAIT + UP;
     constexpr double BURN = 2, GO_OUT = 2;
     const double all = EACH*static_cast<double>(wicks.size());
-    Clock clock(T);
-    clock.init();
+    sim.set_control_period(T);
     double previous_s = 0;
     while (!sim.should_close_window() && !kill_this_process)
     {
@@ -174,7 +171,7 @@ int main()
         }
         previous_s = s;
 
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     sim.stop_simulation();
     return 0;

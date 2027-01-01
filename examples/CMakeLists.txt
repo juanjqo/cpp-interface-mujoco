@@ -81,8 +81,6 @@ foreach(example IN LISTS EXAMPLES)
     if(example STREQUAL "free_flying_robot")
         target_link_libraries(${example} PRIVATE marinholab::solvers::qpoases)
     endif()
-    # The examples pace their loops with a sas Clock
-    target_link_libraries(${example} PRIVATE marinholab::sas::core)
     # Building a single example (e.g., from an IDE) must also copy the models
     add_dependencies(${example} copy_example_models)
 endforeach()

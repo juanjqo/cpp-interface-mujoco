@@ -19,14 +19,12 @@ directory.
 
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/robots/GenericManipulatorRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
 #include <csignal>
 #include <iostream>
 
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::RobotDescription;
 using mujoco_stage::Simulator;
 using mujoco_stage::robots::GenericManipulatorRobot;
@@ -71,8 +69,7 @@ int main()
     sim.start_simulation();
 
     // Control loop at 500 Hz, like the control loop of a real robot
-    Clock clock(0.002);
-    clock.init();
+    sim.set_control_period(0.002);
     double next_print_time = 0.0;
     while (!sim.should_close_window() && !kill_this_process)
     {
@@ -91,7 +88,7 @@ int main()
             next_print_time += 0.1;
         }
 
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     sim.stop_simulation();
     return 0;

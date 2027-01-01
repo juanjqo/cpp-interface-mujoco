@@ -26,7 +26,6 @@ driver can publish them as they are, when their count changes, stamped with thei
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -41,7 +40,6 @@ using DQ_robotics::j_;
 using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::RobotDescription;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
@@ -105,8 +103,7 @@ int main(int argc, char** argv)
     sim.add_point_cloud("seen by head", "world", Simulator::TRAIL_SOURCE::BODY);
     sim.set_annotations_in_cameras(false);
 
-    Clock clock(0.002);  // control loop at 500 Hz
-    clock.init();
+    sim.set_control_period(0.002);  // control loop at 500 Hz
     double next_save_time = 1.0;
     double next_cloud_time = 0.0;
     while (!sim.should_close_window() && !kill_this_process && (!headless || sim.get_simulation_time() < 10.0))
@@ -150,7 +147,7 @@ int main(int argc, char** argv)
             next_save_time += 1.0;
         }
 
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     sim.stop_simulation();
     return 0;
