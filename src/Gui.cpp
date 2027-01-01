@@ -907,6 +907,58 @@ bool property_header(const char* name)
     return open;
 }
 
+// A wide color sample. The picker keeps the numeric fields and the original color.
+bool material_color(float rgba[4])
+{
+    const ImGuiColorEditFlags flags = ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf;
+    ImGui::PushID("##color");
+    ImVec4& original = ImGui::GetCurrentContext()->ColorPickerRef;
+    const ImVec4 sample(rgba[0], rgba[1], rgba[2], rgba[3]);
+    bool changed = false;
+    if (ImGui::ColorButton("##sample", sample, flags, ImVec2(ImGui::CalcItemWidth(), ImGui::GetFrameHeight())))
+    {
+        original = sample;
+        ImGui::OpenPopup("picker");
+    }
+    if (ImGui::BeginDragDropTarget())
+    {
+        if (const ImGuiPayload* rgb = ImGui::AcceptDragDropPayload(IMGUI_PAYLOAD_TYPE_COLOR_3F))
+        {
+            std::copy_n(static_cast<const float*>(rgb->Data), 3, rgba);
+            changed = true;
+        }
+        if (const ImGuiPayload* color = ImGui::AcceptDragDropPayload(IMGUI_PAYLOAD_TYPE_COLOR_4F))
+        {
+            std::copy_n(static_cast<const float*>(color->Data), 4, rgba);
+            changed = true;
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::OpenPopupOnItemClick("context", ImGuiPopupFlags_MouseButtonRight);
+    ImGui::ColorEditOptionsPopup(rgba, flags);
+    if (ImGui::BeginPopup("picker"))
+    {
+        ImGui::SetNextItemWidth(12 * ImGui::GetFrameHeight());
+        changed |= ImGui::ColorPicker4("##picker", rgba, flags | ImGuiColorEditFlags_DisplayMask_, &original.x);
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+// Right-align actions in Properties, leaving space for a second button if they fit together.
+float action_width(const char* text)
+{
+    return ImGui::CalcTextSize(text).x + 2 * ImGui::GetStyle().FramePadding.x;
+}
+
+bool property_button(const char* text, const float& extra = 0)
+{
+    const float width = action_width(text);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - width - extra));
+    return ImGui::Button(text);
+}
+
 // The same axis tag for editable and read-only values. Keep the letter as well as the color.
 void axis_tag(const ImVec2& p, const float& width, const char* name, const ImU32& axis)
 {
@@ -6812,7 +6864,7 @@ void MujocoGui::_properties_panel(const Frame& frame)
                 const char* name = mj_id2name(m, mjOBJ_BODY, b);
                 const bool followed = frame.cam.type == mjCAMERA_TRACKING && frame.cam.trackbodyid == b;
                 ImGui::BeginDisabled(!name);
-                if (ImGui::Button(followed ? "Stop following" : "Follow with the camera", ImVec2(-FLT_MIN, 0)))
+                if (property_button(followed ? "Stop following" : "Follow with the camera"))
                     _call([name = std::string(followed ? "" : name)](Simulator& sim) { sim.set_camera_tracking(name); });
                 ImGui::EndDisabled();
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -6933,7 +6985,7 @@ void MujocoGui::_object_properties(const Frame& frame)
         }
         if (has_single_dof(m, j))
         {
-            if (ImGui::Button("Plot", ImVec2(-FLT_MIN, 0)))
+            if (property_button("Plot"))
                 ImGui::OpenPopup("##plot");
             ImGui::SetItemTooltip("Draw the position, the velocity or the actuator force of this joint over time.\n"
                                   "Click: choose which one, for the Plots panel");
@@ -6959,7 +7011,7 @@ void MujocoGui::_object_properties(const Frame& frame)
                 row(k == 0 ? "Values" : "", "%.5g", s.sensordata[adr + k]);
             ImGui::EndTable();
         }
-        if (ImGui::Button("Plot", ImVec2(-FLT_MIN, 0)))
+        if (property_button("Plot"))
             add_plot(m, PlotSource::Kind::SENSOR, i);
         ImGui::SetItemTooltip("Draw what this sensor measures over time, in the Plots panel");
     }
@@ -6991,7 +7043,7 @@ void MujocoGui::_object_properties(const Frame& frame)
             _material_section(frame, mjOBJ_GEOM, i);
         }
         ImGui::Spacing();
-        if ((_was_added(m, mjOBJ_GEOM, i) || (_can_edit_geometry(m, i) && m->body_geomnum[m->geom_bodyid[i]] > 1)) && ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+        if ((_was_added(m, mjOBJ_GEOM, i) || (_can_edit_geometry(m, i) && m->body_geomnum[m->geom_bodyid[i]] > 1)) && property_button("Delete"))
             _remove_selection(m);
     }
 }
@@ -7079,7 +7131,7 @@ void MujocoGui::_connection_section(const Frame& frame, const int& site)
         if (_was_added(m, mjOBJ_SITE, other) && body_name && has_state)
         {
             ImGui::BeginDisabled(distance < 1e-6);
-            if (ImGui::Button("Bring the other site here", ImVec2(-FLT_MIN, 0)))
+            if (property_button("Bring the other site here"))
             {
                 SceneEdit edit;
                 edit.action = SceneEdit::Action::SET_PARENT;
@@ -7098,7 +7150,7 @@ void MujocoGui::_connection_section(const Frame& frame, const int& site)
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("It moves on its body to the point of this one, without moving the bodies");
         }
-        if (_was_added(m, mjOBJ_SITE, site) && ImGui::Button("Delete the connection", ImVec2(-FLT_MIN, 0)))
+        if (_was_added(m, mjOBJ_SITE, site) && property_button("Delete the connection"))
         {
             SceneEdit edit;
             edit.action = SceneEdit::Action::REMOVE;
@@ -7237,7 +7289,7 @@ void MujocoGui::_joint_section(const mjModel* m, const int& j)
         }
     if (!has_actuator && !is_ball)
     {
-        if (ImGui::Button("Add an actuator", ImVec2(-FLT_MIN, 0)))
+        if (property_button("Add an actuator"))
             ImGui::OpenPopup("##actuator");
         ImGui::SetItemTooltip("To move the joint with commands. Without one, it swings freely");
         if (ImGui::BeginPopup("##actuator"))
@@ -7248,7 +7300,7 @@ void MujocoGui::_joint_section(const mjModel* m, const int& j)
         }
     }
     ImGui::Spacing();
-    if (ImGui::Button("Delete the joint", ImVec2(-FLT_MIN, 0)))
+    if (property_button("Delete the joint"))
         _remove_selection(m);
     ImGui::SetItemTooltip("With its actuators and its sensors. Its body is then fixed to the one that carries it");
 }
@@ -7326,7 +7378,7 @@ void MujocoGui::_actuator_section(const mjModel* m, const int& a)
     }
     else if (name)
         ImGui::TextDisabled("Its gains cannot be changed here");
-    if (name && ImGui::Button("Delete the actuator", ImVec2(-FLT_MIN, 0)))
+    if (name && property_button("Delete the actuator"))
     {
         SceneEdit edit;
         edit.action = SceneEdit::Action::REMOVE;
@@ -7336,6 +7388,18 @@ void MujocoGui::_actuator_section(const mjModel* m, const int& a)
     }
     ImGui::PopID();
     ImGui::PopID();
+}
+
+void MujocoGui::_selection_actions(const mjModel* m, const bool& duplicate, const bool& remove)
+{
+    const float extra = ImGui::GetStyle().ItemSpacing.x + action_width("Delete");
+    const bool beside = duplicate && remove && action_width("Duplicate") + extra <= ImGui::GetContentRegionAvail().x;
+    if (duplicate && property_button("Duplicate", beside ? extra : 0))
+        _duplicate_selection(m);
+    if (beside)
+        ImGui::SameLine();
+    if (remove && property_button("Delete"))
+        _remove_selection(m);
 }
 
 /**
@@ -7427,8 +7491,7 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
             }
         }
         label("Color");
-        keep(ImGui::ColorEdit4("##color", edit.rgba, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf),
-             edit.new_color);
+        keep(material_color(edit.rgba), edit.new_color);
         if (own_mass && (edit.body == Movable::FREE || !in_world || m->body_jntnum[b] > 0))
         {
             keep(scalar_row("Mass", &edit.mass, 0.005f, "%.4g kg"), edit.new_mass);
@@ -7467,10 +7530,7 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
             draft_.changed = true;
         }
     }
-    if (_can_duplicate(m, mjOBJ_BODY, b) && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))
-        _duplicate_selection(m);
-    if (added && ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
-        _remove_selection(m);
+    _selection_actions(m, _can_duplicate(m, mjOBJ_BODY, b), added);
 }
 
 /**
@@ -7547,8 +7607,7 @@ void MujocoGui::_color_rows(const mjModel* m, const int& type, const int& id)
             ImGui::Text("Color %d", static_cast<int>(c) + 1);
         ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
         ImGui::SetNextItemWidth(-FLT_MIN);
-        const bool changed = ImGui::ColorEdit4("##color", edit.rgba,
-                                               ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
+        const bool changed = material_color(edit.rgba);
         if (colors.size() > 1)
             ImGui::SetItemTooltip("%d of the shapes of this body", static_cast<int>(geometries.size()));
         ImGui::PopID();
@@ -7687,7 +7746,7 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
                                  : "The relief, Metallic and Roughness are only seen in the realistic view, which this library was built "
                                    "without.");
     ImGui::PopStyleColor();
-    if (available && ImGui::Button("Realistic view", ImVec2(-FLT_MIN, 0)))
+    if (available && property_button("Realistic view"))
         _call([](Simulator& sim) { sim.set_view_mode(VIEW_MODE::REALISTIC); }, "The view mode was not changed");
 }
 
@@ -7872,7 +7931,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     // Many models have lights without a name, by which a change finds its object
     if (is_light && !name)
     {
-        if (ImGui::Button("Name it to change it", ImVec2(-FLT_MIN, 0)))
+        if (property_button("Name it to change it"))
         {
             SceneEdit edit;
             edit.action = SceneEdit::Action::RENAME;
@@ -7967,7 +8026,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     {
         // Not to the view of a camera
         ImGui::BeginDisabled(frame.cam.type == mjCAMERA_FIXED);
-        if (ImGui::Button("Align with the view", ImVec2(-FLT_MIN, 0)))
+        if (property_button("Align with the view"))
         {
             const ViewCamera camera = camera_of_view(mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1), frame.cam, 1, 1);
             mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, camera.pos, camera.quat);
@@ -8011,13 +8070,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     if (!is_site)
     {
         ImGui::Spacing();
-        if (name && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))
-            _duplicate_selection(m);
-        if (added)
-        {
-            if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
-                _remove_selection(m);
-        }
+        _selection_actions(m, name != nullptr, added);
         return;
     }
 
@@ -8049,7 +8102,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
             size[k] = std::max(size[k], 1e-4);
         }
         label("Color");
-        changed |= ImGui::ColorEdit4("##color", rgba, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
+        changed |= material_color(rgba);
         if (changed)
         {
             input.new_shape = true;
@@ -8067,13 +8120,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
         _material_section(frame, mjOBJ_SITE, i);
     }
     ImGui::Spacing();
-    if (name && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))
-        _duplicate_selection(m);
-    if (added)
-    {
-        if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
-            _remove_selection(m);
-    }
+    _selection_actions(m, name != nullptr, added);
 }
 
 /**
@@ -9415,7 +9462,7 @@ void MujocoGui::_measurement_properties(const Frame& frame, const Measurement& m
     if (ImGui::Checkbox("##shown", &enabled))
         _call([name, enabled](Simulator& sim) { sim.set_measurement_visible(name, enabled); });
     ImGui::Spacing();
-    if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+    if (property_button("Delete"))
         _call([name](Simulator& sim) { sim.remove_measurement(name); });
     ImGui::SetItemTooltip("Del. The two objects stay");
     ImGui::PopID();
@@ -9792,7 +9839,7 @@ void MujocoGui::_caption_properties(const Frame& frame, const Caption& caption)
         if (caption.has_own_colors)
         {
             label("");
-            if (ImGui::Button("Colors of the style", ImVec2(-FLT_MIN, 0)))
+            if (property_button("Colors of the style"))
                 _call([name = id.name](Simulator& sim) { sim.reset_callout_colors(name); });
             ImGui::SetItemTooltip("The line and the text have those of the style again");
         }
@@ -9808,7 +9855,7 @@ void MujocoGui::_caption_properties(const Frame& frame, const Caption& caption)
     if (ImGui::Checkbox("##shown", &enabled))
         _show_caption(id, enabled);
     ImGui::Spacing();
-    if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+    if (property_button("Delete"))
         _remove_caption(id);
     ImGui::SetItemTooltip(id.is_callout ? "Del. The object stays" : "Del");
     ImGui::PopID();
@@ -10001,7 +10048,7 @@ bool MujocoGui::_pose_fields(const int& type, const int& id, const mjtNum p[3], 
         ImGui::SetTooltip("Euler XYZ: rotations about the world X, then Y, then Z axes (roll, pitch, yaw)");
     if (editable)
     {
-        if (ImGui::Button("Move to origin", ImVec2(-FLT_MIN, 0)))
+        if (property_button("Move to origin"))
         {
             moved = true;
             mju_zero3(new_pos);

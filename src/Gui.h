@@ -1192,6 +1192,7 @@ private:
     void _light_properties(const mjModel* m, const int& i);
     // The field to rename an object, on the body with name body_name
     void _name_field(const int& type, const char* name, const char* body_name);
+    void _selection_actions(const mjModel* m, const bool& duplicate, const bool& remove);
     void _object_section(const mjModel* m, const int& body);
     bool _can_move_body(const mjModel* m, const int& body) const;
     void _set_home(const mjModel* m, const State& state);
