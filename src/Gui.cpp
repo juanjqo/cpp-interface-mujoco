@@ -189,6 +189,26 @@ std::string body_label(const mjModel* m, const int& body)
     return (name && name[0]) ? name : "(body " + std::to_string(body) + ")";
 }
 
+// In the tree, leave out the words already in the name of the root body, e.g.,
+// generic_humanoid_left_hip becomes left_hip under generic_humanoid_pelvis.
+const char* scene_label(const std::string& name, const char* root)
+{
+    if (!root || !root[0])
+        return name.c_str();
+    std::size_t i = 0, start = 0;
+    while (i < name.size() && name[i] == root[i])
+    {
+        if (name[i] == '_')
+            start = i + 1;
+        i++;
+    }
+    if (i == name.size())
+        return name.c_str();
+    if (!root[i] && name[i] == '_')
+        start = i + 1;
+    return start < name.size() ? name.c_str() + start : name.c_str();
+}
+
 std::string object_label(const mjModel* m, const mjtObj& type, const int& id, const char* kind)
 {
     const char* name = mj_id2name(m, type, id);
@@ -6295,7 +6315,7 @@ void MujocoGui::_update_object(const mjModel* m)
 }
 
 bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, const bool& has_children,
-                            const bool& open)
+                            const bool& open, const char* root)
 {
     const mjModel* m = frame.m;
     const bool selected = type == mjOBJ_BODY ? selected_body_ == id && object_.id < 0
@@ -6315,16 +6335,17 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     const int spaces = static_cast<int>(std::ceil((icon + 0.35f * ImGui::GetFontSize()) / ImGui::CalcTextSize(" ").x));
     const std::string label = type == mjOBJ_BODY ? body_label(m, id)
                                                  : object_label(m, static_cast<mjtObj>(type), id, object_kind(type));
+    const char* shown = scene_label(label, root);
     const ImVec2 corner = ImGui::GetCursorScreenPos();
     const bool is_open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(id)), flags, "%*s%s", spaces, "",
-                                           label.c_str());
+                                           shown);
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
         _select(m, type, id);
     if (selected && reveal_selection_)
     {
         // Deep in the tree, its name can be out of the panel
         ImGui::SetScrollHereY(0.5f);
-        const float end = corner.x + ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(label.c_str()).x + 2 * icon;
+        const float end = corner.x + ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(shown).x + 2 * icon;
         // The vertical scroll bar can appear in the next frame, if nodes were opened
         const float hidden = end + ImGui::GetStyle().ScrollbarSize - ImGui::GetCurrentWindow()->InnerRect.Max.x;
         ImGui::SetScrollX(std::max(0.0f, ImGui::GetScrollX() + hidden));
@@ -6335,6 +6356,8 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
                                                      : m->jnt_type[id] == mjJNT_SLIDE ? "Slide " : "Ball ";
         std::string kind = std::string(joint) + object_kind(type);
         kind[0] = static_cast<char>(std::toupper(kind[0]));
+        if (shown != label.c_str())
+            kind += "\n" + label;
         ImGui::SetTooltip("%s", kind.c_str());
     }
     draw_object_icon(ImGui::GetWindowDrawList(), m, type, id, corner + ImVec2(ImGui::GetTreeNodeToLabelSpacing(),
@@ -6516,10 +6539,11 @@ void MujocoGui::_scene_tree(const Frame& frame)
             above.insert({mjOBJ_BODY, m->body_parentid[b]});
         }
     }
+    const char* root = nullptr;
     auto node = [&](const int& type, const int& id, const bool& has_children, const bool& open) {
         if (above.count({type, id}))
             ImGui::SetNextItemOpen(true);
-        return _scene_node(frame, type, id, has_children, open);
+        return _scene_node(frame, type, id, has_children, open, root);
     };
     auto draw_sensors = [&](const int& type, const int& id) {
         const auto list = sensors.find({type, id});
@@ -6553,6 +6577,8 @@ void MujocoGui::_scene_tree(const Frame& frame)
                                   || !c.geoms.empty() || sensors.count({mjOBJ_BODY, b}) > 0;
         if (!node(mjOBJ_BODY, b, has_children, b == 0 || m->body_parentid[b] == 0))
             return;
+        if (b > 0 && m->body_parentid[b] == 0)
+            root = mj_id2name(m, mjOBJ_BODY, b);
         draw_objects(mjOBJ_GEOM, c.geoms);
         draw_objects(mjOBJ_SITE, c.sites);
         draw_objects(mjOBJ_CAMERA, c.cameras);
@@ -6560,6 +6586,8 @@ void MujocoGui::_scene_tree(const Frame& frame)
         draw_sensors(mjOBJ_BODY, b);
         for (const int& child : c.bodies)
             draw_joint(child, m->body_jntadr[child]);
+        if (b > 0 && m->body_parentid[b] == 0)
+            root = nullptr;
         ImGui::TreePop();
     };
     draw_body(0);

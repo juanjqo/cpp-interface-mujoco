@@ -1174,7 +1174,8 @@ private:
     void _scene_panel(const Frame& frame);
     void _select(const mjModel* m, const int& type, const int& id);  // in a panel
     // A row of the Scene panel, with its icon and its menu. Returns whether its children are shown
-    bool _scene_node(const Frame& frame, const int& type, const int& id, const bool& has_children, const bool& open);
+    bool _scene_node(const Frame& frame, const int& type, const int& id, const bool& has_children, const bool& open,
+                     const char* root = nullptr);
     void _scene_tree(const Frame& frame);
     void _update_object(const mjModel* m);
     void _properties_panel(const Frame& frame);
