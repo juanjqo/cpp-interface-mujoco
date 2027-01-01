@@ -6555,6 +6555,7 @@ static void save_robot()
     }
     std::ifstream in(file);
     const std::string xml{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    in.close();  // Windows does not replace an open file, and it is saved again below
     CHECK(xml.find("arm_") == std::string::npos && xml.find("crate") == std::string::npos && xml.find("lamp") == std::string::npos && xml.find("nkey") == std::string::npos);
     // The scene is the same one
     CHECK(mi.get_site_pose("imu").q.allFinite() && mi.get_joint_names().size() > 9);

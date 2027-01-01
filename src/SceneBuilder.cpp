@@ -2211,11 +2211,15 @@ mjSpec* SceneBuilder::Impl::only_robot(const mjSpec* spec, const mjModel* model,
         return (!flex->vertbody->empty() || !flex->nodebody->empty()) && (flex->vertbody->empty() || has_all(*flex->vertbody))
                && (flex->nodebody->empty() || has_all(*flex->nodebody));
     });
+    // All of them are found before deleting any: a body is deleted with those on it, which cannot be read after that
+    std::vector<mjsElement*> others;
     for (const mjtObj& type : {mjOBJ_GEOM, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_BODY})
         for (mjsElement* e : elements_of(copy.spec, type))
-            if (!elements.count(e) && e != scene.world()->element && mjs_getParent(e) == scene.world()
-                && mjs_delete(copy.spec, e) != 0)
-                throw std::runtime_error(function_name + ". Failed to leave out the rest of the scene: " + mjs_getError(copy.spec));
+            if (!elements.count(e) && e != scene.world()->element && mjs_getParent(e) == scene.world())
+                others.push_back(e);
+    for (mjsElement* e : others)
+        if (mjs_delete(copy.spec, e) != 0)
+            throw std::runtime_error(function_name + ". Failed to leave out the rest of the scene: " + mjs_getError(copy.spec));
     // Its cameras and its lights do not look at another body
     for (mjsElement* e : elements_of(copy.spec, mjOBJ_CAMERA))
         if (mjsCamera* camera = mjs_asCamera(e); !has_or_empty(mjOBJ_BODY, camera->targetbody))
