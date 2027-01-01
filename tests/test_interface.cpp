@@ -3320,8 +3320,10 @@ static void check_before_step_in_real_time(Simulator& mi)
     mi.start_simulation();
     int changes = 0;
     long steps = 0;
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    for (; std::chrono::steady_clock::now() < end; changes++)
+    // At least 3 s, and until another model was loaded and edited: a busy computer makes few changes per second
+    const auto start = std::chrono::steady_clock::now();
+    const auto lasts = [&](const int& seconds) { return std::chrono::steady_clock::now() - start < std::chrono::seconds(seconds); };
+    for (; lasts(3) || (changes <= 10 && lasts(30)); changes++)
     {
         if (changes % 10 == 9)
         {
@@ -7928,6 +7930,91 @@ static void joint_dynamics()
     Simulator empty(HEADLESS);
     CHECK_THROWS(std::runtime_error, empty.get_mass_matrix({}));
     CHECK_THROWS(std::runtime_error, empty.get_joint_bias_forces({}));
+}
+
+// Two equal bodies, "a" and "b", that do not touch. With the same commands, they move the same
+static Model twin_bodies(const std::string& actuator)
+{
+    Model model;
+    model.name = "twin_bodies.xml";
+    model.xml = "<mujoco><option gravity='0 0 0' timestep='0.001'/><worldbody>"
+                "<body><joint name='a' type='slide'/><geom size='0.1' mass='1'/></body>"
+                "<body pos='5 0 0'><joint name='b' type='slide'/><geom size='0.1' mass='1'/></body>"
+                "</worldbody><actuator><" + actuator + " joint='a'/><" + actuator + " joint='b'/></actuator></mujoco>";
+    return model;
+}
+
+// A command with a mistake in any of its joints changes none of them
+static void joint_commands_are_complete()
+{
+    const std::vector<std::string> joints = {"a", "b"}, wrong_joints = {"a", "missing"};
+    const VectorXd values = vec({1.0, 2.0});
+    const VectorXd not_a_number = vec({1.0, std::numeric_limits<double>::quiet_NaN()});
+    const VectorXd infinite = vec({1.0, std::numeric_limits<double>::infinity()});
+    using Command = std::function<void(Simulator&, const std::vector<std::string>&, const VectorXd&)>;
+    const std::vector<std::pair<std::string, Command>> commands = {
+        {"motor", [](Simulator& mi, const auto& names, const VectorXd& v) { mi.set_joint_target_forces(names, v); }},
+        {"position", [](Simulator& mi, const auto& names, const VectorXd& v) { mi.set_joint_target_positions(names, v); }},
+        {"velocity", [](Simulator& mi, const auto& names, const VectorXd& v) { mi.set_joint_target_velocities(names, v); }},
+        {"motor", [](Simulator& mi, const auto& names, const VectorXd& v)
+                  { const VectorXd zero = VectorXd::Zero(names.size()); mi.set_joint_motor_commands(names, zero, zero, v, zero, zero); }},
+        {"motor", [](Simulator& mi, const auto& names, const VectorXd& v)
+                  { const VectorXd zero = VectorXd::Zero(names.size()); mi.set_joint_motor_commands(names, zero, zero, zero, zero, v); }},
+        {"motor", [](Simulator& mi, const auto& names, const VectorXd& v) { mi.set_joint_positions(names, v); }}};
+    for (const auto& [actuator, command] : commands)
+    {
+        Simulator mi(HEADLESS);
+        mi.load_model(twin_bodies(actuator));
+        CHECK_THROWS(std::runtime_error, command(mi, wrong_joints, values));
+        CHECK_THROWS(std::invalid_argument, command(mi, joints, not_a_number));
+        CHECK_THROWS(std::invalid_argument, command(mi, joints, infinite));
+        CHECK_THROWS(std::invalid_argument, command(mi, joints, vec({1.0})));
+        mi.trigger_next_simulation_step();
+        CHECK(mi.get_joint_positions(joints).isZero(0) && mi.get_joint_velocities(joints).isZero(0));
+        CHECK(mi.get_joint_forces(joints).isZero(0));
+        command(mi, {}, VectorXd());  // no joints: nothing to do
+    }
+
+    // The previous commands stay, and the error says which joint is wrong
+    Simulator mi(HEADLESS);
+    mi.load_model(twin_bodies("motor"));
+    mi.set_joint_target_forces(joints, vec({3.0, 4.0}));
+    CHECK_THROWS(std::runtime_error, mi.set_joint_target_forces(wrong_joints, values));
+    CHECK(message_of([&]() { mi.set_joint_target_forces(joints, not_a_number); }).find("\"b\"") != std::string::npos);
+    mi.trigger_next_simulation_step();
+    CHECK_NEAR(mi.get_joint_forces(joints)(0), 3.0);
+    CHECK_NEAR(mi.get_joint_forces(joints)(1), 4.0);
+}
+
+// A step never takes the commands of only some of the joints
+static void joint_commands_are_complete_while_running()
+{
+    const std::vector<std::string> joints = {"a", "b"};
+    const VectorXd zero = VectorXd::Zero(2);
+    for (const bool are_motor_commands : {false, true})
+    {
+        Simulator mi(HEADLESS);
+        mi.load_model(twin_bodies("motor"));
+        mi.start_simulation();
+        const double end = mi.get_simulation_time() + 1.0;
+        const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        double force = 1.0;
+        while (mi.get_simulation_time() < end && std::chrono::steady_clock::now() < timeout)
+            for (int i = 0; i < 100; i++)
+            {
+                force = -force;
+                const VectorXd forces = vec({force, force});
+                if (are_motor_commands)
+                    mi.set_joint_motor_commands(joints, zero, zero, forces, zero, zero);
+                else
+                    mi.set_joint_target_forces(joints, forces);
+            }
+        const VectorXd velocities = mi.get_joint_velocities(joints), positions = mi.get_joint_positions(joints);
+        mi.stop_simulation();
+        CHECK(mi.get_simulation_time() >= end);
+        CHECK_NEAR(velocities(0), velocities(1));
+        CHECK_NEAR(positions(0), positions(1));
+    }
 }
 
 static void motor_commands_while_running()
@@ -18637,6 +18724,8 @@ int main(int argc, char** argv)
         {"joint_actuators", joint_actuators},
         {"motor_commands", motor_commands},
         {"motor_commands_while_running", motor_commands_while_running},
+        {"joint_commands_are_complete", joint_commands_are_complete},
+        {"joint_commands_are_complete_while_running", joint_commands_are_complete_while_running},
         {"edit_scene_keeps_commands", edit_scene_keeps_commands},
         {"joint_gravity_forces", joint_gravity_forces},
         {"joint_dynamics", joint_dynamics},

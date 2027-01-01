@@ -10191,42 +10191,49 @@ public:
     }
 
     /**
-     * @brief command sets the control of an actuator: in d_->ctrl, or in the command buffer
-     *        while the physics thread runs, which applies it before its next step. It replaces
-     *        the motor command of the actuator, if any.
+     * @brief command sets the controls of some actuators: in d_->ctrl, or in the command buffer
+     *        while the physics thread runs, which applies them before its next step. They replace
+     *        the motor commands of the actuators, if any. A step takes all of them or none: the lock is taken once.
+     * @param values One for each actuator.
      */
-    void command(const int& actuator_id, const double& value)
+    void command(const std::vector<int>& actuators, const VectorXd& values)
     {
         if (_ignore_in_replay())
             return;
-        if (simulation_running_)
+        const bool is_running = simulation_running_;
+        std::unique_lock<std::mutex> lock(physics_mutex_, std::defer_lock);
+        if (!is_running)
+            lock.lock();  // the viewer may be reading d_
+        std::lock_guard<std::mutex> command_lock(command_mutex_);
+        for (std::size_t i = 0; i < actuators.size(); i++)
         {
-            std::lock_guard<std::mutex> lock(command_mutex_);
-            command_ctrl_[actuator_id] = value;
-            command_pending_[actuator_id] = 1;
-            motor_command_active_[actuator_id] = 0;
-        }
-        else
-        {
-            std::lock_guard<std::mutex> lock(physics_mutex_);  // the viewer may be reading d_
-            d_->ctrl[actuator_id] = value;
-            std::lock_guard<std::mutex> command_lock(command_mutex_);
-            motor_command_active_[actuator_id] = 0;
+            const int a = actuators[i];
+            if (is_running)
+            {
+                command_ctrl_[a] = values(static_cast<Eigen::Index>(i));
+                command_pending_[a] = 1;
+            }
+            else
+                d_->ctrl[a] = values(static_cast<Eigen::Index>(i));
+            motor_command_active_[a] = 0;
         }
     }
 
     /**
-     * @brief motor_command sets the motor command of an actuator, which replaces its control
-     *        from the next step on.
+     * @brief motor_command sets the motor commands of some actuators, which replace their controls
+     *        from the next step on. A step takes all of them or none.
      */
-    void motor_command(const int& actuator_id, const MotorCommand& motor_command)
+    void motor_command(const std::vector<int>& actuators, const std::vector<MotorCommand>& commands)
     {
         if (_ignore_in_replay())
             return;
         std::lock_guard<std::mutex> lock(command_mutex_);
-        motor_commands_[actuator_id] = motor_command;
-        motor_command_active_[actuator_id] = 1;
-        command_pending_[actuator_id] = 0;
+        for (std::size_t i = 0; i < actuators.size(); i++)
+        {
+            motor_commands_[actuators[i]] = commands[i];
+            motor_command_active_[actuators[i]] = 1;
+            command_pending_[actuators[i]] = 0;
+        }
     }
 
     /**
@@ -10757,111 +10764,16 @@ public:
 
 
     /**
-     * @brief _set_joint_position
-     * @param jointname Name of the joint to set
-     * @param angle_rad Desired joint position in radians (revolute) or meters (prismatic)
-     *
-     * Directly sets the joint position in the simulation state by writing to d_->qpos.
-     * This completely bypasses MuJoCo's physics engine, actuators, and controllers.
-     *
-     * @warning This method teleports the joint to the desired position instantly,
-     *          ignoring any physical laws, constraints, or actuator limits.
-     *          Use this ONLY for:
-     *          - Initializing the robot to a starting configuration
-     *          - Resetting the simulation to a known state
-     *          - Debugging or testing purposes
-     *          - Teleporting objects without dynamics
-     *
-     * @warning Using this during active control will override any actuator
-     *          commands and may cause unexpected behavior or simulation instability.
-     *
-     * @note This method does NOT generate torques in d_->qfrc_actuator.
-     * @note The change takes effect immediately and will affect subsequent physics steps.
-     *
-     * @see _set_joint_target_position() for proper dynamic position control
-     * @see _set_joint_target_velocity() for velocity control
-     * @see _set_joint_target_force() for torque control
-     *
-     * Example of appropriate use:
-     * @code
-     * // Initialize robot to home position before simulation starts
-     * _set_joint_position("joint1", 0.0);
-     * _set_joint_position("joint2", 1.57);
-     * @endcode
-     *
-     * Example of inappropriate use:
-     * @code
-     * // DO NOT use for control during simulation - this bypasses physics!
-     * while(simulating) {
-     *     _set_joint_position("joint1", target_position);  // WRONG!
-     * }
-     * @endcode
+     * @brief _actuators_of finds the actuators of some joints.
+     * @throws std::runtime_error if a joint does not exist, or has no actuator.
      */
-    void _set_joint_position(const std::string& jointname, const double& angle_rad)
+    std::vector<int> _actuators_of(const std::vector<std::string>& jointnames)
     {
-        int qpos_adr = m_->jnt_qposadr[_get_single_dof_joint_handle(jointname)];
-        d_->qpos[qpos_adr] = angle_rad;
-    }
-
-    /**
-     * @brief _set_joint_target_position
-     * @param jointname Name of the joint to control
-     * @param angle_rad Target position in radians
-     *
-     * When using a position actuator (type="position" in XML), MuJoCo's built-in
-     * PD controller computes the applied torque as:
-     *
-     *     torque = kp * (target_position - actual_position) - kv * actual_velocity
-     *
-     * Where:
-     *   - target_position = d_->ctrl[actuator_id] (set by this method)
-     *   - actual_position = d_->qpos (current joint position)
-     *   - actual_velocity = d_->qvel (current joint velocity)
-     *   - kp = position gain from XML actuator definition
-     *   - kv = velocity gain from XML actuator definition
-     *
-     * The computed torque is applied to the joint and stored in d_->qfrc_actuator.
-     *
-     * @note This method enables smooth, physically-realistic motion with proper
-     *       dynamics, unlike set_joint_position() which teleports the joint.
-     *
-     * @see set_joint_position() for direct position control without dynamics
-     */
-    void _set_joint_target_position(const std::string& jointname, const double& angle_rad)
-    {
-        command(get_actuator_handle_from_joint(jointname), angle_rad);
-    }
-
-
-    /**
-     * @brief _set_joint_target_velocity
-     * @param jointname Name of the joint to control
-     * @param velocity_rad_per_sec Target velocity in rad/s
-     *
-     * For velocity actuators, MuJoCo computes:
-     *     torque = kv * (target_velocity - actual_velocity)
-     *
-     * Where kv is the velocity gain from the XML actuator definition.
-     */
-    void _set_joint_target_velocity(const std::string& jointname, const double& velocity_rad_per_sec)
-    {
-        command(get_actuator_handle_from_joint(jointname), velocity_rad_per_sec);
-    }
-
-
-    /**
-     * @brief _set_joint_target_force
-     * @param jointname Name of the joint to control
-     * @param force_nm Target torque in Nm
-     *
-     * For torque actuators, MuJoCo applies the torque directly:
-     *     torque = target_force
-     *
-     * No PD controller is used; the commanded torque is applied directly.
-     */
-    void _set_joint_target_force(const std::string& jointname, const double& force_nm)
-    {
-        command(get_actuator_handle_from_joint(jointname), force_nm);
+        std::vector<int> actuators;
+        actuators.reserve(jointnames.size());
+        for (const std::string& name : jointnames)
+            actuators.push_back(get_actuator_handle_from_joint(name));
+        return actuators;
     }
 
     Simulator::JOINT_ACTUATOR _get_joint_actuator(const std::string& jointname)
@@ -10891,20 +10803,21 @@ public:
     }
 
     /**
-     * @brief _set_joint_motor_command sets the motor command of the actuator of a joint.
-     * @throws std::invalid_argument if the actuator is not a motor (it has its own feedback, as
+     * @brief _motors_of finds the actuators of some joints, which must be motors.
+     * @throws std::invalid_argument if an actuator is not a motor (it has its own feedback, as
      *         a position or velocity actuator).
      */
-    void _set_joint_motor_command(const std::string& jointname, const MotorCommand& motor_command)
+    std::vector<int> _motors_of(const std::vector<std::string>& jointnames)
     {
-        _get_single_dof_joint_handle(jointname);
-        const int actuator_id = get_actuator_handle_from_joint(jointname);
-        if (m_->actuator_biastype[actuator_id] != mjBIAS_NONE || m_->actuator_plugin[actuator_id] >= 0)
-            throw std::invalid_argument("The actuator of the joint \"" + jointname + "\" is not a motor. "
-                                        "The motor commands need a <motor> actuator.");
-        this->motor_command(actuator_id, motor_command);
+        for (const std::string& name : jointnames)
+            _get_single_dof_joint_handle(name);
+        const std::vector<int> actuators = _actuators_of(jointnames);
+        for (std::size_t i = 0; i < actuators.size(); i++)
+            if (m_->actuator_biastype[actuators[i]] != mjBIAS_NONE || m_->actuator_plugin[actuators[i]] >= 0)
+                throw std::invalid_argument("The actuator of the joint \"" + jointnames[i] + "\" is not a motor. "
+                                            "The motor commands need a <motor> actuator.");
+        return actuators;
     }
-
 
     /**
      * @brief _get_joint_force
@@ -10975,6 +10888,16 @@ void check_vector_size(const std::vector<std::string>& jointnames, const VectorX
                                     + ". Expected a vector of size " + std::to_string(jointnames.size())
                                     + " (one value per joint name), but got a vector of size "
                                     + std::to_string(values.size()) + ".");
+}
+
+// One value for each joint, and all of them finite: MuJoCo ignores the commands of all the actuators in a step if one of them is not
+void check_joint_values(const std::vector<std::string>& jointnames, const VectorXd& values, const std::string& function_name)
+{
+    check_vector_size(jointnames, values, function_name);
+    for (std::size_t i = 0; i < jointnames.size(); i++)
+        if (const double value = values(static_cast<Eigen::Index>(i)); !std::isfinite(value))
+            throw std::invalid_argument("Bad call in Simulator::" + function_name + ". The value of the joint \"" + jointnames[i]
+                                        + "\" is not finite (" + std::to_string(value) + ").");
 }
 }
 
@@ -12127,6 +12050,10 @@ VectorXd Simulator::get_joint_velocities(const std::vector<std::string>& jointna
  * }
  * @endcode
  *
+ * If it throws, no joint moves.
+ *
+ * @throws std::invalid_argument if the sizes are different, a value is not finite, or a joint is free or a ball.
+ * @throws std::runtime_error if a joint does not exist.
  * @note The simulation will continue from this teleported state in the next step
  * @see set_joint_target_positions() for dynamic position control with physics
  * @see set_joint_target_velocities() for dynamic velocity control
@@ -12136,10 +12063,13 @@ void Simulator::set_joint_positions(const std::vector<std::string>& jointnames,
                                                     const VectorXd& angles_rad)
 {
     const auto model = impl_->use_model();
-    check_vector_size(jointnames, angles_rad, "set_joint_positions");
+    check_joint_values(jointnames, angles_rad, "set_joint_positions");
+    std::vector<int> addresses;  // all the joints, before any of them moves
+    for (const std::string& name : jointnames)
+        addresses.push_back(impl_->m_->jnt_qposadr[impl_->_get_single_dof_joint_handle(name)]);
     impl_->modify_state([&]() {
-        for (std::size_t i = 0; i < jointnames.size(); i++)
-            impl_->_set_joint_position(jointnames.at(i), angles_rad(i));
+        for (std::size_t i = 0; i < addresses.size(); i++)
+            impl_->d_->qpos[addresses[i]] = angles_rad(static_cast<Eigen::Index>(i));
         // update body/site poses, etc. to match the new joint positions
         mj_forward(impl_->m_, impl_->d_);
     });
@@ -12152,8 +12082,14 @@ void Simulator::set_joint_positions(const std::vector<std::string>& jointnames,
  * @param angles_rad Vector of desired joint positions
  *
  * Uses MuJoCo's built-in PD controller to generate torques that drive the
- * joints toward the target positions. This produces smooth, realistic motion.
+ * joints toward the target positions. This produces smooth, realistic motion:
+ *     torque = kp*(target position - position) - kv*velocity
+ * with the gains of the actuator in the XML.
  *
+ * A step takes the commands of all the joints or none. If this throws, the previous ones stay.
+ *
+ * @throws std::invalid_argument if the sizes are different, or a value is not finite.
+ * @throws std::runtime_error if a joint does not exist, or has no actuator.
  * @see set_joint_positions() for direct teleportation
  * @see set_joint_target_velocities() for velocity control
  * @see set_joint_target_forces() for torque control
@@ -12162,9 +12098,8 @@ void Simulator::set_joint_target_positions(const std::vector<std::string>& joint
                                            const VectorXd& angles_rad)
 {
     const auto model = impl_->use_model();
-    check_vector_size(jointnames, angles_rad, "set_joint_target_positions");
-    for(std::size_t i=0;i<jointnames.size();i++)
-        impl_->_set_joint_target_position(jointnames.at(i), angles_rad(i));
+    check_joint_values(jointnames, angles_rad, "set_joint_target_positions");
+    impl_->command(impl_->_actuators_of(jointnames), angles_rad);
 }
 
 
@@ -12174,8 +12109,14 @@ void Simulator::set_joint_target_positions(const std::vector<std::string>& joint
  * @param velocities_rad_per_sec Vector of desired joint velocities in rad/s
  *
  * Uses MuJoCo's velocity controller to generate torques that drive the
- * joints toward the target velocities.
+ * joints toward the target velocities:
+ *     torque = kv*(target velocity - velocity)
+ * with the gain of the actuator in the XML.
  *
+ * A step takes the commands of all the joints or none. If this throws, the previous ones stay.
+ *
+ * @throws std::invalid_argument if the sizes are different, or a value is not finite.
+ * @throws std::runtime_error if a joint does not exist, or has no actuator.
  * @see set_joint_target_positions() for position control
  * @see set_joint_target_forces() for torque control
  */
@@ -12183,9 +12124,8 @@ void Simulator::set_joint_target_velocities(const std::vector<std::string>& join
                                             const VectorXd& velocities_rad_per_sec)
 {
     const auto model = impl_->use_model();
-    check_vector_size(jointnames, velocities_rad_per_sec, "set_joint_target_velocities");
-    for(std::size_t i=0;i<jointnames.size();i++)
-        impl_->_set_joint_target_velocity(jointnames.at(i), velocities_rad_per_sec(i));
+    check_joint_values(jointnames, velocities_rad_per_sec, "set_joint_target_velocities");
+    impl_->command(impl_->_actuators_of(jointnames), velocities_rad_per_sec);
 }
 
 /**
@@ -12197,6 +12137,10 @@ void Simulator::set_joint_target_velocities(const std::vector<std::string>& join
  * No PD controller is used - the commanded values are applied as-is
  * (subject to ctrlrange limits if specified in XML).
  *
+ * A step takes the commands of all the joints or none. If this throws, the previous ones stay.
+ *
+ * @throws std::invalid_argument if the sizes are different, or a value is not finite.
+ * @throws std::runtime_error if a joint does not exist, or has no actuator.
  * @warning Use with care as there is no built-in damping or position limiting
  * @see set_joint_target_positions() for position control
  * @see set_joint_target_velocities() for velocity control
@@ -12205,9 +12149,8 @@ void Simulator::set_joint_target_forces(const std::vector<std::string>& jointnam
                                         const VectorXd& forces)
 {
     const auto model = impl_->use_model();
-    check_vector_size(jointnames, forces, "set_joint_target_forces");
-    for(std::size_t i=0;i<jointnames.size();i++)
-        impl_->_set_joint_target_force(jointnames.at(i), forces(i));
+    check_joint_values(jointnames, forces, "set_joint_target_forces");
+    impl_->command(impl_->_actuators_of(jointnames), forces);
 }
 
 /**
@@ -12224,7 +12167,10 @@ void Simulator::set_joint_target_forces(const std::vector<std::string>& jointnam
  * with the state of that step (clamped to ctrlrange if specified in XML). A command of
  * set_joint_target_forces() replaces it.
  *
- * @throws std::invalid_argument if an actuator is not a motor.
+ * A step takes the commands of all the joints or none. If this throws, the previous ones stay.
+ *
+ * @throws std::invalid_argument if an actuator is not a motor, the sizes are different, or a value is not finite.
+ * @throws std::runtime_error if a joint does not exist, or has no actuator.
  */
 void Simulator::set_joint_motor_commands(const std::vector<std::string>& jointnames,
                                          const VectorXd& positions,
@@ -12234,13 +12180,16 @@ void Simulator::set_joint_motor_commands(const std::vector<std::string>& jointna
                                          const VectorXd& kd)
 {
     const auto model = impl_->use_model();
-    check_vector_size(jointnames, positions, "set_joint_motor_commands");
-    check_vector_size(jointnames, velocities, "set_joint_motor_commands");
-    check_vector_size(jointnames, forces, "set_joint_motor_commands");
-    check_vector_size(jointnames, kp, "set_joint_motor_commands");
-    check_vector_size(jointnames, kd, "set_joint_motor_commands");
-    for (std::size_t i = 0; i < jointnames.size(); i++)
-        impl_->_set_joint_motor_command(jointnames.at(i), {positions(i), velocities(i), forces(i), kp(i), kd(i)});
+    check_joint_values(jointnames, positions, "set_joint_motor_commands");
+    check_joint_values(jointnames, velocities, "set_joint_motor_commands");
+    check_joint_values(jointnames, forces, "set_joint_motor_commands");
+    check_joint_values(jointnames, kp, "set_joint_motor_commands");
+    check_joint_values(jointnames, kd, "set_joint_motor_commands");
+    const std::vector<int> motors = impl_->_motors_of(jointnames);
+    std::vector<Impl::MotorCommand> commands;
+    for (Eigen::Index i = 0; i < positions.size(); i++)
+        commands.push_back({positions(i), velocities(i), forces(i), kp(i), kd(i)});
+    impl_->motor_command(motors, commands);
 }
 
 

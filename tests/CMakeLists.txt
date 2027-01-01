@@ -236,6 +236,8 @@ set(TESTS
     joint_actuators
     motor_commands
     motor_commands_while_running
+    joint_commands_are_complete
+    joint_commands_are_complete_while_running
     edit_scene_keeps_commands
     joint_gravity_forces
     joint_dynamics

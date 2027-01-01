@@ -233,6 +233,9 @@ depends on the actuator defined in the XML:
 | `set_joint_target_velocities` | [`<velocity>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#actuator-velocity) |
 | `set_joint_target_forces` | [`<motor>`](https://mujoco.readthedocs.io/en/stable/XMLreference.html#actuator-motor) |
 
+A step takes the commands of all the joints of a call or none, also in real time. If a joint does not exist, or a value
+is not finite, the call throws and the previous commands stay.
+
 `set_joint_positions` is different: it teleports the joints by writing `qpos` directly, bypassing the dynamics. Use it
 for initialization and resets, not for control.
 
