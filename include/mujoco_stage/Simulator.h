@@ -292,7 +292,9 @@ public:
         CAMERA,      ///< of the model. Only its drawing is hidden (see VIEW_OPTION::CAMERAS): it has the same images
         LIGHT,       ///< of the model. Only its drawing is hidden (see VIEW_OPTION::LIGHTS): it shines the same
         SENSOR,      ///< of the model: a site with sensors, by the name of the site. Only its drawing is hidden: it measures the same
-        MEASUREMENT  ///< a distance of add_measurement()
+        MEASUREMENT,  ///< a distance of add_measurement()
+        SCREEN_TEXT,
+        CALLOUT
     };
 
     /**
@@ -1068,6 +1070,52 @@ public:
     bool is_measurement_visible(const std::string& name) const;
     void remove_measurement(const std::string& name);
     std::vector<std::string> get_measurement_names() const;
+    // Texts on the screen, over the 3D view, e.g., a title. The position is that of the middle of the text, from the top left corner of the view
+    // (0, 0) to the bottom right one (1, 1). The size of the font is in pixels of a view with a height of 1080: it follows that of the view
+    void add_screen_text(const std::string& name,
+                         const std::string& text,
+                         const Eigen::Vector2d& position,
+                         const double& font_size = 32,
+                         const Eigen::Vector4d& rgba = Eigen::Vector4d(1.0, 1.0, 1.0, 1.0));
+    void set_screen_text(const std::string& name, const std::string& text);
+    std::string get_screen_text(const std::string& name) const;
+    void set_screen_text_position(const std::string& name, const Eigen::Vector2d& position);
+    Eigen::Vector2d get_screen_text_position(const std::string& name) const;
+    void set_screen_text_color(const std::string& name, const Eigen::Vector4d& rgba);
+    Eigen::Vector4d get_screen_text_color(const std::string& name) const;
+    void set_screen_text_font_size(const std::string& name, const double& font_size);
+    double get_screen_text_font_size(const std::string& name) const;
+    void set_screen_text_font(const std::string& name, const std::string& file);  // a TrueType or OpenType file. "": the default, Roboto
+    std::string get_screen_text_font(const std::string& name) const;
+    void set_screen_text_visible(const std::string& name, const bool& flag);
+    bool is_screen_text_visible(const std::string& name) const;
+    void remove_screen_text(const std::string& name);
+    std::vector<std::string> get_screen_text_names() const;
+    // Callouts: a text on the screen, with a line to a body, a site or a reference frame, which has the corners of a frame around it and is
+    // followed, e.g., to explain a demo
+    void add_callout(const std::string& name,
+                     const std::string& source_name,
+                     const TRAIL_SOURCE& source,
+                     const std::string& text,
+                     const Eigen::Vector2d& position,
+                     const double& font_size = 32,
+                     const Eigen::Vector4d& rgba = Eigen::Vector4d(1.0, 1.0, 1.0, 1.0));
+    void set_callout_text(const std::string& name, const std::string& text);
+    std::string get_callout_text(const std::string& name) const;
+    void set_callout_position(const std::string& name, const Eigen::Vector2d& position);
+    Eigen::Vector2d get_callout_position(const std::string& name) const;
+    void set_callout_color(const std::string& name, const Eigen::Vector4d& rgba);  // of the text, the line and the frame
+    Eigen::Vector4d get_callout_color(const std::string& name) const;
+    void set_callout_font_size(const std::string& name, const double& font_size);
+    double get_callout_font_size(const std::string& name) const;
+    void set_callout_font(const std::string& name, const std::string& file);  // as set_screen_text_font()
+    std::string get_callout_font(const std::string& name) const;
+    void set_callout_with_children(const std::string& name, const bool& flag);  // whether its frame also has what hangs from the body, e.g., a robot
+    bool is_callout_with_children(const std::string& name) const;
+    void set_callout_visible(const std::string& name, const bool& flag);
+    bool is_callout_visible(const std::string& name) const;
+    void remove_callout(const std::string& name);
+    std::vector<std::string> get_callout_names() const;
     // Zones: transparent shapes that move and turn with a body, a site or a reference frame, e.g., a workspace or a safe
     // distance. Only drawn. The size depends on the shape (see ZONE), and the pose is in the frame of the source
     void add_zone(const std::string& name,

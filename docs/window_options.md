@@ -103,7 +103,7 @@ The rest are in [What is shown](visualization.md#what-is-shown). There are also:
 | `set_view_labels(VIEW_LABELS::JOINTS)` | Writes the names of the joints, the bodies, ... | None |
 | `set_view_mode(VIEW_MODE::DYNAMIC)` | Changes [how the scene is drawn](visualization.md#view-modes): what collides, what moves, realistic, ... | `NORMAL` |
 | `set_headlight_intensity(0.7)` | Makes the scene [brighter or darker](visualization.md#lights), from 0 to 1 | 0.4, unless the model has another |
-| `add_reference_frame()`, `add_trail_trajectory()`, `add_arrow()`, `add_text()`, ... | Draw things of your program (see [Frames, trajectories and measurements](visualization.md)) | None |
+| `add_reference_frame()`, `add_trail_trajectory()`, `add_arrow()`, `add_text()`, `add_callout()`, ... | Draw things of your program (see [Frames, trajectories and measurements](visualization.md)) | None |
 
 When another model is loaded, some options start again: see [which ones are kept](visualization.md#what-is-shown).
 
@@ -177,6 +177,8 @@ sim.remove_trajectory("trail");              // removes it
 | Trajectory, trail | `set_trajectory_visible()` | `remove_trajectory()` |
 | Arrow | `set_arrow_visible()` | `remove_arrow()` |
 | Text | `set_text_visible()` | `remove_text()` |
+| [Callout](visualization.md#callouts) | `set_callout_visible()` | `remove_callout()` |
+| [Text on the screen](visualization.md#texts-on-the-screen) | `set_screen_text_visible()` | `remove_screen_text()` |
 | Zone | `set_zone_visible()` | `remove_zone()` |
 | Ghost | `set_ghost_visible()` | `remove_ghost()` |
 | Point cloud | `set_point_cloud_visible()` | `remove_point_cloud()` |

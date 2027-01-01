@@ -826,6 +826,7 @@ void Particles::update_sources(const std::function<bool(Source&)>& update)
         drawings_.erase(p.first);
         return true;
     });
+    std::erase_if(callouts_, [&update](auto& c) { return !update(c.second); });
     std::erase_if(measurements_, [&update](auto& item) {
         Measurement& measurement = item.second;
         Source other = measurement;
@@ -1359,6 +1360,61 @@ void Particles::replace_measurements(const std::set<std::string>& removed, const
         measurements_[name] = measurement;
 }
 
+bool Particles::add_caption(const CAPTION& type, const std::string& name, const Caption& caption)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return _captions(type).try_emplace(name, caption).second;
+}
+
+bool Particles::change_caption(const CAPTION& type, const std::string& name, const std::function<void(Caption&)>& change)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& captions = _captions(type);
+    const auto it = captions.find(name);
+    if (it == captions.end())
+        return false;
+    version_++;
+    change(it->second);
+    return true;
+}
+
+bool Particles::set_caption_text(const CAPTION& type, const std::string& name, const std::string& text)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& captions = _captions(type);
+    const auto it = captions.find(name);
+    if (it == captions.end())
+        return false;
+    if (it->second.text != text)
+        words_version_++;
+    it->second.text = text;
+    return true;
+}
+
+bool Particles::remove_caption(const CAPTION& type, const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    return _captions(type).erase(name) > 0;
+}
+
+std::map<std::string, Particles::Caption> Particles::captions(const CAPTION& type)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return _captions(type);
+}
+
+void Particles::replace_captions(const CAPTION& type, const std::set<std::string>& removed, const std::map<std::string, Caption>& captions)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    version_++;
+    for (const std::string& name : removed)
+        _captions(type).erase(name);
+    for (const auto& [name, caption] : captions)
+        _captions(type)[name] = caption;
+}
+
 Particles::Source* Particles::_find(const Simulator::LAYER_ELEMENT& type, const std::string& name)
 {
     auto find = [&name](auto& elements) -> Source* {
@@ -1373,6 +1429,8 @@ Particles::Source* Particles::_find(const Simulator::LAYER_ELEMENT& type, const 
     case Simulator::LAYER_ELEMENT::GHOST:           return find(ghosts_);
     case Simulator::LAYER_ELEMENT::POINT_CLOUD:     return find(clouds_);
     case Simulator::LAYER_ELEMENT::MEASUREMENT:     return find(measurements_);
+    case Simulator::LAYER_ELEMENT::SCREEN_TEXT:     return find(screen_texts_);
+    case Simulator::LAYER_ELEMENT::CALLOUT:         return find(callouts_);
     case Simulator::LAYER_ELEMENT::REFERENCE_FRAME:  // the simulator has them
     case Simulator::LAYER_ELEMENT::TRAJECTORY:
     case Simulator::LAYER_ELEMENT::BODY:
@@ -1415,6 +1473,8 @@ void Particles::empty_layer(const std::string& layer)
     empty(ghosts_);
     empty(clouds_);
     empty(measurements_);
+    empty(screen_texts_);
+    empty(callouts_);
 }
 
 void Particles::for_each_in_layers(const std::function<void(const Simulator::LAYER_ELEMENT&, const std::string&, const std::string&, bool, bool)>& function)
@@ -1435,6 +1495,8 @@ void Particles::for_each_in_layers(const std::function<void(const Simulator::LAY
     all(Simulator::LAYER_ELEMENT::GHOST, ghosts_);
     all(Simulator::LAYER_ELEMENT::POINT_CLOUD, clouds_);
     all(Simulator::LAYER_ELEMENT::MEASUREMENT, measurements_);
+    all(Simulator::LAYER_ELEMENT::SCREEN_TEXT, screen_texts_);
+    all(Simulator::LAYER_ELEMENT::CALLOUT, callouts_);
 }
 
 /**
@@ -1982,7 +2044,8 @@ static void pose_in_world(const Particles::Place& place, const Item& item, Drawn
     }
 }
 
-ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bool& with_particles, const bool& with_annotations)
+ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bool& with_particles, const bool& with_annotations,
+                                     const bool& with_captions)
 {
     const double time = d->time;
     ParticleSnapshot snapshot;
@@ -2084,6 +2147,26 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
             }
         snapshot.ghosts.push_back(std::move(g));
     }
+    // The callouts are below the texts on the screen, e.g., a title
+    for (const CAPTION type : {CAPTION::CALLOUT, CAPTION::SCREEN_TEXT})
+        for (const auto& [name, caption] : _captions(type))
+        {
+            if (!with_captions || !caption.enabled || !layers_.is_visible(caption.layer))
+                continue;
+            ScreenCaption c{caption.text, caption.position, caption.size, caption.rgba, caption.font, type == CAPTION::CALLOUT, -1, {}};
+            if (c.is_callout)
+            {
+                Place place;
+                if (!place_of_(caption, d, place))
+                    continue;
+                c.body = place.body;
+                if (caption.source == Simulator::TRAIL_SOURCE::BODY)
+                    c.target = target_points_.find(m, d, place.body, caption.with_children);
+                if (c.target.empty())  // a place
+                    c.target.push_back({static_cast<float>(place.position[0]), static_cast<float>(place.position[1]), static_cast<float>(place.position[2])});
+            }
+            snapshot.captions.push_back(std::move(c));
+        }
     if (!with_particles)
         return snapshot;
     for (const auto& [name, drawing] : drawings_)
@@ -2208,7 +2291,7 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
 
 void ParticlePainter::draw(const mjvScene& scn, const mjrContext& con, ParticleSnapshot& snapshot)
 {
-    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds, tongues, papers, measurements, inks, wakes] = snapshot;
+    auto& [puffs, sparks, flashes, beams, arrows, texts, zones, ghosts, clouds, tongues, papers, measurements, inks, wakes, captions] = snapshot;
     // The views of the depth and of the segmentation replace the colors of the scene
     if ((puffs.empty() && sparks.empty() && flashes.empty() && beams.empty() && arrows.empty() && texts.empty() && zones.empty()
          && ghosts.empty() && clouds.empty() && tongues.empty() && papers.empty() && measurements.empty() && inks.empty()

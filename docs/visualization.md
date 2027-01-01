@@ -453,6 +453,67 @@ sim.remove_text("state");
 
 The example [`force_sensor`](examples.md) writes the values of the forces next to their arrows.
 
+## Callouts
+
+![An arm next to a crate, with a title above. A white callout says "Robot arm, 6 joints", a yellow one, "End effector", with its height, and a blue one, "Crate". Each one has a line to what it names, which is between the corners of a frame](_static/callouts.jpg)
+
+A callout explains a part of the scene, as in a video: a text on the screen, and a line to an object, with the corners of a frame around it. The
+text stays in its place, and the line and the frame follow the object while it moves or the camera turns.
+
+```cpp
+const auto BODY = Simulator::TRAIL_SOURCE::BODY;
+const auto SITE = Simulator::TRAIL_SOURCE::SITE;
+
+// The name, what it follows, the text and its place
+sim.add_callout("arm", "arm_base", BODY, "Robot arm", {0.2, 0.25});
+// Also with the size of the font and the color
+sim.add_callout("tool", "arm_tip", SITE, "End effector",
+                {0.8, 0.25}, 36, {1, 0.8, 0.2, 1});
+
+// Around the whole robot, and not only its base
+sim.set_callout_with_children("arm", true);
+
+sim.set_callout_text("tool", "Height: 0.21 m");  // also in the loop
+sim.set_callout_position("tool", {0.8, 0.7});
+sim.set_callout_color("tool", {0.5, 0.9, 1, 1});
+sim.set_callout_font_size("tool", 48);
+sim.set_callout_font("tool", "fonts/MyFont.ttf");
+sim.set_callout_visible("tool", false);
+sim.remove_callout("tool");
+```
+
+- The **place** is that of the middle of the text, from the top left corner of the 3D view, `{0, 0}`, to the bottom right one, `{1, 1}`. The text
+  never leaves the view: a long one is made smaller.
+- The **size of the font** is in pixels of a view with a height of 1080. It follows the height of the view, so a large window and a small one show
+  the same. It does not go below 11 pixels, to be read.
+- The **font** is a TrueType or OpenType file (`.ttf`, `.otf`), with any letters. The default one, `""`, is Roboto, which is in the library.
+- The **color** is that of the text, the line and the frame, with its opacity. They have a black outline, to be seen on any background.
+- The frame is around what is seen of the **body**, or also of what hangs from it with `set_callout_with_children()`. That of a **site** or a
+  **reference frame** is small, around its origin. With the text `""`, only the frame is seen.
+- It is drawn over everything, so what is in front does not hide it. It is not seen while its object is out of the view.
+- It is removed with its body, site or reference frame.
+
+### Texts on the screen
+
+A text without an object, e.g., a title or the state of the program. It has the same options:
+
+```cpp
+// The name, the text, its place and the size of the font
+sim.add_screen_text("title", "Pick and place", {0.5, 0.07}, 56);
+// In the bottom left corner, with a color
+sim.add_screen_text("state", "Waiting", {0, 1}, 32,
+                    {0.6, 0.9, 1, 1});
+
+sim.set_screen_text("state", "Grasping");
+sim.set_screen_text_font("title", "fonts/MyFont.ttf");
+```
+
+The callouts and these texts are in the window, in its screenshots and videos (also in those of `CAPTURE_AREA::VIEW_3D`, without the panels) and in
+the [recordings](simulation.md#record-and-replay-a-simulation). They are not in the images of the cameras, nor in the screenshots and videos
+rendered with Filament. The bars of the GUI are over them: see [how to hide them](window_options.md#panels).
+
+The example [`callouts`](examples.md) explains a scene with them, one by one.
+
 ## Zones
 
 ![A cup of coffee flies between spheres of colors. A larger transparent sphere around each one shows its safe distance: three of them are red, and the others, blue](_static/zones.jpg)
@@ -596,7 +657,7 @@ sim.set_layer_visible("sensors", false);                   // hides the other on
 In the window, **View > Layers** opens a [panel](gui.md#layers) to do it with the mouse.
 
 - The elements that can be in a layer are the bodies (objects and robots), the cameras, the lights and the sensors of the model, the reference frames, the trajectories and trails, the
-  arrows, the texts, the measurements, the zones, the ghosts and the point clouds. The type is needed because, e.g., a zone and an arrow can have the
+  arrows, the texts, the callouts, the texts on the screen, the measurements, the zones, the ghosts and the point clouds. The type is needed because, e.g., a zone and an arrow can have the
   same name.
 - Each element is in **one layer**. At first, it is `default`, which always exists, `sensors` for the sensors, or `measurements` for the [measurements](#measurements).
 - An element is seen if it is shown and its layer is shown too. So what was hidden on its own, e.g., with `set_zone_visible()`, stays

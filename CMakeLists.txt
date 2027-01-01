@@ -37,7 +37,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(mujoco_stage
-        VERSION 2.48.2
+        VERSION 2.49.0
         DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
         HOMEPAGE_URL "https://github.com/juanjqo/mujoco_stage"
         LANGUAGES CXX)
@@ -93,6 +93,8 @@ add_library(${PROJECT_NAME}
     src/MujocoPlugins.cpp
     src/FitView.cpp
     src/ScaleObject.cpp
+    src/ScreenCaptions.cpp
+    src/ScreenFont.cpp
     src/SelectionBox.cpp
     src/SiteFrames.cpp
     src/CutMesh.cpp

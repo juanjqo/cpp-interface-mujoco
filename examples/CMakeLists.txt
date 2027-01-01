@@ -26,6 +26,7 @@ set(ROBOT_EXAMPLES
     scene_builder
     sensors
     force_sensor
+    callouts
     save_signals
     record_and_replay
     dodge_ball

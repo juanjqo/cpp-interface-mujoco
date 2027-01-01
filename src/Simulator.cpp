@@ -218,6 +218,8 @@ bool same_gpu_resources(const mjModel* a, const mjModel* b)
 class Simulator::Impl
 {
 public:
+    using CAPTION = Particles::CAPTION;
+
     // The mouse and scroll handling below is adapted from MuJoCo's sample/basic.cc (Apache License 2.0,
     // see the notice at the top of this file).
 
@@ -581,6 +583,7 @@ public:
     RecordedLayers replay_layers_;
     std::optional<RecordedLayers> replay_layers_before_;  // until _finish_replay_layers()
     std::vector<std::string> replay_arrows_, replay_texts_, replay_zones_, replay_ghosts_;  // those of replay_smokes_, in the order of what changes
+    std::vector<std::pair<Particles::CAPTION, std::string>> replay_captions_;  // the same
     std::atomic<bool> replay_has_particles_{false};
     steady_clock::time_point last_replay_history_;
     steady_clock::duration replay_history_time_{};  // how long it took
@@ -591,7 +594,7 @@ public:
     std::atomic<double> replay_timestep_{0};
     // The names that are of the recording: those of the program are ignored
     std::map<std::string, int> replay_clouds_;  // the index of the points of each cloud of replay_smokes_
-    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens; };
+    struct ReplayNames { std::set<std::string> frames, trajectories, plots, smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens, screen_texts, callouts; };
     ReplayNames replay_names_;
     std::mutex replay_names_mutex_;  // a leaf
 
@@ -977,6 +980,7 @@ public:
         return _measure(measurement, d, measured);
     }, layers_};
     ParticlePainter particle_painter_;  // of the window
+    CaptionPainter caption_painter_;    // the same
 
     std::mutex trajectories_mutex_;  // the trails grow in the physics thread while the viewer draws them
 
@@ -1219,6 +1223,7 @@ public:
             glfwMakeContextCurrent(window_);
             mjr_freeContext(&con_);
             particle_painter_.free_textures();
+            caption_painter_.free_textures();
         }
         mjv_freeScene(&scn_);
     }
@@ -3402,9 +3407,10 @@ public:
                     }
 #endif
                 simulation_time = d_->time;
-                particles = particles_.snapshot(m_, d_);
+                particles = particles_.snapshot(m_, d_, true, true, true);
                 particles.wakes = _get_wakes();
                 std::erase_if(particles.inks, [&hidden](const ParticleSnapshot::Ink& ink) { return is_hidden(hidden, ink.body); });
+                std::erase_if(particles.captions, [&hidden](const ScreenCaption& caption) { return caption.body > 0 && is_hidden(hidden, caption.body); });
                 for (std::size_t i = 0; i < harnesses.size(); i++)
                     if (harnesses[i].second.body < m_->nbody)
                         _harness_point(harnesses[i].second, harness_points.data() + 3 * i);
@@ -3480,6 +3486,7 @@ public:
                 draw_support_polygons(scn_, support_polygons);
                 draw_centers_of_mass(scn_, centers_of_mass);
                 particle_painter_.draw(scn_, con_, particles);
+                caption_painter_.draw(scn_, rect, particles.captions);
                 _read_window(capture, CAPTURE_AREA::VIEW_3D, rect);
             };
 
@@ -3502,6 +3509,7 @@ public:
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _gui_effects(particles_.smokes()), _gui_effects(particles_.flames()),
                                              _gui_effects(particles_.lasers()), _gui_annotations(particles_.pens()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
+                                             _gui_annotations(particles_.captions(CAPTION::SCREEN_TEXT)), _gui_annotations(particles_.captions(CAPTION::CALLOUT)),
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
@@ -7378,6 +7386,8 @@ public:
         case LAYER_ELEMENT::GHOST:       kind = "ghost"; break;
         case LAYER_ELEMENT::POINT_CLOUD: kind = "point cloud"; break;
         case LAYER_ELEMENT::MEASUREMENT: kind = "measurement"; break;
+        case LAYER_ELEMENT::SCREEN_TEXT: kind = "screen text"; break;
+        case LAYER_ELEMENT::CALLOUT:     kind = "callout"; break;
         case LAYER_ELEMENT::BODY:
         {
             const int body = m_ ? mj_name2id(m_, mjOBJ_BODY, name.c_str()) : -1;
@@ -7589,6 +7599,74 @@ public:
         if (it == texts.end())
             throw std::runtime_error(function_name + ". The text \"" + name + "\" does not exist.");
         return it->second;
+    }
+
+    Particles::Caption _caption(const CAPTION& type, const std::string& name, const std::string& function_name)
+    {
+        const auto captions = particles_.captions(type);
+        const auto it = captions.find(name);
+        if (it == captions.end())
+            _throw_no_caption(type, name, function_name);
+        return it->second;
+    }
+    [[noreturn]] static void _throw_no_caption(const CAPTION& type, const std::string& name, const std::string& function_name)
+    {
+        throw std::runtime_error(function_name + ". The " + (type == CAPTION::CALLOUT ? "callout" : "screen text") + " \"" + name + "\" does not exist.");
+    }
+    bool _is_caption_replayed(const CAPTION& type, const std::string& name)
+    {
+        return _is_replayed(type == CAPTION::CALLOUT ? &ReplayNames::callouts : &ReplayNames::screen_texts, name);
+    }
+
+    // Changes a text on the screen or a callout, unless it is that of a recording
+    void _change_caption(const CAPTION& type, const std::string& name, const std::string& function_name,
+                         const std::function<void(Particles::Caption&)>& change)
+    {
+        if (!_is_caption_replayed(type, name) && !particles_.change_caption(type, name, change))
+            _throw_no_caption(type, name, function_name);
+    }
+
+    static std::array<float, 2> _screen_position(const Eigen::Vector2d& position, const std::string& function_name)
+    {
+        if (!position.allFinite() || position.minCoeff() < 0 || position.maxCoeff() > 1)
+            throw std::invalid_argument(function_name + ". The position must be between 0 and 1: (0, 0) is the top left corner of the 3D view.");
+        return {static_cast<float>(position(0)), static_cast<float>(position(1))};
+    }
+
+    static float _font_size(const double& size, const std::string& function_name)
+    {
+        if (!(size >= 1 && size <= 500))
+            throw std::invalid_argument(function_name + ". The size of the font must be between 1 and 500.");
+        return static_cast<float>(size);
+    }
+
+    static std::shared_ptr<const ScreenFont> _font(const std::string& file, const std::string& function_name)
+    {
+        try
+        {
+            return ScreenFont::load(file);
+        }
+        catch (const std::runtime_error& e)
+        {
+            throw std::runtime_error(function_name + ". " + e.what());
+        }
+    }
+
+    void _add_caption(const CAPTION& type, const std::string& name, Particles::Caption caption, const Eigen::Vector2d& position,
+                      const double& font_size, const Vector4d& rgba, const std::string& function_name)
+    {
+        if (name.empty())
+            throw std::invalid_argument(function_name + ". The name cannot be empty.");
+        _check_words(caption.text, function_name);
+        caption.position = _screen_position(position, function_name);
+        caption.size = _font_size(font_size, function_name);
+        caption.rgba = _color(rgba, function_name);
+        if (type == CAPTION::CALLOUT)
+            _check_source(caption.source_name, caption.source, function_name);
+        if (_is_caption_replayed(type, name))
+            return;
+        if (!particles_.add_caption(type, name, caption))
+            throw std::invalid_argument(function_name + ". The " + (type == CAPTION::CALLOUT ? "callout" : "screen text") + " \"" + name + "\" already exists.");
     }
 
     Particles::Pen _pen(const std::string& name, const std::string& function_name)
@@ -8092,7 +8170,9 @@ public:
             const std::map<std::string, Particles::Flame> flames = particles_.flames();
             const std::map<std::string, Particles::Measurement> measurements = particles_.measurements();
             const std::map<std::string, Particles::Pen> pens = particles_.pens();
-            if (!pens.empty() || !smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || !zones.empty() || !ghosts.empty()
+            const std::map<std::string, Particles::Caption> screen_texts = particles_.captions(CAPTION::SCREEN_TEXT);
+            const std::map<std::string, Particles::Caption> callouts = particles_.captions(CAPTION::CALLOUT);
+            if (!screen_texts.empty() || !callouts.empty() || !pens.empty() || !smokes.empty() || !lasers.empty() || !arrows.empty() || !texts.empty() || !zones.empty() || !ghosts.empty()
                 || !clouds.empty() || !flames.empty() || !measurements.empty() || recorded_smokes_ >= 0)
             {
                 ByteWriter w;
@@ -8215,6 +8295,23 @@ public:
                     w.value(pen.range);
                     w.value(static_cast<std::uint8_t>(pen.enabled));
                 }
+                for (const auto* captions : {&screen_texts, &callouts})
+                {
+                    w.value(static_cast<std::uint64_t>(captions->size()));
+                    for (const auto& [name, caption] : *captions)
+                    {
+                        w.text(name);
+                        w.value(static_cast<std::int32_t>(caption.source));
+                        w.text(caption.source_name);
+                        w.text(caption.text);
+                        w.value(caption.position);
+                        w.value(caption.size);
+                        w.value(caption.rgba);
+                        w.text(caption.font->file());
+                        w.value(static_cast<std::uint8_t>(caption.with_children));
+                        w.value(static_cast<std::uint8_t>(caption.enabled));
+                    }
+                }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
                 recorded_vectors_ = vectors_version;
@@ -8271,10 +8368,13 @@ public:
         }
         if (recorded_smokes_ >= 0 && recorded_words_ != words_version)
         {
-            // Of all the texts, in the order of their names
+            // Of all the texts, in the order of their names, and then those of the screen and the callouts
             ByteWriter w;
             for (const auto& [name, text] : particles_.texts())
                 w.text(text.text);
+            for (const CAPTION type : {CAPTION::SCREEN_TEXT, CAPTION::CALLOUT})
+                for (const auto& [name, caption] : particles_.captions(type))
+                    w.text(caption.text);
             if (same_names())
             {
                 state_recorder_->add_texts(std::move(w.bytes));
@@ -8463,7 +8563,7 @@ public:
             // Of the whole recording: those of the program with the same names do not appear before their time
             for (int i = recording->smokes_index(recording->steps()); i >= 0; i--)
             {
-                const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens] = _read_smokes(*recording, i);
+                const auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens, screen_texts, callouts] = _read_smokes(*recording, i);
                 for (const auto& [name, smoke] : smokes)
                     replay_names_.smokes.insert(name);
                 for (const auto& [name, laser] : lasers)
@@ -8484,6 +8584,10 @@ public:
                     replay_names_.measurements.insert(name);
                 for (const auto& [name, pen] : pens)
                     replay_names_.pens.insert(name);
+                for (const auto& [name, caption] : screen_texts)
+                    replay_names_.screen_texts.insert(name);
+                for (const auto& [name, caption] : callouts)
+                    replay_names_.callouts.insert(name);
             }
         }
         replay_smokes_ = -2;  // none was applied yet
@@ -8574,6 +8678,8 @@ public:
         case LAYER_ELEMENT::ZONE:            return &ReplayNames::zones;
         case LAYER_ELEMENT::GHOST:           return &ReplayNames::ghosts;
         case LAYER_ELEMENT::MEASUREMENT:     return &ReplayNames::measurements;
+        case LAYER_ELEMENT::SCREEN_TEXT:     return &ReplayNames::screen_texts;
+        case LAYER_ELEMENT::CALLOUT:         return &ReplayNames::callouts;
         case LAYER_ELEMENT::POINT_CLOUD:
         case LAYER_ELEMENT::BODY:
         case LAYER_ELEMENT::CAMERA:
@@ -8816,7 +8922,8 @@ public:
             return;
         replay_smokes_ = index;
         replay_vectors_ = replay_words_ = replay_looks_ = replay_postures_ = -1;  // they have those of that moment
-        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names, ghost_names, cloud_names, flame_names, measurement_names, pen_names;
+        std::set<std::string> smoke_names, laser_names, arrow_names, text_names, zone_names, ghost_names, cloud_names, flame_names, measurement_names, pen_names,
+                              screen_text_names, callout_names;
         {
             std::lock_guard<std::mutex> lock(replay_names_mutex_);
             smoke_names = replay_names_.smokes;
@@ -8829,8 +8936,10 @@ public:
             flame_names = replay_names_.flames;
             measurement_names = replay_names_.measurements;
             pen_names = replay_names_.pens;
+            screen_text_names = replay_names_.screen_texts;
+            callout_names = replay_names_.callouts;
         }
-        auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens] = _read_smokes(*replay_, index);
+        auto [smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens, screen_texts, callouts] = _read_smokes(*replay_, index);
         auto set_layers = [this](const LAYER_ELEMENT& type, auto& elements) {
             for (auto& [name, element] : elements)
                 element.layer = _replay_layer(type, name);
@@ -8841,6 +8950,8 @@ public:
         set_layers(LAYER_ELEMENT::GHOST, ghosts);
         set_layers(LAYER_ELEMENT::POINT_CLOUD, clouds);
         set_layers(LAYER_ELEMENT::MEASUREMENT, measurements);
+        set_layers(LAYER_ELEMENT::SCREEN_TEXT, screen_texts);
+        set_layers(LAYER_ELEMENT::CALLOUT, callouts);
         particles_.replace_smokes(smoke_names, smokes);
         particles_.replace_lasers(laser_names, lasers);
         particles_.replace_arrows(arrow_names, arrows);
@@ -8866,6 +8977,13 @@ public:
         particles_.replace_flames(flame_names, flames);
         particles_.replace_measurements(measurement_names, measurements);
         particles_.replace_pens(pen_names, pens);
+        particles_.replace_captions(CAPTION::SCREEN_TEXT, screen_text_names, screen_texts);
+        particles_.replace_captions(CAPTION::CALLOUT, callout_names, callouts);
+        replay_captions_.clear();
+        for (const auto& [name, caption] : screen_texts)
+            replay_captions_.emplace_back(CAPTION::SCREEN_TEXT, name);
+        for (const auto& [name, caption] : callouts)
+            replay_captions_.emplace_back(CAPTION::CALLOUT, name);
     }
 
     /**
@@ -8907,6 +9025,12 @@ public:
             if (r.at_end())
                 break;
             particles_.set_text(name, r.text());
+        }
+        for (const auto& [type, name] : replay_captions_)
+        {
+            if (r.at_end())
+                break;
+            particles_.set_caption_text(type, name, r.text());
         }
     }
 
@@ -9016,7 +9140,8 @@ public:
                       std::map<std::string, Particles::Arrow>, std::map<std::string, Particles::Text>,
                       std::map<std::string, Particles::Zone>, std::map<std::string, Particles::Ghost>,
                       std::map<std::string, Particles::Cloud>, std::map<std::string, Particles::Flame>,
-                      std::map<std::string, Particles::Measurement>, std::map<std::string, Particles::Pen>>
+                      std::map<std::string, Particles::Measurement>, std::map<std::string, Particles::Pen>,
+                      std::map<std::string, Particles::Caption>, std::map<std::string, Particles::Caption>>
     _read_smokes(const StateRecording& recording, const int& index)
     {
         std::map<std::string, Particles::Smoke> smokes;
@@ -9029,8 +9154,9 @@ public:
         std::map<std::string, Particles::Flame> flames;
         std::map<std::string, Particles::Measurement> measurements;
         std::map<std::string, Particles::Pen> pens;
+        std::map<std::string, Particles::Caption> screen_texts, callouts;
         if (index < 0)
-            return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens};
+            return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens, screen_texts, callouts};
         const std::vector<char> bytes = recording.smokes(index);
         ByteReader r(bytes);
         for (std::uint64_t n = r.value<std::uint64_t>(); n > 0; n--)
@@ -9143,7 +9269,28 @@ public:
             pen.range = r.value<float>();
             pen.enabled = r.value<std::uint8_t>() != 0;
         }
-        return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens};
+        for (auto* captions : {&screen_texts, &callouts})
+            for (std::uint64_t n = r.at_end() ? 0 : r.value<std::uint64_t>(); n > 0; n--)
+            {
+                Particles::Caption& caption = (*captions)[r.text()];
+                caption.source = static_cast<TRAIL_SOURCE>(r.value<std::int32_t>());
+                caption.source_name = r.text();
+                caption.text = r.text();
+                caption.position = r.value<std::array<float, 2>>();
+                caption.size = r.value<float>();
+                caption.rgba = r.value<std::array<float, 4>>();
+                try
+                {
+                    caption.font = ScreenFont::load(r.text());
+                }
+                catch (const std::runtime_error&)
+                {
+                    // Its file is not in this computer: it has the default one
+                }
+                caption.with_children = r.value<std::uint8_t>() != 0;
+                caption.enabled = r.value<std::uint8_t>() != 0;
+            }
+        return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens, screen_texts, callouts};
     }
 
     /**
@@ -13549,6 +13696,403 @@ std::vector<std::string> Simulator::get_measurement_names() const
 {
     std::vector<std::string> names;
     for (const auto& [name, measurement] : impl_->particles_.measurements())
+        names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief Add a text on the screen, over the 3D view, e.g., a title or the state of the program
+ * @param name Unique name of the text.
+ * @param text What it says (UTF-8), up to 1000 bytes. It can have several lines, separated by \\n. See set_screen_text().
+ * @param position Of the middle of the text, from the top left corner of the 3D view (0, 0) to the bottom right one (1, 1). The text never
+ *        leaves the view: in the corners, it is next to the sides.
+ * @param font_size In pixels of a view with a height of 1080, from 1 to 500. It follows the height of the 3D view, down to 11 pixels.
+ * @param rgba Color and opacity, between 0 and 1. The letters have a black outline.
+ *
+ * It does not need a model, and it stays there until it is removed. It is also in the screenshots and in the videos of the window, but not in
+ * the images of the cameras, nor in those rendered with Filament.
+ *
+ * Example usage:
+ * @code
+ * sim.add_screen_text("title", "Pick and place", {0.5, 0.06}, 48);
+ * sim.set_screen_text_font("title", "fonts/MyFont.ttf");
+ * @endcode
+ *
+ * @throws std::invalid_argument if an argument is out of range, or the name is used.
+ */
+void Simulator::add_screen_text(const std::string& name,
+                                const std::string& text,
+                                const Eigen::Vector2d& position,
+                                const double& font_size,
+                                const Vector4d& rgba)
+{
+    Particles::Caption caption;
+    caption.source_name = "world";
+    caption.text = text;
+    impl_->_add_caption(Impl::CAPTION::SCREEN_TEXT, name, caption, position, font_size, rgba, error_msg_layout_ + "add_screen_text");
+}
+
+/**
+ * @brief Change what a text on the screen says, also while the simulation runs
+ * @param name Name of the text.
+ * @param text What it says (UTF-8), up to 1000 bytes. It is not seen with "".
+ * @throws std::invalid_argument if it is too long.
+ * @throws std::runtime_error if the text does not exist.
+ */
+void Simulator::set_screen_text(const std::string& name, const std::string& text)
+{
+    const std::string function_name = error_msg_layout_ + "set_screen_text";
+    impl_->_check_words(text, function_name);
+    if (!impl_->_is_caption_replayed(Impl::CAPTION::SCREEN_TEXT, name) && !impl_->particles_.set_caption_text(Impl::CAPTION::SCREEN_TEXT, name, text))
+        impl_->_throw_no_caption(Impl::CAPTION::SCREEN_TEXT, name, function_name);
+}
+
+/**
+ * @brief Get what a text on the screen says
+ * @throws std::runtime_error if the text does not exist.
+ */
+std::string Simulator::get_screen_text(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::SCREEN_TEXT, name, error_msg_layout_ + "get_screen_text").text;
+}
+
+/**
+ * @brief Move a text on the screen
+ * @param name Name of the text.
+ * @param position Of the middle of the text, from the top left corner of the 3D view (0, 0) to the bottom right one (1, 1).
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the text does not exist.
+ */
+void Simulator::set_screen_text_position(const std::string& name, const Eigen::Vector2d& position)
+{
+    const std::string function_name = error_msg_layout_ + "set_screen_text_position";
+    const std::array<float, 2> p = Impl::_screen_position(position, function_name);
+    impl_->_change_caption(Impl::CAPTION::SCREEN_TEXT, name, function_name, [&](Particles::Caption& c) { c.position = p; });
+}
+
+/**
+ * @throws std::runtime_error if the text does not exist.
+ */
+Eigen::Vector2d Simulator::get_screen_text_position(const std::string& name) const
+{
+    const std::array<float, 2> p = impl_->_caption(Impl::CAPTION::SCREEN_TEXT, name, error_msg_layout_ + "get_screen_text_position").position;
+    return {p[0], p[1]};
+}
+
+/**
+ * @brief Change the color of a text on the screen
+ * @param name Name of the text.
+ * @param rgba Color and opacity, between 0 and 1. They have a black outline.
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the text does not exist.
+ */
+void Simulator::set_screen_text_color(const std::string& name, const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "set_screen_text_color";
+    const std::array<float, 4> color = Impl::_color(rgba, function_name);
+    impl_->_change_caption(Impl::CAPTION::SCREEN_TEXT, name, function_name, [&](Particles::Caption& c) { c.rgba = color; });
+}
+
+/**
+ * @throws std::runtime_error if the text does not exist.
+ */
+Vector4d Simulator::get_screen_text_color(const std::string& name) const
+{
+    const std::array<float, 4> c = impl_->_caption(Impl::CAPTION::SCREEN_TEXT, name, error_msg_layout_ + "get_screen_text_color").rgba;
+    return {c[0], c[1], c[2], c[3]};
+}
+
+/**
+ * @brief Change the size of the font of a text on the screen
+ * @param name Name of the text.
+ * @param font_size In pixels of a view with a height of 1080, from 1 to 500. It follows the height of the 3D view, down to 11 pixels.
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the text does not exist.
+ */
+void Simulator::set_screen_text_font_size(const std::string& name, const double& font_size)
+{
+    const std::string function_name = error_msg_layout_ + "set_screen_text_font_size";
+    const float size = Impl::_font_size(font_size, function_name);
+    impl_->_change_caption(Impl::CAPTION::SCREEN_TEXT, name, function_name, [&](Particles::Caption& c) { c.size = size; });
+}
+
+/**
+ * @throws std::runtime_error if the text does not exist.
+ */
+double Simulator::get_screen_text_font_size(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::SCREEN_TEXT, name, error_msg_layout_ + "get_screen_text_font_size").size;
+}
+
+/**
+ * @brief Change the font of a text on the screen
+ * @param name Name of the text.
+ * @param file A TrueType or OpenType file (.ttf, .otf), e.g., "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf". "": the default one, Roboto.
+ *
+ * The file is read now. A recording only keeps its name: where it is not, the text has the default font.
+ * @throws std::runtime_error if the file does not exist, or it is not a font.
+ * @throws std::runtime_error if the text does not exist.
+ */
+void Simulator::set_screen_text_font(const std::string& name, const std::string& file)
+{
+    const std::string function_name = error_msg_layout_ + "set_screen_text_font";
+    const auto font = Impl::_font(file, function_name);
+    impl_->_change_caption(Impl::CAPTION::SCREEN_TEXT, name, function_name, [&](Particles::Caption& c) { c.font = font; });
+}
+
+/**
+ * @brief Get the file of its font. "": the default one
+ * @throws std::runtime_error if the text does not exist.
+ */
+std::string Simulator::get_screen_text_font(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::SCREEN_TEXT, name, error_msg_layout_ + "get_screen_text_font").font->file();
+}
+
+/**
+ * @brief Show or hide a text on the screen
+ * @throws std::runtime_error if the text does not exist.
+ */
+void Simulator::set_screen_text_visible(const std::string& name, const bool& flag)
+{
+    impl_->_change_caption(Impl::CAPTION::SCREEN_TEXT, name, error_msg_layout_ + "set_screen_text_visible", [&](Particles::Caption& c) { c.enabled = flag; });
+}
+
+/**
+ * @throws std::runtime_error if the text does not exist.
+ */
+bool Simulator::is_screen_text_visible(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::SCREEN_TEXT, name, error_msg_layout_ + "is_screen_text_visible").enabled;
+}
+
+/**
+ * @throws std::runtime_error if the text does not exist.
+ */
+void Simulator::remove_screen_text(const std::string& name)
+{
+    if (!impl_->_is_caption_replayed(Impl::CAPTION::SCREEN_TEXT, name) && !impl_->particles_.remove_caption(Impl::CAPTION::SCREEN_TEXT, name))
+        impl_->_throw_no_caption(Impl::CAPTION::SCREEN_TEXT, name, error_msg_layout_ + "remove_screen_text");
+}
+
+std::vector<std::string> Simulator::get_screen_text_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, caption] : impl_->particles_.captions(Impl::CAPTION::SCREEN_TEXT))
+        names.push_back(name);
+    return names;
+}
+
+/**
+ * @brief Add a callout: a text on the screen with a line to an object, which has the corners of a frame around it, e.g., to explain a demo
+ * @param name Unique name of the callout.
+ * @param source_name Name of the body, site or reference frame that it points at.
+ * @param source What source_name is.
+ * @param text What it says (UTF-8), up to 1000 bytes. It can have several lines, separated by \\n. See set_callout_text().
+ * @param position Of the middle of the text, from the top left corner of the 3D view (0, 0) to the bottom right one (1, 1). The text never
+ *        leaves the view, and it does not move with the object.
+ * @param font_size In pixels of a view with a height of 1080, from 1 to 500. It follows the height of the 3D view, down to 11 pixels.
+ * @param rgba Color and opacity of the text, the line and the frame, between 0 and 1. They have a black outline.
+ *
+ * The frame and the line follow the object, over everything, also while the simulation runs or the camera moves. The frame is around what is
+ * seen of the body, or also of what hangs from it (see set_callout_with_children()). That of a site or a reference frame is small, around its
+ * origin. The callout is not seen while its object is out of the view, or hidden by its layer. It is removed with its object, as the texts of
+ * add_text(). It is also in the screenshots and in the videos of the window, but not in the images of the cameras, nor in those rendered with
+ * Filament.
+ *
+ * Example usage:
+ * @code
+ * sim.add_callout("tool", "arm_link6", Simulator::TRAIL_SOURCE::BODY, "End effector", {0.75, 0.2});
+ * sim.set_callout_color("tool", {1, 0.8, 0.2, 1});
+ * @endcode
+ *
+ * @throws std::invalid_argument if an argument is out of range, or the name is used.
+ * @throws std::runtime_error if the source does not exist.
+ */
+void Simulator::add_callout(const std::string& name,
+                            const std::string& source_name,
+                            const TRAIL_SOURCE& source,
+                            const std::string& text,
+                            const Eigen::Vector2d& position,
+                            const double& font_size,
+                            const Vector4d& rgba)
+{
+    Particles::Caption caption;
+    caption.source_name = source_name;
+    caption.source = source;
+    caption.text = text;
+    impl_->_add_caption(Impl::CAPTION::CALLOUT, name, caption, position, font_size, rgba, error_msg_layout_ + "add_callout");
+}
+
+/**
+ * @brief Change what a callout says, also while the simulation runs
+ * @param name Name of the callout.
+ * @param text What it says (UTF-8), up to 1000 bytes. With "", only the frame is seen.
+ * @throws std::invalid_argument if it is too long.
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::set_callout_text(const std::string& name, const std::string& text)
+{
+    const std::string function_name = error_msg_layout_ + "set_callout_text";
+    impl_->_check_words(text, function_name);
+    if (!impl_->_is_caption_replayed(Impl::CAPTION::CALLOUT, name) && !impl_->particles_.set_caption_text(Impl::CAPTION::CALLOUT, name, text))
+        impl_->_throw_no_caption(Impl::CAPTION::CALLOUT, name, function_name);
+}
+
+/**
+ * @brief Get what a callout says
+ * @throws std::runtime_error if the callout does not exist.
+ */
+std::string Simulator::get_callout_text(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "get_callout_text").text;
+}
+
+/**
+ * @brief Move the text of a callout
+ * @param name Name of the callout.
+ * @param position Of the middle of the text, from the top left corner of the 3D view (0, 0) to the bottom right one (1, 1).
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::set_callout_position(const std::string& name, const Eigen::Vector2d& position)
+{
+    const std::string function_name = error_msg_layout_ + "set_callout_position";
+    const std::array<float, 2> p = Impl::_screen_position(position, function_name);
+    impl_->_change_caption(Impl::CAPTION::CALLOUT, name, function_name, [&](Particles::Caption& c) { c.position = p; });
+}
+
+/**
+ * @throws std::runtime_error if the callout does not exist.
+ */
+Eigen::Vector2d Simulator::get_callout_position(const std::string& name) const
+{
+    const std::array<float, 2> p = impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "get_callout_position").position;
+    return {p[0], p[1]};
+}
+
+/**
+ * @brief Change the color of a callout
+ * @param name Name of the callout.
+ * @param rgba Color and opacity, between 0 and 1, of the text, the line and the frame. They have a black outline.
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::set_callout_color(const std::string& name, const Vector4d& rgba)
+{
+    const std::string function_name = error_msg_layout_ + "set_callout_color";
+    const std::array<float, 4> color = Impl::_color(rgba, function_name);
+    impl_->_change_caption(Impl::CAPTION::CALLOUT, name, function_name, [&](Particles::Caption& c) { c.rgba = color; });
+}
+
+/**
+ * @throws std::runtime_error if the callout does not exist.
+ */
+Vector4d Simulator::get_callout_color(const std::string& name) const
+{
+    const std::array<float, 4> c = impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "get_callout_color").rgba;
+    return {c[0], c[1], c[2], c[3]};
+}
+
+/**
+ * @brief Change the size of the font of a callout
+ * @param name Name of the callout.
+ * @param font_size In pixels of a view with a height of 1080, from 1 to 500. It follows the height of the 3D view, down to 11 pixels.
+ * @throws std::invalid_argument if it is out of range.
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::set_callout_font_size(const std::string& name, const double& font_size)
+{
+    const std::string function_name = error_msg_layout_ + "set_callout_font_size";
+    const float size = Impl::_font_size(font_size, function_name);
+    impl_->_change_caption(Impl::CAPTION::CALLOUT, name, function_name, [&](Particles::Caption& c) { c.size = size; });
+}
+
+/**
+ * @throws std::runtime_error if the callout does not exist.
+ */
+double Simulator::get_callout_font_size(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "get_callout_font_size").size;
+}
+
+/**
+ * @brief Change the font of a callout
+ * @param name Name of the callout.
+ * @param file A TrueType or OpenType file (.ttf, .otf), e.g., "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf". "": the default one, Roboto.
+ *
+ * The file is read now. A recording only keeps its name: where it is not, the text has the default font.
+ * @throws std::runtime_error if the file does not exist, or it is not a font.
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::set_callout_font(const std::string& name, const std::string& file)
+{
+    const std::string function_name = error_msg_layout_ + "set_callout_font";
+    const auto font = Impl::_font(file, function_name);
+    impl_->_change_caption(Impl::CAPTION::CALLOUT, name, function_name, [&](Particles::Caption& c) { c.font = font; });
+}
+
+/**
+ * @brief Get the file of its font. "": the default one
+ * @throws std::runtime_error if the callout does not exist.
+ */
+std::string Simulator::get_callout_font(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "get_callout_font").font->file();
+}
+
+/**
+ * @brief Choose what the frame of a callout has inside
+ * @param name Name of the callout.
+ * @param flag true: the body and what hangs from it, e.g., the whole robot with its base. false (default): only the body.
+ *
+ * It has no effect on those of a site or a reference frame, which are places.
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::set_callout_with_children(const std::string& name, const bool& flag)
+{
+    const std::string function_name = error_msg_layout_ + "set_callout_with_children";
+    impl_->_change_caption(Impl::CAPTION::CALLOUT, name, function_name, [&](Particles::Caption& c) { c.with_children = flag; });
+}
+
+/**
+ * @throws std::runtime_error if the callout does not exist.
+ */
+bool Simulator::is_callout_with_children(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "is_callout_with_children").with_children;
+}
+
+/**
+ * @brief Show or hide a callout
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::set_callout_visible(const std::string& name, const bool& flag)
+{
+    impl_->_change_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "set_callout_visible", [&](Particles::Caption& c) { c.enabled = flag; });
+}
+
+/**
+ * @throws std::runtime_error if the callout does not exist.
+ */
+bool Simulator::is_callout_visible(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "is_callout_visible").enabled;
+}
+
+/**
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::remove_callout(const std::string& name)
+{
+    if (!impl_->_is_caption_replayed(Impl::CAPTION::CALLOUT, name) && !impl_->particles_.remove_caption(Impl::CAPTION::CALLOUT, name))
+        impl_->_throw_no_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "remove_callout");
+}
+
+std::vector<std::string> Simulator::get_callout_names() const
+{
+    std::vector<std::string> names;
+    for (const auto& [name, caption] : impl_->particles_.captions(Impl::CAPTION::CALLOUT))
         names.push_back(name);
     return names;
 }

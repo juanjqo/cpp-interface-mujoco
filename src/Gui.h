@@ -228,6 +228,8 @@ public:
         const std::vector<Effect>& pens;
         const std::vector<Effect>& arrows;  // without intensity
         const std::vector<Effect>& texts;   // the same
+        const std::vector<Effect>& screen_texts;
+        const std::vector<Effect>& callouts;
         const std::vector<Effect>& zones;
         const std::vector<Effect>& ghosts;
         const std::vector<Effect>& clouds;

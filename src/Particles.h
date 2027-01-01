@@ -13,10 +13,13 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "Ink.h"
 #include "Layers.h"
 #include "PointData.h"
+#include "ScreenCaptions.h"
+#include "ScreenFont.h"
 #include <array>
 #include <atomic>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <set>
@@ -144,6 +147,7 @@ struct ParticleSnapshot
         std::array<float, 4> rgba;   // the opacity is how much it is seen
     };
     std::vector<Wake> wakes;
+    std::vector<ScreenCaption> captions;  // which CaptionPainter draws
 };
 
 /**
@@ -300,6 +304,24 @@ public:
         bool enabled = true;  // it is seen
     };
 
+    // A text on the screen, or a callout: the text, a frame around its source and a line between them. It has no state either. The source of a text
+    // on the screen is the world
+    struct Caption : Source
+    {
+        std::string text;                     // UTF-8
+        std::array<float, 2> position{};      // see ScreenCaption
+        float size = 32;                      // the same
+        std::array<float, 4> rgba{};
+        std::shared_ptr<const ScreenFont> font = ScreenFont::roboto();
+        bool with_children = false;  // the frame of a callout: with what hangs from its body
+        bool enabled = true;         // it is seen
+    };
+    enum class CAPTION
+    {
+        SCREEN_TEXT,
+        CALLOUT
+    };
+
     // The smokes: from any thread
     bool add_smoke(const std::string& name, const Smoke& smoke);  // false if the name is used
     bool set_smoke_intensity(const std::string& name, const float& intensity);  // false if it does not exist
@@ -394,6 +416,14 @@ public:
     std::map<std::string, Measurement> measurements();
     void replace_measurements(const std::set<std::string>& removed, const std::map<std::string, Measurement>& measurements);
 
+    // The texts on the screen and the callouts: from any thread
+    bool add_caption(const CAPTION& type, const std::string& name, const Caption& caption);  // false if the name is used
+    bool change_caption(const CAPTION& type, const std::string& name, const std::function<void(Caption&)>& change);  // false if it does not exist
+    bool set_caption_text(const CAPTION& type, const std::string& name, const std::string& text);
+    bool remove_caption(const CAPTION& type, const std::string& name);
+    std::map<std::string, Caption> captions(const CAPTION& type);
+    void replace_captions(const CAPTION& type, const std::set<std::string>& removed, const std::map<std::string, Caption>& captions);
+
     // The layers of the arrows, the texts, the zones, the ghosts and the point clouds: from any thread
     bool set_layer(const Simulator::LAYER_ELEMENT& type, const std::string& name, const std::string& layer);  // false if it does not exist
     bool get_layer(const Simulator::LAYER_ELEMENT& type, const std::string& name, std::string& layer);
@@ -441,9 +471,10 @@ public:
      * @brief snapshot gives what is seen with that data. The caller must hold the physics lock.
      * @param with_particles The smoke, the flames, the sparks, the confetti, the lasers and what the pens drew.
      * @param with_annotations The arrows, the texts, the zones and the ghosts.
+     * @param with_captions The texts on the screen and the callouts: only for the window.
      */
     ParticleSnapshot snapshot(const mjModel* m, const mjData* d, const bool& with_particles = true,
-                              const bool& with_annotations = true);
+                              const bool& with_annotations = true, const bool& with_captions = false);
 
     std::atomic<bool> in_cameras{true};              // the images of the cameras have the smoke, the flames, the sparks, the lasers and the ink
     std::atomic<bool> annotations_in_cameras{true};  // and the arrows, the texts, the zones and the ghosts
@@ -518,6 +549,9 @@ private:
     std::map<std::string, Cloud> clouds_;
     std::map<std::string, Flame> flames_;
     std::map<std::string, Measurement> measurements_;
+    std::map<std::string, Caption> screen_texts_, callouts_;
+    TargetPoints target_points_;  // of the callouts
+    std::map<std::string, Caption>& _captions(const CAPTION& type) { return type == CAPTION::CALLOUT ? callouts_ : screen_texts_; }
     std::atomic<long> version_{0}, vectors_version_{0}, words_version_{0}, looks_version_{0}, postures_version_{0}, points_version_{0};
     std::vector<Puff> puffs_;
     std::vector<Spark> sparks_;

@@ -9764,6 +9764,8 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         }
         _effects_section("Arrows", frame.arrows, "Show or hide the arrow", &Simulator::set_arrow_visible, nullptr);
         _effects_section("Texts", frame.texts, "Show or hide the text", &Simulator::set_text_visible, nullptr);
+        _effects_section("Screen texts", frame.screen_texts, "Show or hide the text", &Simulator::set_screen_text_visible, nullptr);
+        _effects_section("Callouts", frame.callouts, "Show or hide the callout", &Simulator::set_callout_visible, nullptr);
         _effects_section("Zones", frame.zones, "Show or hide the zone", &Simulator::set_zone_visible, nullptr);
         _effects_section("Ghosts", frame.ghosts, "Show or hide the ghost", &Simulator::set_ghost_visible, nullptr);
         _effects_section("Point clouds", frame.clouds, "Show or hide the point cloud", &Simulator::set_point_cloud_visible, nullptr);
@@ -10017,6 +10019,8 @@ const char* layer_element_kind(const Simulator::LAYER_ELEMENT& type)
     case LAYER_ELEMENT::LIGHT:           return "Light";
     case LAYER_ELEMENT::SENSOR:          return "Sensor";
     case LAYER_ELEMENT::MEASUREMENT:     return "Distance";
+    case LAYER_ELEMENT::SCREEN_TEXT:     return "Screen text";
+    case LAYER_ELEMENT::CALLOUT:         return "Callout";
     case LAYER_ELEMENT::POINT_CLOUD:     break;
     }
     return "Points";
@@ -10140,7 +10144,7 @@ void MujocoGui::_layers_panel(const Frame& frame)
         if (list.elements.empty())
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("The objects, robots, cameras, lights, sensors, reference frames, trails, arrows, texts, measurements, zones, ghosts and point clouds are listed here.");
+            ImGui::TextWrapped("The objects, robots, cameras, lights, sensors, reference frames, trails, arrows, texts, callouts, measurements, zones, ghosts and point clouds are listed here.");
             ImGui::PopStyleColor();
         }
     }

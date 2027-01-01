@@ -413,7 +413,7 @@ to plot them. The position and the velocity above them are those of the simulati
 ![The Layers panel, with the layers constraints, which is hidden, and default, and the elements of each one](images/layers.jpg)
 
 **View > Layers** opens a panel with the [layers](visualization.md#layers) and what each one has: the objects and robots, the cameras, the lights, the sensors, the
-reference frames, the trails and trajectories, the arrows, the texts, the measurements, the zones, the ghosts and the point clouds, of the program or
+reference frames, the trails and trajectories, the arrows, the texts, the callouts, the measurements, the zones, the ghosts and the point clouds, of the program or
 added in the window.
 
 - The **eye** of a layer hides everything in it, or shows it again. What is gray is not seen.
@@ -480,6 +480,7 @@ window does the same as the function in each frame.
 | Pens | `set_pen_enabled()`, `clear_pen()` |
 | Arrows | `set_arrow_visible()` |
 | Texts | `set_text_visible()` |
+| Callouts, Screen texts | `set_callout_visible()`, `set_screen_text_visible()` |
 | Ruler, Measurements | `add_measurement()`, `set_measurement_type()`, `set_measurement_color()`, `set_measurement_visible()`, `remove_measurement()` |
 | Zones | `set_zone_visible()` |
 | Ghosts | `set_ghost_visible()` |

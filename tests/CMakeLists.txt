@@ -22,7 +22,8 @@ add_dependencies(test_interface copy_test_models)
 # Some internal classes are tested too (those of the plots and of the preview environment, which uses MuJoCo)
 target_include_directories(test_interface PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(test_interface PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}"
-                           RECORDINGS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/recordings")
+                           RECORDINGS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/recordings"
+                           TEST_FONT="${imgui_SOURCE_DIR}/misc/fonts/Cousine-Regular.ttf")
 
 # The plugins of the tests of load_plugin(), which needs the shared library
 if(BUILD_SHARED_LIBS)
@@ -113,6 +114,8 @@ set(TESTS
     cut_shapes
     arrows
     texts
+    callouts
+    callouts_in_window
     measurements
     measurements_in_cameras
     steady_measurements
@@ -406,6 +409,7 @@ set_tests_properties(
     two_interfaces_at_once
     reference_frames_more_than_scene_capacity
     trajectories_in_window
+    callouts_in_window
     air_trails_in_window
     smoke_and_sparks_in_window
     cameras_in_window

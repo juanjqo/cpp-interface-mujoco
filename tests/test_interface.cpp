@@ -10417,6 +10417,143 @@ static void steady_measurements()
     CHECK((vec3(mi.get_measurement("table").point) - leg).norm() > 0.3);
 }
 
+static void callouts()
+{
+    using Names = std::vector<std::string>;
+    using LAYER_TYPE = Simulator::LAYER_ELEMENT;
+    const TestDirectory folder("mujoco_stage_test_callouts");
+    const std::string file = (folder.path / "a.mjrec").string(), font = TEST_FONT;
+    Simulator mi(HEADLESS);
+    mi.add_screen_text("title", "Ñandú\n30°", {0.5, 0.1});  // it does not need a model
+    CHECK_THROWS(std::runtime_error, mi.add_callout("1", "a", TRAIL::BODY, "x", {0.5, 0.5}));
+    SceneBuilder scene("scene");
+    scene.add_floor();
+    scene.add_box("a", 1 + 0.5*E_*(0.4*k_), {0.05, 0.05, 0.05});
+    scene.add_site("top", 1 + 0.5*E_*(0.45*k_));
+    mi.load_model(scene.build());
+    mi.add_reference_frame("x");
+    mi.add_callout("1", "a", TRAIL::BODY, "box", {0.25, 0.75});
+    mi.add_callout("2", "top", TRAIL::SITE, "", {1, 0}, 500, {0, 1, 0, 0.5});
+    mi.add_callout("3", "x", TRAIL::REFERENCE_FRAME, std::string(1000, 'x'), {0, 1}, 1);
+    CHECK((mi.get_callout_names() == Names{"1", "2", "3"}) && (mi.get_screen_text_names() == Names{"title"}));
+
+    // What they give is what was set
+    CHECK(mi.get_callout_text("1") == "box" && mi.get_screen_text("title") == "Ñandú\n30°");
+    CHECK(mi.get_callout_position("1") == Eigen::Vector2d(0.25, 0.75) && mi.get_callout_font_size("2") == 500);
+    CHECK(mi.get_callout_color("2") == Eigen::Vector4d(0, 1, 0, 0.5) && mi.get_callout_color("1") == Eigen::Vector4d(1, 1, 1, 1));
+    CHECK(mi.get_callout_font("1").empty() && mi.get_callout_font_size("1") == 32 && !mi.is_callout_with_children("1"));
+    mi.set_callout_text("1", "crate");
+    mi.set_callout_position("1", {0, 1});
+    mi.set_callout_color("1", {1, 0, 0, 1});
+    mi.set_callout_font_size("1", 64);
+    mi.set_callout_font("1", font);
+    mi.set_callout_with_children("1", true);
+    mi.set_callout_visible("1", false);
+    CHECK(mi.get_callout_text("1") == "crate" && mi.get_callout_position("1") == Eigen::Vector2d(0, 1));
+    CHECK(mi.get_callout_color("1") == Eigen::Vector4d(1, 0, 0, 1) && mi.get_callout_font_size("1") == 64 && mi.get_callout_font("1") == font);
+    CHECK(mi.is_callout_with_children("1") && !mi.is_callout_visible("1") && mi.is_callout_visible("2"));
+    mi.set_callout_font("1", "");
+    CHECK(mi.get_callout_font("1").empty());
+    mi.set_screen_text("title", "hello");
+    mi.set_screen_text_position("title", {1, 0.5});
+    mi.set_screen_text_color("title", {0, 0, 1, 0.5});
+    mi.set_screen_text_font_size("title", 20);
+    mi.set_screen_text_font("title", font);
+    mi.set_screen_text_visible("title", false);
+    CHECK(mi.get_screen_text("title") == "hello" && mi.get_screen_text_position("title") == Eigen::Vector2d(1, 0.5));
+    CHECK(mi.get_screen_text_color("title") == Eigen::Vector4d(0, 0, 1, 0.5) && mi.get_screen_text_font_size("title") == 20);
+    CHECK(mi.get_screen_text_font("title") == font && !mi.is_screen_text_visible("title"));
+
+    // What is wrong changes nothing
+    CHECK_THROWS(std::invalid_argument, mi.add_callout("1", "a", TRAIL::BODY, "x", {0, 0}));  // already exists
+    CHECK_THROWS(std::invalid_argument, mi.add_screen_text("title", "x", {0, 0}));
+    CHECK_THROWS(std::invalid_argument, mi.add_callout("", "a", TRAIL::BODY, "x", {0, 0}));
+    CHECK_THROWS(std::runtime_error, mi.add_callout("4", "top", TRAIL::BODY, "x", {0, 0}));  // it is a site
+    CHECK_THROWS(std::invalid_argument, mi.add_callout("4", "a", TRAIL::BODY, std::string(1001, 'x'), {0, 0}));
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (const Eigen::Vector2d& bad : {Eigen::Vector2d(-0.1, 0), Eigen::Vector2d(0, 1.1), Eigen::Vector2d(nan, 0)})
+    {
+        CHECK_THROWS(std::invalid_argument, mi.add_callout("4", "a", TRAIL::BODY, "x", bad));
+        CHECK_THROWS(std::invalid_argument, mi.set_screen_text_position("title", bad));
+    }
+    for (const double& bad : {0.0, -1.0, 501.0, nan})
+    {
+        CHECK_THROWS(std::invalid_argument, mi.add_screen_text("4", "x", {0, 0}, bad));
+        CHECK_THROWS(std::invalid_argument, mi.set_callout_font_size("1", bad));
+    }
+    CHECK_THROWS(std::invalid_argument, mi.set_callout_color("1", {0, 0, 2, 1}));
+    CHECK_THROWS(std::invalid_argument, mi.set_callout_text("1", std::string(1001, 'x')));
+    std::ofstream(folder.path / "bad.ttf") << "this is not a font, although its name says so";
+    std::ofstream(folder.path / "empty.ttf");
+    for (const std::string& bad : {(folder.path / "bad.ttf").string(), (folder.path / "empty.ttf").string(), folder.path.string(), std::string("none.ttf")})
+        CHECK_THROWS(std::runtime_error, mi.set_callout_font("1", bad));
+    CHECK(mi.get_callout_font("1").empty() && mi.get_callout_font_size("1") == 64);
+    CHECK_THROWS(std::runtime_error, mi.set_callout_text("4", "x"));
+    CHECK_THROWS(std::runtime_error, mi.set_callout_position("4", {0, 0}));
+    CHECK_THROWS(std::runtime_error, mi.get_callout_color("4"));
+    CHECK_THROWS(std::runtime_error, mi.set_callout_visible("4", true));
+    CHECK_THROWS(std::runtime_error, mi.remove_callout("4"));
+    CHECK_THROWS(std::runtime_error, mi.remove_screen_text("4"));
+
+    // In a layer
+    mi.set_layer(LAYER_TYPE::CALLOUT, "1", "explanation");
+    mi.set_layer(LAYER_TYPE::SCREEN_TEXT, "title", "explanation");
+    CHECK(mi.get_layer(LAYER_TYPE::CALLOUT, "1") == "explanation" && mi.get_layer(LAYER_TYPE::SCREEN_TEXT, "title") == "explanation");
+    CHECK_THROWS(std::runtime_error, mi.set_layer(LAYER_TYPE::CALLOUT, "title", "explanation"));
+    mi.remove_layer("explanation");
+    CHECK(mi.get_layer(LAYER_TYPE::CALLOUT, "1") == "default");
+
+    // They follow a source that is renamed, and are removed with it. The texts on the screen stay
+    mi.edit_scene([](SceneBuilder& s) { s.rename("a", "c"); });
+    CHECK((mi.get_callout_names() == Names{"1", "2", "3"}));
+    mi.edit_scene([](SceneBuilder& s) { s.remove("c"); });
+    CHECK((mi.get_callout_names() == Names{"2", "3"}));
+    mi.remove_reference_frame("x");
+    mi.remove_callout("2");
+    CHECK(mi.get_callout_names().empty() && (mi.get_screen_text_names() == Names{"title"}));
+    mi.remove_screen_text("title");
+
+    // In a recording, with a text whose words change at the same steps
+    auto words = [](const int& k) { return "step " + std::to_string(k/10); };
+    mi.add_text("t", "top", TRAIL::SITE, "");
+    mi.add_screen_text("s", "", {0.5, 0.1}, 40);
+    mi.add_callout("c", "top", TRAIL::SITE, "", {0.1, 0.2}, 30, {1, 0, 0, 1});
+    mi.set_callout_font("c", font);
+    mi.set_callout_with_children("c", true);
+    mi.start_state_recording(file);
+    for (int k = 0; k < 300; k++)
+    {
+        if (k == 100)
+            mi.add_callout("a", "top", TRAIL::SITE, "Ñ", {0, 0});
+        if (k == 200)
+        {
+            mi.remove_callout("a");
+            mi.set_callout_position("c", {0.5, 0.5});
+            mi.set_screen_text_visible("s", false);
+        }
+        mi.set_text("t", words(k));
+        mi.set_screen_text("s", "s" + words(k));
+        mi.set_callout_text("c", "c" + words(k));
+        mi.trigger_next_simulation_step();
+    }
+    mi.stop_state_recording();
+    mi.add_callout("mine", "top", TRAIL::SITE, "mine", {0, 0});
+    mi.remove_callout("c");
+    mi.load_state_recording(file);
+    for (const int k : {250, 50, 150, 100, 99, 200, 199, 0})
+    {
+        mi.set_replay_time(k*0.002);
+        CHECK((mi.get_callout_names() == (k >= 100 && k < 200 ? Names{"a", "c", "mine"} : Names{"c", "mine"})));
+        CHECK(mi.get_text("t") == words(k) && mi.get_screen_text("s") == "s" + words(k) && mi.get_callout_text("c") == "c" + words(k));
+        CHECK((mi.get_callout_position("c") - (k < 200 ? Eigen::Vector2d(0.1, 0.2) : Eigen::Vector2d(0.5, 0.5))).norm() < 1e-6);
+        CHECK(mi.is_screen_text_visible("s") == (k < 200) && mi.get_screen_text_font_size("s") == 40);
+        CHECK(mi.get_callout_font("c") == font && mi.is_callout_with_children("c") && mi.get_callout_color("c") == Eigen::Vector4d(1, 0, 0, 1));
+        mi.set_callout_text("c", "of the program");  // it does nothing
+        mi.set_callout_position("c", {0.9, 0.9});
+    }
+    mi.end_replay();
+}
+
 static void measurements()
 {
     using Names = std::vector<std::string>;
@@ -17564,6 +17701,129 @@ static Simulator::CameraImage read_png(const std::string& file)
     return image;
 }
 
+static void callouts_in_window()
+{
+    glfwSetErrorCallback(count_glfw_error);
+    const std::filesystem::path folder = empty_folder("callouts_in_window");
+    Simulator mi(Simulator::DISPLAY::WINDOW, "test", 640, 480);
+    mi.set_gui_enabled(false);
+    SceneBuilder scene("scene");
+    scene.add_box("box", 1 + 0.5*E_*(0.5*k_), {0.1, 0.1, 0.1}, SceneBuilder::BODY::KINEMATIC, {0, 1, 0, 1});
+    scene.add_box("other", 1 + 0.5*E_*(0.3*j_ + 0.8*k_), {0.05, 0.05, 0.05}, SceneBuilder::BODY::KINEMATIC, {0, 1, 0, 1});
+    scene.add_light("light", 3*k_ - 3*i_, i_ - k_);
+    mi.load_model(scene.build());
+    std::vector<Simulator::VIEW_MODE> modes = {Simulator::VIEW_MODE::NORMAL};
+    if (Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT))
+        modes.push_back(Simulator::VIEW_MODE::REALISTIC);
+    int images = 0;
+    // The pixels of a color: how many, and the rectangle around them
+    struct Area
+    {
+        int count = 0, left = 1 << 20, right = -1, top = 1 << 20, bottom = -1;
+    };
+    Simulator::CameraImage image;
+    auto take = [&]() {
+        for (int i = 0; i < 2; i++)  // the realistic image can be that of before
+            mi.save_screenshot((folder / (std::to_string(images) + ".png")).string(), CAPTURE_AREA::VIEW_3D);
+        image = read_png((folder / (std::to_string(images++) + ".png")).string());
+    };
+    auto area = [&](const bool& magenta) {
+        Area a;
+        for (int row = 0; row < image.height; row++)
+            for (int column = 0; column < image.width; column++)
+            {
+                const auto p = pixel(image, row, column);
+                if (magenta ? p[0] < 130 || p[2] < 130 || p[1] > 90 : !is_green(p))
+                    continue;
+                a.count++;
+                a.left = std::min(a.left, column);
+                a.right = std::max(a.right, column);
+                a.top = std::min(a.top, row);
+                a.bottom = std::max(a.bottom, row);
+            }
+        return a;
+    };
+    const Eigen::Vector4d magenta(1, 0, 1, 1);
+    for (const auto& mode : modes)
+    {
+        mi.set_view_mode(mode);
+        for (const bool orthographic : {false, true})
+        {
+            // Only the frame, around the box, wherever it is
+            mi.set_orthographic_view(orthographic);
+            mi.set_camera_view({0.5*k_, 2, 20, -25});
+            mi.set_body_pose("other", 1 + 0.5*E_*(50*i_ + 50*j_));  // out of the view
+            mi.add_callout("c", "box", TRAIL::BODY, "", {0.15, 0.1}, 40, magenta);
+            for (const DQ& position : {0.5*k_, 0.3*j_ + 0.6*k_})
+            {
+                mi.set_body_pose("box", 1 + 0.5*E_*position);
+                take();
+                const Area box = area(false), frame = area(true);
+                const double unit = image.height/1080.0;  // the frame is 0.3*40 away from it
+                CHECK(box.count > 500 && frame.count > 50);
+                for (const int margin : {box.left - frame.left, frame.right - box.right, box.top - frame.top, frame.bottom - box.bottom})
+                    CHECK(margin > 12*unit - 4 && margin < 12*unit + 8);
+            }
+            // With its text and its line, towards its corner
+            const Area frame = area(true);
+            mi.set_callout_text("c", "HHH");
+            take();
+            const Area all = area(true);
+            CHECK(all.count > frame.count + 100 && all.left < 0.2*image.width && all.top < 0.2*image.height);
+            CHECK(std::abs(all.right - frame.right) < 3 && std::abs(all.bottom - frame.bottom) < 3);
+            // Nothing if the box is out of the view, hidden by its layer, or behind
+            mi.set_body_pose("box", 1 + 0.5*E_*(50*j_));
+            take();
+            CHECK(area(true).count == 0);
+            mi.set_body_pose("box", 1 + 0.5*E_*(0.5*k_));
+            mi.set_layer(Simulator::LAYER_ELEMENT::BODY, "box", "hidden");
+            mi.set_layer_visible("hidden", false);
+            take();
+            CHECK(area(true).count == 0);
+            mi.remove_layer("hidden");
+            take();
+            CHECK(area(true).count > 100);
+            mi.remove_callout("c");
+        }
+        mi.set_orthographic_view(false);
+    }
+    mi.set_view_mode(Simulator::VIEW_MODE::NORMAL);
+
+    // The texts on the screen: their place, their size and their font
+    mi.add_screen_text("s", "HHH", {0.5, 0.5}, 40, magenta);
+    take();
+    const Area middle = area(true);
+    CHECK(std::abs(middle.left + middle.right - image.width) <= 6 && std::abs(middle.top + middle.bottom - image.height) <= 12);
+    mi.set_screen_text_font_size("s", 80);
+    take();
+    const Area large = area(true);
+    CHECK(std::abs((large.right - large.left)/static_cast<double>(middle.right - middle.left) - 2) < 0.15);
+    mi.set_screen_text_font("s", TEST_FONT);
+    take();
+    CHECK(std::abs((area(true).right - area(true).left) - (large.right - large.left)) > 3);  // other letters
+    mi.set_screen_text_font("s", "");
+    // It never leaves the view: neither in a corner nor if it is too long
+    for (const Eigen::Vector2d& corner : {Eigen::Vector2d(0, 0), Eigen::Vector2d(1, 1)})
+    {
+        mi.set_screen_text_position("s", corner);
+        take();
+        const Area a = area(true);
+        CHECK(std::abs(a.count - large.count) < 0.05*large.count && a.left > 2 && a.top > 2 && a.right < image.width - 3 && a.bottom < image.height - 3);
+        CHECK(corner(0) == 0 ? a.right < image.width/2 && a.bottom < image.height/2 : a.left > image.width/2 && a.top > image.height/2);
+    }
+    mi.set_screen_text("s", std::string(60, 'H'));
+    take();
+    CHECK(area(true).count > 100 && area(true).left > 2 && area(true).right < image.width - 3);
+    for (const bool flag : {true, false})
+    {
+        mi.set_screen_text("s", flag ? "" : "HHH");
+        mi.set_screen_text_visible("s", flag);
+        take();
+        CHECK(area(true).count == 0);
+    }
+    CHECK(glfw_errors == 0);
+}
+
 static void camera_windows()
 {
     SceneBuilder builder;
@@ -17944,6 +18204,8 @@ int main(int argc, char** argv)
         {"cut_shapes", cut_shapes},
         {"arrows", arrows},
         {"texts", texts},
+        {"callouts", callouts},
+        {"callouts_in_window", callouts_in_window},
         {"measurements", measurements},
         {"measurements_in_cameras", measurements_in_cameras},
         {"steady_measurements", steady_measurements},

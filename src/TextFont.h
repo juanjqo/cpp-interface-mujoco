@@ -8,11 +8,15 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 // Internal header (not installed): the letters of the texts of the 3D view (add_text()), which do not need the GUI.
 
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace mujoco_stage
 {
+
+/// The Unicode codes of a text. What is not UTF-8 is a "?"
+std::vector<std::uint32_t> decode_text(const std::string& text);
 
 /**
  * @brief TextQuad is a letter of a text: a rectangle, and its part of the image of the letters. The height of a capital letter

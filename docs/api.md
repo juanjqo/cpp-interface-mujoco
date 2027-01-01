@@ -95,6 +95,14 @@ The documentation of each class and method, with all its details, is at
 | `add_text(name, source_name, source, text, offset, size, rgba)` / `remove_text(name)` | A [text](visualization.md#texts) next to a `BODY`, a `SITE` or a `REFERENCE_FRAME`, that faces the camera, only drawn / remove it |
 | `set_text(name, text)` / `get_text(name)` / `get_text_names()` | What a text says / the names of all |
 | `set_text_visible(name, flag)` / `is_text_visible(name)` | Show or hide a text / whether it is shown |
+| `add_callout(name, source_name, source, text, position, font_size, rgba)` / `remove_callout(name)` | A [callout](visualization.md#callouts): a text on the screen with a line to a `BODY`, a `SITE` or a `REFERENCE_FRAME`, which has a frame around it / remove it |
+| `set_callout_text(name, text)` / `get_callout_text(name)` / `get_callout_names()` | What a callout says / the names of all |
+| `set_callout_position(name, position)` / `set_callout_color(name, rgba)` / `set_callout_font_size(name, font_size)` / `set_callout_font(name, file)` | Its place in the 3D view, from `(0, 0)` to `(1, 1)` / its color / the size of its font / its font, a `.ttf` or `.otf` file. Each one has its `get_` |
+| `set_callout_with_children(name, flag)` / `is_callout_with_children(name)` | Whether its frame is also around what hangs from the body, e.g., a whole robot |
+| `set_callout_visible(name, flag)` / `is_callout_visible(name)` | Show or hide a callout / whether it is shown |
+| `add_screen_text(name, text, position, font_size, rgba)` / `remove_screen_text(name)` | A [text on the screen](visualization.md#texts-on-the-screen), e.g., a title / remove it |
+| `set_screen_text(name, text)` / `get_screen_text(name)` / `get_screen_text_names()` | What it says / the names of all |
+| `set_screen_text_position()`, `_color()`, `_font_size()`, `_font()`, `_visible()` | The same as those of a callout |
 | `add_measurement(name, body, other_body, type, rgba)` / `remove_measurement(name)` | A [line with the distance](visualization.md#measurements) between two bodies, between their `SURFACES` or their `ORIGINS`, only drawn / remove it |
 | `get_measurement(name)` / `get_measurement_names()` | What it measures now, as `get_distance()` / the names of all |
 | `set_measurement_type(name, type)` / `get_measurement_type(name)` | Between what it measures |

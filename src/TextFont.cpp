@@ -63,8 +63,9 @@ const Font& font()
     return font;
 }
 
-// The Unicode codes of a text. What is not UTF-8 is a "?"
-std::vector<std::uint32_t> decode(const std::string& text)
+}  // namespace
+
+std::vector<std::uint32_t> decode_text(const std::string& text)
 {
     std::vector<std::uint32_t> codes;
     for (std::size_t i = 0; i < text.size();)
@@ -85,8 +86,6 @@ std::vector<std::uint32_t> decode(const std::string& text)
     return codes;
 }
 
-}  // namespace
-
 std::vector<TextQuad> text_quads(const std::string& text)
 {
     const Font& f = font();
@@ -102,7 +101,7 @@ std::vector<TextQuad> text_quads(const std::string& text)
         line_start = quads.size();
         pen = 0;
     };
-    for (const std::uint32_t& code : decode(text))
+    for (const std::uint32_t& code : decode_text(text))
     {
         if (code == '\n')
         {
