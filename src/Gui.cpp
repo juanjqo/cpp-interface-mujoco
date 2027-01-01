@@ -12,6 +12,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include "LightWires.h"
 #include "SensorWires.h"
 #include "Cameras.h"
+#include "Contacts.h"
 #include "Logo.h"
 #include "OpenUrl.h"
 #include "Placement.h"
@@ -103,6 +104,7 @@ ImVec4 color(const unsigned int& rgb, const float& alpha = 1.0f)
 const unsigned int ACCENT = 0x4FA3E0;
 const unsigned int SELECTION = 0xFFB020;
 const unsigned int SELECTION_BOX = 0xFFDC32;
+const unsigned int MEASUREMENT = 0x59D9FF;  // the default color of Simulator::add_measurement()
 
 const char* const STEPPED_BY_PROGRAM =
     "The program steps the simulation (trigger_next_simulation_step()),\n"
@@ -8312,39 +8314,122 @@ void MujocoGui::pick_to_measure(const mjModel* m, const int& body, const mjtNum 
     }, "The distance was not measured");
 }
 
+bool MujocoGui::take_measure_query(Pick& query)
+{
+    if (!std::exchange(measure_target_.ask, false))
+        return false;
+    query = measure_target_.pick;
+    return true;
+}
+
+void MujocoGui::set_measure_target(const mjModel* m, const int& body, const int& geom)
+{
+    MeasureTarget& target = measure_target_;
+    target.known = true;
+    target.body = body;
+    const char* name = body >= 0 ? mj_id2name(m, mjOBJ_BODY, body) : nullptr;
+    target.name = name ? name : "";
+    const char* geometry = body == 0 && geom >= 0 ? mj_id2name(m, mjOBJ_GEOM, geom) : nullptr;
+    target.geometry = geometry ? geometry : "";
+}
+
 /**
- * @brief _measure_overlay says what to click with the ruler, beside the cursor, with a line from the first object.
+ * @brief _measure_overlay says what a click with the ruler would measure, beside the cursor, and draws the corners of a box around it and around
+ *        the first object, with a line from it. The box has what counts for the distance: what hangs from the body too.
  */
 void MujocoGui::_measure_overlay(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16])
 {
+    MeasureTarget& target = measure_target_;
+    target.ask = false;
     if (tool_ != Tool::MEASURE)
+    {
+        target = MeasureTarget();
         return;
-    const int body = measured_body_.empty() ? -1 : mj_name2id(frame.m, mjOBJ_BODY, measured_body_.c_str());
-    if (body < 0)
+    }
+    const mjModel* m = frame.m;
+    const int first = measured_body_.empty() ? -1 : mj_name2id(m, mjOBJ_BODY, measured_body_.c_str());
+    if (first < 0)
         measured_body_.clear();  // it was removed, or renamed
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const ImRect rect(view_rect[0], view_rect[1], view_rect[2], view_rect[3]);
-    if (!rect.Contains(mouse) || ImGui::GetCurrentContext()->HoveredWindow)  // a panel or a bar covers the 3D view there
-        return;
+    // A panel or a bar can cover the 3D view there
+    const bool is_over_view = rect.Contains(mouse) && !ImGui::GetCurrentContext()->HoveredWindow;
+    const bool is_dragging = ImGui::IsMouseDragging(ImGuiMouseButton_Left) || ImGui::IsMouseDragging(ImGuiMouseButton_Right)
+                             || ImGui::IsMouseDragging(ImGuiMouseButton_Middle);  // the camera
+    if (!is_over_view || is_dragging)
+        target = MeasureTarget();
+    else
+    {
+        target.ask = true;
+        target.pick.relx = (mouse.x - rect.Min.x) / rect.GetWidth();
+        target.pick.rely = (rect.Max.y - mouse.y) / rect.GetHeight();  // from the bottom
+        target.pick.aspect_ratio = rect.GetWidth() / rect.GetHeight();
+    }
+    // The model can be another one since the answer
+    const char* name = target.known && target.body >= 0 && target.body < m->nbody ? mj_id2name(m, mjOBJ_BODY, target.body) : nullptr;
+    const int second = !target.name.empty() && name && target.name == name ? target.body : -1;
+
+    const auto draw_box = [&](const int& body, const int& other) {
+        bool has_box = body > 0;  // the world, e.g., the floor, has no end
+        for (int i = 0; i < m->nlight; i++)
+            has_box &= m->light_type[i] != mjLIGHT_IMAGE || m->light_bodyid[i] != body;  // an environment: the view is inside it
+        for (int g = has_box ? m->body_geomadr[body] : 0; has_box && g >= 0 && g < m->body_geomadr[body] + m->body_geomnum[body]; g++)
+            has_box &= m->geom_type[g] != mjGEOM_PLANE;  // a floor
+        // As the distance: if the other one hangs from it, only the body itself
+        OrientedBox box;
+        if (has_box && selection_box_.find(m, frame.scn, body, -1, frame.state.xpos, frame.state.xquat, box, other < 0 || !is_attached_to(m, other, body)))
+            _draw_box(frame, box, MEASUREMENT, true, view_rect, view, projection);
+    };
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImU32 amber = ImGui::GetColorU32(color(SELECTION));
-    if (body >= 0 && 3 * body + 2 < static_cast<int>(frame.state.xpos.size()))
+    if (first >= 0)
+        draw_box(first, second == first ? -1 : second);
+    if (second >= 0 && second != first)
+        draw_box(second, first);
+    if (!is_over_view)
+        return;
+    const ImU32 line_color = ImGui::GetColorU32(color(MEASUREMENT));
+    if (first >= 0 && !is_dragging && 3 * first + 2 < static_cast<int>(frame.state.xpos.size()))
     {
         mjtNum point[3];
-        mju_rotVecQuat(point, measured_point_, frame.state.xquat.data() + 4 * body);
-        mju_addTo3(point, frame.state.xpos.data() + 3 * body);
+        mju_rotVecQuat(point, measured_point_, frame.state.xquat.data() + 4 * first);
+        mju_addTo3(point, frame.state.xpos.data() + 3 * first);
         float depth = 0;
         if (ImVec2 start; project_point(point, view, projection, rect.Min, rect.GetSize(), start, depth))
         {
-            draw->AddCircleFilled(start, 4 * content_scale_, amber);
-            draw->AddLine(start, mouse, amber, 2 * content_scale_);
+            draw->AddCircleFilled(start, 4 * content_scale_, line_color);
+            draw->AddLine(start, mouse, line_color, 2 * content_scale_);
         }
     }
-    const std::string text = body < 0 ? "Click the first object" : "From " + measured_body_ + ": click the other object";
-    const ImVec2 corner = mouse + ImVec2(16, 12) * content_scale_, padding = ImVec2(4, 2) * content_scale_;
-    draw->AddRectFilled(corner - padding, corner + ImGui::CalcTextSize(text.c_str()) + padding,
-                        ImGui::GetColorU32(color(BACKGROUND, 0.75f)), 3 * content_scale_);
-    draw->AddText(corner, amber, text.c_str());
+
+    bool can_click = true;
+    std::string text;
+    if (!target.known)
+        text = first < 0 ? "Click the first object" : "From " + measured_body_ + ": click the other object";
+    else if (second < 0)
+    {
+        can_click = false;
+        text = target.body < 0 ? "Nothing to measure here" : "This body has no name: it cannot be measured";
+    }
+    else if (second == first)
+    {
+        can_click = false;
+        text = measured_body_ + ": it is the same object";
+    }
+    else
+    {
+        const std::string other = target.name + (target.geometry.empty() ? "" : " (" + target.geometry + ")");
+        text = first < 0 ? other + ": click to measure from it" : "From " + measured_body_ + " to " + other;
+    }
+    const ImVec2 text_size = ImGui::CalcTextSize(text.c_str()), padding = ImVec2(4, 2) * content_scale_;
+    ImVec2 corner = mouse + ImVec2(16, 12) * content_scale_;
+    // On the left of the cursor if it would be below the bar of the camera. A long name does not leave the view
+    if (corner.x + text_size.x + padding.x > rect.Max.x - 3.4f * ImGui::GetFontSize())
+        corner.x = mouse.x - text_size.x - 12 * content_scale_;
+    corner.x = std::max(corner.x, rect.Min.x + 2 * padding.x);
+    if (corner.y + text_size.y + padding.y > rect.Max.y)
+        corner.y = mouse.y - text_size.y - 12 * content_scale_;
+    draw->AddRectFilled(corner - padding, corner + text_size + padding, ImGui::GetColorU32(color(BACKGROUND, 0.75f)), 3 * content_scale_);
+    draw->AddText(corner, can_click ? ImGui::GetColorU32(color(SELECTION)) : ImGui::GetColorU32(ImGuiCol_TextDisabled), text.c_str());
 }
 
 /**
@@ -8405,6 +8490,13 @@ void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], con
             box.half[2] = edit.shape == mjGEOM_SPHERE ? edit.size[0] : edit.shape == mjGEOM_CAPSULE ? edit.size[0] + edit.size[1] : edit.size[is_round ? 1 : 2];
         }
     }
+    _draw_box(frame, box, SELECTION_BOX, false, view_rect, view, projection);
+}
+
+void MujocoGui::_draw_box(const Frame& frame, const OrientedBox& object, const unsigned int& rgb, const bool& only_corners, const float view_rect[4],
+                          const float view[16], const float projection[16]) const
+{
+    OrientedBox box = object;
     // A little larger, so that its lines are not over the edges of the object
     const mjtNum margin = 0.02 * std::max({box.half[0], box.half[1], box.half[2]});
     for (mjtNum& half : box.half)
@@ -8427,33 +8519,41 @@ void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], con
     }
 
     const ImVec2 origin(view_rect[0], view_rect[1]), size(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
-    ImVec2 corners[8];
-    bool seen[8];
-    for (int i = 0; i < 8; i++)
+    // The ends of each edge. Of a box with only its corners, the other end is on the way to the next corner
+    struct End
     {
-        mjtNum corner[3];
+        ImVec2 point;
+        bool seen = false;
+    };
+    const auto end_of = [&](const int& corner, const int& axis, const mjtNum& along) {
+        mjtNum p[3];
         for (int l = 0; l < 3; l++)
         {
-            corner[l] = box.pos[l];
+            p[l] = box.pos[l];
             for (int k = 0; k < 3; k++)
-                corner[l] += box.mat[3 * l + k] * (i >> k & 1 ? box.half[k] : -box.half[k]);
+                p[l] += box.mat[3 * l + k] * (corner >> k & 1 ? box.half[k] : -box.half[k]) * (k == axis ? 1 - 2 * along : 1);
         }
+        End end;
         float depth = 0;
-        seen[i] = project_point(corner, view, projection, origin, size, corners[i], depth);
-    }
+        end.seen = project_point(p, view, projection, origin, size, end.point, depth);
+        return end;
+    };
+    const mjtNum length = only_corners ? 0.22 : 1;  // relative to the edge
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const float line = 2 * content_scale_;
     for (const bool front : {false, true})
         for (int i = 0; i < 8; i++)
             for (int k = 0; k < 3; k++)
             {
-                const int j = i | 1 << k, a = (k + 1) % 3, b = (k + 2) % 3;  // the edge is between a face of the axis a and one of b
-                if (j == i || !seen[i] || !seen[j]
-                    || front != (!outside || seen_face[a][i >> a & 1] || seen_face[b][i >> b & 1]))
+                const int a = (k + 1) % 3, b = (k + 2) % 3;  // the edge is between a face of the axis a and one of b
+                if ((!only_corners && (i >> k & 1)) || front != (!outside || seen_face[a][i >> a & 1] || seen_face[b][i >> b & 1]))
+                    continue;
+                const End from = end_of(i, k, 0), to = end_of(i, k, length);
+                if (!from.seen || !to.seen)
                     continue;
                 if (front)
-                    draw->AddLine(corners[i], corners[j], IM_COL32(0, 0, 0, 110), line + 2);  // also seen over a yellow object
-                draw->AddLine(corners[i], corners[j], ImGui::GetColorU32(color(SELECTION_BOX, front ? 1.0f : 0.35f)), line);
+                    draw->AddLine(from.point, to.point, IM_COL32(0, 0, 0, 110), line + 2);  // also seen over an object of its color
+                draw->AddLine(from.point, to.point, ImGui::GetColorU32(color(rgb, front ? 1.0f : 0.35f)), line);
             }
 }
 

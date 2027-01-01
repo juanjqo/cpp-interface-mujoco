@@ -1,4 +1,4 @@
-2.52
+2.53
 dd0e0d46952659d0a33fa9dcc2b22bb8ae2806efdd1d8633e61571b9f0cd9b19 mujoco_stage/Model.h
 d87450e3d690c5472227976dbba931a418047d5ff2a3314f4fc4b239044185a5 mujoco_stage/Plugin.h
 748d7bdb3ba10bd94086b51f6dd79c20a39b0e47bdf90fb2c9b205fa4092c661 mujoco_stage/PluginItem.h

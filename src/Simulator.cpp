@@ -3554,6 +3554,16 @@ public:
                     else
                         gui->select_body(body, local_point);
                 }
+                // What the ruler would measure with a click
+                if (gui->take_measure_query(pick))
+                {
+                    mjtNum point[3] = {0, 0, 0};
+                    int geom_id = -1, flex_id = -1, skin_id = -1;
+                    std::lock_guard<std::mutex> physics_lock(physics_mutex_);
+                    const int body = mjv_select(seen, d_, &view_options, pick.aspect_ratio, pick.relx, pick.rely,
+                                                &scn_, point, &geom_id, &flex_id, &skin_id);
+                    gui->set_measure_target(m_, is_hidden(hidden, body) ? -1 : body, geom_id);
+                }
                 // Where an object that is dragged from the Library panel would be
                 MujocoGui::DropQuery drop;
                 if (gui->take_drop_query(drop))

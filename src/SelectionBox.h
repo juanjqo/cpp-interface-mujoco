@@ -35,11 +35,12 @@ public:
      * @param scn What is drawn: the geometries that are hidden do not count, and those that are being resized have their new size.
      * @param body The body, or -1 for a geometry. The box has its axes, or those of its only geometry.
      * @param geom The geometry, if body is -1.
+     * @param with_children false: the body alone, without what hangs from it.
      * @param xpos,xquat The poses of the bodies (as those of mjData).
      * @return false if nothing of it is drawn, or it has no end, as a floor.
      */
     bool find(const mjModel* m, const mjvScene& scn, const int& body, const int& geom, const std::vector<mjtNum>& xpos,
-              const std::vector<mjtNum>& xquat, OrientedBox& box);
+              const std::vector<mjtNum>& xquat, OrientedBox& box, const bool& with_children = true);
 
     /**
      * @brief find_site finds the box around the shape of a site, with its axes.

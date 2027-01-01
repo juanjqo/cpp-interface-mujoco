@@ -679,6 +679,8 @@ public:
     bool is_measuring() const { return tool_ == Tool::MEASURE; }
     // The body that was clicked with the ruler, or -1, and the point, in its frame
     void pick_to_measure(const mjModel* m, const int& body, const mjtNum local_point[3]);
+    bool take_measure_query(Pick& query);  // where the cursor is with the ruler, if it is over the 3D view. The answer is set_measure_target()
+    void set_measure_target(const mjModel* m, const int& body, const int& geom);  // the body that a click would measure, or -1, and its geometry
     bool take_drop_query(DropQuery& query);  // of the last frame, if any. The answer is set_drop_place()
     void set_drop_place(const mjvCamera& cam, const mjtNum* pos);  // nullptr: there is no place for it there
     // The site that is drawn under a click, in front of a point (nullptr: none), or -1. mjv_select() ignores the sites
@@ -867,6 +869,16 @@ private:
     Tool tool_ = Tool::MOVE;
     std::string measured_body_;                  // the first one that was clicked with the ruler, or none
     mjtNum measured_point_[3] = {0, 0, 0};       // where, in its frame
+    struct MeasureTarget  // what is under the cursor with the ruler
+    {
+        bool ask = false;    // take_measure_query()
+        Pick pick;
+        bool known = false;  // the rest is the answer, for the cursor of the last frame
+        int body = -1;
+        std::string name;    // of the body
+        std::string geometry;  // of the world, e.g., the floor
+    };
+    MeasureTarget measure_target_;
     std::vector<std::string> measurement_names_;  // of the last frame
     bool gizmo_local_ = false;     // the axes of the body, instead of the world's
     bool show_navigation_ = true;
@@ -1218,6 +1230,9 @@ private:
     void _remove_selection(const mjModel* m);
     static bool _can_duplicate(const mjModel* m, const int& type, const int& id);
     void _duplicate_selection(const mjModel* m);
+    /// Of a color, with all its edges or only with its corners. What is behind the object is fainter
+    void _draw_box(const Frame& frame, const OrientedBox& box, const unsigned int& rgb, const bool& only_corners, const float view_rect[4],
+                   const float view[16], const float projection[16]) const;
     void _selection_box(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _measurement_outline(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     SelectionBox selection_box_;

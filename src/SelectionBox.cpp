@@ -57,7 +57,7 @@ const SelectionBox::Range& SelectionBox::_mesh(const mjModel* m, const int& geom
 }
 
 bool SelectionBox::find(const mjModel* m, const mjvScene& scn, const int& body, const int& geom, const std::vector<mjtNum>& xpos,
-                        const std::vector<mjtNum>& xquat, OrientedBox& box)
+                        const std::vector<mjtNum>& xquat, OrientedBox& box, const bool& with_children)
 {
     const int root = body >= 0 ? body : geom >= 0 && geom < m->ngeom ? m->geom_bodyid[geom] : -1;
     if (root < 0 || root >= m->nbody || xpos.size() < 3*static_cast<std::size_t>(m->nbody)
@@ -72,7 +72,7 @@ bool SelectionBox::find(const mjModel* m, const mjvScene& scn, const int& body, 
             continue;
         // MuJoCo numbers the bodies in tree order (a parent before its children)
         int b = m->geom_bodyid[g.objid];
-        while (body >= 0 && b > root)
+        while (body >= 0 && with_children && b > root)
             b = m->body_parentid[b];
         const bool endless = m->geom_type[g.objid] == mjGEOM_PLANE && (g.size[0] <= 0 || g.size[1] <= 0);
         if ((body >= 0 ? b == root : g.objid == geom) && !endless)

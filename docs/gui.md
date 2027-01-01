@@ -370,6 +370,15 @@ The **ruler** of the **Tools** bar (M) draws a line between two objects with the
 other one, which can be the floor. The line follows them, also while the simulation runs, and is seen through what is in front. Then, the tool goes
 back to **Select**: press M again to add another line. Esc forgets the first object, or leaves the ruler.
 
+![The ruler: the corners of a box around a robot arm, the first object, and around the crate under the cursor, with a line to it and the text "From arm_base to crate"](images/ruler.jpg)
+
+Before the click, the name of the object under the cursor is next to it, and the corners of a box show what would be measured:
+
+- The box also has what is attached to the object, since it counts for the distance: with the base of a robot, it is around the whole robot, and with a
+  link, from that link to the tip. Between the base and one of its links, the base counts alone.
+- A floor and an environment only show their name.
+- The text is gray if there is nothing to measure there, or the body has no name.
+
 The **Scene** panel has them below the tree, in the group **Measurements**, those of the program too, with the names of the two objects and the distance.
 Open one to see its two objects, which are shortcuts: a click selects the real one in the tree. A right click on the group hides, shows or deletes all of
 them. The new one is selected: the line of the selected one has a yellow outline in the 3D view, to find it. **Del**, or

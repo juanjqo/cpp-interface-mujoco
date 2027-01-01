@@ -16218,11 +16218,11 @@ static void selection_box()
     mjv_defaultCamera(&camera);
     SelectionBox boxes;
     OrientedBox box;
-    auto find = [&](const char* body, const char* geom = nullptr) {
+    auto find = [&](const char* body, const char* geom = nullptr, const bool& with_children = true) {
         mj_kinematics(m, d);
         mjv_updateScene(m, d, &option, nullptr, &camera, mjCAT_ALL, &scn);
         return boxes.find(m, scn, body ? mj_name2id(m, mjOBJ_BODY, body) : -1, geom ? mj_name2id(m, mjOBJ_GEOM, geom) : -1,
-                          std::vector<mjtNum>(d->xpos, d->xpos + 3*m->nbody), std::vector<mjtNum>(d->xquat, d->xquat + 4*m->nbody), box);
+                          std::vector<mjtNum>(d->xpos, d->xpos + 3*m->nbody), std::vector<mjtNum>(d->xquat, d->xquat + 4*m->nbody), box, with_children);
     };
     auto near = [](const mjtNum a[3], const double& x, const double& y, const double& z) {
         return std::abs(a[0] - x) < 1e-6 && std::abs(a[1] - y) < 1e-6 && std::abs(a[2] - z) < 1e-6;
@@ -16239,6 +16239,9 @@ static void selection_box()
     d->qpos[0] = 1;
     CHECK(find("arm") && near(box.half, 1.075, 0.1, 0.25));
     CHECK(find("hand") && near(box.half, 0.05, 0.05, 0.25) && near(box.pos, 2, 0, 1));
+    // Or the body alone
+    CHECK(find("arm", nullptr, false) && near(box.half, 0.1, 0.1, 0.1) && near(box.pos, 0, 0, 1));
+    CHECK(find("hand", nullptr, false) && near(box.half, 0.05, 0.05, 0.25) && !find("empty", nullptr, false));
     // That of the vertices, in the axes of the body, the first time and the others
     for (int i = 0; i < 2; i++)
         CHECK(find("mesh") && near(box.half, 0.51, 0.51, 0.05) && near(box.pos, 0.51, 0.49, 0.05));
