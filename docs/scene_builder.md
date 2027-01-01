@@ -245,6 +245,46 @@ sim.reset_simulation("home");
 
 In the editor, **Add folder...** adds the models of a repository to the [Library panel](gui.md#your-folders).
 
+## Making a robot
+
+A robot can be made of objects: each link is an object, on the body that carries it, and a joint lets it move. For example, an arm with two
+links:
+
+```cpp
+using JOINT = SceneBuilder::JOINT;
+using ACTUATOR = SceneBuilder::ACTUATOR;
+
+scene.add_box("base", 1 + 0.5*E_*(0.05*k_), {0.05, 0.05, 0.05});
+scene.add_capsule("upper", 1 + 0.5*E_*(0.15*k_), 0.02, 0.1, BODY::FIXED, gray, 0.5, "base");   // 0.5 kg, in the frame of the base
+scene.add_capsule("lower", 1 + 0.5*E_*(0.2*k_), 0.02, 0.1, BODY::FIXED, gray, 0.3, "upper");
+scene.add_site("tip", 1 + 0.5*E_*(0.1*k_), 0.01, {1, 0, 0, 1}, "lower");
+
+scene.add_joint("shoulder", "upper", JOINT::HINGE, -0.1*k_, j_);  // a point of its axis and its direction, in the frame of "upper"
+scene.add_joint("elbow", "lower", JOINT::HINGE, -0.1*k_, j_);
+for (const std::string joint : {"shoulder", "elbow"})
+{
+    scene.set_joint_limits(joint, -1.5, 1.5);                              // rad
+    scene.set_joint_damping(joint, 0.1);
+    scene.set_joint_armature(joint, 0.01);                                 // the inertia of the motor
+    scene.add_actuator(joint + "_motor", joint, ACTUATOR::POSITION, 100, 5);  // kp, kv
+}
+
+sim.load_model(scene.build());
+sim.set_joint_target_positions({"shoulder", "elbow"}, q);
+```
+
+- **A joint** is between a body and the one that carries it, or the world (e.g., a door). It moves the body with everything on it. The pose
+  that the body was given is that of the joint at 0. `HINGE` turns about the axis, `SLIDE` moves along it, and `BALL` turns in any direction
+  about the point.
+- **To join objects that are already in the scene**, also `FREE` ones, `attach_body("link", x, "base")` puts an object, or a whole robot, on
+  another body, at the pose `x` in the frame of that body. It keeps its joints, sensors, actuators and welds.
+- **Actuators:** `MOTOR` takes torques (`set_joint_target_forces()`, `set_joint_motor_commands()`), `POSITION` takes positions
+  (`set_joint_target_positions()`) and `VELOCITY`, velocities (`set_joint_target_velocities()`). A joint without an actuator swings freely.
+- **Collisions:** a link does not collide with the one that carries it, since their shapes usually overlap at the joint. It does with the others.
+- `set_joint_axis()` and `set_joint_friction()` change the rest of a joint. `remove("elbow")` removes a joint, with its actuators and sensors:
+  its body is then fixed. If a tendon uses a joint, it cannot be removed nor renamed.
+- All of it works in a loaded scene too, in `edit_scene()`: the joints keep their positions and velocities.
+
 ## Changing objects
 
 What is in the scene can be renamed, copied and changed, also in a loaded scene with `edit_scene()`:
@@ -265,6 +305,7 @@ scene.set_body("crate", BODY::KINEMATIC);                   // in edit_scene(), 
   not one of them.
 - If two elements of different types have the same name, the last argument chooses one:
   `scene.remove("target", SceneBuilder::ELEMENT::SITE)`.
+- `rename()` and `remove()` are also for the [joints and the actuators](#making-a-robot). `duplicate()` copies them with their body.
 - To move or change a site, a camera or a light of a loaded scene, `sim.set_site_properties()`, `sim.set_camera_properties()` and
   `sim.set_light_properties()` are faster: they do not recompile it.
 

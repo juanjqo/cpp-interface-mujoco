@@ -200,6 +200,9 @@ set(TESTS
     kinematic_body_while_running
     scene_builder_collisions
     scene_builder_objects_on_bodies
+    scene_builder_joints
+    edit_scene_joints
+    edit_scene_joints_of_a_file
     scene_builder_object_on_a_body_with_a_class
     scene_builder_friction
     scene_builder_materials

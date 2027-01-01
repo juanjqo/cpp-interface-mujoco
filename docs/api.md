@@ -140,7 +140,7 @@ The documentation of each class and method, with all its details, is at
 | `show_assistant_message(text, type)` / `show_assistant_message(text, type, cappy)` | Make [Cappy](gui.md#cappy-the-assistant), the assistant of the GUI, say something / with the capybara that you choose. It is also in the Messages panel |
 | `show_assistant_tip()` / `close_assistant_tip()` / `get_assistant_tip()` | Ask Cappy for a tip / close it / what it says now |
 | `log_message(text, type)` / `get_messages()` / `clear_messages()` | Write a message in the Messages panel of the GUI / those of the program, the window and MuJoCo (see [Messages](gui.md#messages)) / forget them |
-| `select(name, type)` / `get_selected_body()` | Select a body, a site, a camera or a light in the GUI (empty name: nothing) / the selected body |
+| `select(name, type)` / `get_selected_body()` | Select a body, a site, a camera, a light or a joint in the GUI (empty name: nothing) / the selected body |
 | `plot(name, value)` | Plot a number or a vector of the program in the [Plots](gui.md#plots) panel of the GUI |
 | `plot_joint(name, signal)` / `plot_sensor(name)` | Plot the position, the velocity or the force of a joint / a sensor, at every step |
 | `remove_plot(name)` / `remove_plots()` / `set_plot_time(seconds)` / `set_plots_frozen(flag)` / `save_plots(file)` | Remove plots / the time that they show / freeze them / save them in a `.csv` file |
@@ -162,6 +162,11 @@ The documentation of each class and method, with all its details, is at
 | `add_mesh(name, x, file, body, rgba, mass, scale, parent, origin)` | An object from an STL, OBJ or MSH file, stored in the scene (it collides as its convex hull). `origin` is the point of the file placed at `x` |
 | `add_plane(name, x, half_sizes, body, rgba)` | A plane, `FIXED` or `KINEMATIC`, with its normal along the z axis of `x` (its contacts are infinite) |
 | `add_terrain(name, x, heights, resolution, rgba)` | An uneven terrain, from a matrix with its heights on a grid centered at `x` |
+| `attach_body(name, x, parent)` | Move an object or a robot, with everything on it, to another body. See [Making a robot](scene_builder.md#making-a-robot) |
+| `add_joint(name, body, type, position, axis)` | A joint (`HINGE`, `SLIDE` or `BALL`) between a body and the one that carries it |
+| `set_joint_axis(name, position, axis)` / `set_joint_limits(name, min, max)` | Where its axis is, in the frame of its body / between which positions it moves (rad or m) |
+| `set_joint_damping/friction/armature(name, value)` | Its damping / its dry friction / the inertia of its motor |
+| `add_actuator(name, joint, type, gain, damping)` | What moves a joint: a `MOTOR`, or an actuator of `POSITION` or `VELOCITY` |
 | `add_weld(name, body, other_body)` | A weld between two bodies, disabled at first (see `set_weld_enabled()`) |
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
 | `set_color(name, rgba, geometry)` | The color of an object, a body of a robot or a geometry (e.g., the floor). `geometry` is the number of only one of the geometries of the body |
@@ -183,8 +188,8 @@ The documentation of each class and method, with all its details, is at
 | `add_robot(robot, prefix, x, parent)` | A robot (e.g., of the robots library), placed at `x` in the world, or mounted at `x` on the body `parent`; returns its description in the scene |
 | `add_robot_from_file(file, prefix, x, parent, root_body)` | A robot from an MJCF file, with its meshes and textures. `root_body` chooses it if the file has more bodies attached to its world |
 | `add_model_from_file(file, prefix, x)` | All the bodies of an MJCF file, e.g., a robot or a table with objects, with its world frame at `x`; returns the names of those attached to the world |
-| `remove(name, type)` | Remove an object, site, sensor (by its site), camera, light, weld, the floor, or a robot (by its prefixed root body) |
-| `rename(name, new_name, type)` | Rename a body, a site, a camera or a light, wherever the scene uses it |
+| `remove(name, type)` | Remove an object, site, sensor (by its site), camera, light, weld, the floor, a robot (by its prefixed root body), a joint or an actuator |
+| `rename(name, new_name, type)` | Rename a body, a site, a camera, a light, a joint or an actuator, wherever the scene uses it |
 | `duplicate(name, x, type)` | Add a copy of an object, a robot, a site, a camera or a light at `x`; returns its name |
 | `scale(name, factors)` / `scale(name, factor)` | Make an object, also with meshes, or a site larger or smaller, with the same density: not a robot, a floor or an environment |
 | `set_shape(name, shape, size)` / `set_mass(name, mass)` / `set_body(name, body)` | Change an object: its shape and size / its mass, also with several geometries / whether it is `FIXED`, `KINEMATIC` or `FREE` |

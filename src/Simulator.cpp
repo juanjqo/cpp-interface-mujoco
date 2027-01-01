@@ -1831,6 +1831,61 @@ public:
     }
 
     /**
+     * @brief _state_with_new_names gives the values of _named_state() the names that an edit gave to their elements, and leaves out
+     *        those of the elements that it removed (another one can have their name).
+     */
+    static NamedState _state_with_new_names(const NamedState& state, const SceneBuilder::Impl& scene)
+    {
+        // The element that has the values: "joint elbow position", or "joint of (body link) 0 position" if it has no name
+        auto names_of_type = [&scene](const mjtObj& type) -> const std::map<std::string, std::string>* {
+            if (type == mjOBJ_BODY)
+                return &scene.renamed_bodies_;
+            const auto it = scene.renamed_elements_.find(type);
+            return it == scene.renamed_elements_.end() ? nullptr : &it->second;
+        };
+        NamedState result;
+        for (const auto& [key, values] : state)
+        {
+            std::string new_key = key;
+            bool removed = false;
+            for (const mjtObj& type : {mjOBJ_BODY, mjOBJ_JOINT, mjOBJ_ACTUATOR, mjOBJ_EQUALITY})
+            {
+                const std::string start = std::string(mju_type2Str(type)) + " ";
+                const std::size_t open = key.find(" of (" + start);
+                std::size_t begin = 0, end = std::string::npos;
+                if (open != std::string::npos && key.rfind(")") != std::string::npos)
+                {
+                    begin = open + 5 + start.size();
+                    end = key.rfind(")");
+                }
+                else if (key.rfind(start, 0) == 0 && key.rfind(start + "of (", 0) != 0)
+                {
+                    begin = start.size();
+                    for (const char* value : {" position", " orientation", " velocity", " force", " warm start", " control",
+                                              " activation", " active"})
+                        if (const std::string text = value; key.size() > begin + text.size()
+                                                            && key.compare(key.size() - text.size(), text.size(), text) == 0)
+                            end = key.size() - text.size();
+                }
+                if (end == std::string::npos || end < begin)
+                    continue;
+                const std::string name = key.substr(begin, end - begin);
+                std::string new_name = name;
+                if (const auto* renamed = names_of_type(type))
+                    for (const auto& [to, from] : *renamed)
+                        if (from == name)
+                            new_name = to;
+                removed = new_name == name && scene.was_removed(type, name);
+                new_key = key.substr(0, begin) + new_name + key.substr(end);
+                break;
+            }
+            if (!removed)
+                result[new_key] = values;
+        }
+        return result;
+    }
+
+    /**
      * @brief recompile applies the edits of the specification to the model, keeping the state
      *        (mj_recompile()). Elements that did not exist before start at their "home"
      *        configuration, and the site poses set with set_site_pose() and the commands are kept.
@@ -1934,6 +1989,10 @@ public:
             d_ = std::exchange(previous.data, nullptr);
             throw std::runtime_error(std::string("Failed to apply the changes to the scene: ") + mjs_getError(spec_));
         };
+        // A body moved with attach_body() is a new one for MuJoCo
+        std::map<std::string, std::vector<mjtNum>> attached_state;
+        if (!restored && !scene.attached_bodies_.empty())
+            attached_state = _state_with_new_names(_named_state(m_, d_), scene);
         if (restored)
         {
             mjData* data = mj_makeData(restored);
@@ -1956,6 +2015,7 @@ public:
             apply();
             scene.fix_keyframes(spec_, m_);
             apply();
+            _set_named_state(m_, d_, attached_state);
         }
         _apply_visual_settings();
         // The body ids can change: stop dragging any body
@@ -2000,7 +2060,14 @@ public:
             {
                 if (!command_pending_[i] && !motor_command_active_[i])
                     continue;
-                const std::string& joint = old_actuator_joints[i];
+                std::string joint = old_actuator_joints[i];
+                if (const auto renamed = scene.renamed_elements_.find(mjOBJ_JOINT); renamed != scene.renamed_elements_.end())
+                    for (const auto& [new_name, old_name] : renamed->second)
+                        if (old_name == joint)
+                        {
+                            joint = new_name;
+                            break;
+                        }
                 const auto it = new_actuators.find(joint);
                 if (it == new_actuators.end() || scene.was_removed(mjOBJ_JOINT, joint))
                     continue;
@@ -2143,7 +2210,9 @@ public:
         // New elements start at their home configuration (new objects are already at their pose)
         const int home = mj_name2id(m_, mjOBJ_KEY, SceneBuilder::Impl::home_keyframe_name_);
         auto is_new_name = [&scene](const mjtObj& type, const std::set<std::string>& old_names, const char* name) {
-            const bool renamed = type == mjOBJ_BODY && scene.renamed_bodies_.count(name);
+            const auto elements = scene.renamed_elements_.find(type);
+            const bool renamed = type == mjOBJ_BODY ? scene.renamed_bodies_.count(name) > 0
+                                                    : elements != scene.renamed_elements_.end() && elements->second.count(name) > 0;
             return (!old_names.count(name) && !renamed) || scene.was_removed(type, name);
         };
         if (home >= 0 && !restored)
@@ -5130,6 +5199,8 @@ public:
             set(key->qvel, m_->key_qvel, data->qvel, m_->nv);
             set(key->mpos, m_->key_mpos, data->mocap_pos, 3 * m_->nmocap);
             set(key->mquat, m_->key_mquat, data->mocap_quat, 4 * m_->nmocap);
+            set(key->ctrl, m_->key_ctrl, data->ctrl, m_->nu);
+            set(key->act, m_->key_act, data->act, m_->na);
         }
     }
 
@@ -5248,12 +5319,7 @@ public:
             if (scene.impl_->new_body_types_)
             {
                 keyframes = _named_keyframes();
-                for (mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY); e; e = mjs_nextElement(spec_, e))
-                {
-                    const mjsKey* key = mjs_asKey(e);
-                    for (mjDoubleVec* part : {key->qpos, key->qvel, key->mpos, key->mquat})
-                        mjs_setDouble(part, nullptr, 0);
-                }
+                scene.impl_->add_empty_keyframes(scene.impl_->take_keyframes());
             }
 
             // The files of the robots added by the edit (meshes, textures). A model loaded from a file
@@ -15858,7 +15924,7 @@ void Simulator::reset_panels()
 }
 
 /**
- * @brief Select a body, a site, a camera or a light in the GUI, as a click on it: the Properties panel shows it
+ * @brief Select a body, a site, a camera, a light or a joint in the GUI, as a click on it: the Properties panel shows it
  * @param name Its name. If it is empty, nothing is selected.
  * @param type Its type, only needed if something else has the same name.
  * @throws std::invalid_argument If there is nothing with that name
@@ -15869,7 +15935,7 @@ void Simulator::select(const std::string& name, const SceneBuilder::ELEMENT& typ
     _check_model();
     using ELEMENT = SceneBuilder::ELEMENT;
     mjtObj found = mjOBJ_UNKNOWN;
-    for (const ELEMENT& t : {ELEMENT::BODY, ELEMENT::SITE, ELEMENT::CAMERA, ELEMENT::LIGHT})
+    for (const ELEMENT& t : {ELEMENT::BODY, ELEMENT::SITE, ELEMENT::CAMERA, ELEMENT::LIGHT, ELEMENT::JOINT})
         if ((type == ELEMENT::ANY || type == t) && found == mjOBJ_UNKNOWN && !name.empty()
             && mj_name2id(impl_->m_, SceneBuilder::Impl::to_mujoco(t), name.c_str()) >= 0)
             found = SceneBuilder::Impl::to_mujoco(t);

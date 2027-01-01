@@ -5987,6 +5987,335 @@ static void scene_builder_objects_on_bodies()
     CHECK_NEAR(pose_error(mi.get_body_pose("left"), 1 + 0.5*E_*(3.0*i_)), 0.0);
 }
 
+// An arm with two links made of capsules, on a box of the world: shoulder and elbow turn about y, at the lower ends of the links
+static void add_arm_of_objects(SceneBuilder& scene)
+{
+    using JOINT = SceneBuilder::JOINT;
+    using ACTUATOR = SceneBuilder::ACTUATOR;
+    const Vector4d gray(0.7, 0.7, 0.7, 1);
+    scene.add_box("base", 1 + 0.5*E_*(0.05*k_), {0.05, 0.05, 0.05});
+    scene.add_capsule("upper", 1 + 0.5*E_*(1.0*i_ + 0.5*k_), 0.02, 0.1, BODY::FREE, gray, 0.5);
+    scene.add_capsule("lower", 1 + 0.5*E_*(2.0*i_ + 0.5*k_), 0.02, 0.1, BODY::FREE, gray, 0.3);
+    scene.add_site("tip", 1 + 0.5*E_*(0.1*k_), 0.01, Vector4d(1, 0, 0, 1), "lower");
+    scene.attach_body("lower", 1 + 0.5*E_*(0.2*k_), "upper");
+    scene.attach_body("upper", 1 + 0.5*E_*(0.15*k_), "base");  // with the other one
+    scene.add_joint("shoulder", "upper", JOINT::HINGE, -0.1*k_, 2*j_);
+    scene.add_joint("elbow", "lower", JOINT::HINGE, -0.1*k_, j_);
+    for (const std::string joint : {"shoulder", "elbow"})
+    {
+        scene.set_joint_limits(joint, -1.5, 1.5);
+        scene.set_joint_damping(joint, 0.1);
+        scene.set_joint_armature(joint, 0.01);
+        scene.add_actuator(joint + "_motor", joint, ACTUATOR::POSITION, 100, 5);
+    }
+}
+
+static DQ tip_of_the_arm_of_objects(const double& q1, const double& q2)
+{
+    const DQ r1 = cos(q1/2) + j_*sin(q1/2), r2 = cos((q1 + q2)/2) + j_*sin((q1 + q2)/2);
+    const DQ p = 0.1*k_ + r1*(0.2*k_)*conj(r1) + r2*(0.2*k_)*conj(r2);
+    return r2 + 0.5*E_*p*r2;
+}
+
+static void scene_builder_joints()
+{
+    using JOINT = SceneBuilder::JOINT;
+    using ACTUATOR = SceneBuilder::ACTUATOR;
+    using ELEMENT = SceneBuilder::ELEMENT;
+    const std::vector<std::string> joints = {"shoulder", "elbow"};
+    SceneBuilder builder;
+    builder.add_floor();
+    add_arm_of_objects(builder);
+
+    // Invalid calls, which change nothing
+    const double inf = std::numeric_limits<double>::infinity();
+    builder.add_box("free", 1 + 0.5*E_*(-1.0*i_ + 0.1*k_), {0.05, 0.05, 0.05}, BODY::FREE);
+    builder.add_box("handle", 1 + 0.5*E_*(-2.0*i_ + 0.1*k_), {0.05, 0.05, 0.05}, BODY::KINEMATIC);
+    CHECK_THROWS(std::invalid_argument, builder.attach_body("unknown", DQ(1), "base"));
+    CHECK_THROWS(std::invalid_argument, builder.attach_body("world", DQ(1), "base"));
+    CHECK_THROWS(std::invalid_argument, builder.attach_body("free", DQ(1), "unknown"));
+    CHECK_THROWS(std::invalid_argument, builder.attach_body("free", 2*DQ(1), "base"));
+    CHECK_THROWS(std::invalid_argument, builder.attach_body("free", DQ(1)));         // already in the world
+    CHECK_THROWS(std::invalid_argument, builder.attach_body("base", DQ(1), "lower"));  // it is on the base
+    CHECK_THROWS(std::invalid_argument, builder.attach_body("upper", DQ(1), "upper"));
+    CHECK_THROWS(std::invalid_argument, builder.add_joint("j", "free", JOINT::HINGE));
+    CHECK_THROWS(std::invalid_argument, builder.add_joint("j", "handle", JOINT::HINGE));
+    CHECK_THROWS(std::invalid_argument, builder.add_joint("j", "world", JOINT::HINGE));
+    CHECK_THROWS(std::invalid_argument, builder.add_joint("j", "unknown", JOINT::HINGE));
+    CHECK_THROWS(std::invalid_argument, builder.add_joint("elbow", "base", JOINT::HINGE));
+    CHECK_THROWS(std::invalid_argument, builder.add_joint("j", "base", JOINT::HINGE, DQ(1)));
+    CHECK_THROWS(std::invalid_argument, builder.add_joint("j", "base", JOINT::HINGE, DQ(0), DQ(0)));
+    CHECK_THROWS(std::invalid_argument, builder.set_joint_axis("elbow", DQ(0), DQ(1)));
+    CHECK_THROWS(std::invalid_argument, builder.set_joint_axis("unknown", DQ(0), k_));
+    CHECK_THROWS(std::invalid_argument, builder.set_joint_limits("unknown", -1, 1));
+    CHECK_THROWS(std::invalid_argument, builder.set_joint_limits("elbow", 1, -1));
+    CHECK_THROWS(std::invalid_argument, builder.set_joint_limits("elbow", 0, inf));
+    CHECK_THROWS(std::invalid_argument, builder.set_joint_damping("elbow", -1));
+    CHECK_THROWS(std::invalid_argument, builder.set_joint_friction("elbow", -1));
+    CHECK_THROWS(std::invalid_argument, builder.set_joint_armature("elbow", -1));
+    CHECK_THROWS(std::invalid_argument, builder.add_actuator("m", "unknown", ACTUATOR::MOTOR));
+    CHECK_THROWS(std::invalid_argument, builder.add_actuator("m", "elbow", ACTUATOR::POSITION, 0));
+    CHECK_THROWS(std::invalid_argument, builder.add_actuator("m", "elbow", ACTUATOR::POSITION, 1, -1));
+    CHECK_THROWS(std::invalid_argument, builder.add_actuator("m", "elbow", ACTUATOR::VELOCITY, 1, 1));
+    CHECK_THROWS(std::invalid_argument, builder.add_actuator("elbow_motor", "elbow", ACTUATOR::MOTOR));
+    CHECK_THROWS(std::invalid_argument, builder.duplicate("elbow", DQ(1)));
+    CHECK_THROWS(std::invalid_argument, builder.set_material("elbow", 1, 0, ELEMENT::JOINT));
+
+    Simulator mi(HEADLESS);
+    mi.load_model(builder.build());
+    CHECK(mi.get_joint_names(true) == joints);
+    CHECK((mi.get_floating_base_names() == std::vector<std::string>{"free"}));
+    for (const double& q : {0.0, 0.4, -1.2})
+    {
+        mi.set_joint_positions(joints, vec({q, 0.5*q + 0.1}));
+        CHECK(pose_error(mi.get_site_pose("tip"), tip_of_the_arm_of_objects(q, 0.5*q + 0.1)) < 1e-6);
+    }
+    CHECK(mi.get_joint_actuator("elbow") == Simulator::JOINT_ACTUATOR::POSITION);
+
+    // The actuators move it, and the links do not collide at the joints, also with the base, which MuJoCo does not skip
+    mi.reset_simulation("home");
+    CHECK(mi.get_contacts("upper").empty() && mi.get_contacts("lower").empty());
+    mi.set_joint_target_positions(joints, vec({0.5, 0.6}));
+    for (int i = 0; i < 1500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK((mi.get_joint_positions(joints) - vec({0.5, 0.6})).norm() < 0.05);
+    // The limit holds it. Without it, it would arrive to 2 rad
+    mi.set_joint_target_positions({"elbow"}, vec({2}));
+    for (int i = 0; i < 1500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_joint_positions({"elbow"})(0) - 1.5) < 0.1);
+
+    // A slide, a ball and a door of the world, with the other actuators
+    SceneBuilder other;
+    other.set_gravity(DQ(0));
+    other.add_box("rail", DQ(1), {0.5, 0.05, 0.05});
+    other.add_box("cart", 1 + 0.5*E_*(0.1*k_), {0.05, 0.05, 0.05}, BODY::FIXED, {1, 0, 0, 1}, 2.0, "rail");
+    other.add_joint("slide", "cart", JOINT::SLIDE, DQ(0), i_);
+    other.add_actuator("cart_motor", "slide", ACTUATOR::MOTOR, 3);
+    other.add_sphere("pendulum", 1 + 0.5*E_*(0.3*k_), 0.05, BODY::FIXED, {1, 0, 0, 1}, 1.0, "cart");
+    other.add_joint("ball", "pendulum", JOINT::BALL, -0.2*k_);
+    other.set_joint_limits("ball", 0, 0.5);
+    CHECK_THROWS(std::invalid_argument, other.set_joint_limits("ball", -1, 1));
+    CHECK_THROWS(std::invalid_argument, other.add_actuator("m", "ball", ACTUATOR::MOTOR));
+    other.add_box("door", 1 + 0.5*E_*(3.0*j_), {0.4, 0.02, 1});
+    other.add_joint("door_hinge", "door", JOINT::HINGE, -0.4*i_);
+    other.add_actuator("door_motor", "door_hinge", ACTUATOR::VELOCITY, 500);
+    mi.load_model(other.build());
+    CHECK((mi.get_joint_names() == std::vector<std::string>{"slide", "ball", "door_hinge"}));
+    CHECK(mi.get_joint_actuator("slide") == Simulator::JOINT_ACTUATOR::FORCE);
+    CHECK(mi.get_joint_actuator("door_hinge") == Simulator::JOINT_ACTUATOR::VELOCITY);
+    mi.set_joint_target_forces({"slide"}, vec({0.5}));
+    mi.set_joint_target_velocities({"door_hinge"}, vec({0.3}));
+    mi.trigger_next_simulation_step();
+    CHECK_NEAR(mi.get_joint_forces({"slide"})(0), 1.5);
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(mi.get_joint_positions({"slide"})(0) > 0.1);
+    CHECK_NEAR(mi.get_joint_velocities({"door_hinge"})(0), 0.3);
+}
+
+static void edit_scene_joints()
+{
+    using JOINT = SceneBuilder::JOINT;
+    using ACTUATOR = SceneBuilder::ACTUATOR;
+    using ELEMENT = SceneBuilder::ELEMENT;
+    const std::vector<std::string> joints = {"shoulder", "elbow"};
+    SceneBuilder builder;
+    builder.add_floor();
+    builder.add_box("crate", 1 + 0.5*E_*(-1.0*i_ + 0.05*k_), {0.05, 0.05, 0.05}, BODY::FREE);
+    Simulator mi(HEADLESS);
+    mi.load_model(builder.build());
+    for (int i = 0; i < 10; i++)
+        mi.trigger_next_simulation_step();
+    const DQ x_crate = mi.get_base_pose("crate");
+    mi.edit_scene([](SceneBuilder& scene) { add_arm_of_objects(scene); });
+    CHECK(mi.get_joint_names(true) == joints);
+    CHECK_NEAR(pose_error(mi.get_site_pose("tip"), tip_of_the_arm_of_objects(0, 0)), 0.0);
+    CHECK_NEAR(pose_error(mi.get_base_pose("crate"), x_crate), 0.0);
+
+    // The arm keeps its state when it is moved to another body, and the command of its motors
+    const VectorXd q = vec({0.3, -0.4});
+    mi.set_joint_positions(joints, q);
+    mi.set_joint_target_positions(joints, q);
+    for (int i = 0; i < 20; i++)
+        mi.trigger_next_simulation_step();
+    const VectorXd q_now = mi.get_joint_positions(joints), w_now = mi.get_joint_velocities(joints);
+    const DQ x_cart = 1 + 0.5*E_*(3.0*j_ + 0.1*k_), x_upper = 1 + 0.5*E_*(0.15*k_);
+    mi.edit_scene([&](SceneBuilder& scene) {
+        scene.add_box("cart", x_cart, {0.1, 0.1, 0.05});
+        scene.attach_body("upper", x_upper, "cart");
+    });
+    CHECK_NEAR((mi.get_joint_positions(joints) - q_now).norm(), 0.0);
+    CHECK_NEAR((mi.get_joint_velocities(joints) - w_now).norm(), 0.0);
+    // tip_of_the_arm_of_objects() has the base at 5 cm above the floor
+    CHECK_NEAR(pose_error(mi.get_site_pose("tip"), x_cart*(1 - 0.5*E_*(0.05*k_))*tip_of_the_arm_of_objects(q_now(0), q_now(1))), 0.0);
+    for (int i = 0; i < 1000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK((mi.get_joint_positions(joints) - q).norm() < 0.05);
+    CHECK(mi.get_contacts("upper").empty());  // nor with the new body that carries it
+
+    // Also if the joint has another name in the same edit
+    mi.edit_scene([&](SceneBuilder& scene) {
+        scene.rename("elbow", "knee");
+        scene.rename("elbow_motor", "knee_motor", ELEMENT::ACTUATOR);
+        scene.attach_body("upper", x_upper, "base");
+    });
+    const std::vector<std::string> renamed = {"shoulder", "knee"};
+    CHECK(mi.get_joint_names(true) == renamed);
+    CHECK((mi.get_joint_positions(renamed) - q).norm() < 0.05);
+    for (int i = 0; i < 500; i++)
+        mi.trigger_next_simulation_step();
+    CHECK((mi.get_joint_positions(renamed) - q).norm() < 0.05);
+    mi.edit_scene([](SceneBuilder& scene) { scene.rename("knee", "elbow", ELEMENT::JOINT); });
+    CHECK((mi.get_joint_positions(joints) - q).norm() < 0.05);
+
+    // Its properties
+    mi.edit_scene([](SceneBuilder& scene) {
+        scene.set_joint_axis("elbow", -0.1*k_, i_);
+        scene.set_joint_limits("elbow", -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity());
+        scene.set_joint_friction("elbow", 0.1);
+    });
+    mi.set_joint_positions(joints, vec({0, M_PI/2}));
+    CHECK(error_of(mi.get_site_pose("tip").translation() - (0.3*k_ - 0.2*j_)) < 1e-6);
+
+    // Without its joint, the link is fixed, and its actuator is gone
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("elbow"); });
+    CHECK((mi.get_joint_names(true) == std::vector<std::string>{"shoulder"}));
+    mi.set_joint_positions({"shoulder"}, vec({0}));
+    CHECK_NEAR(pose_error(mi.get_site_pose("tip"), tip_of_the_arm_of_objects(0, 0)), 0.0);
+    mi.edit_scene([](SceneBuilder& scene) {
+        scene.add_joint("elbow", "lower", JOINT::HINGE, -0.1*k_, j_);
+        scene.add_actuator("elbow_motor", "elbow", ACTUATOR::POSITION, 100, 5);
+    });
+    CHECK_NEAR(mi.get_joint_positions({"elbow"})(0), 0.0);
+    mi.edit_scene([](SceneBuilder& scene) { scene.remove("elbow_motor"); });
+    CHECK(mi.get_joint_actuator("elbow") == Simulator::JOINT_ACTUATOR::NONE);
+
+    // An edit that fails changes nothing: a ball and a hinge on the same body
+    CHECK_THROWS(std::runtime_error, mi.edit_scene([](SceneBuilder& scene) {
+        scene.add_joint("ball", "lower", JOINT::BALL);
+        scene.add_joint("ball_2", "lower", JOINT::BALL);
+    }));
+    CHECK(mi.get_joint_names(true) == joints);
+
+    // To the world, where it is fixed, and then free
+    mi.edit_scene([](SceneBuilder& scene) {
+        scene.attach_body("lower", 1 + 0.5*E_*(5.0*i_ + 1.0*k_));
+        scene.remove("elbow");
+        scene.set_body("lower", BODY::FREE);
+    });
+    CHECK_NEAR(pose_error(mi.get_base_pose("lower"), 1 + 0.5*E_*(5.0*i_ + 1.0*k_)), 0.0);
+
+    // While it runs
+    mi.start_simulation();
+    for (int i = 0; i < 5; i++)
+        mi.edit_scene([&](SceneBuilder& scene) { scene.attach_body("upper", x_upper, i % 2 ? "base" : "cart"); });
+    CHECK(mi.get_joint_positions({"shoulder"}).allFinite());
+    mi.stop_simulation();
+
+    // A robot is mounted on another body with its joints, and without its free joint
+    const std::vector<std::string> dog_joints = [&] {
+        std::vector<std::string> names;
+        mi.edit_scene([&](SceneBuilder& scene) {
+            names = scene.add_robot(GenericQuadrupedRobot::description(), "dog_", 1 + 0.5*E_*(-3.0*j_)).joint_names;
+        });
+        return names;
+    }();
+    const VectorXd q_dog = mi.get_joint_positions(dog_joints);
+    CHECK(q_dog.norm() > 0.1);
+    mi.edit_scene([](SceneBuilder& scene) { scene.attach_body("dog_trunk", 1 + 0.5*E_*(0.5*k_), "cart"); });
+    CHECK_NEAR((mi.get_joint_positions(dog_joints) - q_dog).norm(), 0.0);
+    CHECK_THROWS(std::runtime_error, mi.get_base_pose("dog_trunk"));
+    CHECK_NEAR(pose_error(mi.get_body_pose("dog_trunk"), x_cart*(1 + 0.5*E_*(0.5*k_))), 0.0);
+    mi.reset_simulation("home");
+    CHECK_NEAR((mi.get_joint_positions(dog_joints) - q_dog).norm(), 0.0);
+}
+
+static void edit_scene_joints_of_a_file()
+{
+    // In degrees, and with what refers to the bodies and the joints from elsewhere
+    Model model;
+    model.name = "joints.xml";
+    model.xml = R"(<mujoco>
+      <option integrator="implicitfast" gravity="0 0 0"/>
+      <default><default class="red"><geom rgba="1 0 0 1"/></default></default>
+      <worldbody>
+        <body name="base"><geom size="0.05"/><site name="anchor"/></body>
+        <body name="free" pos="1 0 0"><freejoint/><geom size="0.05"/></body>
+        <body name="arm" pos="0 0 1" childclass="red">
+          <joint name="arm_joint" axis="0 1 0" range="-90 90"/><geom size="0.05"/>
+          <camera name="eye" mode="targetbody" target="hand"/>
+          <body name="hand" pos="0 0 0.3"><joint axis="0 1 0"/><geom size="0.03"/><site name="tip"/></body>
+        </body>
+        <body name="lid" pos="0 2 0"><geom type="box" size="0.1 0.1 0.01"/></body>
+      </worldbody>
+      <tendon>
+        <spatial name="rope"><site site="anchor"/><site site="tip"/></spatial>
+        <fixed name="pulley"><joint joint="arm_joint" coef="1"/></fixed>
+      </tendon>
+      <equality><weld name="grasp" body1="hand" body2="free" active="false"/></equality>
+      <actuator><motor name="pull" tendon="pulley"/><motor name="arm_motor" joint="arm_joint"/></actuator>
+      <sensor><jointpos name="encoder" joint="arm_joint"/></sensor>
+      <keyframe><key name="up" time="2" qpos="1 0 0 1 0 0 0 0.5 0.2" ctrl="0.1 0.2"/><key name="other"/></keyframe>
+    </mujoco>)";
+    Simulator mi(HEADLESS);
+    mi.load_model(model);
+    mi.reset_simulation("up");
+    const DQ x_hand = mi.get_body_pose("hand");
+    CHECK_NEAR(mi.get_joint_positions({"arm_joint"})(0), 0.5);
+
+    // It is moved 1 m along y. The joint of the hand has no name, and keeps its position too
+    const DQ x_arm = 1 + 0.5*E_*(1.0*j_ + 1.0*k_), dx = 1 + 0.5*E_*(1.0*j_);
+    mi.edit_scene([&](SceneBuilder& scene) {
+        scene.attach_body("arm", x_arm, "base");
+        scene.add_joint("lid_joint", "lid", SceneBuilder::JOINT::HINGE, -0.1*i_, j_);
+        scene.set_joint_limits("lid_joint", 0, M_PI/2);
+        scene.add_actuator("lid_motor", "lid_joint", SceneBuilder::ACTUATOR::POSITION, 10, 1);
+    });
+    CHECK_NEAR(pose_error(mi.get_body_pose("hand"), dx*x_hand), 0.0);
+    CHECK((mi.get_weld_names() == std::vector<std::string>{"grasp"}));
+
+    // The keyframes too, with the new joint at 0
+    mi.set_joint_positions({"arm_joint", "lid_joint"}, vec({0, 1}));
+    mi.reset_simulation("up");
+    CHECK_NEAR(pose_error(mi.get_body_pose("hand"), dx*x_hand), 0.0);
+    CHECK_NEAR(mi.get_simulation_time(), 2.0);
+    CHECK_NEAR(mi.get_joint_positions({"lid_joint"})(0), 0.0);
+    mi.trigger_next_simulation_step();
+    CHECK_NEAR(mi.get_joint_forces({"arm_joint"})(0), 0.3);  // the controls of the keyframe: of the tendon and of the joint
+
+    // The limit of the new joint is in radians, in a file in degrees
+    mi.set_joint_target_positions({"lid_joint"}, vec({1.0}));
+    for (int i = 0; i < 3000; i++)
+        mi.trigger_next_simulation_step();
+    CHECK(std::abs(mi.get_joint_positions({"lid_joint"})(0) - 1.0) < 0.05);
+
+    // A tendon uses this joint
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& scene) { scene.remove("arm_joint"); }));
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& scene) { scene.rename("arm_joint", "x"); }));
+
+    // And all of it is in the file
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "mujoco_stage_test_joints";
+    std::filesystem::create_directories(folder);
+    const std::string file = (folder / "scene.xml").string();
+    mi.save_model(file);
+    std::ifstream stream(file);
+    const std::string xml((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    stream.close();
+    for (const char* removed : {"mujoco_stage_moved", "mujoco_stage_hidden"})
+        CHECK(xml.find(removed) == std::string::npos);
+    Simulator saved(HEADLESS);
+    saved.load_model(file);
+    std::filesystem::remove_all(folder);
+    CHECK((saved.get_joint_names() == mi.get_joint_names()));
+    saved.reset_simulation("up");
+    CHECK_NEAR(pose_error(saved.get_body_pose("hand"), dx*x_hand), 0.0);
+    saved.set_joint_target_positions({"lid_joint"}, vec({1.0}));
+    for (int i = 0; i < 3000; i++)
+        saved.trigger_next_simulation_step();
+    CHECK(std::abs(saved.get_joint_positions({"lid_joint"})(0) - 1.0) < 0.05);
+}
+
 static void scene_builder_object_on_a_body_with_a_class()
 {
     // An object on a body whose default class disables the collisions and has a type and a friction: the
@@ -16732,6 +17061,9 @@ int main(int argc, char** argv)
         {"kinematic_body_while_running", kinematic_body_while_running},
         {"scene_builder_collisions", scene_builder_collisions},
         {"scene_builder_objects_on_bodies", scene_builder_objects_on_bodies},
+        {"scene_builder_joints", scene_builder_joints},
+        {"edit_scene_joints", edit_scene_joints},
+        {"edit_scene_joints_of_a_file", edit_scene_joints_of_a_file},
         {"scene_builder_object_on_a_body_with_a_class", scene_builder_object_on_a_body_with_a_class},
         {"scene_builder_friction", scene_builder_friction},
         {"scene_builder_planes", scene_builder_planes},

@@ -947,8 +947,9 @@ void SceneBuilder::Impl::rename_body(const std::string& name, const std::string&
         copied.key() = new_name;
         copied_bodies_.insert(std::move(copied));
     }
-    if (retyped_bodies_.erase(name))
-        retyped_bodies_.insert(new_name);
+    for (std::set<std::string>* names : {&retyped_bodies_, &attached_bodies_})
+        if (names->erase(name))
+            names->insert(new_name);
 }
 
 void SceneBuilder::Impl::rename(const mjtObj& type, const std::string& name, const std::string& new_name)
@@ -959,6 +960,10 @@ void SceneBuilder::Impl::rename(const mjtObj& type, const std::string& name, con
         rename_site(name, new_name);
     else if (type == mjOBJ_CAMERA)
         rename_camera(name, new_name);
+    else if (type == mjOBJ_JOINT)
+        rename_joint(name, new_name);
+    else if (type == mjOBJ_ACTUATOR)
+        rename_actuator(name, new_name);
     else
         rename_light(name, new_name);
 }
@@ -971,6 +976,8 @@ mjtObj SceneBuilder::Impl::to_mujoco(const ELEMENT& type)
     case ELEMENT::SITE:   return mjOBJ_SITE;
     case ELEMENT::CAMERA: return mjOBJ_CAMERA;
     case ELEMENT::LIGHT:  return mjOBJ_LIGHT;
+    case ELEMENT::JOINT:  return mjOBJ_JOINT;
+    case ELEMENT::ACTUATOR: return mjOBJ_ACTUATOR;
     case ELEMENT::ANY:    break;
     }
     return mjOBJ_UNKNOWN;
@@ -993,7 +1000,7 @@ mjtObj SceneBuilder::Impl::find_type(const std::string& name, const ELEMENT& typ
                                      const std::string& function_name) const
 {
     if (!name.empty() && name != "world")
-        for (const mjtObj& found : {mjOBJ_BODY, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT})
+        for (const mjtObj& found : {mjOBJ_BODY, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_JOINT, mjOBJ_ACTUATOR})
             if ((type == ELEMENT::ANY || to_mujoco(type) == found) && mjs_findElement(spec_, found, name.c_str()))
                 return found;
     throw std::invalid_argument(function_name + ". There is no \"" + name + "\" in the scene.");
@@ -1005,6 +1012,8 @@ std::string SceneBuilder::Impl::duplicate(const mjtObj& type, const std::string&
     mjsElement* element = name == "world" ? nullptr : mjs_findElement(spec_, type, name.c_str());
     if (!element)
         throw std::invalid_argument(function_name + ". There is no \"" + name + "\" in the scene.");
+    if (type == mjOBJ_JOINT || type == mjOBJ_ACTUATOR)
+        throw std::invalid_argument(function_name + ". \"" + name + "\" is a joint or an actuator, which are copied with their body.");
     if (!is_unit(pose))
         throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
 
@@ -1239,6 +1248,8 @@ std::vector<SceneBuilder::Impl::Look> SceneBuilder::Impl::looks_of(const std::st
 {
     if (type == ELEMENT::CAMERA || type == ELEMENT::LIGHT)
         throw std::invalid_argument(function_name + ". The cameras and the lights have no material.");
+    if (type == ELEMENT::JOINT || type == ELEMENT::ACTUATOR)
+        throw std::invalid_argument(function_name + ". The joints and the actuators have no material.");
     mjsElement* element = name.empty() || type == ELEMENT::BODY ? nullptr
                                                                 : mjs_findElement(spec_, mjOBJ_SITE, name.c_str());
     const bool other = type == ELEMENT::ANY
@@ -1748,6 +1759,330 @@ void SceneBuilder::Impl::rename_camera(const std::string& name, const std::strin
         throw std::invalid_argument("There is no camera \"" + name + "\" in the scene.");
     mjs_setName(element, new_name.c_str());
     add_renamed_element(mjOBJ_CAMERA, name, new_name);
+}
+
+std::vector<std::pair<std::string, double>> SceneBuilder::Impl::take_keyframes()
+{
+    std::vector<std::pair<std::string, double>> keyframes;
+    while (mjsElement* e = mjs_firstElement(spec_, mjOBJ_KEY))
+    {
+        keyframes.emplace_back(mjs_getString(mjs_getName(e)), mjs_asKey(e)->time);
+        if (mjs_delete(spec_, e) != 0)
+            throw std::runtime_error(std::string("Failed to remove a keyframe: ") + mjs_getError(spec_));
+    }
+    return keyframes;
+}
+
+void SceneBuilder::Impl::add_empty_keyframes(const std::vector<std::pair<std::string, double>>& keyframes)
+{
+    for (const auto& [name, time] : keyframes)
+    {
+        mjsKey* key = mjs_addKey(spec_);
+        if (!name.empty())
+            mjs_setName(key->element, name.c_str());
+        key->time = time;
+    }
+}
+
+void SceneBuilder::Impl::attach_body(const std::string& name, const DQ& pose, const std::string& parent_body)
+{
+    const std::string function_name = "Bad call in SceneBuilder::attach_body";
+    mjsBody* body = name.empty() || name == "world" ? nullptr : mjs_findBody(spec_, name.c_str());
+    if (!body)
+        throw std::invalid_argument(function_name + ". There is no body \"" + name + "\" in the scene.");
+    if (!is_unit(pose))
+        throw std::invalid_argument(function_name + ". The pose must be a unit dual quaternion!");
+    mjsBody* parent = body_or_world(parent_body, function_name);
+    for (mjsBody* b = parent; b != world(); b = mjs_getParent(b->element))
+        if (b == body)
+            throw std::invalid_argument(function_name + ". \"" + parent_body + "\" is on the body \"" + name + "\", so it cannot "
+                                        "carry it.");
+    auto free_joint_of = [](mjsBody* b) -> mjsElement* {
+        mjsElement* joint = mjs_firstChild(b, mjOBJ_JOINT, 0);
+        return joint && mjs_asJoint(joint)->type == mjJNT_FREE ? joint : nullptr;
+    };
+    if (parent == world() && (body->mocap || free_joint_of(body)))
+        throw std::invalid_argument(function_name + ". \"" + name + "\" is already in the world. Its pose is that of "
+                                    "Simulator::set_initial_pose().");
+
+    // MuJoCo cannot move a body: a copy takes its place, and its names, by which what refers to it (sensors, actuators, tendons,
+    // welds, ...) finds it when the original one is deleted
+    const auto keyframes = take_keyframes();
+    const std::vector<mjtObj> users = {mjOBJ_SENSOR, mjOBJ_ACTUATOR, mjOBJ_TENDON, mjOBJ_EQUALITY, mjOBJ_PAIR, mjOBJ_EXCLUDE,
+                                       mjOBJ_TUPLE, mjOBJ_SKIN, mjOBJ_FLEX};
+    std::map<mjtObj, std::set<mjsElement*>> users_before;
+    for (const mjtObj& type : users)
+        users_before[type] = elements_of(spec_, type);
+    const std::string suffix = ":mujoco_stage_moved";
+    mjsFrame* frame = mjs_addFrame(parent, nullptr);  // at the origin
+    mjs_setDeepCopy(spec_, 1);
+    mjsElement* copy = mjs_attach(frame->element, body->element, "", suffix.c_str());
+    mjs_setDeepCopy(spec_, 0);
+    if (!copy)
+    {
+        const std::string message = mjs_getError(spec_);
+        mjs_delete(spec_, frame->element);
+        add_empty_keyframes(keyframes);
+        throw std::runtime_error(function_name + ". Failed to move \"" + name + "\": " + message);
+    }
+    for (const mjtObj& type : users)
+        for (mjsElement* e : elements_of(spec_, type))
+            if (!users_before[type].count(e))
+                mjs_delete(spec_, e);
+
+    auto for_each_element = [](mjsBody* b, const std::function<void(mjsElement*)>& f) {
+        std::vector<mjsElement*> elements = {b->element};
+        for (const mjtObj& type : {mjOBJ_BODY, mjOBJ_GEOM, mjOBJ_JOINT, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT})
+            for (mjsElement* e = mjs_firstChild(b, type, 1); e; e = mjs_nextChild(b, e, 1))
+                elements.push_back(e);
+        for (mjsElement* e : elements)
+            f(e);
+    };
+    int count = 0;
+    for_each_element(body, [&](mjsElement* e) {
+        if (!mjs_getName(e)->empty())
+            mjs_setName(e, ("mujoco_stage_hidden:" + std::to_string(count++)).c_str());
+    });
+    auto without_suffix = [&suffix](const std::string& text) {
+        const bool has_it = text.size() > suffix.size() && text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
+        return has_it ? text.substr(0, text.size() - suffix.size()) : text;
+    };
+    mjsBody* moved = mjs_asBody(copy);
+    for_each_element(moved, [&](mjsElement* e) {
+        if (!mjs_getName(e)->empty())
+            mjs_setName(e, without_suffix(*mjs_getName(e)).c_str());
+        mjString* target = e->elemtype == mjOBJ_CAMERA  ? mjs_asCamera(e)->targetbody
+                           : e->elemtype == mjOBJ_LIGHT ? mjs_asLight(e)->targetbody
+                                                        : nullptr;
+        if (target && !target->empty())
+            mjs_setString(target, without_suffix(*target).c_str());
+    });
+    if (mjs_delete(spec_, body->element) != 0)
+        throw std::runtime_error(function_name + ". Failed to move \"" + name + "\": " + mjs_getError(spec_));
+
+    // Only the bodies of the world can be FREE or KINEMATIC
+    if (mjsElement* joint = free_joint_of(moved))
+    {
+        if (const std::string joint_name = *mjs_getName(joint); !joint_name.empty())
+            remove_users(mjOBJ_JOINT, joint_name, function_name);
+        mjs_delete(spec_, joint);
+    }
+    moved->mocap = 0;
+    home_free_pose_.erase(name);
+    set_pose(moved->pos, moved->quat, pose, function_name);
+    moved->alt.type = mjORIENTATION_QUAT;
+    update_joint_exclude(moved);
+    add_empty_keyframes(keyframes);
+    attached_bodies_.insert(name);
+    retyped_bodies_.erase(name);
+    new_body_types_ = true;
+}
+
+void SceneBuilder::Impl::update_joint_exclude(mjsBody* body)
+{
+    const std::string name = *mjs_getName(body->element);
+    for (mjsElement* e : elements_of(spec_, mjOBJ_EXCLUDE))
+        if (mjs_getName(e)->find(joint_exclude_) != std::string::npos && *mjs_asExclude(e)->bodyname1 == name)
+            mjs_delete(spec_, e);
+    mjsBody* parent = mjs_getParent(body->element);
+    const mjsElement* joint = mjs_firstChild(body, mjOBJ_JOINT, 0);
+    if (!joint || name.empty() || parent == world() || mjs_getName(parent->element)->empty())
+        return;
+    std::string exclude_name = joint_exclude_ + name;
+    for (int k = 2; mjs_findElement(spec_, mjOBJ_EXCLUDE, exclude_name.c_str()); k++)
+        exclude_name = joint_exclude_ + name + "_" + std::to_string(k);
+    mjsExclude* exclude = mjs_addExclude(spec_);
+    mjs_setName(exclude->element, exclude_name.c_str());
+    mjs_setString(exclude->bodyname1, name.c_str());
+    mjs_setString(exclude->bodyname2, mjs_getName(parent->element)->c_str());
+}
+
+mjsJoint* SceneBuilder::Impl::joint_of(const std::string& name, const std::string& function_name) const
+{
+    mjsElement* element = name.empty() ? nullptr : mjs_findElement(spec_, mjOBJ_JOINT, name.c_str());
+    if (!element)
+        throw std::invalid_argument(function_name + ". There is no joint \"" + name + "\" in the scene.");
+    mjsJoint* joint = mjs_asJoint(element);
+    if (joint->type == mjJNT_FREE)
+        throw std::invalid_argument(function_name + ". \"" + name + "\" is the joint of a FREE body: see set_body() and "
+                                    "attach_body().");
+    return joint;
+}
+
+void SceneBuilder::Impl::set_axis(mjsJoint* joint, const DQ& position, const DQ& axis, const std::string& function_name)
+{
+    if (!is_pure_quaternion(position) || !position.q.allFinite())
+        throw std::invalid_argument(function_name + ". The position must be a pure quaternion.");
+    if (!is_pure_quaternion(axis) || !axis.q.allFinite() || !(axis.q.norm() > 1e-9))
+        throw std::invalid_argument(function_name + ". The axis must be a pure quaternion other than 0.");
+    const double norm = axis.q.norm();
+    for (int k = 0; k < 3; k++)
+    {
+        joint->pos[k] = position.q(1 + k);
+        joint->axis[k] = axis.q(1 + k)/norm;
+    }
+}
+
+void SceneBuilder::Impl::add_joint(const std::string& name, const std::string& bodyname, const JOINT& type,
+                                   const DQ& position, const DQ& axis)
+{
+    const std::string function_name = "Bad call in SceneBuilder::add_joint";
+    check_name_is_free(mjOBJ_JOINT, name);
+    mjsBody* body = bodyname.empty() || bodyname == "world" ? nullptr : mjs_findBody(spec_, bodyname.c_str());
+    if (!body)
+        throw std::invalid_argument(function_name + ". There is no body \"" + bodyname + "\" in the scene.");
+    mjsElement* other = mjs_firstChild(body, mjOBJ_JOINT, 0);
+    if (body->mocap || (other && mjs_asJoint(other)->type == mjJNT_FREE))
+        throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" is not FIXED. Put it on another body with "
+                                    "attach_body(), or use set_body().");
+    mjsJoint values;  // checked before the scene changes
+    set_axis(&values, position, axis, function_name);
+
+    // With the default class of the scene, not that of the body: the class of a robot can, e.g., have limits
+    mjsJoint* joint = mjs_addJoint(body, mjs_getSpecDefault(spec_));
+    mjs_setName(joint->element, name.c_str());
+    joint->type = type == JOINT::HINGE ? mjJNT_HINGE : type == JOINT::SLIDE ? mjJNT_SLIDE : mjJNT_BALL;
+    std::copy(values.pos, values.pos + 3, joint->pos);
+    std::copy(values.axis, values.axis + 3, joint->axis);
+    update_joint_exclude(body);
+    new_body_types_ = true;
+}
+
+void SceneBuilder::Impl::add_actuator(const std::string& name, const std::string& joint, const ACTUATOR& type,
+                                      const double& gain, const double& damping)
+{
+    const std::string function_name = "Bad call in SceneBuilder::add_actuator";
+    check_name_is_free(mjOBJ_ACTUATOR, name);
+    if (joint_of(joint, function_name)->type == mjJNT_BALL)
+        throw std::invalid_argument(function_name + ". The joint \"" + joint + "\" must be a HINGE or a SLIDE.");
+    if (!std::isfinite(gain) || !(gain > 0))
+        throw std::invalid_argument(function_name + ". The gain must be positive.");
+    if (!std::isfinite(damping) || damping < 0)
+        throw std::invalid_argument(function_name + ". The damping must not be negative.");
+    if (damping > 0 && type != ACTUATOR::POSITION)
+        throw std::invalid_argument(function_name + ". Only the POSITION actuators have damping. See set_joint_damping().");
+
+    mjsActuator* actuator = mjs_addActuator(spec_, mjs_getSpecDefault(spec_));
+    mjs_setName(actuator->element, name.c_str());
+    actuator->trntype = mjTRN_JOINT;
+    mjs_setString(actuator->target, joint.c_str());
+    const char* error = "";
+    if (type == ACTUATOR::MOTOR)
+    {
+        error = mjs_setToMotor(actuator);
+        actuator->gear[0] = gain;  // <motor> has no gain
+    }
+    else if (type == ACTUATOR::POSITION)
+    {
+        double kv = damping;
+        error = mjs_setToPosition(actuator, gain, &kv, nullptr, nullptr, 0);
+        // At home it holds its joint there
+        if (const auto home = home_qpos_.find(joint); home != home_qpos_.end() && home->second.size() == 1)
+            home_ctrl_[name] = home->second[0];
+    }
+    else
+        error = mjs_setToVelocity(actuator, gain);
+    if (error && *error)
+    {
+        const std::string message = error;
+        mjs_delete(spec_, actuator->element);
+        throw std::runtime_error(function_name + ". " + message);
+    }
+    new_body_types_ = true;
+}
+
+void SceneBuilder::Impl::remove_users(const mjtObj& type, const std::string& name, const std::string& function_name)
+{
+    if (type == mjOBJ_JOINT)
+    {
+        for (mjsElement* e : elements_of(spec_, mjOBJ_TENDON))
+        {
+            const mjsTendon* tendon = mjs_asTendon(e);
+            for (int k = 0; k < mjs_getWrapNum(tendon); k++)
+                if (const mjsWrap* wrap = mjs_getWrap(tendon, k); wrap->type == mjWRAP_JOINT)
+                    if (mjsElement* target = mjs_getWrapTarget(wrap); target && *mjs_getName(target) == name)
+                        throw std::invalid_argument(function_name + ". The joint \"" + name + "\" cannot be removed: the tendon \""
+                                                    + mjs_getString(mjs_getName(e)) + "\" uses it.");
+        }
+        for (mjsElement* e : elements_of(spec_, mjOBJ_EQUALITY))
+            if (const mjsEquality* equality = mjs_asEquality(e);
+                equality->type == mjEQ_JOINT && (*equality->name1 == name || *equality->name2 == name))
+                mjs_delete(spec_, e);
+        for (mjsElement* e : elements_of(spec_, mjOBJ_ACTUATOR))
+            if (const mjsActuator* actuator = mjs_asActuator(e);
+                (actuator->trntype == mjTRN_JOINT || actuator->trntype == mjTRN_JOINTINPARENT) && *actuator->target == name)
+            {
+                if (const std::string actuator_name = *mjs_getName(e); !actuator_name.empty())
+                    remove_users(mjOBJ_ACTUATOR, actuator_name, function_name);
+                mjs_delete(spec_, e);
+            }
+    }
+    for (mjsElement* e : elements_of(spec_, mjOBJ_SENSOR))
+        if (const mjsSensor* sensor = mjs_asSensor(e); sensor->objtype == type && *sensor->objname == name)
+            mjs_delete(spec_, e);
+}
+
+void SceneBuilder::Impl::rename_joint(const std::string& name, const std::string& new_name)
+{
+    if (name == new_name)
+        return;
+    check_name_is_free(mjOBJ_JOINT, new_name);
+    mjsElement* element = mjs_findElement(spec_, mjOBJ_JOINT, name.c_str());
+    if (!element)
+        throw std::invalid_argument("There is no joint \"" + name + "\" in the scene.");
+    // MuJoCo cannot change the joints of a tendon
+    for (mjsElement* e : elements_of(spec_, mjOBJ_TENDON))
+    {
+        const mjsTendon* tendon = mjs_asTendon(e);
+        for (int k = 0; k < mjs_getWrapNum(tendon); k++)
+            if (const mjsWrap* wrap = mjs_getWrap(tendon, k); wrap->type == mjWRAP_JOINT && mjs_getWrapTarget(wrap) == element)
+                throw std::invalid_argument("The joint \"" + name + "\" cannot be renamed: the tendon \""
+                                            + mjs_getString(mjs_getName(e)) + "\" uses it.");
+    }
+    mjs_setName(element, new_name.c_str());
+    auto rename = [&](mjString* text) {
+        if (text && *text == name)
+            mjs_setString(text, new_name.c_str());
+    };
+    for (mjsElement* e : elements_of(spec_, mjOBJ_ACTUATOR))
+        if (mjsActuator* actuator = mjs_asActuator(e);
+            actuator->trntype == mjTRN_JOINT || actuator->trntype == mjTRN_JOINTINPARENT)
+            rename(actuator->target);
+    for (mjsElement* e : elements_of(spec_, mjOBJ_SENSOR))
+        if (mjsSensor* sensor = mjs_asSensor(e); sensor->objtype == mjOBJ_JOINT)
+            rename(sensor->objname);
+    for (mjsElement* e : elements_of(spec_, mjOBJ_EQUALITY))
+        if (mjsEquality* equality = mjs_asEquality(e); equality->type == mjEQ_JOINT)
+        {
+            rename(equality->name1);
+            rename(equality->name2);
+        }
+    if (auto home = home_qpos_.extract(name))
+    {
+        home.key() = new_name;
+        home_qpos_.insert(std::move(home));
+    }
+    add_renamed_element(mjOBJ_JOINT, name, new_name);
+}
+
+void SceneBuilder::Impl::rename_actuator(const std::string& name, const std::string& new_name)
+{
+    if (name == new_name)
+        return;
+    check_name_is_free(mjOBJ_ACTUATOR, new_name);
+    mjsElement* element = mjs_findElement(spec_, mjOBJ_ACTUATOR, name.c_str());
+    if (!element)
+        throw std::invalid_argument("There is no actuator \"" + name + "\" in the scene.");
+    mjs_setName(element, new_name.c_str());
+    for (mjsElement* e : elements_of(spec_, mjOBJ_SENSOR))
+        if (mjsSensor* sensor = mjs_asSensor(e); sensor->objtype == mjOBJ_ACTUATOR && *sensor->objname == name)
+            mjs_setString(sensor->objname, new_name.c_str());
+    if (auto home = home_ctrl_.extract(name))
+    {
+        home.key() = new_name;
+        home_ctrl_.insert(std::move(home));
+    }
+    add_renamed_element(mjOBJ_ACTUATOR, name, new_name);
 }
 
 void SceneBuilder::Impl::add_renamed_element(const mjtObj& type, const std::string& name, const std::string& new_name)
@@ -2443,11 +2778,12 @@ void SceneBuilder::Impl::remove(const std::string& name)
 {
     if (name.empty() || name == "world")
         throw std::invalid_argument("Bad call in SceneBuilder::remove. Invalid name \"" + name + "\".");
-    for (const mjtObj& type : {mjOBJ_BODY, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_GEOM, mjOBJ_EQUALITY})
+    for (const mjtObj& type : {mjOBJ_BODY, mjOBJ_SITE, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_GEOM, mjOBJ_EQUALITY, mjOBJ_JOINT,
+                               mjOBJ_ACTUATOR})
         if (remove(type, name))
             return;
     throw std::invalid_argument("Bad call in SceneBuilder::remove. There is no object, site, "
-                                "light or weld \"" + name + "\" in the scene.");
+                                "light, weld, joint or actuator \"" + name + "\" in the scene.");
 }
 
 bool SceneBuilder::Impl::remove(const mjtObj& type, const std::string& name)
@@ -2473,7 +2809,22 @@ bool SceneBuilder::Impl::remove(const mjtObj& type, const std::string& name)
                 for (mjsElement* e : sensors)
                     mjs_delete(spec_, e);
             }
+            // MuJoCo keeps what uses a joint or an actuator
+            mjsBody* body_of_joint = nullptr;
+            if (type == mjOBJ_JOINT || type == mjOBJ_ACTUATOR)
+            {
+                const std::string function_name = "Bad call in SceneBuilder::remove";
+                if (type == mjOBJ_JOINT)
+                {
+                    joint_of(name, function_name);
+                    body_of_joint = mjs_getParent(element);
+                }
+                remove_users(type, name, function_name);
+                new_body_types_ = true;
+            }
             mjs_delete(spec_, element);
+            if (body_of_joint)
+                update_joint_exclude(body_of_joint);
 
             // The assets that only the removed element used go with it (MuJoCo keeps them, so their
             // names could not be used again). Those that nothing used before are kept.
@@ -3635,11 +3986,12 @@ std::vector<std::string> SceneBuilder::get_asset_names()
 }
 
 /**
- * @brief Remove an object, a site, a sensor, a camera, a light, a weld, the floor, or a robot
+ * @brief Remove an object, a site, a sensor, a camera, a light, a weld, the floor, a robot, a joint or an actuator
  * @param name Its name. For a sensor, the name of its site (e.g., of an IMU added with add_imu()). For
  *        a robot, the name of its root body with the prefix (e.g., "arm_base" or, for a
  *        floating-base robot, its floating base, e.g., "dog_trunk"): its joints, actuators and
- *        sensors are removed with it. The welds of a removed body are removed too.
+ *        sensors are removed with it. The welds of a removed body are removed too. A joint is removed with its actuators and its
+ *        sensors, and its body is then FIXED, where it is when the joint is at 0.
  *
  * The meshes, textures and materials that only it used are removed too, so the same names can be used
  * again (e.g., to add the robot again with the same prefix).
@@ -3659,7 +4011,7 @@ void SceneBuilder::remove(const std::string& name, const ELEMENT& type)
 }
 
 /**
- * @brief Change the name of a body, a site, a camera or a light
+ * @brief Change the name of a body, a site, a camera, a light, a joint or an actuator
  * @param name Its name. That of a robot is the name of its root body, and only that body is renamed.
  * @param new_name The new one.
  * @param type Its type, only needed if something else has the same name.
@@ -3668,7 +4020,7 @@ void SceneBuilder::remove(const std::string& name, const ELEMENT& type)
  * site that are named after it (e.g., of add_imu()) are renamed too. In a loaded scene, it keeps its state, and its trails,
  * harness, etc. The program must use the new name from then on.
  *
- * @throws std::invalid_argument If there is nothing with that name, or the new one is used or empty
+ * @throws std::invalid_argument If there is nothing with that name, or the new one is used or empty, or a tendon uses a site or a joint
  */
 void SceneBuilder::rename(const std::string& name, const std::string& new_name, const ELEMENT& type)
 {
@@ -3839,7 +4191,176 @@ void SceneBuilder::set_body(const std::string& name, const BODY& body)
     edit.pose = DQ(quat[0], quat[1], quat[2], quat[3]).normalize();
     edit.pose = edit.pose + 0.5*DQ_robotics::E_*DQ(0, object->pos[0], object->pos[1], object->pos[2])*edit.pose;
     impl_->edit_object(name, edit);
-    impl_->retyped_bodies_.insert(name);
+    if (!impl_->attached_bodies_.count(name))  // otherwise it has the pose of attach_body()
+        impl_->retyped_bodies_.insert(name);
+}
+
+/**
+ * @brief Move an object or a robot to another body, which carries it from then on, with everything on it: e.g., to make a link of a
+ *        robot of an object, with add_joint()
+ * @param name Name of the body (for a robot, that of its root body).
+ * @param pose Its new pose, in the frame of parent_body (in the world if it is empty).
+ * @param parent_body The new body. It cannot be on the one that moves.
+ *
+ * It keeps its name, and its joints, sensors, actuators, welds, etc. Only the bodies of the world can be FREE or KINEMATIC, so it is
+ * FIXED to parent_body until it has a joint. One that goes to the world is FIXED too (see set_body()).
+ *
+ * @code
+ * scene.add_box("base", x_base, {0.05, 0.05, 0.05});
+ * scene.add_capsule("link", DQ(1), 0.02, 0.1, SceneBuilder::BODY::FREE);
+ * scene.attach_body("link", 1 + 0.5*E_*(0.15*k_), "base");
+ * scene.add_joint("joint", "link", SceneBuilder::JOINT::HINGE, -0.1*k_, j_);
+ * @endcode
+ *
+ * In a loaded scene (Simulator::edit_scene()), its joints keep their positions and velocities.
+ *
+ * @throws std::invalid_argument If there is no such body, parent_body is on it, the pose is not a unit dual quaternion, or it is a
+ *         FREE or KINEMATIC body that would stay in the world
+ */
+void SceneBuilder::attach_body(const std::string& name, const DQ& pose, const std::string& parent_body)
+{
+    impl_->attach_body(name, pose, parent_body);
+}
+
+/**
+ * @brief Add a joint, which lets a body move with respect to the one that carries it
+ * @param name Name of the joint, e.g., for Simulator::get_joint_positions().
+ * @param body The body that it moves, with everything on it. It must be FIXED: on another body (see attach_body()), or in the world,
+ *        e.g., a door or a pendulum. The pose that it has is that of the position 0 of the joint.
+ * @param type See JOINT.
+ * @param position A point of the axis, or the center of a BALL, as a pure quaternion in the frame of body, in meters.
+ * @param axis Its direction, as a pure quaternion in the frame of body. It does not need to have norm 1. A BALL does not use it.
+ *
+ * The body does not collide with the one that carries it, since their shapes usually overlap at the joint. Several joints on the same
+ * body add their motions, in the order in which they were added.
+ *
+ * The mass of the links is that of the objects (see set_mass()). A joint without damping nor actuator swings freely.
+ *
+ * @throws std::invalid_argument If the name is in use, there is no such body, it is FREE or KINEMATIC, or the position or the axis are
+ *         not pure quaternions
+ */
+void SceneBuilder::add_joint(const std::string& name, const std::string& body, const JOINT& type, const DQ& position, const DQ& axis)
+{
+    impl_->add_joint(name, body, type, position, axis);
+}
+
+/**
+ * @brief Change where the axis of a joint is
+ * @param name Name of the joint.
+ * @param position,axis See add_joint(). The body stays where it is when the joint is at 0.
+ * @throws std::invalid_argument If there is no such joint, or they are not pure quaternions
+ */
+void SceneBuilder::set_joint_axis(const std::string& name, const DQ& position, const DQ& axis)
+{
+    const std::string function_name = error_msg_layout_ + "set_joint_axis";
+    Impl::set_axis(impl_->joint_of(name, function_name), position, axis, function_name);
+}
+
+/**
+ * @brief Set between which positions a joint moves
+ * @param name Name of the joint.
+ * @param min,max In radians for a HINGE, and in meters for a SLIDE. From -infinity to infinity, it has no limits, as a new joint. The
+ *        joints start at 0, so it should be between them. For a BALL, min is 0, and max is how much it turns away from its initial
+ *        orientation, in radians.
+ *
+ * @code
+ * scene.set_joint_limits("elbow", -1.5, 1.5);
+ * scene.set_joint_limits("wheel", -INFINITY, INFINITY);
+ * @endcode
+ * @throws std::invalid_argument If there is no such joint, or min is not less than max
+ */
+void SceneBuilder::set_joint_limits(const std::string& name, const double& min, const double& max)
+{
+    const std::string function_name = error_msg_layout_ + "set_joint_limits";
+    mjsJoint* joint = impl_->joint_of(name, function_name);
+    constexpr double infinity = std::numeric_limits<double>::infinity();
+    if (min == -infinity && max == infinity)
+    {
+        joint->limited = mjLIMITED_FALSE;
+        joint->range[0] = joint->range[1] = 0;
+        return;
+    }
+    if (!std::isfinite(min) || !std::isfinite(max) || !(min < max))
+        throw std::invalid_argument(function_name + ". The minimum must be less than the maximum, and both finite (or both infinite).");
+    if (joint->type == mjJNT_BALL && min != 0)
+        throw std::invalid_argument(function_name + ". The minimum of a BALL joint must be 0.");
+    // The joints of a file can be in degrees
+    const mjSpec* origin = mjs_getOriginSpec(joint->element);
+    const bool degrees = (origin ? origin : impl_->spec_)->compiler.degree && joint->type != mjJNT_SLIDE;
+    joint->limited = mjLIMITED_TRUE;
+    joint->range[0] = degrees ? min*180/mjPI : min;
+    joint->range[1] = degrees ? max*180/mjPI : max;
+}
+
+/**
+ * @brief Set the damping of a joint: a force against its motion, proportional to its velocity
+ * @param name Name of the joint.
+ * @param damping In N*m*s/rad, or N*s/m for a SLIDE. 0: none, as a new joint.
+ * @throws std::invalid_argument If there is no such joint, or the damping is negative
+ */
+void SceneBuilder::set_joint_damping(const std::string& name, const double& damping)
+{
+    const std::string function_name = error_msg_layout_ + "set_joint_damping";
+    mjsJoint* joint = impl_->joint_of(name, function_name);
+    if (!std::isfinite(damping) || damping < 0)
+        throw std::invalid_argument(function_name + ". The damping must not be negative.");
+    joint->damping[0] = damping;
+}
+
+/**
+ * @brief Set the dry friction of a joint: it does not move until the force is larger
+ * @param name Name of the joint.
+ * @param friction In N*m, or N for a SLIDE. 0: none, as a new joint.
+ * @throws std::invalid_argument If there is no such joint, or the friction is negative
+ */
+void SceneBuilder::set_joint_friction(const std::string& name, const double& friction)
+{
+    const std::string function_name = error_msg_layout_ + "set_joint_friction";
+    mjsJoint* joint = impl_->joint_of(name, function_name);
+    if (!std::isfinite(friction) || friction < 0)
+        throw std::invalid_argument(function_name + ". The friction must not be negative.");
+    joint->frictionloss = friction;
+}
+
+/**
+ * @brief Set the armature of a joint: the inertia of the rotor of its motor, seen from the joint (that of the rotor by the square of the
+ *        reduction). It also makes the simulation of light links with strong actuators stable
+ * @param name Name of the joint.
+ * @param armature In kg*m^2, or kg for a SLIDE. 0: none, as a new joint.
+ * @throws std::invalid_argument If there is no such joint, or the armature is negative
+ */
+void SceneBuilder::set_joint_armature(const std::string& name, const double& armature)
+{
+    const std::string function_name = error_msg_layout_ + "set_joint_armature";
+    mjsJoint* joint = impl_->joint_of(name, function_name);
+    if (!std::isfinite(armature) || armature < 0)
+        throw std::invalid_argument(function_name + ". The armature must not be negative.");
+    joint->armature = armature;
+}
+
+/**
+ * @brief Add an actuator, with which the program moves a joint
+ * @param name Name of the actuator. The program commands it by the name of its joint.
+ * @param joint A HINGE or SLIDE joint, e.g., of add_joint(), or of a robot. It should have only one actuator, since the methods of
+ *        Simulator only command the first one.
+ * @param type See ACTUATOR.
+ * @param gain How strong it is: in N*m/rad (N/m for a SLIDE) for POSITION, and in N*m*s/rad (N*s/m) for VELOCITY. For a MOTOR, how
+ *        many times the force is that of the command.
+ * @param damping Only for POSITION, in N*m*s/rad (N*s/m), so that it arrives without oscillations.
+ *
+ * @code
+ * scene.add_actuator("shoulder_motor", "shoulder", SceneBuilder::ACTUATOR::POSITION, 200, 20);
+ * ...
+ * sim.set_joint_target_positions({"shoulder"}, VectorXd::Constant(1, 0.5));
+ * @endcode
+ *
+ * @throws std::invalid_argument If the name is in use, there is no such joint, it is a BALL, the gain is not positive, or the damping
+ *         is negative or of another type
+ */
+void SceneBuilder::add_actuator(const std::string& name, const std::string& joint, const ACTUATOR& type, const double& gain,
+                                const double& damping)
+{
+    impl_->add_actuator(name, joint, type, gain, damping);
 }
 
 /**

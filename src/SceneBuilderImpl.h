@@ -79,6 +79,9 @@ public:
     bool new_body_types_ = false;
     std::set<std::string> retyped_bodies_;
 
+    // The bodies moved with attach_body(): they are new for MuJoCo, so edit_scene() gives their joints the state that they had
+    std::set<std::string> attached_bodies_;
+
     // The sites moved with attach_site(): edit_scene() does not give them the pose set with set_site_pose()
     std::set<std::string> attached_sites_;
 
@@ -122,6 +125,8 @@ public:
     static void set_light_pose(mjsLight* light, const DQ_robotics::DQ& position, const DQ_robotics::DQ& direction);
     // A light without a name is found by its id, to give it one (and without new_name, it has none again)
     void rename_light(const std::string& name, const std::string& new_name, const int& id = -1);
+    void rename_joint(const std::string& name, const std::string& new_name);
+    void rename_actuator(const std::string& name, const std::string& new_name);
     void rename(const mjtObj& type, const std::string& name, const std::string& new_name);
     // The type of the element with that name (see ELEMENT)
     mjtObj find_type(const std::string& name, const ELEMENT& type, const std::string& function_name) const;
@@ -250,6 +255,27 @@ public:
         double distance;
     };
     std::map<std::string, CutPiece> cut_pieces_;
+
+    // SceneBuilder::attach_body()
+    void attach_body(const std::string& name, const DQ_robotics::DQ& pose, const std::string& parent_body);
+    void add_joint(const std::string& name, const std::string& bodyname, const JOINT& type,
+                   const DQ_robotics::DQ& position, const DQ_robotics::DQ& axis);
+    void add_actuator(const std::string& name, const std::string& joint, const ACTUATOR& type, const double& gain,
+                      const double& damping);
+    // The joint with that name, which cannot be a free one
+    mjsJoint* joint_of(const std::string& name, const std::string& function_name) const;
+    static void set_axis(mjsJoint* joint, const DQ_robotics::DQ& position, const DQ_robotics::DQ& axis,
+                         const std::string& function_name);
+    // Removes what uses a joint or an actuator by its name, which MuJoCo keeps when it is deleted. Throws if a tendon does
+    void remove_users(const mjtObj& type, const std::string& name, const std::string& function_name);
+    // A body with joints does not collide with the one that carries it. MuJoCo only does it if the latter moves, so here an
+    // <exclude> does it, whose name has this text (also after the scene is added to another one with a prefix)
+    static constexpr const char* joint_exclude_ = "mujoco_stage_joint:";
+    void update_joint_exclude(mjsBody* body);
+    // MuJoCo does not adapt the keyframes to a new joint: they are removed, and added again without values (see
+    // Simulator::Impl::_set_named_keyframes())
+    std::vector<std::pair<std::string, double>> take_keyframes();
+    void add_empty_keyframes(const std::vector<std::pair<std::string, double>>& keyframes);
 
     // Adds the site of a sensor to the body parent_body (or the world), checking that its name, and
     // the names of its sensors (name + each suffix), are free
