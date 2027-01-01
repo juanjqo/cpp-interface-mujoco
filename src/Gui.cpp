@@ -8614,7 +8614,7 @@ void MujocoGui::_move_guide_label(const Frame& frame, const float view_rect[4], 
         return;
     auto shown = [&guide](const int& k) { return std::abs(guide.point[k]) < 0.0005 ? 0 : guide.point[k]; };  // without "-0.000"
     char text[128];
-    std::snprintf(text, sizeof(text), "X %.3f  Y %.3f  Z %.3f m", shown(0), shown(1), shown(2));
+    std::snprintf(text, sizeof(text), "X: %.3f  Y: %.3f  Z: %.3f m", shown(0), shown(1), shown(2));
     const ImVec2 padding = ImVec2(4, 2) * content_scale_, text_size = ImGui::CalcTextSize(text);
     // The circle can be out of the view: the position is then at its edge
     const ImVec2 low = origin + padding * 2, high = origin + size - text_size - padding * 2;
