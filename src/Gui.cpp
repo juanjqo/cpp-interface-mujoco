@@ -392,6 +392,15 @@ bool is_image(const std::filesystem::path& file)
 }
 
 /**
+ * @brief is_saving whether the dialog is to write a model, and not to choose one.
+ */
+template <typename Action>
+bool is_saving(const Action& action)
+{
+    return action == Action::SAVE || action == Action::SAVE_ROBOT;
+}
+
+/**
  * @brief is_shown whether the dialog shows a file, for each of its uses.
  */
 template <typename Action>
@@ -1079,31 +1088,7 @@ void joint_frame(const mjModel* m, const MujocoGui::State& s, const int& joint, 
 {
     const int b = m->jnt_bodyid[joint], parent = m->body_parentid[b];
     mju_mulPose(pos, quat, s.xpos.data() + 3 * parent, s.xquat.data() + 4 * parent, m->body_pos + 3 * b, m->body_quat + 4 * b);
-    for (int j = m->body_jntadr[b]; j < joint; j++)
-    {
-        const int q = m->jnt_qposadr[j];
-        mjtNum anchor[3], arm[3], turn[4], turned[4];
-        if (m->jnt_type[j] == mjJNT_SLIDE)
-        {
-            mju_rotVecQuat(arm, m->jnt_axis + 3 * j, quat);
-            mju_addToScl3(pos, arm, s.qpos[q] - m->qpos0[q]);
-            continue;
-        }
-        mju_rotVecQuat(arm, m->jnt_pos + 3 * j, quat);
-        mju_add3(anchor, pos, arm);
-        if (m->jnt_type[j] == mjJNT_BALL)
-        {
-            mju_copy4(turn, s.qpos.data() + q);
-            mju_normalize4(turn);
-        }
-        else
-            mju_axisAngle2Quat(turn, m->jnt_axis + 3 * j, s.qpos[q] - m->qpos0[q]);
-        mju_mulQuat(turned, quat, turn);
-        mju_copy4(quat, turned);
-        mju_rotVecQuat(arm, m->jnt_pos + 3 * j, quat);
-        mju_sub3(pos, anchor, arm);
-    }
-    mju_normalize4(quat);
+    move_by_joints(m, s.qpos.data(), b, joint, pos, quat);
 }
 
 /**
@@ -1130,11 +1115,16 @@ int shape_sizes(const int& type)
     return type == mjGEOM_SPHERE ? 1 : type == mjGEOM_CAPSULE || type == mjGEOM_CYLINDER ? 2 : 3;
 }
 
-// Whether a body is an object: with one geometry, not moved by joints, and without others on it
+// Whether a body is an object, or a link of a robot, with only one geometry, which can be changed
 bool is_object(const mjModel* m, const int& b)
 {
-    const bool has_children = b + 1 < m->nbody && m->body_parentid[b + 1] == b;  // the bodies are in depth-first order
-    return b > 0 && m->body_geomnum[b] == 1 && !has_children && (m->body_jntnum[b] == 0 || has_free_joint(m, b));
+    return b > 0 && m->body_geomnum[b] == 1;
+}
+
+// Whether it carries others. The bodies are in depth-first order
+bool has_children(const mjModel* m, const int& b)
+{
+    return b + 1 < m->nbody && m->body_parentid[b + 1] == b;
 }
 
 /**
@@ -1562,7 +1552,7 @@ void MujocoGui::on_drop(const std::vector<std::string>& files)
 void MujocoGui::_request_file(const FileRequest::Action& action, const std::string& file)
 {
     std::lock_guard<std::mutex> lock(requests_mutex_);
-    file_request_ = {action, file};
+    file_request_ = {action, file, robot_to_save_};
     message_ = Message();  // of the previous one
 }
 
@@ -2044,6 +2034,16 @@ void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, con
         }
     }
     const bool is_color = edit.action == SceneEdit::Action::SET_COLOR;
+    if (edit.action == SceneEdit::Action::ADD_GEOMETRY || edit.action == SceneEdit::Action::EDIT_GEOMETRY
+        || edit.action == SceneEdit::Action::REMOVE_GEOMETRY)  // found by its body
+    {
+        const int body = mj_name2id(m, mjOBJ_BODY, name.c_str());
+        if (body >= 0 && edit.action != SceneEdit::Action::REMOVE_GEOMETRY && edit.geometries.at(0) < m->body_geomnum[body])
+            select_object(m, mjOBJ_GEOM, m->body_geomadr[body] + edit.geometries[0]);
+        else if (body >= 0)
+            select_object(m, mjOBJ_BODY, body);
+        return;
+    }
     if (edit.action != SceneEdit::Action::SET_MATERIAL && edit.action != SceneEdit::Action::SET_TEXTURE
         && !is_color)  // also those of the model have one
         added_.insert({edit.type, name});
@@ -2115,6 +2115,7 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
     const char* name = is_body ? mj_id2name(m, mjOBJ_BODY, root) : nullptr;
     const int edited = name && (draft_.changed || draft_.sent) && draft_.edit.name == name && is_object(m, root)
                                && draft_.edit.action != SceneEdit::Action::EDIT_JOINT && draft_.edit.action != SceneEdit::Action::EDIT_ACTUATOR
+                               && draft_.edit.action != SceneEdit::Action::EDIT_GEOMETRY
                        ? m->body_geomadr[root] : -1;
     // The geometries whose color is being changed
     std::set<int> colored;
@@ -2143,6 +2144,33 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
         }
         else if (geom.objtype != object_.type || geom.objid != object_.id || geom.category == mjCAT_DECOR)
             continue;
+        else if ((draft_.changed || draft_.sent) && draft_.edit.action == SceneEdit::Action::EDIT_GEOMETRY && _can_edit_geometry(m, geom.objid))
+        {
+            // The geometry as it will be: it is drawn from its place now, which tells where its body is
+            const SceneEdit edit = _geometry_edit(m, geom.objid);
+            mjtNum pos[3], quat[4], mat[9], inverse_pos[3], inverse_quat[4], body_pos[3], body_quat[4], new_pos[3], new_quat[4];
+            std::copy(geom.pos, geom.pos + 3, pos);
+            std::copy(geom.mat, geom.mat + 9, mat);
+            mju_mat2Quat(quat, mat);
+            mju_negPose(inverse_pos, inverse_quat, m->geom_pos + 3 * geom.objid, m->geom_quat + 4 * geom.objid);
+            mju_mulPose(body_pos, body_quat, pos, quat, inverse_pos, inverse_quat);
+            mju_copy3(new_pos, edit.pos);
+            mju_copy4(new_quat, edit.quat);
+            if (const int mesh = m->geom_type[geom.objid] == mjGEOM_MESH ? m->geom_dataid[geom.objid] : -1; mesh >= 0)
+                mju_mulPose(new_pos, new_quat, edit.pos, edit.quat, m->mesh_pos + 3 * mesh, m->mesh_quat + 4 * mesh);
+            mju_mulPose(pos, quat, body_pos, body_quat, new_pos, new_quat);
+            mju_quat2Mat(mat, quat);
+            std::copy(pos, pos + 3, geom.pos);
+            std::copy(mat, mat + 9, geom.mat);
+            if (edit.new_shape)
+            {
+                const bool is_round = shape_sizes(edit.shape) < 3;
+                geom.type = edit.shape;
+                geom.size[0] = static_cast<float>(edit.size[0]);
+                geom.size[1] = static_cast<float>(edit.size[is_round ? 0 : 1]);
+                geom.size[2] = static_cast<float>(edit.size[edit.shape == mjGEOM_SPHERE ? 0 : is_round ? 1 : 2]);
+            }
+        }
         if (colored.count(geom.objid))
         {
             std::copy(draft_.edit.rgba, draft_.edit.rgba + 4, geom.rgba);
@@ -2257,7 +2285,7 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
     const int b = selected_body_;
     const bool has_pose = b > 0 && 3 * b + 2 < static_cast<int>(frame.state.xpos.size());
     const bool show_gizmo = (tool_ == Tool::MOVE || tool_ == Tool::ROTATE) && has_pose && perturb_button_ < 0
-                            && movable(m, b) != Movable::NONE;
+                            && object_.id < 0 && _can_move_body(m, b);
     bool dragging = false;
     if (show_gizmo)
     {
@@ -2312,6 +2340,7 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
         ImGuizmo::PopID();
     }
     _joint_gizmo(frame, view, projection);
+    _geometry_gizmo(frame, view, projection);
     if (tool_ == Tool::SCALE)
         _scale_gizmo(frame, view_rect, view, projection);
     else
@@ -2490,6 +2519,88 @@ void MujocoGui::_joint_gizmo(const Frame& frame, const float view[16], const flo
     }
     joint_dragging_ = ImGuizmo::IsUsing();
     gizmo_hovered_ = gizmo_hovered_ || ImGuizmo::IsOver() || joint_dragging_;
+    ImGuizmo::PopID();
+}
+
+void MujocoGui::read_geometry(const mjModel* m, const int& geom, SceneEdit& edit)
+{
+    edit.shape = static_cast<mjtGeom>(m->geom_type[geom]);
+    mju_copy3(edit.size, m->geom_size + 3 * geom);
+    mju_copy3(edit.pos, m->geom_pos + 3 * geom);
+    mju_copy4(edit.quat, m->geom_quat + 4 * geom);
+    if (const int mesh = edit.shape == mjGEOM_MESH ? m->geom_dataid[geom] : -1; mesh >= 0)
+    {
+        // MuJoCo centers the mesh: this is the pose of the origin of its file
+        mjtNum inverse_pos[3], inverse_quat[4];
+        mju_negPose(inverse_pos, inverse_quat, m->mesh_pos + 3 * mesh, m->mesh_quat + 4 * mesh);
+        mju_mulPose(edit.pos, edit.quat, m->geom_pos + 3 * geom, m->geom_quat + 4 * geom, inverse_pos, inverse_quat);
+    }
+}
+
+/**
+ * @brief _can_edit_geometry whether a geometry can be changed by its number in its body: the user can change the body.
+ */
+bool MujocoGui::_can_edit_geometry(const mjModel* m, const int& geom) const
+{
+    return geom >= 0 && geom < m->ngeom && m->geom_bodyid[geom] > 0 && _was_added(m, mjOBJ_BODY, m->geom_bodyid[geom])
+           && m->geom_type[geom] != mjGEOM_HFIELD;
+}
+
+/**
+ * @brief _geometry_edit returns the shape and the pose of a geometry: those that are being edited, or those of the model.
+ */
+MujocoGui::SceneEdit MujocoGui::_geometry_edit(const mjModel* m, const int& geom) const
+{
+    const int body = m->geom_bodyid[geom];
+    SceneEdit edit;
+    edit.action = SceneEdit::Action::EDIT_GEOMETRY;
+    edit.type = mjOBJ_GEOM;
+    edit.name = mj_id2name(m, mjOBJ_BODY, body);
+    edit.geometries = {geom - m->body_geomadr[body]};
+    if ((draft_.changed || draft_.sent) && draft_.edit.action == edit.action && draft_.edit.name == edit.name
+        && draft_.edit.geometries == edit.geometries)
+        return draft_.edit;
+    read_geometry(m, geom, edit);
+    return edit;
+}
+
+/**
+ * @brief _geometry_gizmo moves and turns the selected geometry in its body. As with a joint, the scene changes when the mouse is released.
+ */
+void MujocoGui::_geometry_gizmo(const Frame& frame, const float view[16], const float projection[16])
+{
+    const mjModel* m = frame.m;
+    const int g = object_.id;
+    const State& s = frame.state;
+    if ((tool_ != Tool::MOVE && tool_ != Tool::ROTATE) || g < 0 || object_.type != mjOBJ_GEOM || !_can_edit_geometry(m, g) || frame.replay.active
+        || static_cast<int>(s.xquat.size()) < 4 * m->nbody)
+    {
+        geometry_dragging_ = false;
+        return;
+    }
+    SceneEdit edit = _geometry_edit(m, g);
+    const mjtNum *body_pos = s.xpos.data() + 3 * m->geom_bodyid[g], *body_quat = s.xquat.data() + 4 * m->geom_bodyid[g];
+    mjtNum pos[3], quat[4], inverse_pos[3], inverse_quat[4];
+    mju_mulPose(pos, quat, body_pos, body_quat, edit.pos, edit.quat);
+    float matrix[16];
+    pose_to_matrix(pos, quat, matrix);
+    ImGuizmo::PushID(m->nbody + m->nsite + m->ncam + m->nlight + m->njnt + g);
+    if (ImGuizmo::Manipulate(view, projection, tool_ == Tool::MOVE ? ImGuizmo::TRANSLATE : ImGuizmo::ROTATE,
+                             gizmo_local_ ? ImGuizmo::LOCAL : ImGuizmo::WORLD, matrix))
+    {
+        matrix_to_pose(matrix, pos, quat);
+        mju_negPose(inverse_pos, inverse_quat, body_pos, body_quat);
+        mju_mulPose(edit.pos, edit.quat, inverse_pos, inverse_quat, pos, quat);
+        mju_normalize4(edit.quat);
+        for (mjtNum& value : edit.pos)  // without the noise of the float values of the gizmo
+            value = std::abs(value) < 1e-6 ? 0 : value;
+        edit.has_pose = true;
+        draft_ = ObjectDraft();
+        draft_.edit = edit;
+        draft_.changed = true;
+    }
+    geometry_dragging_ = ImGuizmo::IsUsing();
+    gizmo_hovered_ = gizmo_hovered_ || ImGuizmo::IsOver() || geometry_dragging_;
     ImGuizmo::PopID();
 }
 
@@ -2939,6 +3050,16 @@ void MujocoGui::_file_menu(const Frame& frame)
         _save(frame, false);
     if (ImGui::MenuItem("Save as...", "Ctrl+Shift+S"))
         _save(frame, true);
+    const mjModel* m = frame.m;
+    const int selected = object_.id >= 0 ? object_body(m, object_.type, object_.id) : selected_body_;
+    const int root = selected > 0 ? m->body_rootid[selected] : -1;
+    const bool has_robot = root > 0 && mj_id2name(m, mjOBJ_BODY, root);
+    if (ImGui::MenuItem(has_robot ? ("Save only " + body_label(m, root) + " as...###save_robot").c_str() : "Save only the robot as...###save_robot",
+                        nullptr, false, has_robot))
+        _save_robot(m, root);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(has_robot ? "The robot, or the object, without the rest of the scene, to add it to others.\nThe Library shows it if its folder is there"
+                                    : "Select a robot, or an object, first");
     if (editor)
     {
         ImGui::Separator();
@@ -3280,6 +3401,25 @@ void MujocoGui::_save(const Frame& frame, const bool& as)
 }
 
 /**
+ * @brief _save_robot asks for the file of a robot, or an object, to save it without the rest of the scene (Simulator::save_robot()).
+ */
+void MujocoGui::_save_robot(const mjModel* m, const int& body)
+{
+    robot_to_save_ = mj_id2name(m, mjOBJ_BODY, body);
+    std::string name;
+    for (const char c : robot_to_save_)
+        name += std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' ? c : '_';
+    // Where the library finds it
+    std::string folder;
+    std::error_code error;
+    for (const std::string& path : file_history_.library_folders())
+        if (folder.empty() && std::filesystem::is_directory(path, error))
+            folder = path;
+    _open_file_dialog(FileRequest::Action::SAVE_ROBOT, folder.empty() ? std::filesystem::path(_document().file).parent_path().string() : folder,
+                      name + ".xml");
+}
+
+/**
  * @brief _file_windows draws the dialogs of the File menu: to choose a file, and to ask about the changes that are not
  *        saved.
  */
@@ -3498,7 +3638,7 @@ std::time_t modification_time(const std::filesystem::path& file)
 
 void MujocoGui::_open_file_dialog(const FileRequest::Action& action, const std::string& folder, const std::string& name)
 {
-    const bool saving = action == FileRequest::Action::SAVE;
+    const bool saving = is_saving(action);
     const std::string last_folder = file_dialog_.folder;
     file_dialog_ = FileDialog();
     FileDialog& dialog = file_dialog_;
@@ -3628,7 +3768,7 @@ void MujocoGui::_go_to(const std::string& folder)
         dialog.back.push_back(previous);
         dialog.forward.clear();
     }
-    dialog.focus_search = dialog.action != FileRequest::Action::SAVE;
+    dialog.focus_search = !is_saving(dialog.action);
 }
 
 /**
@@ -3646,7 +3786,7 @@ void MujocoGui::_go_back(const bool& forward)
     from.pop_back();
     if (folder.empty() ? _read_recent() : _read_folder(folder))
         to.push_back(previous);
-    dialog.focus_search = dialog.action != FileRequest::Action::SAVE;
+    dialog.focus_search = !is_saving(dialog.action);
 }
 
 /**
@@ -3920,7 +4060,7 @@ void MujocoGui::_select_file(const FileDialog::Entry& entry)
     dialog.selected = entry.path;
     dialog.replace.clear();
     dialog.error.clear();
-    if (!entry.is_folder && dialog.action == FileRequest::Action::SAVE)
+    if (!entry.is_folder && is_saving(dialog.action))
         std::snprintf(dialog.name, sizeof(dialog.name), "%s", entry.name.c_str());
 }
 
@@ -3986,14 +4126,14 @@ void MujocoGui::_file_dialog()
     FileDialog& dialog = file_dialog_;
     if (dialog.action == Action::NONE)
         return;
-    const bool saving = dialog.action == Action::SAVE;
+    const bool saving = is_saving(dialog.action);
     const bool adding_mesh = dialog.action == Action::ADD_MESH;
     const bool adding = dialog.action == Action::ADD || adding_mesh;
     const bool choosing_image = dialog.action == Action::TEXTURE;
     const bool choosing_folder = dialog.action == Action::LIBRARY_FOLDER;
     const bool choosing_plugin = dialog.action == Action::PLUGIN;
     const bool choosing_setting = dialog.action == Action::SETTING;
-    const char* title = saving ? "Save the model" : adding_mesh ? "Add a mesh" : adding ? "Add a robot or a model"
+    const char* title = dialog.action == Action::SAVE_ROBOT ? "Save the robot" : saving ? "Save the model" : adding_mesh ? "Add a mesh" : adding ? "Add a robot or a model"
                         : choosing_image ? "Choose an image" : choosing_folder ? "Add a folder to the library" : choosing_plugin ? "Load a plugin"
                         : choosing_setting ? "Choose a file"
                         : "Open a model or a recording";
@@ -4303,7 +4443,7 @@ void draw_object_icon(ImDrawList* draw, const mjModel* m, const int& type, const
 
 enum class AddIcon { LIBRARY, SITE, SENSOR, LIGHT, ASSET, ENVIRONMENT, FLOOR, ROBOT, MESH,
                      BOX, SPHERE, CAPSULE, CYLINDER, ELLIPSOID, PLANE,
-                     HINGE, SLIDE, BALL, MOTOR, POSITION, VELOCITY,
+                     HINGE, SLIDE, BALL, CONNECTION, MOTOR, POSITION, VELOCITY,
                      IMU, FORCE_TORQUE, TOUCH, RANGEFINDER, CAMERA, SPOT, SUN,
                      LAYOUT_SINGLE, LAYOUT_SIDE_BY_SIDE, LAYOUT_STACKED, LAYOUT_ONE_AND_TWO, LAYOUT_FOUR };
 
@@ -4354,6 +4494,11 @@ void draw_add_icon(ImDrawList* draw, const AddIcon& icon, const mjtObj& type, co
         stroke({{-0.22f, -0.26f}, {0.22f, -0.26f}, {0.46f, 0.28f}, {-0.46f, 0.28f}}, true);
         stroke({{0, -0.26f}, {0, 0.28f}});
         stroke({{-0.32f, -0.04f}, {0.32f, -0.04f}});
+        break;
+    case AddIcon::CONNECTION:  // the four bars of a linkage
+        stroke({{-0.34f, 0.34f}, {-0.2f, -0.3f}, {0.3f, -0.3f}, {0.34f, 0.34f}}, true);
+        for (const ImVec2& point : {ImVec2(-0.34f, 0.34f), ImVec2(-0.2f, -0.3f), ImVec2(0.3f, -0.3f), ImVec2(0.34f, 0.34f)})
+            draw->AddCircleFilled(at(point.x, point.y), 0.12f * size, col);
         break;
     case AddIcon::ROBOT:  // a head with an antenna
         draw->AddRect(at(-0.38f, -0.16f), at(0.38f, 0.38f), col, 0.12f * size, line);
@@ -4541,7 +4686,8 @@ void MujocoGui::_menu_bar(const Frame& frame)
             _redo();
         ImGui::Separator();
         const bool added = !selected_measurement_.empty()
-                           || (object_.id >= 0 ? _was_added(m, object_.type, object_.id) : _was_added(m, mjOBJ_BODY, selected_body_));
+                           || (object_.id >= 0 ? _was_added(m, object_.type, object_.id) : _was_added(m, mjOBJ_BODY, selected_body_))
+                           || (object_.type == mjOBJ_GEOM && _can_edit_geometry(m, object_.id));
         if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, object_.id >= 0 ? _can_duplicate(m, object_.type, object_.id)
                                                                           : _can_duplicate(m, mjOBJ_BODY, selected_body_)))
             _duplicate_selection(m);
@@ -4582,6 +4728,12 @@ void MujocoGui::_menu_bar(const Frame& frame)
                     _request({false, false, true, k});
             ImGui::EndMenu();
         }
+        if (is_editor_)
+        {
+            if (ImGui::MenuItem("Set as home", nullptr, false, !joints_by_robot(m).empty() && !frame.replay.active))
+                _set_home(m, frame.state);
+            ImGui::SetItemTooltip("The joints are where they are now at the keyframe home");
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Save state", "F5"))
             _save_state();
@@ -4614,6 +4766,16 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (begin_add_menu(AddIcon::MOTOR, mjOBJ_ACTUATOR, "Actuator"))
         {
             _add_actuator_menu(m, object_.id >= 0 && object_.type == mjOBJ_JOINT ? object_.id : actuated_joint(m, body));
+            ImGui::EndMenu();
+        }
+        if (begin_add_menu(AddIcon::CAPSULE, mjOBJ_GEOM, "Geometry of a body"))
+        {
+            _add_geometry_menu(m, body);
+            ImGui::EndMenu();
+        }
+        if (begin_add_menu(AddIcon::CONNECTION, mjOBJ_JOINT, "Connection"))
+        {
+            _add_connection_menu(m, body);
             ImGui::EndMenu();
         }
         if (begin_add_menu(AddIcon::SITE, mjOBJ_SITE, "Site (no physics)"))
@@ -5289,6 +5451,37 @@ bool MujocoGui::_was_added(const mjModel* m, const int& type, const int& id) con
     return name && ((is_editor_ && type == mjOBJ_GEOM) || added_.count({type, name}) > 0);
 }
 
+/**
+ * @brief _can_move_body whether the gizmo and the Pose fields move a body. A link only if the user can change its robot: otherwise, it is only
+ *        moved by its joints.
+ */
+bool MujocoGui::_can_move_body(const mjModel* m, const int& b) const
+{
+    const Movable type = movable(m, b);
+    return type != Movable::NONE && (type != Movable::LINK || _was_added(m, mjOBJ_BODY, b));
+}
+
+/**
+ * @brief _set_home makes the current positions of the joints those of the "home" keyframe (SceneBuilder::set_home_positions()).
+ */
+void MujocoGui::_set_home(const mjModel* m, const State& state)
+{
+    SceneEdit edit;
+    edit.action = SceneEdit::Action::SET_HOME;
+    edit.type = mjOBJ_JOINT;
+    for (int j = 0; j < m->njnt; j++)
+    {
+        const char* name = mj_id2name(m, mjOBJ_JOINT, j);
+        const std::size_t adr = static_cast<std::size_t>(m->jnt_qposadr[j]);
+        if (!name || (m->jnt_type[j] != mjJNT_HINGE && m->jnt_type[j] != mjJNT_SLIDE) || adr >= state.qpos.size())
+            continue;
+        edit.joints.push_back(name);
+        edit.positions.push_back(state.qpos[adr]);
+    }
+    _request_edit(edit);
+    show_message("Home is now where the joints are", "Simulation > Reset to keyframe > home takes them back", false);
+}
+
 void MujocoGui::_remove_selection(const mjModel* m)
 {
     if (!selected_measurement_.empty())  // its bodies stay
@@ -5298,6 +5491,16 @@ void MujocoGui::_remove_selection(const mjModel* m)
     }
     const int type = object_.id >= 0 ? object_.type : static_cast<int>(mjOBJ_BODY);
     const int id = object_.id >= 0 ? object_.id : selected_body_;
+    if (type == mjOBJ_GEOM && _can_edit_geometry(m, id))
+    {
+        const int body = m->geom_bodyid[id];
+        if (m->body_geomnum[body] == 1)
+            return show_message("Not deleted: it is the only geometry of " + body_label(m, body), "Delete the body instead", true);
+        SceneEdit edit = _geometry_edit(m, id);
+        edit.action = SceneEdit::Action::REMOVE_GEOMETRY;
+        _request_edit(edit);
+        return;
+    }
     if (!_was_added(m, type, id))
         return;
     SceneEdit edit;
@@ -5575,6 +5778,109 @@ void MujocoGui::_add_actuator_menu(const mjModel* m, const int& joint)
 }
 
 /**
+ * @brief _add_geometry_menu adds a shape to a body, at its end along its z axis, with the density of the body.
+ */
+void MujocoGui::_add_geometry_menu(const mjModel* m, const int& body)
+{
+    const char* name = body > 0 ? mj_id2name(m, mjOBJ_BODY, body) : nullptr;
+    if (name)
+        ImGui::TextDisabled("It moves with %s", name);
+    else
+        ImGui::TextDisabled("Select the body that has it");
+    // The volume of the shapes that give the mass, and the box of the body along its axes
+    auto volume = [](const int& shape, const mjtNum* s) {
+        switch (shape)
+        {
+        case mjGEOM_SPHERE:    return 4 * mjPI / 3 * s[0] * s[0] * s[0];
+        case mjGEOM_CAPSULE:   return mjPI * s[0] * s[0] * (2 * s[1] + 4 * s[0] / 3);
+        case mjGEOM_CYLINDER:  return 2 * mjPI * s[0] * s[0] * s[1];
+        case mjGEOM_ELLIPSOID: return 4 * mjPI / 3 * s[0] * s[1] * s[2];
+        case mjGEOM_BOX:       return 8 * s[0] * s[1] * s[2];
+        default:               return 0.0;
+        }
+    };
+    double whole = 0, low = 0, high = 0, radius = 0;
+    bool known = name != nullptr;
+    const float* color = nullptr;
+    for (int g = name ? m->body_geomadr[body] : 0; name && g < m->body_geomadr[body] + m->body_geomnum[body]; g++)
+    {
+        const double v = volume(m->geom_type[g], m->geom_size + 3 * g);
+        known &= v > 0;
+        whole += v;
+        mjtNum mat[9], center[3];
+        mju_quat2Mat(mat, m->geom_quat + 4 * g);
+        mju_mulMatVec3(center, mat, m->geom_aabb + 6 * g);
+        double half = 0;
+        for (int k = 0; k < 3; k++)
+            half += std::abs(mat[6 + k]) * m->geom_aabb[6 * g + 3 + k];
+        const double z = m->geom_pos[3 * g + 2] + center[2];
+        low = color ? std::min(low, z - half) : z - half;
+        high = color ? std::max(high, z + half) : z + half;
+        radius = std::max(radius, std::min(m->geom_rbound[g], m->geom_type[g] == mjGEOM_PLANE ? 0.1 : 1e3));
+        if (!color)
+            color = drawn_color(m, g);
+    }
+    const double density = known && whole > 0 && m->body_mass[body] > 0 ? m->body_mass[body] / whole : 1000;
+    const double r = radius > 0 ? std::clamp(0.3 * radius, 0.002, 0.05) : 0.05;
+    const struct { AddIcon icon; const char* label; mjtGeom shape; double size[3]; double height; } shapes[] = {
+        {AddIcon::BOX, "Box", mjGEOM_BOX, {r, r, r}, r},
+        {AddIcon::SPHERE, "Sphere", mjGEOM_SPHERE, {r, 0, 0}, r},
+        {AddIcon::CYLINDER, "Cylinder", mjGEOM_CYLINDER, {r, r, 0}, r},
+        {AddIcon::CAPSULE, "Capsule", mjGEOM_CAPSULE, {r, r, 0}, 2 * r},
+        {AddIcon::ELLIPSOID, "Ellipsoid", mjGEOM_ELLIPSOID, {r, r, 1.5 * r}, 1.5 * r}};
+    for (const auto& s : shapes)
+    {
+        if (add_item(s.icon, mjOBJ_GEOM, s.label, name != nullptr))
+        {
+            SceneEdit edit;
+            edit.action = SceneEdit::Action::ADD_GEOMETRY;
+            edit.type = mjOBJ_GEOM;
+            edit.name = name;
+            edit.shape = s.shape;
+            std::copy(s.size, s.size + 3, edit.size);
+            edit.pos[2] = high + s.height;
+            edit.mass = density * volume(s.shape, s.size);
+            std::copy(color ? color : OBJECT_COLOR, (color ? color : OBJECT_COLOR) + 4, edit.rgba);
+            _request_edit(edit);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", name ? "At its end along its z axis, with its density. Then the gizmo (W, R) and the Properties panel move it on the body"
+                                         : "To add an object to the world, see Object");
+    }
+}
+
+/**
+ * @brief _add_connection_menu joins a point of a body to another one, which closes a kinematic chain (SceneBuilder::add_connection()).
+ */
+void MujocoGui::_add_connection_menu(const mjModel* m, const int& body)
+{
+    const char* name = body > 0 ? mj_id2name(m, mjOBJ_BODY, body) : nullptr;
+    if (!name)
+    {
+        ImGui::TextDisabled("Select the first of the two bodies");
+        return;
+    }
+    ImGui::TextDisabled("To close a chain, join %s to", name);
+    for (int b = 0; b < m->nbody; b++)
+    {
+        const char* other = mj_id2name(m, mjOBJ_BODY, b);
+        if (!other || b == body || m->body_weldid[b] == m->body_weldid[body])
+            continue;  // they do not move with respect to each other
+        if (ImGui::MenuItem(other))
+        {
+            SceneEdit edit;
+            edit.action = SceneEdit::Action::ADD_CONNECTION;
+            edit.type = mjOBJ_SITE;
+            edit.name = "loop";
+            edit.parent = name;
+            edit.other_body = other;
+            _request_edit(edit);
+        }
+        ImGui::SetItemTooltip("Where they are the closest now. Their sites mark the point, and can be moved.\nThe bodies can still turn about it");
+    }
+}
+
+/**
  * @brief _move_to_body puts a body, with everything on it, on another one. It stays where it is.
  */
 void MujocoGui::_move_to_body(const mjModel* m, const int& body, const int& parent)
@@ -5804,7 +6110,7 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     draw_object_icon(ImGui::GetWindowDrawList(), m, type, id, corner + ImVec2(ImGui::GetTreeNodeToLabelSpacing(),
                                                   0.5f * (ImGui::GetTextLineHeight() - icon)), icon);
     // A site, a camera or a light added in the GUI can be dropped on a body, or on the joint that moves it
-    const bool added = _was_added(m, type, id);
+    const bool added = _was_added(m, type, id), can_edit = type == mjOBJ_GEOM && _can_edit_geometry(m, id);
     if (added && type == mjOBJ_BODY && ImGui::BeginDragDropSource())
     {
         const std::string name = mj_id2name(m, mjOBJ_BODY, id);
@@ -5844,11 +6150,21 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     const bool plots = (type == mjOBJ_JOINT && has_single_dof(m, id)) || type == mjOBJ_SENSOR;
     const char* camera = type == mjOBJ_CAMERA ? mj_id2name(m, mjOBJ_CAMERA, id) : nullptr;
     ImGui::PushID(id);  // each node has its own menu: otherwise, those of the other cameras of the body, etc., open with it
-    if ((body_name || plots || camera || added) && ImGui::BeginPopupContextItem("##menu"))
+    if ((body_name || plots || camera || added || can_edit) && ImGui::BeginPopupContextItem("##menu"))
     {
         if (body_name && type == mjOBJ_BODY && body > 0 && begin_add_menu(AddIcon::HINGE, mjOBJ_JOINT, "Add a joint"))
         {
             _add_joint_menu(m, body);
+            ImGui::EndMenu();
+        }
+        if (body_name && type == mjOBJ_BODY && body > 0 && begin_add_menu(AddIcon::CAPSULE, mjOBJ_GEOM, "Add a geometry"))
+        {
+            _add_geometry_menu(m, body);
+            ImGui::EndMenu();
+        }
+        if (body_name && type == mjOBJ_BODY && body > 0 && begin_add_menu(AddIcon::CONNECTION, mjOBJ_JOINT, "Add a connection"))
+        {
+            _add_connection_menu(m, body);
             ImGui::EndMenu();
         }
         if (type == mjOBJ_JOINT && plots && mj_id2name(m, mjOBJ_JOINT, id) && begin_add_menu(AddIcon::MOTOR, mjOBJ_ACTUATOR, "Add an actuator"))
@@ -5882,7 +6198,9 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
             _select(m, type, id);
             _duplicate_selection(m);
         }
-        if (added && ImGui::MenuItem("Delete", "Del"))
+        if (body_name && type == mjOBJ_BODY && body > 0 && m->body_parentid[body] == 0 && ImGui::MenuItem("Save only this as..."))
+            _save_robot(m, body);
+        if ((added || can_edit) && ImGui::MenuItem("Delete", "Del"))
         {
             _select(m, type, id);
             _remove_selection(m);
@@ -6138,10 +6456,10 @@ void MujocoGui::_properties_panel(const Frame& frame)
             _material_section(frame, mjOBJ_BODY, b);
         }
 
-        // The floor, etc., which are not selected with a click
-        if (b == 0 && is_editor_ && m->body_geomnum[0] > 0
+        // The floor, etc., which are not selected with a click, or the shapes of a link
+        if (((b == 0 && is_editor_ && m->body_geomnum[0] > 0) || (m->body_geomnum[b] > 1 && _was_added(m, mjOBJ_BODY, b)))
             && ImGui::CollapsingHeader("Geometries", ImGuiTreeNodeFlags_DefaultOpen))
-            for (int g = m->body_geomadr[0]; g < m->body_geomadr[0] + m->body_geomnum[0]; g++)
+            for (int g = m->body_geomadr[b]; g < m->body_geomadr[b] + m->body_geomnum[b]; g++)
             {
                 ImGui::PushID(g);
                 if (ImGui::TextLink(object_label(m, mjOBJ_GEOM, g, "geometry").c_str()))
@@ -6204,11 +6522,14 @@ void MujocoGui::_properties_panel(const Frame& frame)
                 case Movable::FREE:      ImGui::TextWrapped("Gizmo (W, R): places the body."); break;
                 case Movable::KINEMATIC: ImGui::TextWrapped("Gizmo (W, R): moves the kinematic body."); break;
                 case Movable::FIXED:     ImGui::TextWrapped("Gizmo (W, R): moves the body and its children."); break;
-                case Movable::NONE:
-                    ImGui::TextWrapped("%s", m->body_jntnum[b] > 0 ? "Moved by its joints: no gizmo." : "Fixed to the body that carries it: no gizmo.");
+                case Movable::LINK:
+                    ImGui::TextWrapped("%s", _can_move_body(m, b)     ? "Gizmo (W, R): moves the link on the body that carries it, with its joints and its children."
+                                             : m->body_jntnum[b] > 0 ? "Moved by its joints: no gizmo."
+                                                                     : "Fixed to the body that carries it: no gizmo.");
                     break;
+                case Movable::NONE: break;
                 }
-                if (movable(m, b) != Movable::NONE)
+                if (_can_move_body(m, b))
                     ImGui::TextWrapped("Pose: drag a value, or double-click it to type one.");
                 ImGui::TextWrapped("Ctrl + drag in the 3D view: left rotates the body, right moves it "
                                    "(Shift: horizontally).");
@@ -6350,11 +6671,14 @@ void MujocoGui::_object_properties(const Frame& frame)
         {
             const int shape = m->geom_type[i];
             body_row("On", m->geom_bodyid[i]);
-            row("Shape", "%s", shape >= 0 && shape < IM_ARRAYSIZE(shapes) ? shapes[shape] : "other");
+            if (!_can_edit_geometry(m, i) || shape == mjGEOM_MESH)  // below
+                row("Shape", "%s", shape >= 0 && shape < IM_ARRAYSIZE(shapes) ? shapes[shape] : "other");
             row("Collides", "%s", m->geom_contype[i] || m->geom_conaffinity[i] ? "yes" : "no");
             row("Friction", "%.4g", m->geom_friction[3 * i]);
             ImGui::EndTable();
         }
+        if (_can_edit_geometry(m, i))
+            _geometry_section(m, i);
         const bool has_color = _can_set_color(m, mjOBJ_GEOM, i), has_material = _can_set_material(m, mjOBJ_GEOM, i);
         if (has_material)
             ImGui::SeparatorText("Material");
@@ -6368,8 +6692,123 @@ void MujocoGui::_object_properties(const Frame& frame)
             _material_section(frame, mjOBJ_GEOM, i);
         }
         ImGui::Spacing();
-        if (_was_added(m, mjOBJ_GEOM, i) && ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+        if ((_was_added(m, mjOBJ_GEOM, i) || (_can_edit_geometry(m, i) && m->body_geomnum[m->geom_bodyid[i]] > 1)) && ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
             _remove_selection(m);
+    }
+}
+
+/**
+ * @brief _geometry_section edits the shape of a geometry, and its pose in its body (SceneBuilder::set_geometry_shape() and
+ *        set_geometry_pose()).
+ */
+void MujocoGui::_geometry_section(const mjModel* m, const int& geom)
+{
+    SceneEdit edit = _geometry_edit(m, geom);
+    bool changed = false;
+    const int types[] = {mjGEOM_BOX, mjGEOM_SPHERE, mjGEOM_CYLINDER, mjGEOM_CAPSULE, mjGEOM_ELLIPSOID};
+    int shape = static_cast<int>(std::find(types, types + 5, edit.shape) - types);
+    if (shape < 5)
+    {
+        ImGui::SeparatorText("Shape");
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Shape");
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const int old_sizes = shape_sizes(edit.shape);
+        bool new_shape = ImGui::Combo("##shape", &shape, "Box\0Sphere\0Cylinder\0Capsule\0Ellipsoid\0");
+        edit.shape = static_cast<mjtGeom>(types[shape]);
+        const int sizes = shape_sizes(edit.shape);
+        for (int k = old_sizes; k < sizes; k++)  // the sizes that the shape before did not have
+            edit.size[k] = edit.size[0];
+        const char* const round_labels[] = {"Radius", "Half length", ""};
+        const char* const labels[] = {"Half size X", "Half size Y", "Half size Z"};
+        for (int k = 0; k < sizes; k++)
+        {
+            new_shape |= scalar_row(sizes < 3 ? round_labels[k] : labels[k], &edit.size[k], 0.0005f, "%.4f m");
+            edit.size[k] = std::max(edit.size[k], 1e-4);
+        }
+        edit.new_shape |= new_shape;
+        changed |= new_shape;
+    }
+    ImGui::SeparatorText("Pose in its body");
+    mjtNum pos[3], quat[4];
+    mju_copy3(pos, edit.pos);
+    mju_copy4(quat, edit.quat);
+    if (quat[0] < 0)
+        mju_scl(quat, quat, -1, 4);
+    if (_pose_fields(mjOBJ_GEOM, geom, pos, quat, true, edit.pos, edit.quat))
+        changed = edit.has_pose = true;
+    if (changed)
+    {
+        draft_.edit = edit;
+        draft_.changed = true;
+        draft_.sent = false;
+    }
+}
+
+/**
+ * @brief _connection_section shows the connection of a site, which joins it to another one (SceneBuilder::add_connection()).
+ */
+void MujocoGui::_connection_section(const Frame& frame, const int& site)
+{
+    const mjModel* m = frame.m;
+    const State& s = frame.state;
+    for (int i = 0; i < m->neq; i++)
+    {
+        const char* name = mj_id2name(m, mjOBJ_EQUALITY, i);
+        if (!name || m->eq_type[i] != mjEQ_CONNECT || m->eq_objtype[i] != mjOBJ_SITE || (m->eq_obj1id[i] != site && m->eq_obj2id[i] != site))
+            continue;
+        const int other = m->eq_obj1id[i] == site ? m->eq_obj2id[i] : m->eq_obj1id[i], body = m->site_bodyid[other];
+        ImGui::PushID(i);
+        ImGui::SeparatorText("Connection");
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s, with", name);
+        ImGui::SameLine();
+        if (ImGui::TextLink(object_label(m, mjOBJ_SITE, other, "site").c_str()))
+        {
+            _select(m, mjOBJ_SITE, other);
+            reveal_selection_ = true;
+        }
+        ImGui::SetItemTooltip("On %s", body_label(m, body).c_str());
+        const char *other_name = mj_id2name(m, mjOBJ_SITE, other), *body_name = mj_id2name(m, mjOBJ_BODY, body);
+        const bool has_state = 3 * std::max(site, other) + 2 < static_cast<int>(s.site_pos.size());
+        mjtNum apart[3] = {0, 0, 0};
+        if (has_state)
+            mju_sub3(apart, s.site_pos.data() + 3 * site, s.site_pos.data() + 3 * other);
+        const double distance = mju_norm3(apart);
+        ImGui::TextDisabled(distance < 1e-4 ? "They are together" : "They are %.4f m apart", distance);
+        if (_was_added(m, mjOBJ_SITE, other) && body_name && has_state)
+        {
+            ImGui::BeginDisabled(distance < 1e-6);
+            if (ImGui::Button("Bring the other site here", ImVec2(-FLT_MIN, 0)))
+            {
+                SceneEdit edit;
+                edit.action = SceneEdit::Action::SET_PARENT;
+                edit.type = mjOBJ_SITE;
+                edit.name = other_name;
+                edit.parent = body_name;
+                edit.has_pose = true;
+                mjtNum from[3], inverse[4];
+                mju_sub3(from, s.site_pos.data() + 3 * site, s.xpos.data() + 3 * body);
+                mju_negQuat(inverse, s.xquat.data() + 4 * body);
+                mju_rotVecQuat(edit.pos, from, inverse);
+                mju_copy4(edit.quat, s.site_local_quat.data() + 4 * other);
+                _request_edit(edit);
+            }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("It moves on its body to the point of this one, without moving the bodies");
+        }
+        if (_was_added(m, mjOBJ_SITE, site) && ImGui::Button("Delete the connection", ImVec2(-FLT_MIN, 0)))
+        {
+            SceneEdit edit;
+            edit.action = SceneEdit::Action::REMOVE;
+            edit.type = mjOBJ_EQUALITY;
+            edit.name = name;
+            _request_edit(edit);
+        }
+        ImGui::SetItemTooltip("The two sites stay");
+        ImGui::PopID();
     }
 }
 
@@ -6624,6 +7063,8 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
         }
         ImGui::SetItemTooltip("The body that carries it. It can also be dropped on a body or a joint of the Scene panel");
     }
+    // That of a link is only its own. That of an object, as in SceneBuilder::set_mass(), that of everything on it
+    const bool is_link = has_joints(m, b), own_mass = is_link || !has_children(m, b);
     if (added && is_object(m, b))
     {
         const int g = m->body_geomadr[b];
@@ -6655,7 +7096,7 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
             changed |= new_value;
         };
         const bool is_static = now.shape == mjGEOM_PLANE || now.shape == mjGEOM_HFIELD;  // MuJoCo does not move them
-        if (in_world && !is_static)
+        if (in_world && !is_static && (m->body_jntnum[b] == 0 || has_free_joint(m, b)))
         {
             const Movable bodies[] = {Movable::FIXED, Movable::FREE, Movable::KINEMATIC};
             int body = static_cast<int>(std::find(bodies, bodies + 3, edit.body) - bodies);
@@ -6688,7 +7129,7 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
         label("Color");
         keep(ImGui::ColorEdit4("##color", edit.rgba, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf),
              edit.new_color);
-        if (edit.body == Movable::FREE || !in_world)
+        if (own_mass && (edit.body == Movable::FREE || !in_world || m->body_jntnum[b] > 0))
         {
             keep(scalar_row("Mass", &edit.mass, 0.005f, "%.4g kg"), edit.new_mass);
             edit.mass = std::max(edit.mass, 1e-6);
@@ -6707,13 +7148,15 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
             draft_.sent = false;
         }
     }
-    // Of several geometries, as most of the objects of the library: only the mass of all of them
-    else if (added && can_scale(m, b) && m->body_subtreemass[b] > 0 && (has_free_joint(m, b) || m->body_parentid[b] != 0))
+    // Of several geometries, as most of the objects of the library and the links of many robots: only the mass of all of them
+    const double whole_mass = is_link ? m->body_mass[b] : m->body_subtreemass[b];
+    if (added && !(is_object(m, b) && own_mass) && (is_link || can_scale(m, b)) && whole_mass > 0
+        && (m->body_jntnum[b] > 0 || m->body_parentid[b] != 0))
     {
         const bool editing = (draft_.changed || draft_.sent) && draft_.edit.action == SceneEdit::Action::SET_MASS && draft_.edit.name == name;
-        double mass = editing ? draft_.edit.mass : m->body_subtreemass[b];
+        double mass = editing ? draft_.edit.mass : whole_mass;
         const bool changed = scalar_row("Mass", &mass, 0.005f, "%.4g kg");
-        ImGui::SetItemTooltip("Of all its parts. Each one keeps its share");
+        ImGui::SetItemTooltip(is_link ? "Of this link, without those that it carries. Its inertia changes as its mass" : "Of all its parts. Each one keeps its share");
         if (changed)
         {
             draft_ = ObjectDraft();
@@ -7086,7 +7529,7 @@ void MujocoGui::_texture_rows(const mjModel* m, const int& type, const int& id)
  */
 void MujocoGui::_finish_object_edit()
 {
-    if (!draft_.changed || ImGui::IsAnyItemActive() || scaling_ || joint_dragging_)
+    if (!draft_.changed || ImGui::IsAnyItemActive() || scaling_ || joint_dragging_ || geometry_dragging_)
         return;
     const double* size = draft_.edit.size;
     if (draft_.edit.action == SceneEdit::Action::SCALE && std::all_of(size, size + 3, [](const double& f) { return std::abs(f - 1) < 1e-6; }))
@@ -7279,6 +7722,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     }
 
     _sensors_section(m, s, mjOBJ_SITE, i);
+    _connection_section(frame, i);
 
     ImGui::SeparatorText("Shape");
     const int types[] = {mjGEOM_SPHERE, mjGEOM_CAPSULE, mjGEOM_CYLINDER, mjGEOM_ELLIPSOID, mjGEOM_BOX};
@@ -7678,6 +8122,30 @@ void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], con
         return;
     else
         unscaled_box_ = box;
+    if (geom >= 0 && (draft_.changed || draft_.sent) && draft_.edit.action == SceneEdit::Action::EDIT_GEOMETRY && _can_edit_geometry(m, geom))
+    {
+        // As it will be: see highlight_selection(). Its box moves with it
+        const SceneEdit edit = _geometry_edit(m, geom);
+        SceneEdit now;
+        read_geometry(m, geom, now);
+        const mjtNum *body_pos = frame.state.xpos.data() + 3 * m->geom_bodyid[geom], *body_quat = frame.state.xquat.data() + 4 * m->geom_bodyid[geom];
+        mjtNum pos[3], quat[4], inverse_pos[3], inverse_quat[4], box_quat[4];
+        mju_mulPose(pos, quat, body_pos, body_quat, now.pos, now.quat);
+        mju_negPose(inverse_pos, inverse_quat, pos, quat);
+        mju_mat2Quat(box_quat, box.mat);
+        mju_mulPose(pos, quat, inverse_pos, inverse_quat, box.pos, box_quat);  // the box in the geometry
+        mjtNum new_pos[3], new_quat[4];
+        mju_mulPose(new_pos, new_quat, body_pos, body_quat, edit.pos, edit.quat);
+        mju_mulPose(box.pos, box_quat, new_pos, new_quat, pos, quat);
+        mju_quat2Mat(box.mat, box_quat);
+        if (edit.new_shape)
+        {
+            const bool is_round = shape_sizes(edit.shape) < 3;
+            box.half[0] = edit.size[0];
+            box.half[1] = edit.size[is_round ? 0 : 1];
+            box.half[2] = edit.shape == mjGEOM_SPHERE ? edit.size[0] : edit.shape == mjGEOM_CAPSULE ? edit.size[0] + edit.size[1] : edit.size[is_round ? 1 : 2];
+        }
+    }
     // A little larger, so that its lines are not over the edges of the object
     const mjtNum margin = 0.02 * std::max({box.half[0], box.half[1], box.half[2]});
     for (mjtNum& half : box.half)
@@ -8580,7 +9048,7 @@ void MujocoGui::_pose_section(const Frame& frame, const int& b)
 {
     // In the world frame (the bodies that can be moved are attached to the world)
     gizmo_.moved = _pose_fields(mjOBJ_BODY, b, frame.state.xpos.data() + 3 * b, frame.state.xquat.data() + 4 * b,
-                                movable(frame.m, b) != Movable::NONE, gizmo_.pos, gizmo_.quat);
+                                _can_move_body(frame.m, b), gizmo_.pos, gizmo_.quat);
     if (gizmo_.moved)
     {
         gizmo_.body = b;
@@ -8807,6 +9275,15 @@ void MujocoGui::_joints_panel(const Frame& frame)
                                       | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
         // Free and ball joints are not listed: see the pose of their body
         const std::vector<Robot> robots = joints_by_robot(m);
+        if (is_editor_ && !robots.empty())
+        {
+            ImGui::BeginDisabled(frame.replay.active);
+            if (ImGui::Button("Set as home", ImVec2(-FLT_MIN, 0)))
+                _set_home(m, s);
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("The joints are where they are now at the keyframe home, and the actuators of position hold them there.\n"
+                                  "Simulation > Reset to keyframe > home takes them back");
+        }
         if (robots.empty())
             ImGui::TextDisabled("The model has no hinge or slide joints.");
         else if (ImGui::BeginTable("##joints", 3, flags))
@@ -11334,7 +11811,7 @@ void MujocoGui::_update_assistant(const Frame& frame)
     situation.plots = show_plots_;
     situation.selected = b > 0;
     situation.selected_moves = b > 0 && m->body_weldid[b] != 0;
-    situation.selected_fixed = b > 0 && _was_added(m, mjOBJ_BODY, b) && is_object(m, b) && m->body_parentid[b] == 0
+    situation.selected_fixed = b > 0 && _was_added(m, mjOBJ_BODY, b) && is_object(m, b) && !has_children(m, b) && m->body_parentid[b] == 0
                                && m->body_weldid[b] == 0 && m->body_mocapid[b] < 0;
     situation.modified = document.editor && document.modified;
     situation.realistic_available = frame.view_mode != Simulator::VIEW_MODE::REALISTIC

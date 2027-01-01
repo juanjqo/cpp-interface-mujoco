@@ -11,6 +11,7 @@ The documentation of each class and method, with all its details, is at
 | `cut_object(name, plane)` / `cut_object(name, plane, inside_rgba)` | [Cut an object](scene_builder.md#cutting-an-object) in two with a plane, also while the simulation runs. It returns the name of the new piece |
 | `edit_scene(edit)` | Edit the loaded scene with a `SceneBuilder` (add/remove objects, lights, sites, robots), also while it runs; the state is kept |
 | `save_model(file)` | Save the loaded scene, with its changes, in an MJCF file, and its meshes and textures next to it (see [Editor](gui.md#editor)) |
+| `save_robot(body, file)` | Save only a robot, or an object, of the scene, to add it to others: its root body, with all that it carries. See [Saving a robot](scene_builder.md#saving-a-robot) |
 | `open_file(file)` | In an editor, open a model or a recording as **File > Open** does: it asks before it loses changes that are not saved |
 | `get_recent_files()` / `clear_recent_files()`, `set_favorite_folder(folder, flag)` / `get_favorite_folders()`, `set_file_history(file)` | The files opened or saved last, and the favorite folders, of the [File menu](gui.md#editor) / keep them in a file for the next time |
 | `add_library_folder(folder)`, `remove_library_folder(folder)`, `get_library_folders()` | The folders with models of the [Library panel](gui.md#your-folders) |
@@ -51,7 +52,7 @@ The documentation of each class and method, with all its details, is at
 | `set_camera_window_resolution(name, width, height)` | The resolution of the images of that window (0 and 0: that of the camera), without changing the camera |
 | `get_wrench(site)` / `get_touch(site)` / `get_range(site)` | A force/torque sensor (`f + E_*tau`, in its frame), a touch sensor (N), a rangefinder (m, -1: nothing) |
 | `get_body_pose(name)` / `set_body_pose(name, x)` | Body pose as a unit dual quaternion / move a `KINEMATIC` body (a MuJoCo mocap body) |
-| `set_initial_pose(body, x)` | Where a body of the world starts, also after a reset and in `save_model()`. A `FIXED` one (e.g., the base of an arm) moves at once |
+| `set_initial_pose(body, x)` | Where a body of the world starts, also after a reset and in `save_model()`. A `FIXED` one (e.g., the base of an arm) moves at once, and also a link of a robot, with its joints where they are |
 | `set_external_wrench(body, w)` / `get_external_wrench(body)` | Apply a [wrench](simulation.md#wrenches-of-the-bodies) (`f + E_*tau`, expressed in the body frame, about its origin) until it is `DQ(0)` or the simulation is reset / the one that is applied |
 | `get_contact_wrench(body)` | The wrench of all the contacts of a body and what is attached below it, expressed in the body frame, about its origin |
 | `get_/set_site_properties(name)`, `get_/set_camera_properties(name)`, `get_/set_light_properties(name)` | The pose, shape, color, etc. of a site, a camera or a light. They change at once, without recompiling the scene, and are kept by `reset_simulation()`, `edit_scene()` and `save_model()` |
@@ -168,6 +169,11 @@ The documentation of each class and method, with all its details, is at
 | `set_joint_damping/friction/armature(name, value)` | Its damping / its dry friction / the inertia of its motor |
 | `add_actuator(name, joint, type, gain, damping)` | What moves a joint: a `MOTOR`, or an actuator of `POSITION` or `VELOCITY` |
 | `set_actuator_gains(name, gain, damping)` | Change the gains of an actuator, also of one of a robot |
+| `set_home_positions(joints, q)` | Where the joints are at the "home" keyframe, held there by their actuators of `POSITION` |
+| `add_geometry(body, shape, size, pose, rgba, mass)` | One more shape for a body, which moves with it. It returns its number in the body |
+| `set_geometry_shape(body, geometry, shape, size)` / `set_geometry_pose(body, geometry, pose)` | Change one of the geometries of a body, by its number / place it, in the frame of the body |
+| `remove_geometry(body, geometry)` | Remove one of the geometries of a body, but not its only one |
+| `add_connection(name, site, other_site)` | Keep two sites at the same point, to [close a kinematic chain](scene_builder.md#closed-chains) |
 | `add_weld(name, body, other_body)` | A weld between two bodies, disabled at first (see `set_weld_enabled()`) |
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
 | `set_color(name, rgba, geometry)` | The color of an object, a body of a robot or a geometry (e.g., the floor). `geometry` is the number of only one of the geometries of the body |

@@ -312,9 +312,10 @@ public:
     {
         // The last six: only of the dialog, for what is added to the scene, the image of an object, a folder of the library, a
         // plugin, and a setting of a plugin
-        enum class Action { NONE, NEW, OPEN, SAVE, QUIT, ADD, ADD_MESH, TEXTURE, LIBRARY_FOLDER, PLUGIN, SETTING };
+        enum class Action { NONE, NEW, OPEN, SAVE, SAVE_ROBOT, QUIT, ADD, ADD_MESH, TEXTURE, LIBRARY_FOLDER, PLUGIN, SETTING };
         Action action = Action::NONE;
-        std::string file;  // OPEN, SAVE
+        std::string file;  // OPEN, SAVE, SAVE_ROBOT
+        std::string body;  // SAVE_ROBOT: the root of the robot
     };
 
     /**
@@ -384,7 +385,8 @@ public:
     struct SceneEdit
     {
         enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, SCALE, SET_MASS, ADD_MODEL, ADD_ASSET,
-                            SET_INTEGRATOR, SET_TIMESTEP, CHANGE_LAYERS, SET_PLUGIN_SETTING, EDIT_JOINT, EDIT_ACTUATOR };
+                            SET_INTEGRATOR, SET_TIMESTEP, CHANGE_LAYERS, SET_PLUGIN_SETTING, EDIT_JOINT, EDIT_ACTUATOR, SET_HOME,
+                            ADD_GEOMETRY, EDIT_GEOMETRY, REMOVE_GEOMETRY, ADD_CONNECTION };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
         mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_BODY: an object with physics, mjOBJ_GEOM: the floor, mjOBJ_JOINT
@@ -456,6 +458,20 @@ public:
             double damping = 0, friction = 0, armature = 0;
         } joint;
         ActuatorGains actuator;  // ADD of an actuator, and EDIT_ACTUATOR
+        // SET_HOME: where these joints are at the "home" keyframe
+        std::vector<std::string> joints;
+        std::vector<double> positions;
+        struct Home
+        {
+            std::map<std::string, std::vector<double>> positions;  // of the joints
+            std::map<std::string, double> commands;  // of the actuators
+        };
+        std::shared_ptr<const Home> home;  // to undo it: all of them, instead of joints and positions
+        // ADD_GEOMETRY, EDIT_GEOMETRY and REMOVE_GEOMETRY: of the body name, its number is the only one of geometries. EDIT_GEOMETRY changes
+        // its shape if new_shape, and its pose if has_pose.
+        // ADD_CONNECTION: between the bodies parent and other_body, at the point pos of parent and origin of other_body if it has_pose, or
+        // else where they are the closest. Its name is the wanted one
+        std::string other_body;
     };
 
     /**
@@ -642,6 +658,8 @@ public:
     const ElementValues& site_input() const { return site_; }
     // Sets the axis and the properties of an edit of a joint to those that it has in the model
     static void read_joint(const mjModel* m, const int& joint, SceneEdit& edit);
+    // The shape and the pose of a geometry, as in SceneBuilder::set_geometry_shape() and set_geometry_pose()
+    static void read_geometry(const mjModel* m, const int& geom, SceneEdit& edit);
     // Changes with each click, and each time that another field is edited: what changes in between is one change
     int interaction() const { return interaction_; }
     const HarnessInput& harness_input() const { return harness_; }
@@ -811,6 +829,8 @@ private:
     bool gizmo_dragging_ = false;
     int gizmo_body_ = -1;          // the body being dragged
     bool joint_dragging_ = false;  // the axis of the selected joint, with the gizmo
+    bool geometry_dragging_ = false;  // the selected geometry, with the gizmo
+    std::string robot_to_save_;  // the body of the dialog to save a robot
     mjtNum joint_quat_[4] = {1, 0, 0, 0};  // the axes of that gizmo, in the world: z is that of the joint
     bool gizmo_hovered_ = false;   // the gizmos or the toolbar take the mouse
     GizmoInput gizmo_;
@@ -1099,6 +1119,8 @@ private:
     // The field to rename an object, on the body with name body_name
     void _name_field(const int& type, const char* name, const char* body_name);
     void _object_section(const mjModel* m, const int& body);
+    bool _can_move_body(const mjModel* m, const int& body) const;
+    void _set_home(const mjModel* m, const State& state);
     bool _can_set_material(const mjModel* m, const int& type, const int& id) const;
     void _material_section(const Frame& frame, const int& type, const int& id);
     void _texture_rows(const mjModel* m, const int& type, const int& id);
@@ -1112,6 +1134,14 @@ private:
     void _add_light_menu(const Frame& frame, const int& body);
     void _add_joint_menu(const mjModel* m, const int& body);
     void _add_actuator_menu(const mjModel* m, const int& joint);
+    void _add_geometry_menu(const mjModel* m, const int& body);
+    void _add_connection_menu(const mjModel* m, const int& body);
+    bool _can_edit_geometry(const mjModel* m, const int& geom) const;
+    SceneEdit _geometry_edit(const mjModel* m, const int& geom) const;
+    void _geometry_gizmo(const Frame& frame, const float view[16], const float projection[16]);
+    void _geometry_section(const mjModel* m, const int& geom);
+    void _connection_section(const Frame& frame, const int& site);
+    void _save_robot(const mjModel* m, const int& body);
     void _move_to_body(const mjModel* m, const int& body, const int& parent);
     SceneEdit _joint_edit(const mjModel* m, const int& joint) const;
     void _joint_gizmo(const Frame& frame, const float view[16], const float projection[16]);

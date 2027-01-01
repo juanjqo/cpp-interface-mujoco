@@ -94,7 +94,7 @@ public:
     /**
      * @brief The type of an element of the scene, for the methods that find it by its name. ANY is the first one with that
      *        name, in this order: a body (an object or a robot), a site, a camera, a light, a joint and an actuator. It is only
-     *        needed if two elements of different types have the same name.
+     *        needed if two elements of different types have the same name. CONSTRAINT is a weld or a connection, for remove().
      */
     enum class ELEMENT
     {
@@ -104,7 +104,8 @@ public:
         CAMERA,
         LIGHT,
         JOINT,
-        ACTUATOR
+        ACTUATOR,
+        CONSTRAINT
     };
 
     /**
@@ -330,12 +331,25 @@ public:
     void add_actuator(const std::string& name, const std::string& joint, const ACTUATOR& type,
                       const double& gain = 1.0, const double& damping = 0.0);
     void set_actuator_gains(const std::string& name, const double& gain, const double& damping = 0.0);
+    // Where the joints are after Simulator::reset_simulation("home")
+    void set_home_positions(const std::vector<std::string>& joints, const Eigen::VectorXd& positions);
+    // More shapes for an object or a link, which move with it. They are found by their number: 0, 1, ... The pose is in the frame of
+    // the body, and add_geometry() returns the number of the new one
+    int add_geometry(const std::string& body, const SITE_SHAPE& shape, const Eigen::Vector3d& size,
+                     const DQ_robotics::DQ& pose = DQ_robotics::DQ(1),
+                     const Eigen::Vector4d& rgba = Eigen::Vector4d(0.7, 0.7, 0.7, 1.0),
+                     const double& mass = 0.0);
+    void set_geometry_shape(const std::string& body, const int& geometry, const SITE_SHAPE& shape, const Eigen::Vector3d& size);
+    void set_geometry_pose(const std::string& body, const int& geometry, const DQ_robotics::DQ& pose);
+    void remove_geometry(const std::string& body, const int& geometry);
+    // Closes a kinematic chain, e.g., a four-bar linkage: the points of two sites, on different bodies, are always together
+    void add_connection(const std::string& name, const std::string& site, const std::string& other_site);
 
     // A weld between two bodies (or a body and the "world"), e.g., of a gripper and an object. It starts
     // disabled: Simulator::set_weld_enabled() holds the bodies as they are, and releases them
     void add_weld(const std::string& name, const std::string& body, const std::string& other_body);
 
-    // Remove an object, a site, a sensor (by its site), a camera, a light, a weld, the floor, a robot
+    // Remove an object, a site, a sensor (by its site), a camera, a light, a weld, a connection, the floor, a robot
     // (by the prefixed name of its root body), a joint (its body stays where it is, fixed) or an actuator
     void remove(const std::string& name, const ELEMENT& type = ELEMENT::ANY);
     // Change the name of a body, a site, a camera, a light, a joint or an actuator, and wherever the scene uses it

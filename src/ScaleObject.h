@@ -41,6 +41,9 @@ void scale_size(const int& type, const mjtNum factors[3], mjtNum size[3]);
 /// The volume of a capsule is not that of its box, so it does not change as the product of the factors
 mjtNum volume_factor(const int& type, const mjtNum size[3], const mjtNum factors[3]);
 
+/// Whether a body, or what hangs from it, is moved by joints, except by a free one: it is a robot, or a link of one
+bool has_joints(const mjModel* m, const int& body);
+
 /// Whether a body is an object: not a robot (it, or what hangs from it, has joints), a floor, a terrain or an environment
 bool can_scale(const mjModel* m, const int& body);
 

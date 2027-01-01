@@ -601,6 +601,9 @@ public:
     bool redo();
     // Save the scene in a file, with its meshes and textures next to it, to load it later with load_model()
     void save_model(const std::string& file);
+    // Only a robot (or an object), without the rest of the scene, to add it to others: with SceneBuilder::add_robot_from_file(), or
+    // from the library. body is its root, in the world
+    void save_robot(const std::string& body, const std::string& file);
 
 
     // Two ways to run the simulation (the window, if any, is drawn by a viewer thread in both):

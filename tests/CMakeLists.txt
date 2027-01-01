@@ -202,6 +202,10 @@ set(TESTS
     scene_builder_objects_on_bodies
     scene_builder_joints
     actuator_gains_of_the_scene
+    links_of_a_robot
+    geometries_of_a_link
+    closed_chains
+    save_robot
     edit_scene_joints
     edit_scene_joints_of_a_file
     scene_builder_object_on_a_body_with_a_class

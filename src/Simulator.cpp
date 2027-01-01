@@ -42,6 +42,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "Preview.h"
 #include "Recording.h"
 #include "RobotLibrary.h"
+#include "ScaleObject.h"
 #include "SupportPolygon.h"
 #include "ViewMode.h"
 #include "Logo.h"
@@ -639,6 +640,9 @@ public:
     // The bodies moved in the model without recompiling it (set_initial_pose(), or with the gizmo of the GUI), which the
     // main thread writes in the specification so that edit_scene() keeps them. Protected by physics_mutex_
     std::vector<int> moved_bodies_;
+    // One of them is a link of a robot: what MuJoCo computes with its place (e.g., the inertia that each joint moves) is not updated yet
+    // (see _update_moved_links()). Protected by physics_mutex_
+    bool moved_link_ = false;
     // The same with the sites, the cameras and the lights: their type and name (true: also their shape, field of view, ...)
     std::map<std::pair<mjtObj, std::string>, bool> changed_elements_;
     // The state of the elements by name, to keep it when they get other ids
@@ -4060,6 +4064,14 @@ public:
         {
             _run_gui_requests();
             _keep_changes();
+            try
+            {
+                _update_moved_links();
+            }
+            catch (const std::exception& e)
+            {
+                report_warning(std::string("The inertias of the robot were not updated: ") + e.what());
+            }
             _update_document();
         }
     }
@@ -4099,6 +4111,10 @@ public:
                 document_saved_ = true;
                 saved_revision_ = revision_;
                 gui_->show_message("Saved " + std::filesystem::path(request.file).filename().string(), document_file_, false);
+                break;
+            case Action::SAVE_ROBOT:
+                interface_->save_robot(request.body, request.file);
+                gui_->show_message("Saved " + request.body + " in " + std::filesystem::path(request.file).filename().string(), request.file, false);
                 break;
             case Action::QUIT:
                 saved_revision_ = revision_;
@@ -4227,7 +4243,7 @@ public:
                 gizmo_hold_.body = input.body;
                 gizmo_hold_.movable = type;
                 // Before the simulation starts, free and kinematic bodies are placed where they will start
-                if (type != Movable::FIXED && !simulation_running_ && d_->time == 0)
+                if (has_own_pose(type) && !simulation_running_ && d_->time == 0)
                 {
                     _move_initial_pose(input.body, d_->xpos + 3 * input.body, d_->xquat + 4 * input.body,
                                        input.pos, input.quat);
@@ -4247,8 +4263,9 @@ public:
         }
         if (input.end && gizmo_hold_.active)
         {
-            if (gizmo_hold_.movable == Movable::FIXED || gizmo_hold_.initial)
+            if (!has_own_pose(gizmo_hold_.movable) || gizmo_hold_.initial)
             {
+                moved_link_ |= gizmo_hold_.movable == Movable::LINK;
                 const int body = gizmo_hold_.body;
                 const char* name = mj_id2name(m_, mjOBJ_BODY, body);
                 moved_bodies_.push_back(body);
@@ -4735,6 +4752,9 @@ public:
             mju_copy3(m_->body_pos + 3 * body, gizmo_hold_.pos);
             mju_copy4(m_->body_quat + 4 * body, gizmo_hold_.quat);
             break;
+        case Movable::LINK:  // its joints stay where they are
+            place_link(m_, d_, body, gizmo_hold_.pos, gizmo_hold_.quat);
+            break;
         case Movable::NONE:
             break;
         }
@@ -4799,14 +4819,19 @@ public:
             throw std::invalid_argument(function_name + ". There is no body \"" + bodyname + "\" in the scene.");
         const Movable type = movable(m_, body);
         if (type == Movable::NONE)
-            throw std::invalid_argument(function_name + ". The body \"" + bodyname + "\" is not attached to the world, or it "
-                                        "is moved by its joints.");
+            throw std::invalid_argument(function_name + ". The world cannot be moved.");
         mjtNum pos[3], quat[4];
         pose_to_mujoco(pose, pos, quat);
         if (type == Movable::FIXED)
         {
             mju_copy3(m_->body_pos + 3 * body, pos);
             mju_copy4(m_->body_quat + 4 * body, quat);
+        }
+        else if (type == Movable::LINK)
+        {
+            mj_kinematics(m_, d_);  // the body that carries it can have been moved
+            place_link(m_, d_, body, pos, quat);
+            moved_link_ = true;
         }
         else
             _move_initial_pose(body, m_->body_pos + 3 * body, m_->body_quat + 4 * body, pos, quat,
@@ -5015,7 +5040,7 @@ public:
                 change.name = name ? name : "";
                 mju_copy3(change.pos, m_->body_pos + 3 * body);
                 mju_copy4(change.quat, m_->body_quat + 4 * body);
-                if (movable(m_, body) != Movable::FIXED)
+                if (has_own_pose(movable(m_, body)))
                     new_keyframes = true;
             }
             if (new_keyframes)
@@ -5125,6 +5150,20 @@ public:
             }
             site->fromto[0] = std::numeric_limits<double>::quiet_NaN();
         }
+    }
+
+    /**
+     * @brief _update_moved_links compiles the scene again if a link of a robot was moved, for what MuJoCo computes with its place. The state
+     *        stays the same. Main thread only.
+     */
+    void _update_moved_links()
+    {
+        {
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            if (replaying_ || !std::exchange(moved_link_, false))
+                return;
+        }
+        _edit_scene([](SceneBuilder&) {});
     }
 
     /**
@@ -5372,12 +5411,11 @@ public:
     }
 
     /**
-     * @brief _save_model saves the scene (see Simulator::save_model()). Main thread only.
+     * @brief _file_to_write checks the name of a file to save a model, and returns its path. It ends in .xml.
      */
-    void _save_model(const std::string& file_name)
+    static std::filesystem::path _file_to_write(const std::string& file_name, const std::string& function_name)
     {
         namespace fs = std::filesystem;
-        const std::string function_name = "Bad call in Simulator::save_model";
         fs::path file = file_name;
         if (file.extension().empty())
             file += ".xml";
@@ -5386,14 +5424,20 @@ public:
             throw std::invalid_argument(function_name + ". The name of the file \"" + file_name + "\" must end in .xml.");
         if (!fs::is_directory(folder))
             throw std::invalid_argument(function_name + ". There is no folder \"" + folder.string() + "\".");
-        _keep_changes();
+        return folder / file.filename();
+    }
+
+    /**
+     * @brief _write_model writes a specification and its files (see Simulator::save_model()). Main thread only.
+     */
+    void _write_model(const mjSpec* spec, const std::filesystem::path& file, const SceneTexts& texts, const std::string& function_name)
+    {
+        namespace fs = std::filesystem;
+        const fs::path folder = file.parent_path();
         // Saving changes for a moment the attached models, which the copy that is being recorded also has
         if (const auto recorder = _state_recorder())
             recorder->wait_for_model();
-        SceneTexts texts = _layer_texts();
-        texts.merge(write_plugin_settings(plugins_.all_settings()));
-        const SceneBuilder::Impl::SavedScene scene =
-            SceneBuilder::Impl::save(spec_, memory_files_, model_folder_, folder, texts);
+        const SceneBuilder::Impl::SavedScene scene = SceneBuilder::Impl::save(spec, memory_files_, model_folder_, folder, texts);
 
         auto write = [&](const fs::path& path, const void* content, const std::size_t& size) {
             std::ofstream stream(path, std::ios::binary);
@@ -5411,17 +5455,52 @@ public:
                 write(path, content.data(), content.size());
         }
         // The model at the end, and at once: if something fails, the previous file is still there
-        fs::path unfinished = folder / file.filename();
+        fs::path unfinished = file;
         unfinished += ".part";
         write(unfinished, scene.xml.data(), scene.xml.size());
-        fs::rename(unfinished, folder / file.filename(), error);
+        fs::rename(unfinished, file, error);
         if (error)
         {
             const std::string reason = error.message();
             fs::remove(unfinished, error);
             throw std::runtime_error(function_name + ". Failed to write the file \"" + file.string() + "\": " + reason);
         }
-        file_history_.add_recent((folder / file.filename()).string());
+        file_history_.add_recent(file.string());
+    }
+
+    /**
+     * @brief _save_model saves the scene (see Simulator::save_model()). Main thread only.
+     */
+    void _save_model(const std::string& file_name)
+    {
+        const std::string function_name = "Bad call in Simulator::save_model";
+        const std::filesystem::path file = _file_to_write(file_name, function_name);
+        _keep_changes();
+        SceneTexts texts = _layer_texts();
+        texts.merge(write_plugin_settings(plugins_.all_settings()));
+        _write_model(spec_, file, texts, function_name);
+    }
+
+    /**
+     * @brief _save_robot saves a body of the world, with what hangs from it (see Simulator::save_robot()). Main thread only.
+     */
+    void _save_robot(const std::string& body, const std::string& file_name)
+    {
+        const std::string function_name = "Bad call in Simulator::save_robot";
+        const std::filesystem::path file = _file_to_write(file_name, function_name);
+        _keep_changes();
+        const std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)> robot(
+            SceneBuilder::Impl::only_robot(spec_, m_, vfs_.get(), body, function_name), &mj_deleteSpec);
+        _write_model(robot.get(), file, {}, function_name);
+        if (!gui_)
+            return;
+        // The library shows it, if its folder is in it
+        for (const std::string& folder : file_history_.library_folders())
+        {
+            const std::filesystem::path relative = file.lexically_relative(folder);
+            if (!relative.empty() && *relative.begin() != "..")
+                gui_->read_library_folder(folder);
+        }
     }
 
     /**
@@ -5459,7 +5538,7 @@ public:
         auto element_of = [](const mjtObj& type) {
             return type == mjOBJ_BODY || type == mjOBJ_GEOM ? ELEMENT::BODY : type == mjOBJ_SITE ? ELEMENT::SITE
                    : type == mjOBJ_CAMERA ? ELEMENT::CAMERA : type == mjOBJ_JOINT ? ELEMENT::JOINT
-                   : type == mjOBJ_ACTUATOR ? ELEMENT::ACTUATOR : ELEMENT::LIGHT;
+                   : type == mjOBJ_ACTUATOR ? ELEMENT::ACTUATOR : type == mjOBJ_EQUALITY ? ELEMENT::CONSTRAINT : ELEMENT::LIGHT;
         };
         // Moves the camera away if what was added does not fit in the view
         auto show_up_to = [this](const double& reach) {
@@ -5775,7 +5854,7 @@ public:
                 const int body = mj_name2id(m_, mjOBJ_BODY, name.c_str());
                 if (body < 0)
                     throw std::runtime_error("There is no object \"" + name + "\" in the scene.");
-                entry.undo.mass = m_->body_subtreemass[body];
+                entry.undo.mass = has_joints(m_, body) ? m_->body_mass[body] : m_->body_subtreemass[body];
             }
             _edit_scene([&](SceneBuilder& scene) { scene.set_mass(name, edit.mass); });
             break;
@@ -5879,6 +5958,99 @@ public:
             }
             _edit_scene([&](SceneBuilder& scene) { scene.set_actuator_gains(name, edit.actuator.gain, edit.actuator.damping); });
             break;
+        }
+        case Action::ADD_GEOMETRY:
+        {
+            entry.label = "add a geometry to " + name;
+            const Vector4d rgba(edit.rgba[0], edit.rgba[1], edit.rgba[2], edit.rgba[3]);
+            int geometry = 0;
+            _edit_scene([&](SceneBuilder& scene) {
+                geometry = scene.add_geometry(name, _site_shape(edit.shape), Vector3d(edit.size[0], edit.size[1], edit.size[2]),
+                                              pose_from_mujoco(edit.pos, edit.quat), rgba, edit.mass);
+            });
+            entry.undo.action = Action::REMOVE_GEOMETRY;
+            entry.undo.geometries = entry.redo.geometries = {geometry};
+            std::lock_guard<std::mutex> lock(viewer_mutex_);
+            gui_->scene_edited(entry.redo, name, m_);
+            return entry;
+        }
+        case Action::EDIT_GEOMETRY:
+        {
+            entry.label = "change a geometry of " + name;
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                const int body = mj_name2id(m_, mjOBJ_BODY, name.c_str());
+                if (body < 0 || edit.geometries.size() != 1 || edit.geometries[0] < 0 || edit.geometries[0] >= m_->body_geomnum[body])
+                    throw std::runtime_error("There is no such geometry in \"" + name + "\".");
+                MujocoGui::read_geometry(m_, m_->body_geomadr[body] + edit.geometries[0], entry.undo);
+            }
+            _edit_scene([&](SceneBuilder& scene) {
+                if (edit.new_shape)
+                    scene.set_geometry_shape(name, edit.geometries[0], _site_shape(edit.shape), Vector3d(edit.size[0], edit.size[1], edit.size[2]));
+                if (edit.has_pose)
+                    scene.set_geometry_pose(name, edit.geometries[0], pose_from_mujoco(edit.pos, edit.quat));
+            });
+            break;
+        }
+        case Action::REMOVE_GEOMETRY:
+        {
+            entry.label = "delete a geometry of " + name;
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                entry.state = _named_state(m_, d_);
+            }
+            _edit_scene([&](SceneBuilder& scene) { scene.remove_geometry(name, edit.geometries.at(0)); }, &previous);
+            break;
+        }
+        case Action::ADD_CONNECTION:
+        {
+            // Its sites are named after it and their bodies: loop_on_coupler
+            auto site_on = [&](const std::string& body) { return name + "_on_" + body; };
+            auto is_used = [&]() {
+                return mj_name2id(m_, mjOBJ_EQUALITY, name.c_str()) >= 0 || mj_name2id(m_, mjOBJ_SITE, site_on(edit.parent).c_str()) >= 0
+                       || mj_name2id(m_, mjOBJ_SITE, site_on(edit.other_body).c_str()) >= 0;
+            };
+            for (int k = 2; is_used(); k++)
+                name = edit.name + "_" + std::to_string(k);
+            entry.label = "connect " + edit.parent + " and " + edit.other_body;
+            if (!edit.has_pose)
+                entry.redo.size[0] = std::max(0.01, -0.6 * _closest_point(edit.parent, edit.other_body, entry.redo.pos, entry.redo.origin));  // it is seen
+            entry.redo.has_pose = true;
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                entry.state = _named_state(m_, d_);
+            }
+            const std::string site = site_on(edit.parent), other_site = site_on(edit.other_body), connection = name;
+            _edit_scene([&](SceneBuilder& scene) {
+                const Vector4d color(1, 0.3, 0.1, 0.8);
+                const mjtNum no_turn[4] = {1, 0, 0, 0};
+                scene.add_site(site, pose_from_mujoco(entry.redo.pos, no_turn), entry.redo.size[0], color, edit.parent);
+                scene.add_site(other_site, pose_from_mujoco(entry.redo.origin, no_turn), entry.redo.size[0], color, edit.other_body == "world" ? "" : edit.other_body);
+                scene.add_connection(connection, site, other_site);
+            }, &previous);
+            {
+                std::lock_guard<std::mutex> lock(viewer_mutex_);
+                gui_->scene_edited(edit, other_site, m_);
+            }
+            name = site;
+            break;
+        }
+        case Action::SET_HOME:
+        {
+            entry.label = "set the home positions";
+            auto before = std::make_shared<MujocoGui::SceneEdit::Home>();
+            _edit_scene([&](SceneBuilder& scene) {
+                *before = {scene.impl_->home_qpos_, scene.impl_->home_ctrl_};
+                if (edit.home)
+                {
+                    scene.impl_->home_qpos_ = edit.home->positions;
+                    scene.impl_->home_ctrl_ = edit.home->commands;
+                }
+                else
+                    scene.set_home_positions(edit.joints, Eigen::Map<const VectorXd>(edit.positions.data(), static_cast<Eigen::Index>(edit.positions.size())));
+            });
+            entry.undo.home = std::move(before);
+            return entry;
         }
         case Action::SET_PARENT:
         {
@@ -6107,7 +6279,8 @@ public:
             else
             {
                 gizmo_hold_ = GizmoHold();
-                if (movable(m_, id) != Movable::FIXED)
+                moved_link_ |= movable(m_, id) == Movable::LINK;
+                if (has_own_pose(movable(m_, id)))
                     _move_initial_pose(id, from.pos, from.quat, values.pos, values.quat,
                                        !simulation_running_ && d_->time == 0);
                 mju_copy3(m_->body_pos + 3 * id, values.pos);
@@ -6131,6 +6304,7 @@ public:
                 gui_->select_object(m_, change.type, id);
         }
         _keep_changes();
+        _update_moved_links();
     }
 
     /**
@@ -6412,7 +6586,7 @@ public:
             throw std::runtime_error("There is no body \"" + (id < 0 ? name : parent_name) + "\" in the scene.");
         mjtNum pos[3], quat[4], inverse_pos[3], inverse_quat[4], local_pos[3], local_quat[4];
         const Movable type = movable(m_, id);
-        if (type == Movable::FREE || type == Movable::KINEMATIC)
+        if (has_own_pose(type))
         {
             mju_copy3(pos, d_->xpos + 3 * id);
             mju_copy4(quat, d_->xquat + 4 * id);
@@ -6426,6 +6600,41 @@ public:
         mju_mulPose(local_pos, local_quat, inverse_pos, inverse_quat, pos, quat);
         mju_normalize4(local_quat);
         return pose_from_mujoco(local_pos, local_quat);
+    }
+
+    /**
+     * @brief _closest_point finds the point of the world where two bodies are now the closest, e.g., to join them there, in the frame of
+     *        each one. Main thread only.
+     * @return The distance between them: negative if they overlap.
+     */
+    double _closest_point(const std::string& name, const std::string& other_name, mjtNum point[3], mjtNum other_point[3])
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        const int body = mj_name2id(m_, mjOBJ_BODY, name.c_str()), other = mj_name2id(m_, mjOBJ_BODY, other_name.c_str());
+        if (body < 0 || other < 0)
+            throw std::runtime_error("There is no body \"" + (body < 0 ? name : other_name) + "\" in the scene.");
+        mjtNum middle[3], nearest = 1e6;
+        mju_add3(middle, d_->xpos + 3 * body, d_->xpos + 3 * (other > 0 ? other : body));  // without geometries: between their origins
+        mju_scl3(middle, middle, 0.5);
+        auto has_distance = [this](const int& g) { return m_->geom_type[g] != mjGEOM_PLANE && m_->geom_type[g] != mjGEOM_HFIELD; };
+        for (int a = m_->body_geomadr[body]; a < m_->body_geomadr[body] + m_->body_geomnum[body]; a++)
+            for (int b = m_->body_geomadr[other]; b < m_->body_geomadr[other] + m_->body_geomnum[other]; b++)
+            {
+                mjtNum ends[6];
+                const mjtNum distance = has_distance(a) && has_distance(b) ? mj_geomDistance(m_, d_, a, b, nearest, ends) : nearest;
+                if (distance >= nearest)
+                    continue;
+                nearest = distance;
+                for (int k = 0; k < 3; k++)
+                    middle[k] = 0.5 * (ends[k] + ends[3 + k]);
+            }
+        for (const auto& [b, result] : {std::make_pair(body, point), std::make_pair(other, other_point)})
+        {
+            mjtNum from[3];
+            mju_sub3(from, middle, d_->xpos + 3 * b);
+            mju_mulMatTVec3(result, d_->xmat + 9 * b, from);
+        }
+        return nearest < 1e6 ? nearest : 0;
     }
 
     /**
@@ -14902,17 +15111,20 @@ void Simulator::set_body_pose(const std::string& bodyname, const DQ& pose)
 
 /**
  * @brief Set where a body starts: its pose in the model, which it has after reset_simulation() and in save_model()
- * @param bodyname A body of the world: an object, a robot fixed to the world or a floating base.
+ * @param bodyname An object, a robot fixed to the world, a floating base, or a link of a robot.
  * @param pose The pose in the world.
  *
  * - A FIXED body, e.g., the base of an arm, with all its links, has the new pose at once, also while the simulation runs.
  * - A FREE or a KINEMATIC body is only moved now if the simulation has not started (its time is 0). In the keyframes, where it
  *   can start somewhere else, it is moved in the same way. To move it now, see set_base_pose() and set_body_pose().
  *
+ * - A link (a body on another one, or with joints), with what it carries, has the new pose at once, with its joints where they are now: its place in
+ *   the body that carries it changes, and the axes of its joints move with it.
+ *
  * It is what the gizmo of the GUI does before the simulation starts. Call it from the main thread. As edit_scene(), it makes the
  * GUI forget the changes that it could undo.
  *
- * @throws std::invalid_argument If there is no such body, or it is moved by its joints
+ * @throws std::invalid_argument If there is no such body, or it is the world
  * @throws std::runtime_error If the pose is not a unit dual quaternion
  */
 void Simulator::set_initial_pose(const std::string& bodyname, const DQ& pose)
@@ -14922,6 +15134,7 @@ void Simulator::set_initial_pose(const std::string& bodyname, const DQ& pose)
     if (!is_unit_pose(pose))
         throw std::runtime_error(function_name + ". The pose must be a unit dual quaternion!");
     impl_->_change_model([&]() { impl_->_set_initial_pose(bodyname, pose, function_name); });
+    impl_->_update_moved_links();
 }
 
 /**
@@ -16206,6 +16419,36 @@ void Simulator::save_model(const std::string& file)
 {
     _check_model();
     impl_->_save_model(file);
+}
+
+/**
+ * @brief Save a robot of the scene, or an object, in an XML file (MJCF) of its own, to add it to other scenes
+ * @param body The name of its root body, which must be in the world.
+ * @param file The file, as in save_model().
+ *
+ * It has the body with everything on it, and what is only of them: their joints, actuators, sensors, tendons, connections, meshes, etc.,
+ * and their positions in the "home" keyframe. The rest of the scene is left out: the floor, the lights, the other objects, and what
+ * joins the robot to them, e.g., a weld.
+ *
+ * SceneBuilder::add_robot_from_file() adds it to a scene, and the library of the editor shows it if its folder is one of
+ * add_library_folder(). The robot is at the vertical axis of the world, with the height and the orientation that it has in the scene. The
+ * names are the same, also the prefix of a robot that was added with one.
+ *
+ * @code
+ * sim.save_robot("base", "robots/my_arm.xml");
+ * ...
+ * const RobotDescription arm = scene.add_robot_from_file("robots/my_arm.xml", "left_", 1 + 0.5*E_*(0.5*j_));
+ * @endcode
+ *
+ * Call it from the main thread. The simulation goes on while it is saved.
+ *
+ * @throws std::invalid_argument If there is no such body in the world, the file does not end in .xml, or its folder does not exist
+ * @throws std::runtime_error If a file cannot be read or written
+ */
+void Simulator::save_robot(const std::string& body, const std::string& file)
+{
+    _check_model();
+    impl_->_save_robot(body, file);
 }
 
 /**

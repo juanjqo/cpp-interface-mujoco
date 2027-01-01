@@ -191,9 +191,14 @@ public:
         DQ_robotics::DQ pose{1};  // of the body, if it changes to other type
     };
     void edit_object(const std::string& name, const ObjectEdit& edit);
+    // Whether a body, or what hangs from it, has joints, except a free one: then it is a robot, or a link of one
+    static bool has_joints(mjsBody* body);
+    // The mass of the only geometry of a body, which is that of the body if it has an inertia of its own. NaN: that of its density
+    double object_mass(const mjsGeom* geom, const mjsBody* body) const;
     // The body of an object and those that hang from it. Throws if it is a robot (it has joints) or an environment
     std::vector<mjsBody*> bodies_of_object(const std::string& name, const std::string& function_name) const;
-    // SceneBuilder::set_mass() of an object with several geometries: each one keeps its part of the total
+    // SceneBuilder::set_mass() of an object with several geometries, or of a link, without what hangs from it: each one keeps its part of
+    // the total
     void set_total_mass(const std::string& name, const double& mass, const std::string& function_name);
     // SceneBuilder::scale() of a body. scaled_mesh() returns the name of a mesh with other factors, which it adds if needed
     void scale_object(const std::string& name, const Eigen::Vector3d& factors, const std::string& function_name);
@@ -207,6 +212,9 @@ public:
     ObjectValues object_values(const std::string& name) const;
     void set_object_values(const std::string& name, const ObjectValues& values);
     static void set_inertia(const mjsBody& from, mjsBody* to);
+    static void set_automatic_inertia(mjsBody* body);  // MuJoCo computes it, with its geometries
+    static void set_geom_pose(mjsGeom* geom, const DQ_robotics::DQ& pose, const std::string& function_name);
+    static void check_size(const SITE_SHAPE& shape, const Eigen::Vector3d& size, const std::string& function_name);
 
     // A geometry as it is written, to copy it
     struct GeomValues
@@ -273,6 +281,23 @@ public:
     // <exclude> does it, whose name has this text (also after the scene is added to another one with a prefix)
     static constexpr const char* joint_exclude_ = "mujoco_stage_joint:";
     void update_joint_exclude(mjsBody* body);
+    // The same for the two bodies of add_connection(), which are together at its point. The name of the connection is that of its
+    // <exclude> without this text, and update_connection_excludes() follows its sites to their bodies
+    static constexpr const char* connection_exclude_ = "mujoco_stage_connection:";
+    void update_connection_excludes();
+
+    // One of the geometries of a body, by its number
+    mjsGeom* geometry_of(const std::string& bodyname, const int& geometry, const std::string& function_name) const;
+    // The pose and the size of a geometry that is given by its ends (fromto)
+    static void replace_ends(mjsGeom* geom);
+    // Whether MuJoCo computes the inertia of a body with its geometries, or its file gives the same one (e.g., save_model())
+    bool has_inertia_of_geoms(mjsBody* body) const;
+    void remove_geometry(const std::string& bodyname, const int& geometry, const std::string& function_name);
+
+    // A copy of a scene with only a body of its world and what hangs from it, and what is only of them: their joints, actuators,
+    // sensors, tendons, ... The caller owns it. model: that of the scene. vfs: its files
+    static mjSpec* only_robot(const mjSpec* spec, const mjModel* model, const mjVFS* vfs, const std::string& bodyname,
+                              const std::string& function_name);
     // MuJoCo does not adapt the keyframes to a new joint: they are removed, and added again without values (see
     // Simulator::Impl::_set_named_keyframes())
     std::vector<std::pair<std::string, double>> take_keyframes();
@@ -323,6 +348,7 @@ public:
     // keyframes of the robots and the old "home" keyframe, and adds a "home" keyframe for the
     // layout of model. The spec must then be compiled again.
     void fix_keyframes(mjSpec* spec, const mjModel* model) const;
+    void set_home_positions(const std::vector<std::string>& joints, const Eigen::VectorXd& positions);
     void add_home(mjSpec* spec, const mjModel* model) const;
 
     // Compiles a copy of the scene with its "home" keyframe and returns it as MJCF
