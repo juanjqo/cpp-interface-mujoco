@@ -24,7 +24,6 @@ The robot has kinematic control: it follows a path, and does not control the for
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/GenericManipulatorRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -44,7 +43,6 @@ using DQ_robotics::E_;
 using Eigen::MatrixXd;
 using Eigen::Vector2d;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::RobotDescription;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
@@ -177,8 +175,7 @@ int main()
     DQ push(0), friction(0);  // the filtered forces on the box, horizontal
 
     sim.start_simulation();
-    Clock clock(SAMPLING_TIME);
-    clock.init();
+    sim.set_control_period(SAMPLING_TIME);
     std::cout << std::fixed << std::setprecision(2);
     while (!sim.should_close_window() && !kill_this_process)
     {
@@ -249,7 +246,7 @@ int main()
                       << box_position.q(2) << " m" << std::endl;
             next_print_time += 0.5;
         }
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     sim.stop_simulation();
     return 0;

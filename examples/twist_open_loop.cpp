@@ -31,7 +31,6 @@ Run it from the directory that contains floating_box.xml (the build copies it ne
 */
 
 #include "mujoco_stage/Simulator.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
 #include <csignal>
@@ -41,7 +40,6 @@ using DQ_robotics::DQ;
 using DQ_robotics::i_;
 using DQ_robotics::k_;
 using DQ_robotics::E_;
-using marinholab::sas::core::Clock;
 using mujoco_stage::Simulator;
 
 /*********************************************
@@ -95,11 +93,10 @@ int main()
     int current_phase = -1;
 
     // Stepped mode: this loop advances the simulation itself, one timestep (2 ms) per iteration,
-    // so the twist is sent before every step. The clock paces the loop to real time; without
+    // so the twist is sent before every step. wait_for_next_cycle() keeps the loop in real time; without
     // it, the simulation would run as fast as the computer allows. The window is drawn
     // automatically.
-    Clock clock(0.002);
-    clock.init();
+    sim.set_control_period(0.002);
     while (!sim.should_close_window() && !kill_this_process)
     {
         const double t = sim.get_simulation_time();
@@ -120,7 +117,7 @@ int main()
         sim.trigger_next_simulation_step();
 
         sim.set_reference_frame_pose(box, sim.get_base_pose(box));
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     return 0;
 }

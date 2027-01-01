@@ -34,11 +34,12 @@ class Plugin;
  * sim.load_model(robot.model);  // or, for your own model file: sim.load_model("my_robot.xml")
  * sim.reset_simulation(robot.home_keyframe);
  * sim.start_simulation();       // the physics runs in real time in its own thread
+ * sim.set_control_period(0.002);  // your control loop: 500 Hz
  * while (!sim.should_close_window())
  * {
  *     DQ x = sim.get_site_pose(robot.end_effector_sites.at(0));
  *     sim.set_joint_target_positions(robot.joint_names, controller(x));
- *     clock.update_and_sleep();  // the control rate, e.g., with a sas Clock
+ *     sim.wait_for_next_cycle();
  * }
  * sim.stop_simulation();
  * @endcode
@@ -617,6 +618,13 @@ public:
 
     void trigger_next_simulation_step();
     double get_simulation_time() const;
+
+    // The rate of the loop of the program, in both ways: wait_for_next_cycle(), at the end of each cycle, waits until the next one.
+    // The period is in seconds of the clock, and is the timestep of the model unless it is set
+    void set_control_period(const double& period);
+    double get_control_period() const;
+    void wait_for_next_cycle();
+
     // How MuJoCo computes each step. RK4 is the most accurate one for bodies that turn freely, e.g., in space
     void set_integrator(const SceneBuilder::INTEGRATOR& integrator);
     SceneBuilder::INTEGRATOR get_integrator() const;

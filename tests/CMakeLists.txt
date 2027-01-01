@@ -226,6 +226,8 @@ set(TESTS
     weld_while_running
     weld_after_edits
     weld_of_a_model
+    control_period
+    control_loop_in_real_time
     real_time_simulation
     commands_and_teleports_while_running
     joint_actuators
@@ -465,6 +467,7 @@ endif()
 set_tests_properties(
     edit_scene_while_running
     kinematic_body_while_running
+    control_loop_in_real_time
     real_time_simulation
     harness_while_running
     replay_in_real_time

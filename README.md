@@ -90,20 +90,15 @@ cd build/examples && ./demo
 ## Usage
 
 ```cmake
-find_package(marinholab_sas_core REQUIRED)
 find_package(mujoco_stage REQUIRED)
 target_link_libraries(${YOUR_LIBRARY} PRIVATE mujoco_stage::mujoco_stage)
 # for the generic robot models (GenericManipulatorRobot below); it also links the library
-target_link_libraries(${YOUR_LIBRARY} PRIVATE
-    mujoco_stage::generic_robots
-    marinholab::sas::core
-)
+target_link_libraries(${YOUR_LIBRARY} PRIVATE mujoco_stage::generic_robots)
 ```
 
 ```cpp
 #include <mujoco_stage/Simulator.h>
 #include <mujoco_stage/robots/GenericManipulatorRobot.h>
-#include <marinholab/sas/core/sas_clock.hpp>
 
 using DQ_robotics::DQ;
 using Eigen::VectorXd;
@@ -124,8 +119,7 @@ int main()
 
     sim.start_simulation();  // the physics runs in real time in its own thread; the window draws itself
 
-    marinholab::sas::core::Clock clock(0.002);  // your control loop: 500 Hz
-    clock.init();
+    sim.set_control_period(0.002);  // your control loop: 500 Hz
     while (!sim.should_close_window())  // also processes the window events
     {
         VectorXd q = sim.get_joint_positions(joints);
@@ -133,14 +127,11 @@ int main()
         sim.set_joint_target_positions(joints, q_ref);  // drives the position actuators
 
         DQ x = sim.get_site_pose(robot.end_effector_sites.at(0));  // site pose as a unit dual quaternion
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();  // waits for what is left of the 2 ms
     }
     sim.stop_simulation();
 }
 ```
-
-(`#include <marinholab/sas/core/sas_clock.hpp>` and link `marinholab::sas::core` for the `Clock`; any other way of
-pacing the loop works too.)
 
 ## Guides
 

@@ -3477,6 +3477,7 @@ static void plugin_before_step_refuses_the_main_thread()
         [&]() { mi.start_simulation(); },
         [&]() { mi.stop_simulation(); },
         [&]() { mi.trigger_next_simulation_step(); },
+        [&]() { mi.wait_for_next_cycle(); },
         [&]() { mi.set_timestep(0.001); },
         [&]() { mi.set_integrator(SceneBuilder::INTEGRATOR::RK4); }};
     std::atomic<std::size_t> refused{0};
@@ -7053,6 +7054,101 @@ static void camera_tracking()
     mi.load_model("pendulum.xml");
     show_for(mi, 0.1);
     CHECK(glfw_errors == 0);
+}
+
+static void control_period()
+{
+    Simulator mi(HEADLESS);
+    // Without a model, only if it is set
+    CHECK_THROWS(std::runtime_error, mi.get_control_period());
+    CHECK_THROWS(std::runtime_error, mi.wait_for_next_cycle());
+
+    // It is the timestep until it is set, also when the timestep changes
+    mi.load_model("test_scene.xml");
+    CHECK_NEAR(mi.get_control_period(), mi.get_timestep());
+    mi.set_timestep(0.004);
+    CHECK_NEAR(mi.get_control_period(), 0.004);
+    mi.set_control_period(0.01);
+    mi.set_timestep(0.002);
+    CHECK_NEAR(mi.get_control_period(), 0.01);
+    CHECK_NEAR(mi.get_timestep(), 0.002);
+    mi.load_model("pendulum.xml");  // it is of the program, not of the model
+    CHECK_NEAR(mi.get_control_period(), 0.01);
+
+    for (const double wrong : {0.0, -0.002, 1e-9, 1e6, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+        CHECK_THROWS(std::invalid_argument, mi.set_control_period(wrong));
+    CHECK_NEAR(mi.get_control_period(), 0.01);
+
+    Simulator other(HEADLESS);
+    other.set_control_period(0.001);
+    other.wait_for_next_cycle();
+    CHECK_NEAR(other.get_control_period(), 0.001);
+}
+
+static void control_loop_in_real_time()
+{
+    using clock = std::chrono::steady_clock;
+    auto seconds_of = [](const std::function<void()>& run) {
+        const auto start = clock::now();
+        run();
+        return std::chrono::duration<double>(clock::now() - start).count();
+    };
+    Simulator mi(HEADLESS);
+    mi.load_model("test_scene.xml");
+
+    // Stepped: with the timestep as the period, it is real time
+    const double timestep = mi.get_timestep();
+    const double stepped = seconds_of([&]() {
+        for (int i = 0; i < 200; i++)
+        {
+            mi.trigger_next_simulation_step();
+            mi.wait_for_next_cycle();
+        }
+    });
+    CHECK(std::abs(stepped - 200 * timestep) < 0.05);
+
+    // In real time, the computations of each cycle are part of its period
+    mi.set_control_period(0.01);
+    mi.start_simulation();
+    const double loop = seconds_of([&]() {
+        for (int i = 0; i < 50; i++)
+        {
+            sleep_for(0.005);
+            mi.wait_for_next_cycle();
+        }
+    });
+    CHECK(std::abs(loop - 0.5) < 0.05);
+
+    // A late cycle is not recovered: the next ones are not shorter
+    sleep_for(0.205);
+    mi.wait_for_next_cycle();
+    const double after = seconds_of([&]() {
+        for (int i = 0; i < 20; i++)
+            mi.wait_for_next_cycle();
+    });
+    CHECK(after > 0.17 && after < 0.25);
+
+    // A change of the period while it runs, and a loop in another thread
+    mi.set_control_period(0.02);
+    double in_thread = 0;
+    std::thread loop_thread([&]() {
+        in_thread = seconds_of([&]() {
+            for (int i = 0; i < 10; i++)
+                mi.wait_for_next_cycle();
+        });
+    });
+    loop_thread.join();
+    CHECK(std::abs(in_thread - 0.2) < 0.05);
+
+    // A new loop starts with a whole period, also after a pause
+    mi.stop_simulation();
+    mi.set_control_period(0.1);
+    mi.wait_for_next_cycle();
+    sleep_for(0.05);
+    mi.start_simulation();
+    const double first = seconds_of([&]() { mi.wait_for_next_cycle(); });
+    CHECK(first > 0.09 && first < 0.15);
+    mi.stop_simulation();
 }
 
 static void real_time_simulation()
@@ -17591,6 +17687,8 @@ int main(int argc, char** argv)
         {"weld_after_edits", weld_after_edits},
         {"weld_of_a_model", weld_of_a_model},
         {"real_time_simulation", real_time_simulation},
+        {"control_period", control_period},
+        {"control_loop_in_real_time", control_loop_in_real_time},
         {"commands_and_teleports_while_running", commands_and_teleports_while_running},
         {"joint_actuators", joint_actuators},
         {"motor_commands", motor_commands},

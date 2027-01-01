@@ -45,7 +45,6 @@ No model file is needed.
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/GenericManipulatorRobot.h"
 #include "mujoco_stage/robots/GenericQuadrupedRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <atomic>
 #include <cmath>
 #include <csignal>
@@ -57,7 +56,6 @@ using DQ_robotics::j_;
 using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
 using mujoco_stage::robots::GenericManipulatorRobot;
@@ -115,8 +113,7 @@ int main()
     const VectorXd q_arm_home = sim.get_joint_positions(arm.joint_names);
     sim.log_message("The arm and the quadruped are moving");
     bool crate_on_table = true;
-    Clock clock(0.002);  // control loop at 500 Hz
-    clock.init();
+    sim.set_control_period(0.002);  // control loop at 500 Hz
     while (!sim.should_close_window() && !kill_this_process)
     {
         const double t = sim.get_simulation_time();
@@ -140,7 +137,7 @@ int main()
             sim.show_assistant_message("The crate fell off the table", Simulator::MESSAGE::WARNING);
         crate_on_table = on_table;
 
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     sim.stop_simulation();
     return 0;

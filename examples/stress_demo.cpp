@@ -25,7 +25,6 @@ The result depends on the computer, and on what else it is doing. A control loop
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/GenericHumanoidRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -43,7 +42,6 @@ using DQ_robotics::j_;
 using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::RobotDescription;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
@@ -293,8 +291,7 @@ int main(int argc, char** argv)
     int too_many = 0;    // the smallest one that did not (0: none yet)
     bool finished = !find;
     RealTimeMeter meter(sim);
-    Clock clock(SAMPLING_TIME);
-    clock.init();
+    sim.set_control_period(SAMPLING_TIME);
     while (!sim.should_close_window() && !kill_this_process)
     {
         crowd.update();
@@ -338,7 +335,7 @@ int main(int argc, char** argv)
                 meter.restart();
             }
         }
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     sim.stop_simulation();
     return 0;

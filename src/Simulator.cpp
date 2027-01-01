@@ -68,6 +68,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <tuple>
 #include "mujoco/mujoco.h"
 #include "GLFW/glfw3.h"
+#include <marinholab/sas/core/sas_clock.hpp>
 #include <marinholab/sas/core/sas_thread_manager.hpp>
 
 
@@ -474,6 +475,12 @@ public:
     std::atomic<double> real_time_factor_{0};
     double rtf_window_simulated_{0};             // simulated time and start of the current
     steady_clock::time_point rtf_window_start_;  // real-time factor measurement window
+
+    // The loop of the program (see wait_for_next_cycle()). Only the thread of the loop uses the clock
+    std::atomic<double> control_period_{0};  // 0: the timestep of the model
+    std::atomic<bool> restart_control_clock_{true};
+    std::unique_ptr<marinholab::sas::core::Clock> control_clock_;
+    double control_clock_period_{0};
 
     // State published by the physics thread after each step, read by the getters while running
     mjData* snapshot_ = nullptr;
@@ -10447,14 +10454,14 @@ void Simulator::load_model(const Model& model)
  * Calls MuJoCo's mj_step() once: the simulation time advances by the timestep of the model
  * (`<option timestep="..."/>`, 0.002 s by default), and the getters then read the state after the
  * step. The commands (set_joint_target_*) written before the call are applied in it. It does not
- * wait: to run in real time, pace the loop at the timestep (e.g., with a sas Clock); otherwise the
- * simulation runs as fast as the computer allows. The viewer thread draws the window meanwhile.
+ * wait: to run in real time, end each cycle with wait_for_next_cycle(), whose period is the timestep
+ * unless set_control_period() changes it; otherwise the simulation runs as fast as the computer allows. The viewer thread draws the window meanwhile.
  * @code
  * while (!sim.should_close_window())
  * {
  *     sim.set_joint_target_positions(joints, controller(sim.get_joint_positions(joints)));
  *     sim.trigger_next_simulation_step();
- *     clock.update_and_sleep();
+ *     sim.wait_for_next_cycle();  // in real time
  * }
  * @endcode
  *
@@ -10482,6 +10489,71 @@ double Simulator::get_simulation_time() const
 {
     const auto model = impl_->use_model();
     return impl_->read_state([](const mjData* d) { return d->time; });
+}
+
+/**
+ * @brief Set the period of the loop of the program, i.e., how often wait_for_next_cycle() returns
+ * @param period In seconds, e.g., 0.002 for a control loop at 500 Hz. Until it is set, it is the timestep of the model, also if it changes.
+ *
+ * It is not the timestep of the simulation (see set_timestep()): while the simulation runs in real time, the loop can be slower or faster
+ * than it, as that of a real robot. It can be called at any moment, also before load_model(), and the next call of wait_for_next_cycle() uses it.
+ *
+ * @throws std::invalid_argument If it is not between 1e-6 s and 3600 s
+ */
+void Simulator::set_control_period(const double& period)
+{
+    if (!(period >= 1e-6 && period <= 3600))
+        throw std::invalid_argument(error_msg_layout_ + "set_control_period. The period must be between 1e-6 s and 3600 s.");
+    impl_->control_period_ = period;
+}
+
+/**
+ * @brief The period of the loop of the program, in seconds (see set_control_period())
+ * @throws std::runtime_error If it was not set and no model is loaded
+ */
+double Simulator::get_control_period() const
+{
+    const double period = impl_->control_period_;
+    return period > 0 ? period : get_timestep();
+}
+
+/**
+ * @brief Wait until the next cycle of the loop of the program. Call it once, at the end of each cycle
+ *
+ * The cycles start every set_control_period() seconds: it waits for what is left of the period after the computations of the cycle, so they
+ * do not make the loop slower, and the delays do not add up. If a cycle takes longer than the period, it is not recovered: the next one
+ * starts at the next multiple of the period.
+ * @code
+ * sim.start_simulation();
+ * sim.set_control_period(0.002);  // 500 Hz
+ * while (!sim.should_close_window())
+ * {
+ *     sim.set_joint_target_positions(joints, controller(sim.get_joint_positions(joints)));
+ *     sim.wait_for_next_cycle();
+ * }
+ * sim.stop_simulation();
+ * @endcode
+ *
+ * The first call waits for a whole period, and so does the one after start_simulation() or after a change of the period. It is the time of
+ * the clock, not that of the simulation: the loop goes on while the simulation is paused. It works in HEADLESS mode too.
+ *
+ * Call it from one thread, that of the loop, which can be other than the main one. It does not process the window events: see should_close_window().
+ *
+ * @throws std::runtime_error If no model is loaded and the period was not set, or from Plugin::before_step()
+ */
+void Simulator::wait_for_next_cycle()
+{
+    impl_->plugins_.check_not_in_before_step("wait_for_next_cycle");
+    const double period = get_control_period();
+    const bool is_new = !impl_->control_clock_ || period != impl_->control_clock_period_;
+    if (is_new)
+    {
+        impl_->control_clock_ = std::make_unique<marinholab::sas::core::Clock>(period, false);
+        impl_->control_clock_period_ = period;
+    }
+    if (impl_->restart_control_clock_.exchange(false) || is_new)
+        impl_->control_clock_->init();
+    impl_->control_clock_->update_and_sleep();
 }
 
 /**
@@ -10563,11 +10635,12 @@ double Simulator::get_timestep() const
  * it reads the state and sends commands at its own rate, e.g.,
  * @code
  * sim.start_simulation();
+ * sim.set_control_period(0.002);  // 500 Hz
  * while (!sim.should_close_window())
  * {
  *     VectorXd q = sim.get_joint_positions(joints);
  *     sim.set_joint_target_positions(joints, controller(q));
- *     clock.update_and_sleep();   // the control rate, e.g., with a sas Clock
+ *     sim.wait_for_next_cycle();
  * }
  * sim.stop_simulation();
  * @endcode
@@ -10590,6 +10663,7 @@ void Simulator::start_simulation()
     impl_->plugins_.check_not_in_before_step("start_simulation");
     impl_->_start_simulation();
     impl_->stepped_by_program_ = false;  // the GUI can pause and play it again
+    impl_->restart_control_clock_ = true;  // a new loop
 }
 
 /**

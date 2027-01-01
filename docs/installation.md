@@ -265,7 +265,7 @@ do not want them.
 | Dependency | How it is obtained |
 |---|---|
 | [MuJoCo](https://github.com/google-deepmind/mujoco) 4.2.0 | Downloaded and built automatically by CMake (`FetchContent`), and installed together with this library |
-| [sas_cpp](https://github.com/MarinhoLab/sas_cpp) (`marinholab_sas_core`) | Its `ThreadManager` runs the physics, viewer and camera threads. The installed package is used if found (`libmarinholab-sas-core` from the SmartArmStack apt repository); otherwise it is downloaded and built automatically, and installed together with this library |
+| [sas_cpp](https://github.com/MarinhoLab/sas_cpp) (`marinholab_sas_core`) | Its `ThreadManager` runs the physics, viewer and camera threads, and its `Clock`, the loop of the program (`wait_for_next_cycle()`). The installed package is used if found (`libmarinholab-sas-core` from the SmartArmStack apt repository); otherwise it is downloaded and built automatically, and installed together with this library |
 | [DQ Robotics C++](https://github.com/dqrobotics/cpp) | Installed in the [first step](#install-the-dependencies) |
 | [solver-qpoases](https://github.com/MarinhoLab/solver-qpoases) (`marinholab_solver_qpoases`) | Only for the example [`free_flying_robot`](examples.md): it solves quadratic programs with qpOASES. The installed package is used if found (`libmarinholab-solver-qpoases`, from the same repository as sas_cpp); otherwise it is downloaded and built automatically. It is not installed with this library |
 | Eigen3, GLFW, OpenGL | System packages |

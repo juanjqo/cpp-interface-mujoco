@@ -36,7 +36,6 @@ The cup is in the folder coffee_cup, which the build copies next to the executab
 #include <dqrobotics/robot_modeling/DQ_Kinematics.h>
 #include <dqrobotics/utils/DQ_Geometry.h>
 #include <dqrobotics/utils/DQ_LinearAlgebra.h>
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <marinholab/solvers/qpoases.h>
 #include <algorithm>
 #include <atomic>
@@ -65,7 +64,6 @@ using DQ_robotics::vec6;
 using Eigen::MatrixXd;
 using Eigen::Vector4d;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::Model;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
@@ -245,8 +243,7 @@ int main()
         int step = 0;
         double closest = std::numeric_limits<double>::max();
 
-        Clock clock(T);
-        clock.init();
+        sim.set_control_period(T);
         while (!sim.should_close_window() && !kill_this_process)
         {
             DQ xd = sim.get_site_pose("xdesired");
@@ -295,7 +292,7 @@ int main()
                                            Simulator::MESSAGE::INFO, Simulator::CAPPY::COFFEE);
             }
             at_the_target = yerror.norm() < 0.0001;
-            clock.update_and_sleep();
+            sim.wait_for_next_cycle();
         }
     }
     catch (const std::exception& e)

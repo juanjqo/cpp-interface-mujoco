@@ -19,7 +19,6 @@ No model file is needed.
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/SceneBuilder.h"
 #include "mujoco_stage/robots/GenericManipulatorRobot.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -33,7 +32,6 @@ using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
-using marinholab::sas::core::Clock;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
 using mujoco_stage::robots::GenericManipulatorRobot;
@@ -117,8 +115,7 @@ int main()
 
     // Control loop at 500 Hz. Each pass: go down, weld, go up and come back
     constexpr double T = 0.002, DOWN = 2, WELD = 9, UP = 1, BACK = 2, PASS = DOWN + WELD + UP + BACK;
-    Clock clock(T);
-    clock.init();
+    sim.set_control_period(T);
     bool welding = false;
     double next_sparks = 0;
     DQ correction(0);
@@ -164,7 +161,7 @@ int main()
             }
         }
 
-        clock.update_and_sleep();
+        sim.wait_for_next_cycle();
     }
     sim.stop_simulation();
     return 0;

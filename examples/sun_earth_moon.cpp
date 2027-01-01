@@ -43,7 +43,6 @@ Run it from the directory that contains the folder solar_system_scene (the build
 
 #include "mujoco_stage/Simulator.h"
 #include "mujoco_stage/SceneBuilder.h"
-#include <marinholab/sas/core/sas_clock.hpp>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -63,7 +62,6 @@ using DQ_robotics::k_;
 using DQ_robotics::E_;
 using Eigen::Vector3d;
 using Eigen::Vector4d;
-using marinholab::sas::core::Clock;
 using mujoco_stage::Model;
 using mujoco_stage::SceneBuilder;
 using mujoco_stage::Simulator;
@@ -443,8 +441,7 @@ int main(int argc, char** argv)
         Period year, month;
         double previous_time = 0, libration = 0;
         const double timestep = 0.002;
-        Clock clock(timestep);
-        clock.init();
+        sim.set_control_period(timestep);
         while (!sim.should_close_window() && !kill_this_process)
         {
             const double t = sim.get_simulation_time();
@@ -479,7 +476,7 @@ int main(int argc, char** argv)
                 log("The Moon always showed the same side to the Earth, within "
                     + std::to_string(static_cast<int>(std::ceil(libration))) + " degrees (real: 8)");
             }
-            clock.update_and_sleep();
+            sim.wait_for_next_cycle();
         }
     }
     catch (const std::exception& e)
