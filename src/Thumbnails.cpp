@@ -284,11 +284,11 @@ bool has_blue_background(const Thumbnail& image)
 }
 
 // OpenGL gives the image from bottom to top, with the background transparent.
-void studio_background(std::vector<unsigned char>& pixels, const int width, const int height)
+void studio_background(std::vector<unsigned char>& pixels, const int width, const int height, const bool& floor)
 {
     // Center a soft shadow under the lowest part of the object.
     int bottom = height, left = width, right = 0;
-    for (int row = 0; row < height && row <= bottom + height / 16; row++)
+    for (int row = 0; !floor && row < height && row <= bottom + height / 16; row++)
         for (int column = 0; column < width; column++)
             if (pixels[4 * (row * width + column) + 3] > 16)
             {
@@ -354,15 +354,40 @@ void render(const std::string& object, const RobotDescription* robot, const bool
     mjr_makeContext(m, &gpu, mjFONTSCALE_100);
     PreviewEnvironment preview;  // its light, its background and its floor
     preview.update(m);
-    const bool studio = use_studio && has_box && preview.needs_floor()
+    const bool studio = use_studio && has_box && !m->nhfield
                         && object.rfind("environment_", 0) != 0 && !is_environment_file(object);
     if (!studio)
         preview.make_textures(gpu);
 
     mjv_updateScene(m, d.get(), &option, nullptr, &camera, mjCAT_ALL, &drawn);
     preview.draw(m, drawn, gpu, true, !studio, false);
+    bool floor = false;
     if (studio)
     {
+        // Show a patch of the model's floor at its actual height, with a matte finish instead of tiles.
+        for (int i = 0; i < drawn.ngeom; i++)
+        {
+            mjvGeom& geom = drawn.geoms[i];
+            if (geom.type != mjGEOM_PLANE || geom.objtype != mjOBJ_GEOM || geom.objid < 0
+                || m->geom_bodyid[geom.objid] != 0 || geom.mat[8] < 0.999f)
+                continue;
+            floor = true;
+            geom.matid = geom.texid = -1;
+            geom.reflectance = geom.specular = 0;
+            geom.rgba[0] = geom.rgba[1] = 0.22f;
+            geom.rgba[2] = 0.23f;
+            if (geom.size[0] <= 0 || geom.size[1] <= 0)
+            {
+                // Use the scalable plane instead of the display list of the infinite one.
+                geom.dataid = -1;
+                const float half_size = static_cast<float>(0.56 * mju_dist3(low, high));
+                for (int k = 0; k < 2; k++)
+                {
+                    geom.pos[k] = static_cast<float>(camera.lookat[k]);
+                    geom.size[k] = half_size;
+                }
+            }
+        }
         drawn.flags[mjRND_SKYBOX] = 0;
         if (drawn.nlight)
             for (float& value : drawn.lights[0].ambient)
@@ -377,7 +402,7 @@ void render(const std::string& object, const RobotDescription* robot, const bool
     mjr_freeContext(&gpu);
     mjv_freeScene(&drawn);
     if (studio)
-        studio_background(pixels, width, height);
+        studio_background(pixels, width, height, floor);
 
     // The rows of OpenGL go from bottom to top
     result.rgb.resize(3 * static_cast<std::size_t>(Thumbnail::WIDTH) * Thumbnail::HEIGHT);

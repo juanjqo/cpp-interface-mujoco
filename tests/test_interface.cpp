@@ -16754,6 +16754,14 @@ static void library_robots_in_window()
     for (const auto& [name, robot] : all)
     {
         CHECK(!images[name].rgb.empty() && details[name].error.empty());
+        // The generic robots have a floor: a grey patch against the studio background.
+        const auto& rgb = images[name].rgb;
+        const std::size_t bottom = 3 * Thumbnail::WIDTH * (Thumbnail::HEIGHT - 1);
+        CHECK(rgb.size() == 3 * Thumbnail::WIDTH * Thumbnail::HEIGHT);
+        CHECK(rgb[0] < rgb[bottom]);
+        CHECK(rgb[2] - rgb[0] == 4 && rgb[bottom + 2] - rgb[bottom] == 4);
+        const std::size_t floor = bottom + 3 * (Thumbnail::WIDTH / 3);
+        CHECK(rgb[floor] == rgb[floor + 1] && rgb[floor] != rgb[bottom]);
         CHECK(details[name].actuators >= static_cast<int>(robot.joint_names.size()));
         CHECK(details[name].low[2] > -0.01 && details[name].high[2] > 0.05);  // on the floor
     }

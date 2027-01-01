@@ -298,7 +298,8 @@ sim.add_library_folder("/home/user/mujoco_menagerie");
 
 - The image of a model is the `.png` file with its name, if there is one next to it (`go2.png` for `go2.xml`). Otherwise, it is
   rendered. The slider by **Search** chooses **Studio** (default) or **Original**. Studio gives objects a grey background and a soft
-  shadow. For pictures with a blue background in `mujoco_menagerie`, it renders the model and keeps the picture as a fallback.
+  shadow. If a robot includes a ground plane, Studio shows it as a grey surface under the robot.
+  For pictures with a blue background in `mujoco_menagerie`, it renders the model and keeps the picture as a fallback.
   Original shows the picture as it is, or renders the model with the preview floor and light.
 - The variants of a model, such as `go2.xml` and `go2_mjx.xml`, share an image. Select it, and choose one at the right, where the
   panel also says how many bodies, degrees of freedom and actuators it has, or why it cannot be added.
