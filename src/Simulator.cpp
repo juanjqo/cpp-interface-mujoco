@@ -1691,8 +1691,8 @@ public:
         // Create scene and context
         mjv_makeScene(m_, &scn_, _scene_capacity());
         mjr_makeContext(m_, &con_, mjFONTSCALE_150);
-        preview_.make_textures(con_);
-        preview_.update(m_);
+        preview_.make_textures(con_, editor_enabled_);
+        preview_.update(m_, spec_);
         std::copy(effects_.begin(), effects_.end(), scn_.flags);
         scn_.flags[mjRND_WIREFRAME] = view_mode_ == VIEW_MODE::WIREFRAME ? 1 : 0;
         _apply_visual_settings();
@@ -2291,9 +2291,9 @@ public:
                 mjr_freeContext(&con_);
                 mjr_defaultContext(&con_);
                 mjr_makeContext(m_, &con_, mjFONTSCALE_150);
-                preview_.make_textures(con_);
+                preview_.make_textures(con_, editor_enabled_);
             }
-            preview_.update(m_);
+            preview_.update(m_, spec_);
             for (const auto& [new_name, old_name] : scene.renamed_bodies_)
                 if (camera_tracking_body_ == old_name)
                 {
@@ -3390,7 +3390,7 @@ public:
                 // COLLISION shows only what collides, and REALISTIC has its own light
                 if (view_mode_ != VIEW_MODE::REALISTIC)
                     preview_.draw(m_, scn_, con_, preview_view_, view_mode_ != VIEW_MODE::COLLISION,
-                                  options.flags[mjVIS_TEXTURE] != 0);
+                                  options.flags[mjVIS_TEXTURE] != 0, gui && gui->grid() && view_mode_ == VIEW_MODE::NORMAL);
                 model_geoms = scn_.ngeom;
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
                 mjvOption shot_options = _with_objects(opt_);
@@ -3519,7 +3519,9 @@ public:
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
-                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, move_guide_view_, move_guide, large_tools_,
+                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(),
+                                             preview_.has_grid() && (preview_view_ || !preview_.needs_floor()),
+                                             world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, move_guide_view_, move_guide, large_tools_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT, camera_renderers_,
                                              thumbnails_.get()});
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn

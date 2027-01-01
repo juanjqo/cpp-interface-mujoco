@@ -24,7 +24,7 @@ constexpr double FLOOR_SIZE = 40;  // half of its side, in extents of the model 
 constexpr double MAX_DEPTH = 0.1;  // of a model below z = 0, as a fraction of its height, to keep the floor there
 
 /**
- * @brief environment_textures returns a model with the two textures: the background (0) and the tiles of the floor (1).
+ * @brief environment_textures returns a model with the background (0), the tiles (1) and the grid (2).
  */
 const mjModel* environment_textures()
 {
@@ -48,8 +48,32 @@ const mjModel* environment_textures()
         set_colors(tiles, {0.40, 0.43, 0.47}, {0.34, 0.37, 0.41});
         tiles->width = tiles->height = 256;
 
+        mjsTexture* grid = mjs_addTexture(spec, nullptr);
+        mjs_setName(grid->element, "grid");
+        grid->type = mjTEXTURE_2D;
+        grid->builtin = mjBUILTIN_FLAT;
+        grid->width = grid->height = 400;
+
         mjModel* result = mj_compile(spec, nullptr);
         mj_deleteSpec(spec);
+        // Two meters per repeat. Lines every meter and finer ones every 10 cm. The mipmaps fade them in the distance.
+        if (result)
+        {
+            mjtByte* pixel = result->tex_data + result->tex_adr[2];
+            auto line = [](int i) {
+                if (i % 200 == 0 || i % 200 == 199)
+                    return 146;
+                return i % 20 == 0 || i % 20 == 19 ? 101 : 75;
+            };
+            for (int y = 0; y < 400; y++)
+                for (int x = 0; x < 400; x++, pixel += 3)
+                {
+                    const int shade = std::max(line(x), line(y));
+                    pixel[0] = shade;
+                    pixel[1] = shade + 3;
+                    pixel[2] = shade + 7;
+                }
+        }
         return std::unique_ptr<mjModel, decltype(&mj_deleteModel)>(result, mj_deleteModel);
     }();
     return model.get();
@@ -63,8 +87,33 @@ double round_length(const double& x)
 }
 }  // namespace
 
-void PreviewEnvironment::update(const mjModel* m)
+void PreviewEnvironment::update(const mjModel* m, mjSpec* spec)
 {
+    default_floor_ = -1;
+    if (spec)
+    {
+        const int g = mj_name2id(m, mjOBJ_GEOM, "floor");
+        const int mat = mj_name2id(m, mjOBJ_MATERIAL, "floor_material");
+        const int tex = mj_name2id(m, mjOBJ_TEXTURE, "floor_texture");
+        if (g >= 0 && mat >= 0 && tex >= 0 && m->geom_type[g] == mjGEOM_PLANE && m->geom_bodyid[g] == 0
+            && m->geom_matid[g] == mat && m->mat_texid[mjNTEXROLE * mat + mjTEXROLE_RGB] == tex)
+        {
+            mjsElement* element = mjs_findElement(spec, mjOBJ_TEXTURE, "floor_texture");
+            const mjsTexture* texture = element ? mjs_asTexture(element) : nullptr;
+            // A user can keep the default names but change the checker or the material.
+            const std::array<double, 3> dark = {0.1, 0.2, 0.3};
+            const std::array<double, 3> light = {0.2, 0.3, 0.4};
+            if (texture && texture->builtin == mjBUILTIN_CHECKER && texture->mark == mjMARK_EDGE
+                && texture->width == 300 && texture->height == 300
+                && std::equal(light.begin(), light.end(), texture->rgb1)
+                && std::equal(dark.begin(), dark.end(), texture->rgb2)
+                && std::all_of(texture->markrgb, texture->markrgb + 3, [](double x) { return x == 0.8; })
+                && m->geom_size[3 * g] == 0 && m->geom_size[3 * g + 1] == 0
+                && m->mat_texuniform[mat] && m->mat_texrepeat[2 * mat] == 5 && m->mat_texrepeat[2 * mat + 1] == 5
+                && m->mat_reflectance[mat] == 0.2f)
+                default_floor_ = g;
+        }
+    }
     needs_floor_ = std::none_of(m->geom_type, m->geom_type + m->ngeom,
                                 [](const int& type) { return type == mjGEOM_PLANE || type == mjGEOM_HFIELD; });
     floor_height_ = 0;
@@ -88,18 +137,19 @@ void PreviewEnvironment::update(const mjModel* m)
         floor_height_ = lowest;
 }
 
-void PreviewEnvironment::make_textures(mjrContext& con)
+void PreviewEnvironment::make_textures(mjrContext& con, const bool& with_grid)
 {
-    sky_texture_ = floor_texture_ = -1;
+    sky_texture_ = floor_texture_ = grid_texture_ = -1;
     const mjModel* textures = environment_textures();
     if (!textures || con.ntexture + 2 > mjMAXTEXTURE)
         return;
     // MuJoCo uploads the textures of a model to those with the same index in a context
     const auto uploaded = std::make_unique<mjrContext>();
     mjr_defaultContext(uploaded.get());
-    uploaded->ntexture = 2;
-    glGenTextures(2, uploaded->texture);
-    for (int i = 0; i < 2; i++)
+    const int count = with_grid && con.ntexture + 3 <= mjMAXTEXTURE ? 3 : 2;
+    uploaded->ntexture = count;
+    glGenTextures(count, uploaded->texture);
+    for (int i = 0; i < count; i++)
     {
         uploaded->textureType[i] = textures->tex_type[i];
         mjr_uploadTexture(textures, uploaded.get(), i);
@@ -108,12 +158,29 @@ void PreviewEnvironment::make_textures(mjrContext& con)
     }
     sky_texture_ = con.ntexture;
     floor_texture_ = con.ntexture + 1;
-    con.ntexture += 2;
+    if (count == 3)
+        grid_texture_ = con.ntexture + 2;
+    con.ntexture += count;
 }
 
 void PreviewEnvironment::draw(const mjModel* m, mjvScene& scn, mjrContext& con, const bool& visible,
-                              const bool& with_floor, const bool& textured) const
+                              const bool& with_floor, const bool& textured, const bool& grid) const
 {
+    const bool metric = grid && textured && grid_texture_ >= 0;
+    if (metric && default_floor_ >= 0)
+    {
+        for (int i = 0; i < scn.ngeom; i++)
+        {
+            mjvGeom& floor = scn.geoms[i];
+            if (floor.objtype != mjOBJ_GEOM || floor.objid != default_floor_)
+                continue;
+            floor.texid = grid_texture_;
+            floor.texrepeat[0] = floor.texrepeat[1] = 1;
+            floor.specular = floor.reflectance = 0;
+            break;
+        }
+    }
+
     // MuJoCo draws the first texture of this type, so the background of the model is used if it has one
     if (sky_texture_ >= 0)
         con.textureType[sky_texture_] = visible ? mjTEXTURE_SKYBOX : mjTEXTURE_CUBE;
@@ -147,7 +214,8 @@ void PreviewEnvironment::draw(const mjModel* m, mjvScene& scn, mjrContext& con, 
     if (!needs_floor_ || !with_floor || scn.ngeom >= scn.maxgeom)
         return;
     // It follows the camera, by pairs of tiles so that these seem fixed
-    const double pair = 2 * tile_;
+    const double tile = metric ? 1 : tile_;
+    const double pair = 2 * tile;
     const mjtNum half_size = pair * std::ceil(FLOOR_SIZE * extent / pair);
     const mjtNum size[3] = {half_size, half_size, 1};
     mjtNum position[3];
@@ -168,9 +236,9 @@ void PreviewEnvironment::draw(const mjModel* m, mjvScene& scn, mjrContext& con, 
     if (tiled)
     {
         floor.matid = 0;  // for MuJoCo to use texid. The model may have no material.
-        floor.texid = floor_texture_;
+        floor.texid = metric ? grid_texture_ : floor_texture_;
         floor.texuniform = 1;
-        floor.texrepeat[0] = floor.texrepeat[1] = static_cast<float>(1 / tile_);
+        floor.texrepeat[0] = floor.texrepeat[1] = static_cast<float>(1 / tile);
     }
 }
 

@@ -10434,6 +10434,14 @@ void MujocoGui::_visualization_panel(const Frame& frame)
             ImGui::SetTooltip("A light, a floor and a background for the models that do not have them, as most files\n"
                               "of robots. They are only drawn: they are not saved, and nothing collides with them.");
 
+        if (frame.has_grid)
+        {
+            ImGui::BeginDisabled(frame.view_mode != Simulator::VIEW_MODE::NORMAL || !opt.flags[mjVIS_TEXTURE]);
+            ImGui::Checkbox("Grid", &grid_);
+            ImGui::SetItemTooltip("In Normal view with textures: lines every meter and every 10 cm. Only the view changes.");
+            ImGui::EndDisabled();
+        }
+
         ElementValues headlight = read_headlight(frame.m->vis);
         float intensity = headlight_intensity(headlight);
         ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Headlight").x
