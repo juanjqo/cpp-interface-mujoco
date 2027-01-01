@@ -131,7 +131,7 @@ once. The force is only applied while dragging.
 The **gizmo** moves (W) and rotates (R) the selected body with handles, in the world or body axes
 (with the **Tools** bar, whose button with three axes chooses between them; Q hides it). It moves free bodies (objects, floating bases),
 kinematic bodies, and fixed bodies attached to the world, such as the base of a fixed robot, which moves the whole
-robot, and sites, cameras and lights; bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
+robot, and sites, cameras and lights, and the axis of a [joint](#making-a-robot); bodies moved by their joints have none. A dragged body is held at the gizmo, also while the
 simulation runs (free bodies are released with zero velocity). Fixed bodies, sites, cameras and lights keep their new pose, also in `edit_scene()`;
 `reset_simulation()` puts free and kinematic bodies back, unless they were moved before the simulation started (at time
 0): then they start where they were placed. The **navigation gizmo**, in the top-right corner, shows the
@@ -285,6 +285,24 @@ sim.add_library_folder("/home/user/mujoco_menagerie");
 
 `mujoco_stage_editor` keeps the folders for the next time, with the recent files (see [Editor](#editor)).
 
+## Making a robot
+
+In the [editor](#editor), a robot is made of objects that carry each other, with joints between them:
+
+1. Add the links with **Add > Object**, and give them their shape, size and mass. Place them as they are when the joints are at 0.
+2. In the Scene panel, drop each link on the body that carries it. It stays where it is in the world, and it is then fixed to that body. **On**, in the
+   Properties panel, does the same. To take it off, drop it on the world.
+3. Select a link, and choose **Add > Joint** (or right-click the link): a **hinge**, a **slide** or a **ball**. Its axis is at first the z axis of the
+   link, through its origin.
+4. Place the axis with the gizmo: W moves it, and R turns it. The Properties panel has its exact position and direction in the frame of the link, **Along X**,
+   **Along Y** and **Along Z**, its limits, its damping, its friction and its armature (the inertia of its motor).
+5. With the joint selected, choose **Add > Actuator**: a **motor** (its command is a torque or a force), or one of **position** or of **velocity**. Its name and its
+   gains are in the properties of the joint. The gains that it has at first are for the inertia that it moves: change them if you add more links after it.
+
+A link does not collide with the one that carries it. The shape, the size and the mass of a link cannot be changed while it has a joint or carries other links.
+Everything can be undone, and it also works with the links and the joints of a robot of a file. Without the editor, only with what was added in the window. In the code, see
+[Making a robot](scene_builder.md#making-a-robot).
+
 ## Undo and redo
 
 **Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z or Ctrl+Y), in the Edit menu, are for the changes of the scene made in the
@@ -402,6 +420,7 @@ window does the same as the function in each frame.
 | The folders of the Library panel | `add_library_folder()`, `remove_library_folder()`, `get_library_folders()` |
 | The robots of the Library panel | `add_library_robot()`, `remove_library_robot()`, `get_library_robots()` |
 | Add, delete, duplicate, rename, move to another body, change an object | `edit_scene()` with the [scene builder](scene_builder.md#changing-objects) |
+| Drop a body on another one, Add > Joint, Add > Actuator, and their properties | `edit_scene()` with [`attach_body()`, `add_joint()`, `add_actuator()`, `set_joint_axis()`, `set_actuator_gains()`, ...](scene_builder.md#making-a-robot) |
 | Gizmo and Pose fields: free and kinematic bodies | `set_base_pose()`, `set_body_pose()`; before the simulation starts, `set_initial_pose()` |
 | Gizmo and Pose fields: fixed bodies | `set_initial_pose()` |
 | Pose and values of a site, a camera or a light | `set_site_properties()`, `set_camera_properties()`, `set_light_properties()`, `set_light_intensity()` |
@@ -486,8 +505,8 @@ The simulation is paused, so the model is edited as it starts. Add what you need
 gizmo or in the Properties panel, and save it with **File > Save** (Ctrl+S). The first time, it asks for the name of a new
 file, so that the original is not replaced by accident. Play the simulation to try the model, and reset it to go on.
 
-In the editor, the sites, cameras and lights of the model can also be changed, moved to another body and deleted, and the bodies of
-the world (e.g., an object or a whole robot) renamed and deleted, and the floor deleted. The shape, the friction, etc. can be changed only in objects with
+In the editor, the sites, cameras and lights of the model can also be changed, moved to another body and deleted, and the bodies (e.g., an object, a link or a whole
+robot) and their joints too, and the floor deleted. The shape, the friction, etc. can be changed only in objects with
 one geometry, and the mass also in those with several, without joints other than a free one. The material can be changed in any body with a name, also in those of a robot,
 and in the floor: select the world in the Scene panel, and then the floor in the Properties panel. The **File** menu can also open another model or make a
 new scene, and the window asks before it loses changes that are not saved. You can also drop an XML file on the

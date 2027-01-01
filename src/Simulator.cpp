@@ -5458,7 +5458,8 @@ public:
         using ELEMENT = SceneBuilder::ELEMENT;
         auto element_of = [](const mjtObj& type) {
             return type == mjOBJ_BODY || type == mjOBJ_GEOM ? ELEMENT::BODY : type == mjOBJ_SITE ? ELEMENT::SITE
-                   : type == mjOBJ_CAMERA ? ELEMENT::CAMERA : ELEMENT::LIGHT;
+                   : type == mjOBJ_CAMERA ? ELEMENT::CAMERA : type == mjOBJ_JOINT ? ELEMENT::JOINT
+                   : type == mjOBJ_ACTUATOR ? ELEMENT::ACTUATOR : ELEMENT::LIGHT;
         };
         // Moves the camera away if what was added does not fit in the view
         auto show_up_to = [this](const double& reach) {
@@ -5524,7 +5525,7 @@ public:
             // The first free name: sphere, sphere_2, ... Its sensors, and the body of a rangefinder of the
             // world, are named after it
             auto is_used = [&]() {
-                for (const mjtObj& type : {mjOBJ_SITE, mjOBJ_BODY, mjOBJ_GEOM, mjOBJ_CAMERA, mjOBJ_LIGHT})
+                for (const mjtObj& type : {mjOBJ_SITE, mjOBJ_BODY, mjOBJ_GEOM, mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_JOINT, mjOBJ_ACTUATOR})
                     if (mj_name2id(m_, type, name.c_str()) >= 0)
                         return true;
                 for (const char* suffix : SceneBuilder::Impl::sensor_suffixes_)
@@ -5560,6 +5561,10 @@ public:
             _edit_scene([&](SceneBuilder& scene) {
                 if (edit.type == mjOBJ_CAMERA)
                     scene.add_camera(name, pose, edit.parent, edit.fovy, edit.resolution[0], edit.resolution[1]);
+                else if (edit.type == mjOBJ_JOINT)
+                    scene.add_joint(name, edit.parent, edit.joint.type, _vector_of(edit.pos), _vector_of(edit.joint.axis));
+                else if (edit.type == mjOBJ_ACTUATOR)
+                    scene.add_actuator(name, edit.parent, edit.actuator.type, edit.actuator.gain, edit.actuator.damping);
                 else if (edit.type == mjOBJ_LIGHT)
                 {
                     scene.add_light(name, translation(pose), _light_direction(pose), edit.directional, edit.parent);
@@ -5835,8 +5840,65 @@ public:
             });
             break;
         }
+        case Action::EDIT_JOINT:
+        {
+            entry.label = "change " + name;
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                const int id = mj_name2id(m_, mjOBJ_JOINT, name.c_str());
+                if (id < 0)
+                    throw std::runtime_error("There is no joint \"" + name + "\" in the scene.");
+                MujocoGui::read_joint(m_, id, entry.undo);
+            }
+            _edit_scene([&](SceneBuilder& scene) {
+                const MujocoGui::SceneEdit::Joint& joint = edit.joint;
+                constexpr double infinity = std::numeric_limits<double>::infinity();
+                if (joint.new_axis)
+                    scene.set_joint_axis(name, _vector_of(edit.pos), _vector_of(joint.axis));
+                if (joint.new_limits)
+                    scene.set_joint_limits(name, joint.limited ? joint.range[0] : -infinity, joint.limited ? joint.range[1] : infinity);
+                if (joint.new_damping)
+                    scene.set_joint_damping(name, joint.damping);
+                if (joint.new_friction)
+                    scene.set_joint_friction(name, joint.friction);
+                if (joint.new_armature)
+                    scene.set_joint_armature(name, joint.armature);
+            });
+            break;
+        }
+        case Action::EDIT_ACTUATOR:
+        {
+            entry.label = "change " + name;
+            {
+                std::lock_guard<std::mutex> lock(physics_mutex_);
+                const int id = mj_name2id(m_, mjOBJ_ACTUATOR, name.c_str());
+                const auto gains = id >= 0 ? actuator_gains(m_, id) : std::nullopt;
+                if (!gains)
+                    throw std::runtime_error("The gains of \"" + name + "\" cannot be changed.");
+                entry.undo.actuator = *gains;
+            }
+            _edit_scene([&](SceneBuilder& scene) { scene.set_actuator_gains(name, edit.actuator.gain, edit.actuator.damping); });
+            break;
+        }
         case Action::SET_PARENT:
         {
+            if (edit.type == mjOBJ_BODY)
+            {
+                // What it loses in another body (its free joint, if it has one) comes back with the scene before it
+                const DQ pose = edit.has_pose ? pose_from_mujoco(edit.pos, edit.quat) : _pose_of_body_on(name, edit.parent);
+                const bool to_world = edit.parent == "world";
+                entry.label = to_world ? "move " + name + " to the world" : "move " + name + " to " + edit.parent;
+                const VectorXd p = translation(pose).vec3(), q = rotation(pose).vec4();
+                mju_copy3(entry.redo.pos, p.data());
+                mju_copy4(entry.redo.quat, q.data());
+                entry.redo.has_pose = true;
+                {
+                    std::lock_guard<std::mutex> lock(physics_mutex_);
+                    entry.state = _named_state(m_, d_);
+                }
+                _edit_scene([&](SceneBuilder& scene) { scene.attach_body(name, pose, to_world ? "" : edit.parent); }, &previous);
+                break;
+            }
             // It stays where it is now in the world, unless the edit has its pose
             const DQ pose = edit.has_pose ? pose_from_mujoco(edit.pos, edit.quat) : _pose_in(edit.type, name, edit.parent);
             entry.label = "change the body of " + name;
@@ -5871,9 +5933,9 @@ public:
         {
             entry.label = "rename " + name;
             std::swap(entry.undo.name, entry.undo.new_name);
-            if (edit.type == mjOBJ_BODY)
+            if (edit.type == mjOBJ_BODY || edit.type == mjOBJ_JOINT || edit.type == mjOBJ_ACTUATOR)
             {
-                _edit_scene([&](SceneBuilder& scene) { scene.rename(name, edit.new_name, ELEMENT::BODY); });
+                _edit_scene([&](SceneBuilder& scene) { scene.rename(name, edit.new_name, element_of(edit.type)); });
                 name = edit.new_name;
                 break;
             }
@@ -6333,6 +6395,37 @@ public:
         mju_copy3(pos, d_->xpos + 3 * id);
         pos[0] += std::max(0.05, 1.1 * (high - low));
         return pose_from_mujoco(pos, d_->xquat + 4 * id);
+    }
+
+    static DQ _vector_of(const mjtNum values[3]) { return DQ(0, values[0], values[1], values[2]); }
+
+    /**
+     * @brief _pose_of_body_on returns the pose that a body needs in the frame of another one to stay where it is, with its joints where they
+     *        are: that of the position 0 of its joints.
+     */
+    DQ _pose_of_body_on(const std::string& name, const std::string& parent_name)
+    {
+        std::lock_guard<std::mutex> lock(physics_mutex_);
+        const int id = mj_name2id(m_, mjOBJ_BODY, name.c_str());
+        const int parent = mj_name2id(m_, mjOBJ_BODY, parent_name.c_str());
+        if (id < 0 || parent < 0)
+            throw std::runtime_error("There is no body \"" + (id < 0 ? name : parent_name) + "\" in the scene.");
+        mjtNum pos[3], quat[4], inverse_pos[3], inverse_quat[4], local_pos[3], local_quat[4];
+        const Movable type = movable(m_, id);
+        if (type == Movable::FREE || type == Movable::KINEMATIC)
+        {
+            mju_copy3(pos, d_->xpos + 3 * id);
+            mju_copy4(quat, d_->xquat + 4 * id);
+        }
+        else
+        {
+            const int old_parent = m_->body_parentid[id];
+            mju_mulPose(pos, quat, d_->xpos + 3 * old_parent, d_->xquat + 4 * old_parent, m_->body_pos + 3 * id, m_->body_quat + 4 * id);
+        }
+        mju_negPose(inverse_pos, inverse_quat, d_->xpos + 3 * parent, d_->xquat + 4 * parent);
+        mju_mulPose(local_pos, local_quat, inverse_pos, inverse_quat, pos, quat);
+        mju_normalize4(local_quat);
+        return pose_from_mujoco(local_pos, local_quat);
     }
 
     /**

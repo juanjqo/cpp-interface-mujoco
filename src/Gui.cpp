@@ -1054,6 +1054,58 @@ bool has_settings(const Plugins& plugins)
     return std::any_of(plugins.begin(), plugins.end(), [](const auto& plugin) { return !plugin.settings.empty() || !plugin.items.empty(); });
 }
 
+/// Whether a body is on another one, or is that one
+bool is_on(const mjModel* m, int b, const int& other)
+{
+    while (b > 0 && b != other)
+        b = m->body_parentid[b];
+    return b == other;
+}
+
+/// The joint of a body that an actuator can move, or -1
+int actuated_joint(const mjModel* m, const int& b)
+{
+    for (int j = m->body_jntadr[b]; j >= 0 && j < m->body_jntadr[b] + m->body_jntnum[b]; j++)
+        if (has_single_dof(m, j) && mj_id2name(m, mjOBJ_JOINT, j))
+            return j;
+    return -1;
+}
+
+/**
+ * @brief joint_frame returns the frame in which the anchor and the axis of a joint are given: that of its body, before this joint and the
+ *        next ones of the same body move it, as mj_kinematics() does.
+ */
+void joint_frame(const mjModel* m, const MujocoGui::State& s, const int& joint, mjtNum pos[3], mjtNum quat[4])
+{
+    const int b = m->jnt_bodyid[joint], parent = m->body_parentid[b];
+    mju_mulPose(pos, quat, s.xpos.data() + 3 * parent, s.xquat.data() + 4 * parent, m->body_pos + 3 * b, m->body_quat + 4 * b);
+    for (int j = m->body_jntadr[b]; j < joint; j++)
+    {
+        const int q = m->jnt_qposadr[j];
+        mjtNum anchor[3], arm[3], turn[4], turned[4];
+        if (m->jnt_type[j] == mjJNT_SLIDE)
+        {
+            mju_rotVecQuat(arm, m->jnt_axis + 3 * j, quat);
+            mju_addToScl3(pos, arm, s.qpos[q] - m->qpos0[q]);
+            continue;
+        }
+        mju_rotVecQuat(arm, m->jnt_pos + 3 * j, quat);
+        mju_add3(anchor, pos, arm);
+        if (m->jnt_type[j] == mjJNT_BALL)
+        {
+            mju_copy4(turn, s.qpos.data() + q);
+            mju_normalize4(turn);
+        }
+        else
+            mju_axisAngle2Quat(turn, m->jnt_axis + 3 * j, s.qpos[q] - m->qpos0[q]);
+        mju_mulQuat(turned, quat, turn);
+        mju_copy4(quat, turned);
+        mju_rotVecQuat(arm, m->jnt_pos + 3 * j, quat);
+        mju_sub3(pos, anchor, arm);
+    }
+    mju_normalize4(quat);
+}
+
 /**
  * @brief scalar_row draws a label and a field to drag a non-negative value, or type it with a
  *        double-click, as edit_row().
@@ -1996,6 +2048,12 @@ void MujocoGui::scene_edited(const SceneEdit& edit, const std::string& name, con
         && !is_color)  // also those of the model have one
         added_.insert({edit.type, name});
     int id = mj_name2id(m, edit.type, name.c_str());
+    if (edit.type == mjOBJ_ACTUATOR)  // it is with the properties of its joint
+    {
+        if (id >= 0 && (m->actuator_trntype[id] == mjTRN_JOINT || m->actuator_trntype[id] == mjTRN_JOINTINPARENT))
+            select_object(m, mjOBJ_JOINT, m->actuator_trnid[2 * id]);
+        return;
+    }
     if (is_color && edit.type == mjOBJ_GEOM && edit.geometries.size() == 1)  // found by its body
         if (const int body = mj_name2id(m, mjOBJ_BODY, name.c_str()); body >= 0 && edit.geometries[0] < m->body_geomnum[body])
             id = m->body_geomadr[body] + edit.geometries[0];
@@ -2056,6 +2114,7 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
     // The object whose properties are being edited, as it will be
     const char* name = is_body ? mj_id2name(m, mjOBJ_BODY, root) : nullptr;
     const int edited = name && (draft_.changed || draft_.sent) && draft_.edit.name == name && is_object(m, root)
+                               && draft_.edit.action != SceneEdit::Action::EDIT_JOINT && draft_.edit.action != SceneEdit::Action::EDIT_ACTUATOR
                        ? m->body_geomadr[root] : -1;
     // The geometries whose color is being changed
     std::set<int> colored;
@@ -2252,6 +2311,7 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
         gizmo_hovered_ = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
         ImGuizmo::PopID();
     }
+    _joint_gizmo(frame, view, projection);
     if (tool_ == Tool::SCALE)
         _scale_gizmo(frame, view_rect, view, projection);
     else
@@ -2334,6 +2394,103 @@ void MujocoGui::_viewport_overlay(const Frame& frame, const float view_rect[4])
             navigation_pressed_ = false;
         ImGui::End();
     }
+}
+
+void MujocoGui::read_joint(const mjModel* m, const int& joint, SceneEdit& edit)
+{
+    const int dof = m->jnt_dofadr[joint];
+    mju_copy3(edit.pos, m->jnt_pos + 3 * joint);
+    mju_copy3(edit.joint.axis, m->jnt_axis + 3 * joint);
+    edit.joint.type = m->jnt_type[joint] == mjJNT_HINGE   ? SceneBuilder::JOINT::HINGE
+                      : m->jnt_type[joint] == mjJNT_SLIDE ? SceneBuilder::JOINT::SLIDE
+                                                          : SceneBuilder::JOINT::BALL;
+    edit.joint.limited = m->jnt_limited[joint] != 0;
+    std::copy(m->jnt_range + 2 * joint, m->jnt_range + 2 * joint + 2, edit.joint.range);
+    edit.joint.damping = m->dof_damping[dof];
+    edit.joint.friction = m->dof_frictionloss[dof];
+    edit.joint.armature = m->dof_armature[dof];
+}
+
+/**
+ * @brief _joint_edit returns the values of a joint: those that are being edited, or those of the model.
+ */
+MujocoGui::SceneEdit MujocoGui::_joint_edit(const mjModel* m, const int& joint) const
+{
+    const char* name = mj_id2name(m, mjOBJ_JOINT, joint);
+    if (name && (draft_.changed || draft_.sent) && draft_.edit.action == SceneEdit::Action::EDIT_JOINT && draft_.edit.name == name)
+        return draft_.edit;
+    SceneEdit edit;
+    edit.action = SceneEdit::Action::EDIT_JOINT;
+    edit.type = mjOBJ_JOINT;
+    edit.name = name ? name : "";
+    read_joint(m, joint, edit);
+    return edit;
+}
+
+/**
+ * @brief _joint_gizmo moves and turns the axis of the selected joint, in the body that it moves. The scene changes when the mouse is released,
+ *        since it is compiled again. Until then, only the axis moves (see _object_overlay()).
+ */
+void MujocoGui::_joint_gizmo(const Frame& frame, const float view[16], const float projection[16])
+{
+    const mjModel* m = frame.m;
+    const int j = object_.id;
+    const State& s = frame.state;
+    const bool is_move = tool_ == Tool::MOVE;
+    if ((!is_move && tool_ != Tool::ROTATE) || j < 0 || object_.type != mjOBJ_JOINT || !_was_added(m, mjOBJ_JOINT, j)
+        || (!is_move && m->jnt_type[j] == mjJNT_BALL) || frame.replay.active || static_cast<int>(s.qpos.size()) < m->nq
+        || static_cast<int>(s.xquat.size()) < 4 * m->nbody)
+    {
+        joint_dragging_ = false;
+        return;
+    }
+    SceneEdit edit = _joint_edit(m, j);
+    mjtNum frame_pos[3], frame_quat[4], inverse[4], pos[3], quat[4], axis[3];
+    joint_frame(m, s, j, frame_pos, frame_quat);
+    mju_negQuat(inverse, frame_quat);
+    mju_rotVecQuat(pos, edit.pos, frame_quat);
+    mju_addTo3(pos, frame_pos);
+    if (!joint_dragging_)
+    {
+        mju_rotVecQuat(axis, edit.joint.axis, frame_quat);
+        mju_quatZ2Vec(joint_quat_, axis);
+    }
+    float matrix[16];
+    pose_to_matrix(pos, joint_quat_, matrix);
+    ImGuizmo::PushID(m->nbody + m->nsite + m->ncam + m->nlight + j);
+    if (ImGuizmo::Manipulate(view, projection, is_move ? ImGuizmo::TRANSLATE : ImGuizmo::ROTATE,
+                             gizmo_local_ ? ImGuizmo::LOCAL : ImGuizmo::WORLD, matrix))
+    {
+        matrix_to_pose(matrix, pos, quat);
+        // Without the noise of the float values of the gizmo
+        auto clean = [](mjtNum values[3]) {
+            for (int k = 0; k < 3; k++)
+                values[k] = std::abs(values[k]) < 1e-6 ? 0 : values[k];
+        };
+        if (is_move)
+        {
+            mju_subFrom3(pos, frame_pos);
+            mju_rotVecQuat(edit.pos, pos, inverse);
+            clean(edit.pos);
+        }
+        else
+        {
+            const mjtNum z[3] = {0, 0, 1};
+            mju_copy4(joint_quat_, quat);
+            mju_normalize4(joint_quat_);
+            mju_rotVecQuat(axis, z, joint_quat_);
+            mju_rotVecQuat(edit.joint.axis, axis, inverse);
+            clean(edit.joint.axis);
+            mju_normalize3(edit.joint.axis);
+        }
+        edit.joint.new_axis = true;
+        draft_ = ObjectDraft();
+        draft_.edit = edit;
+        draft_.changed = true;
+    }
+    joint_dragging_ = ImGuizmo::IsUsing();
+    gizmo_hovered_ = gizmo_hovered_ || ImGuizmo::IsOver() || joint_dragging_;
+    ImGuizmo::PopID();
 }
 
 /**
@@ -4146,6 +4303,7 @@ void draw_object_icon(ImDrawList* draw, const mjModel* m, const int& type, const
 
 enum class AddIcon { LIBRARY, SITE, SENSOR, LIGHT, ASSET, ENVIRONMENT, FLOOR, ROBOT, MESH,
                      BOX, SPHERE, CAPSULE, CYLINDER, ELLIPSOID, PLANE,
+                     HINGE, SLIDE, BALL, MOTOR, POSITION, VELOCITY,
                      IMU, FORCE_TORQUE, TOUCH, RANGEFINDER, CAMERA, SPOT, SUN,
                      LAYOUT_SINGLE, LAYOUT_SIDE_BY_SIDE, LAYOUT_STACKED, LAYOUT_ONE_AND_TWO, LAYOUT_FOUR };
 
@@ -4233,6 +4391,36 @@ void draw_add_icon(ImDrawList* draw, const AddIcon& icon, const mjtObj& type, co
         break;
     case AddIcon::PLANE:
         stroke({{-0.18f, -0.2f}, {0.46f, -0.2f}, {0.18f, 0.2f}, {-0.46f, 0.2f}}, true);
+        break;
+    case AddIcon::HINGE:  // as in the Scene panel
+        draw->PathArcTo(c, 0.36f * size, -0.35f * IM_PI, 1.2f * IM_PI);
+        draw->PathStroke(col, line);
+        draw->AddTriangleFilled(at(0.02f, -0.46f), at(0.32f, -0.42f), at(0.16f, -0.14f), col);
+        draw->AddCircleFilled(c, 0.12f * size, col);
+        break;
+    case AddIcon::SLIDE:
+        stroke({{-0.4f, 0}, {0.4f, 0}});
+        tip(0.48f, 0, 1, 0, 0.28f);
+        tip(-0.48f, 0, -1, 0, 0.28f);
+        break;
+    case AddIcon::BALL:  // in its socket
+        draw->AddCircleFilled(at(0, -0.06f), 0.22f * size, col);
+        draw->PathArcTo(at(0, -0.06f), 0.38f * size, 0, IM_PI);
+        draw->PathStroke(col, line);
+        break;
+    case AddIcon::MOTOR:  // with its shaft
+        draw->AddRect(at(-0.42f, -0.26f), at(0.18f, 0.26f), col, 0.06f * size, line);
+        draw->AddRectFilled(at(0.18f, -0.07f), at(0.46f, 0.07f), col);
+        break;
+    case AddIcon::POSITION:  // a target
+        draw->AddCircle(c, 0.38f * size, col, 0, line);
+        draw->AddCircleFilled(c, 0.14f * size, col);
+        break;
+    case AddIcon::VELOCITY:  // a speedometer
+        draw->PathArcTo(at(0, 0.16f), 0.42f * size, -IM_PI, 0);
+        draw->PathStroke(col, line);
+        stroke({{0, 0.16f}, {0.22f, -0.1f}});
+        draw->AddCircleFilled(at(0, 0.16f), 0.09f * size, col);
         break;
     case AddIcon::IMU:  // its axes
         stroke({{-0.14f, 0.14f}, {-0.14f, -0.3f}});
@@ -4416,6 +4604,16 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (begin_add_menu(AddIcon::BOX, mjOBJ_GEOM, "Object (with physics)"))
         {
             _add_object_menu(frame.cam);
+            ImGui::EndMenu();
+        }
+        if (begin_add_menu(AddIcon::HINGE, mjOBJ_JOINT, "Joint"))
+        {
+            _add_joint_menu(m, body);
+            ImGui::EndMenu();
+        }
+        if (begin_add_menu(AddIcon::MOTOR, mjOBJ_ACTUATOR, "Actuator"))
+        {
+            _add_actuator_menu(m, object_.id >= 0 && object_.type == mjOBJ_JOINT ? object_.id : actuated_joint(m, body));
             ImGui::EndMenu();
         }
         if (begin_add_menu(AddIcon::SITE, mjOBJ_SITE, "Site (no physics)"))
@@ -4990,6 +5188,7 @@ const char* object_kind(const int& type)
     case mjOBJ_CAMERA: return "camera";
     case mjOBJ_LIGHT:  return "light";
     case mjOBJ_SENSOR: return "sensor";
+    case mjOBJ_ACTUATOR: return "actuator";
     default:           return "geometry";
     }
 }
@@ -5004,6 +5203,7 @@ ImU32 object_color(const int& type)
     case mjOBJ_CAMERA: return ImGui::GetColorU32(color(0x4FA3E0));
     case mjOBJ_LIGHT:  return ImGui::GetColorU32(color(0xE6CF5A));
     case mjOBJ_SENSOR: return ImGui::GetColorU32(color(0x5FBE6E));
+    case mjOBJ_ACTUATOR: return ImGui::GetColorU32(color(0x3FB8AF));
     default:           return ImGui::GetColorU32(color(0xB48AE0));
     }
 }
@@ -5076,8 +5276,12 @@ bool MujocoGui::_was_added(const mjModel* m, const int& type, const int& id) con
 {
     const char* name = id >= 0 && id < object_count(m, type) ? mj_id2name(m, type, id) : nullptr;
     // In the editor there is no program that uses the others
-    if (name && is_editor_ && (type == mjOBJ_SITE || type == mjOBJ_CAMERA || type == mjOBJ_LIGHT
-                               || (type == mjOBJ_BODY && id > 0 && m->body_parentid[id] == 0)))
+    if (name && is_editor_ && (type == mjOBJ_SITE || type == mjOBJ_CAMERA || type == mjOBJ_LIGHT))
+        return true;
+    // Also the links of the robots, and their joints
+    if (name && is_editor_ && id > 0 && type == mjOBJ_BODY)
+        return true;
+    if (name && is_editor_ && type == mjOBJ_JOINT && m->jnt_type[id] != mjJNT_FREE)
         return true;
     // The floor, etc. A body with that name would be found first
     if (type == mjOBJ_GEOM && (!name || m->geom_bodyid[id] != 0 || mj_name2id(m, mjOBJ_BODY, name) >= 0))
@@ -5284,6 +5488,106 @@ void MujocoGui::_add_light_menu(const Frame& frame, const int& body)
         ImGui::SetItemTooltip("%s.\n%s", l.help, body == 0 ? "It shines down on what the 3D view looks at"
                                                           : "It shines along the x axis of the body, without shadows");
     }
+}
+
+/**
+ * @brief _add_joint_menu adds a joint that lets a body move with respect to the one that carries it. Its axis is the z axis of the body, and
+ *        the gizmo and the Properties panel change it.
+ */
+void MujocoGui::_add_joint_menu(const mjModel* m, const int& body)
+{
+    using JOINT = SceneBuilder::JOINT;
+    const char* name = mj_id2name(m, mjOBJ_BODY, body);
+    const bool is_free = has_free_joint(m, body);
+    const bool valid = body > 0 && name && !is_free && m->body_mocapid[body] < 0;
+    if (body > 0)
+        ImGui::TextDisabled("To move %s with respect to %s", body_label(m, body).c_str(), body_label(m, m->body_parentid[body]).c_str());
+    else
+        ImGui::TextDisabled("Select the body that it moves");
+    const struct { AddIcon icon; const char *label, *help; JOINT type; } joints[] = {
+        {AddIcon::HINGE, "Hinge", "It turns about an axis", JOINT::HINGE},
+        {AddIcon::SLIDE, "Slide", "It moves along an axis", JOINT::SLIDE},
+        {AddIcon::BALL, "Ball", "It turns in any direction about a point", JOINT::BALL}};
+    for (const auto& j : joints)
+    {
+        if (add_item(j.icon, mjOBJ_JOINT, j.label, valid))
+        {
+            SceneEdit edit;
+            edit.type = mjOBJ_JOINT;
+            edit.name = "joint";
+            edit.parent = name;
+            edit.joint.type = j.type;
+            _request_edit(edit);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", valid                 ? j.help
+                                    : body <= 0           ? "The world does not move: select a body first"
+                                    : !name               ? "The body has no name in the model"
+                                    : is_free             ? "This body is free: it is not joined to anything.\nDrop it on the body that carries "
+                                                            "it, in the Scene panel, or make it fixed"
+                                                          : "This body is kinematic: make it fixed first");
+    }
+}
+
+/**
+ * @brief _add_actuator_menu adds an actuator to a joint (-1: there is none), with gains for the inertia that it moves.
+ */
+void MujocoGui::_add_actuator_menu(const mjModel* m, const int& joint)
+{
+    using ACTUATOR = SceneBuilder::ACTUATOR;
+    const char* name = joint >= 0 ? mj_id2name(m, mjOBJ_JOINT, joint) : nullptr;
+    const bool valid = name && has_single_dof(m, joint);
+    if (valid)
+        ImGui::TextDisabled("To move %s", name);
+    else
+        ImGui::TextDisabled("Select a hinge or a slide joint");
+    const struct { AddIcon icon; const char *label, *help; ACTUATOR type; } actuators[] = {
+        {AddIcon::MOTOR, "Motor", "Its command is a torque, or a force", ACTUATOR::MOTOR},
+        {AddIcon::POSITION, "Position", "Its command is the position of the joint", ACTUATOR::POSITION},
+        {AddIcon::VELOCITY, "Velocity", "Its command is the velocity of the joint", ACTUATOR::VELOCITY}};
+    for (const auto& a : actuators)
+    {
+        if (add_item(a.icon, mjOBJ_ACTUATOR, a.label, valid))
+        {
+            SceneEdit edit;
+            edit.type = mjOBJ_ACTUATOR;
+            edit.name = std::string(name) + "_motor";
+            edit.parent = name;
+            edit.actuator.type = a.type;
+            // As a spring that moves it at 50 rad/s (8 Hz), without oscillations
+            auto rounded = [](const double& value) {
+                const double unit = std::pow(10, std::floor(std::log10(std::max(value, 1e-6))) - 1);
+                return std::max(1e-6, std::round(value / unit) * unit);
+            };
+            const double frequency = 50, inertia = m->dof_M0[m->jnt_dofadr[joint]];
+            if (a.type == ACTUATOR::POSITION)
+            {
+                edit.actuator.gain = rounded(frequency * frequency * inertia);
+                edit.actuator.damping = rounded(2 * frequency * inertia);
+            }
+            else if (a.type == ACTUATOR::VELOCITY)
+                edit.actuator.gain = rounded(frequency * inertia);
+            _request_edit(edit);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", valid ? a.help : "An actuator moves a hinge or a slide joint: add one first, or select it");
+    }
+}
+
+/**
+ * @brief _move_to_body puts a body, with everything on it, on another one. It stays where it is.
+ */
+void MujocoGui::_move_to_body(const mjModel* m, const int& body, const int& parent)
+{
+    const char *name = mj_id2name(m, mjOBJ_BODY, body), *parent_name = mj_id2name(m, mjOBJ_BODY, parent);
+    if (body <= 0 || !name || !parent_name || m->body_parentid[body] == parent || is_on(m, parent, body))
+        return;
+    SceneEdit edit;
+    edit.action = SceneEdit::Action::SET_PARENT;
+    edit.type = mjOBJ_BODY;
+    edit.name = name;
+    edit.parent = parent_name;
+    _request_edit(edit);
 }
 
 /**
@@ -5501,7 +5805,14 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
                                                   0.5f * (ImGui::GetTextLineHeight() - icon)), icon);
     // A site, a camera or a light added in the GUI can be dropped on a body, or on the joint that moves it
     const bool added = _was_added(m, type, id);
-    if (added && type != mjOBJ_BODY && type != mjOBJ_GEOM && ImGui::BeginDragDropSource())
+    if (added && type == mjOBJ_BODY && ImGui::BeginDragDropSource())
+    {
+        const std::string name = mj_id2name(m, mjOBJ_BODY, id);
+        ImGui::SetDragDropPayload("DQ_BODY", name.c_str(), name.size() + 1);
+        ImGui::Text("Move %s to another body", name.c_str());
+        ImGui::EndDragDropSource();
+    }
+    if (added && type != mjOBJ_BODY && type != mjOBJ_GEOM && type != mjOBJ_JOINT && ImGui::BeginDragDropSource())
     {
         ImGui::SetDragDropPayload(type == mjOBJ_CAMERA ? "DQ_CAMERA" : type == mjOBJ_LIGHT ? "DQ_LIGHT" : "DQ_SITE", label.c_str(), label.size() + 1);
         ImGui::Text("Move %s to a body or a joint", label.c_str());
@@ -5522,6 +5833,11 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
                 edit.parent = body_name;
                 _request_edit(edit);
             }
+        // A body, with everything on it, but not on itself, nor on what it carries
+        if (const ImGuiPayload* dragged = ImGui::GetDragDropPayload(); dragged && dragged->IsDataType("DQ_BODY"))
+            if (const int moved = mj_name2id(m, mjOBJ_BODY, static_cast<const char*>(dragged->Data));
+                moved > 0 && !is_on(m, body, moved) && m->body_parentid[moved] != body && ImGui::AcceptDragDropPayload("DQ_BODY"))
+                _move_to_body(m, moved, body);
         ImGui::EndDragDropTarget();
     }
 
@@ -5530,6 +5846,16 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     ImGui::PushID(id);  // each node has its own menu: otherwise, those of the other cameras of the body, etc., open with it
     if ((body_name || plots || camera || added) && ImGui::BeginPopupContextItem("##menu"))
     {
+        if (body_name && type == mjOBJ_BODY && body > 0 && begin_add_menu(AddIcon::HINGE, mjOBJ_JOINT, "Add a joint"))
+        {
+            _add_joint_menu(m, body);
+            ImGui::EndMenu();
+        }
+        if (type == mjOBJ_JOINT && plots && mj_id2name(m, mjOBJ_JOINT, id) && begin_add_menu(AddIcon::MOTOR, mjOBJ_ACTUATOR, "Add an actuator"))
+        {
+            _add_actuator_menu(m, id);
+            ImGui::EndMenu();
+        }
         if (body_name && begin_add_menu(AddIcon::SITE, mjOBJ_SITE, "Add a site"))
         {
             _add_site_menu(m, frame.cam, body);
@@ -5878,7 +6204,9 @@ void MujocoGui::_properties_panel(const Frame& frame)
                 case Movable::FREE:      ImGui::TextWrapped("Gizmo (W, R): places the body."); break;
                 case Movable::KINEMATIC: ImGui::TextWrapped("Gizmo (W, R): moves the kinematic body."); break;
                 case Movable::FIXED:     ImGui::TextWrapped("Gizmo (W, R): moves the body and its children."); break;
-                case Movable::NONE:      ImGui::TextWrapped("Moved by its joints: no gizmo."); break;
+                case Movable::NONE:
+                    ImGui::TextWrapped("%s", m->body_jntnum[b] > 0 ? "Moved by its joints: no gizmo." : "Fixed to the body that carries it: no gizmo.");
+                    break;
                 }
                 if (movable(m, b) != Movable::NONE)
                     ImGui::TextWrapped("Pose: drag a value, or double-click it to type one.");
@@ -5944,6 +6272,9 @@ void MujocoGui::_object_properties(const Frame& frame)
         const int j = i, qadr = m->jnt_qposadr[j], dof = m->jnt_dofadr[j];
         const bool hinge = m->jnt_type[j] == mjJNT_HINGE;
         const char* unit = hinge ? "rad" : "m";
+        const bool editable = _was_added(m, mjOBJ_JOINT, j);
+        if (editable)
+            _name_field(mjOBJ_JOINT, mj_id2name(m, mjOBJ_JOINT, j), "");
         if (ImGui::BeginTable("##joint", 2, flags))
         {
             row("Type", "%s", hinge ? "hinge" : m->jnt_type[j] == mjJNT_SLIDE ? "slide" : "ball");
@@ -5959,18 +6290,24 @@ void MujocoGui::_object_properties(const Frame& frame)
                 _joint_slider(m, j, s.qpos[qadr]);
                 row("Velocity", "%.4f %s/s", s.qvel[dof], unit);
                 ImGui::SetItemTooltip("The exact one of the simulation (qvel): it needs no sensor");
-                if (m->jnt_limited[j])
+                if (editable)
+                    ;  // below
+                else if (m->jnt_limited[j])
                     row("Limits", "[%.4f, %.4f] %s", m->jnt_range[2 * j], m->jnt_range[2 * j + 1], unit);
                 else
                     row("Limits", "%s", "none");
-                row("Axis", "%.3g  %.3g  %.3g", m->jnt_axis[3 * j], m->jnt_axis[3 * j + 1], m->jnt_axis[3 * j + 2]);
+                if (!editable)
+                    row("Axis", "%.3g  %.3g  %.3g", m->jnt_axis[3 * j], m->jnt_axis[3 * j + 1], m->jnt_axis[3 * j + 2]);
             }
-            row("Damping", "%.4g", m->dof_damping[dof]);
-            row("Friction", "%.4g", m->dof_frictionloss[dof]);
-            row("Armature", "%.4g", m->dof_armature[dof]);
+            if (!editable)
+            {
+                row("Damping", "%.4g", m->dof_damping[dof]);
+                row("Friction", "%.4g", m->dof_frictionloss[dof]);
+                row("Armature", "%.4g", m->dof_armature[dof]);
+            }
             for (int a = 0; a < m->nu; a++)
                 if ((m->actuator_trntype[a] == mjTRN_JOINT || m->actuator_trntype[a] == mjTRN_JOINTINPARENT)
-                    && m->actuator_trnid[2 * a] == j)
+                    && m->actuator_trnid[2 * a] == j && !editable)
                     row("Actuator", "%s", object_label(m, mjOBJ_ACTUATOR, a, "actuator").c_str());
             ImGui::EndTable();
         }
@@ -5986,6 +6323,8 @@ void MujocoGui::_object_properties(const Frame& frame)
                 ImGui::EndPopup();
             }
         }
+        if (editable)
+            _joint_section(m, j);
         _sensors_section(m, s, mjOBJ_JOINT, j);
     }
     else if (type == mjOBJ_SITE || type == mjOBJ_CAMERA || type == mjOBJ_LIGHT)
@@ -6065,6 +6404,202 @@ void MujocoGui::_name_field(const int& type, const char* name, const char* body_
 }
 
 /**
+ * @brief _joint_section edits a joint: where its axis is, how it moves, and its actuators.
+ */
+void MujocoGui::_joint_section(const mjModel* m, const int& j)
+{
+    SceneEdit edit = _joint_edit(m, j);
+    const bool is_ball = m->jnt_type[j] == mjJNT_BALL, is_slide = m->jnt_type[j] == mjJNT_SLIDE;
+    const char* const unit = is_slide ? "%.4f m" : "%.4f rad";
+    bool changed = false;
+    auto keep = [&changed](const bool& new_value, bool& flag) {
+        flag |= new_value;
+        changed |= new_value;
+    };
+
+    ImGui::SeparatorText(is_ball ? "Center" : "Axis");
+    ImGui::SetItemTooltip("In the frame of the body that the joint moves. The gizmo also changes it:\nW moves it, and R turns it");
+    static const char* const axes[] = {"X", "Y", "Z"};
+    EditState position, direction;
+    edit_row("Position", edit.pos, 3, axes, AXIS_COLORS, 0.001f, "%.4f", position);
+    keep(position.edited, edit.joint.new_axis);
+    if (!is_ball)
+    {
+        mjtNum axis[3];
+        mju_copy3(axis, edit.joint.axis);
+        edit_row("Direction", axis, 3, axes, AXIS_COLORS, 0.005f, "%.3f", direction);
+        ImGui::Dummy(ImVec2(0, 0));
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        for (int k = 0; k < 3; k++)
+        {
+            ImGui::PushID(k);
+            if (k > 0)
+                ImGui::SameLine();
+            if (ImGui::Button((std::string("Along ") + axes[k]).c_str()))
+            {
+                mju_zero3(axis);
+                axis[k] = 1;
+                direction.edited = true;
+            }
+            ImGui::PopID();
+        }
+        if (direction.edited && mju_norm3(axis) > 1e-6)
+        {
+            mju_copy3(edit.joint.axis, axis);  // SceneBuilder::set_joint_axis() gives it norm 1
+            keep(true, edit.joint.new_axis);
+        }
+    }
+
+    ImGui::SeparatorText("Motion");
+    auto label = [](const char* text) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+    };
+    label("Limits");
+    if (ImGui::Checkbox("##limited", &edit.joint.limited))
+    {
+        if (edit.joint.limited && !(edit.joint.range[0] < edit.joint.range[1]))
+        {
+            edit.joint.range[1] = is_slide ? 0.5 : is_ball ? mjPI / 4 : mjPI / 2;
+            edit.joint.range[0] = is_ball ? 0 : -edit.joint.range[1];
+        }
+        keep(true, edit.joint.new_limits);
+    }
+    ImGui::SetItemTooltip("Between which positions it moves");
+    if (edit.joint.limited)
+        for (int k = is_ball ? 1 : 0; k < 2; k++)
+        {
+            double& value = edit.joint.range[k];
+            label(k == 0 ? "Minimum" : "Maximum");
+            keep(ImGui::DragScalar(k == 0 ? "##minimum" : "##maximum", ImGuiDataType_Double, &value, is_slide ? 0.001f : 0.005f, nullptr,
+                                   nullptr, unit, ImGuiSliderFlags_NoRoundToFormat), edit.joint.new_limits);
+            value = k == 0 ? std::min(value, edit.joint.range[1] - 1e-3) : std::max(value, edit.joint.range[0] + 1e-3);
+        }
+    keep(scalar_row("Damping", &edit.joint.damping, 0.005f, is_slide ? "%.4g N s/m" : "%.4g N m s/rad"), edit.joint.new_damping);
+    ImGui::SetItemTooltip("A force against its motion, proportional to its velocity");
+    keep(scalar_row("Friction", &edit.joint.friction, 0.005f, is_slide ? "%.4g N" : "%.4g N m"), edit.joint.new_friction);
+    ImGui::SetItemTooltip("It does not move until the force is larger");
+    keep(scalar_row("Armature", &edit.joint.armature, 0.0005f, is_slide ? "%.4g kg" : "%.4g kg m\u00b2"), edit.joint.new_armature);
+    ImGui::SetItemTooltip("The inertia of the rotor of its motor, seen from the joint.\nIt makes light links with strong actuators stable");
+    if (changed)
+    {
+        draft_ = ObjectDraft();
+        draft_.edit = edit;
+        draft_.changed = true;
+    }
+
+    bool has_actuator = false;
+    for (int a = 0; a < m->nu; a++)
+        if ((m->actuator_trntype[a] == mjTRN_JOINT || m->actuator_trntype[a] == mjTRN_JOINTINPARENT) && m->actuator_trnid[2 * a] == j)
+        {
+            has_actuator = true;
+            _actuator_section(m, a);
+        }
+    if (!has_actuator && !is_ball)
+    {
+        if (ImGui::Button("Add an actuator", ImVec2(-FLT_MIN, 0)))
+            ImGui::OpenPopup("##actuator");
+        ImGui::SetItemTooltip("To move the joint with commands. Without one, it swings freely");
+        if (ImGui::BeginPopup("##actuator"))
+        {
+            _add_actuator_menu(m, j);
+            ImGui::EndPopup();
+        }
+    }
+    ImGui::Spacing();
+    if (ImGui::Button("Delete the joint", ImVec2(-FLT_MIN, 0)))
+        _remove_selection(m);
+    ImGui::SetItemTooltip("With its actuators and its sensors. Its body is then fixed to the one that carries it");
+}
+
+/**
+ * @brief _actuator_section edits an actuator of the selected joint: its name and its gains.
+ */
+void MujocoGui::_actuator_section(const mjModel* m, const int& a)
+{
+    using ACTUATOR = SceneBuilder::ACTUATOR;
+    const char* name = mj_id2name(m, mjOBJ_ACTUATOR, a);
+    const std::optional<ActuatorGains> gains = actuator_gains(m, a);
+    ImGui::PushID("actuator");
+    ImGui::PushID(a);
+    ImGui::SeparatorText(!gains                              ? "Actuator"
+                         : gains->type == ACTUATOR::MOTOR    ? "Motor"
+                         : gains->type == ACTUATOR::POSITION ? "Position actuator"
+                                                             : "Velocity actuator");
+    if (!name)
+        ImGui::TextDisabled("(it has no name in the model)");
+    else
+    {
+        // ImGui keeps the text while it is typed
+        char text[128];
+        std::snprintf(text, sizeof(text), "%s", name);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Name");
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputText("##name", text, sizeof(text));
+        if (ImGui::IsItemDeactivatedAfterEdit() && text[0] && std::string(text) != name)
+        {
+            SceneEdit edit;
+            edit.action = SceneEdit::Action::RENAME;
+            edit.type = mjOBJ_ACTUATOR;
+            edit.name = name;
+            edit.new_name = text;
+            _request_edit(edit);
+        }
+    }
+    if (name && gains)
+    {
+        const bool editing = (draft_.changed || draft_.sent) && draft_.edit.action == SceneEdit::Action::EDIT_ACTUATOR && draft_.edit.name == name;
+        ActuatorGains values = editing ? draft_.edit.actuator : *gains;
+        const bool is_slide = m->jnt_type[m->actuator_trnid[2 * a]] == mjJNT_SLIDE;
+        auto speed = [](const double& value) { return static_cast<float>(std::max(0.001, 0.01 * value)); };
+        bool changed = false;
+        if (values.type == ACTUATOR::MOTOR)
+        {
+            changed = scalar_row("Gain", &values.gain, speed(values.gain), "%.4g");
+            ImGui::SetItemTooltip("How many times its command is its force");
+        }
+        else if (values.type == ACTUATOR::POSITION)
+        {
+            changed = scalar_row("Stiffness", &values.gain, speed(values.gain), is_slide ? "%.4g N/m" : "%.4g N m/rad");
+            ImGui::SetItemTooltip("kp: how strongly it takes the joint to its command");
+            changed |= scalar_row("Damping", &values.damping, speed(values.damping), is_slide ? "%.4g N s/m" : "%.4g N m s/rad");
+            ImGui::SetItemTooltip("kv: so that it arrives without oscillations");
+        }
+        else
+        {
+            changed = scalar_row("Gain", &values.gain, speed(values.gain), is_slide ? "%.4g N s/m" : "%.4g N m s/rad");
+            ImGui::SetItemTooltip("kv: how strongly it takes the joint to the velocity of its command");
+        }
+        if (changed)
+        {
+            draft_ = ObjectDraft();
+            draft_.edit.action = SceneEdit::Action::EDIT_ACTUATOR;
+            draft_.edit.type = mjOBJ_ACTUATOR;
+            draft_.edit.name = name;
+            draft_.edit.actuator = values;
+            draft_.edit.actuator.gain = std::max(values.gain, 1e-6);
+            draft_.changed = true;
+        }
+    }
+    else if (name)
+        ImGui::TextDisabled("Its gains cannot be changed here");
+    if (name && ImGui::Button("Delete the actuator", ImVec2(-FLT_MIN, 0)))
+    {
+        SceneEdit edit;
+        edit.action = SceneEdit::Action::REMOVE;
+        edit.type = mjOBJ_ACTUATOR;
+        edit.name = name;
+        _request_edit(edit);
+    }
+    ImGui::PopID();
+    ImGui::PopID();
+}
+
+/**
  * @brief _object_section edits an object with physics: a body with one geometry, which is fixed, free or kinematic.
  */
 void MujocoGui::_object_section(const mjModel* m, const int& b)
@@ -6072,7 +6607,23 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
     const char* name = mj_id2name(m, mjOBJ_BODY, b);
     const bool added = _was_added(m, mjOBJ_BODY, b);
     if (added)
+    {
         _name_field(mjOBJ_BODY, name, name);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("On");
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const int parent = m->body_parentid[b];
+        if (ImGui::BeginCombo("##parent", body_label(m, parent).c_str()))
+        {
+            for (int other = 0; other < m->nbody; other++)
+                if (const char* other_name = mj_id2name(m, mjOBJ_BODY, other); other_name && !is_on(m, other, b))
+                    if (ImGui::Selectable(other_name, other == parent))
+                        _move_to_body(m, b, other);
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("The body that carries it. It can also be dropped on a body or a joint of the Scene panel");
+    }
     if (added && is_object(m, b))
     {
         const int g = m->body_geomadr[b];
@@ -6535,7 +7086,7 @@ void MujocoGui::_texture_rows(const mjModel* m, const int& type, const int& id)
  */
 void MujocoGui::_finish_object_edit()
 {
-    if (!draft_.changed || ImGui::IsAnyItemActive() || scaling_)
+    if (!draft_.changed || ImGui::IsAnyItemActive() || scaling_ || joint_dragging_)
         return;
     const double* size = draft_.edit.size;
     if (draft_.edit.action == SceneEdit::Action::SCALE && std::all_of(size, size + 3, [](const double& f) { return std::abs(f - 1) < 1e-6; }))
@@ -7445,6 +7996,20 @@ void MujocoGui::_object_overlay(const Frame& frame, const float view_rect[4], co
         pos = s.light_pos.data() + 3 * i, dir = s.light_dir.data() + 3 * i;
     else if (object_.type == mjOBJ_JOINT && 3 * i + 2 < s.joint_anchor.size())
         pos = s.joint_anchor.data() + 3 * i, dir = s.joint_axis.data() + 3 * i;
+    // The axis that is being edited, where it will be
+    mjtNum edited_pos[3], edited_dir[3];
+    if (const SceneEdit& edit = draft_.edit; pos && object_.type == mjOBJ_JOINT && (draft_.changed || draft_.sent) && edit.joint.new_axis
+        && edit.action == SceneEdit::Action::EDIT_JOINT && edit.name == object_.name && static_cast<int>(s.qpos.size()) >= frame.m->nq)
+    {
+        mjtNum frame_pos[3], frame_quat[4];
+        joint_frame(frame.m, s, object_.id, frame_pos, frame_quat);
+        mju_rotVecQuat(edited_pos, edit.pos, frame_quat);
+        mju_addTo3(edited_pos, frame_pos);
+        mju_rotVecQuat(edited_dir, edit.joint.axis, frame_quat);
+        mju_normalize3(edited_dir);
+        pos = edited_pos;
+        dir = edited_dir;
+    }
     if (!pos)
         return;
 

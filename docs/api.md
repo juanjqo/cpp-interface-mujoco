@@ -167,6 +167,7 @@ The documentation of each class and method, with all its details, is at
 | `set_joint_axis(name, position, axis)` / `set_joint_limits(name, min, max)` | Where its axis is, in the frame of its body / between which positions it moves (rad or m) |
 | `set_joint_damping/friction/armature(name, value)` | Its damping / its dry friction / the inertia of its motor |
 | `add_actuator(name, joint, type, gain, damping)` | What moves a joint: a `MOTOR`, or an actuator of `POSITION` or `VELOCITY` |
+| `set_actuator_gains(name, gain, damping)` | Change the gains of an actuator, also of one of a robot |
 | `add_weld(name, body, other_body)` | A weld between two bodies, disabled at first (see `set_weld_enabled()`) |
 | `set_friction(body, friction)` | Sliding friction of the contacts of a body, or of the floor |
 | `set_color(name, rgba, geometry)` | The color of an object, a body of a robot or a geometry (e.g., the floor). `geometry` is the number of only one of the geometries of the body |

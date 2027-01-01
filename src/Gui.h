@@ -22,6 +22,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <set>
 #include <string>
 #include <vector>
+#include "ActuatorGains.h"
 #include "Assistant.h"
 #include "Cameras.h"
 #include "mujoco/mujoco.h"
@@ -383,10 +384,11 @@ public:
     struct SceneEdit
     {
         enum class Action { ADD, REMOVE, RENAME, SET_PARENT, DUPLICATE, EDIT, SET_MATERIAL, SET_TEXTURE, SET_COLOR, SCALE, SET_MASS, ADD_MODEL, ADD_ASSET,
-                            SET_INTEGRATOR, SET_TIMESTEP, CHANGE_LAYERS, SET_PLUGIN_SETTING };
+                            SET_INTEGRATOR, SET_TIMESTEP, CHANGE_LAYERS, SET_PLUGIN_SETTING, EDIT_JOINT, EDIT_ACTUATOR };
         enum class Sensor { NONE, IMU, FORCE_TORQUE, TOUCH, RANGEFINDER };
         Action action = Action::ADD;
-        mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_BODY: an object with physics, or mjOBJ_GEOM: the floor
+        mjtObj type = mjOBJ_SITE;  // or mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_BODY: an object with physics, mjOBJ_GEOM: the floor, mjOBJ_JOINT
+                                   // or mjOBJ_ACTUATOR
         int id = -1;               // RENAME: finds a light without a name
         bool directional = false;  // the added light
         double fovy = 45;          // of the added camera, in degrees
@@ -394,7 +396,8 @@ public:
         Sensor sensor = Sensor::NONE;  // of the added site
         std::string name;          // ADD: the wanted one, which gets a number if it is used
         std::string new_name;      // RENAME
-        std::string parent;        // the body of the site (ADD, RENAME), or its new one (SET_PARENT)
+        std::string parent;        // the body of the site or the joint (ADD, RENAME), the joint of the actuator (ADD), or the new one (SET_PARENT,
+                                   // also of a body)
         mjtGeom shape = mjGEOM_SPHERE;
         double size[3] = {0, 0, 0};  // SCALE: the factors, as in SceneBuilder::scale()
         float rgba[4] = {0, 0, 0, 1};
@@ -442,6 +445,17 @@ public:
         // SET_PLUGIN_SETTING: as Simulator::set_plugin_setting()
         std::string plugin, setting;
         PluginValue value;
+        // ADD of a joint, with its axis at pos, and EDIT_JOINT, which only changes what is new
+        struct Joint
+        {
+            SceneBuilder::JOINT type = SceneBuilder::JOINT::HINGE;
+            bool new_axis = false, new_limits = false, new_damping = false, new_friction = false, new_armature = false;
+            mjtNum axis[3] = {0, 0, 1};  // in the frame of its body, as pos
+            bool limited = false;
+            double range[2] = {0, 0};  // rad or m
+            double damping = 0, friction = 0, armature = 0;
+        } joint;
+        ActuatorGains actuator;  // ADD of an actuator, and EDIT_ACTUATOR
     };
 
     /**
@@ -626,6 +640,8 @@ public:
     // The pose (in the frame of its body) and the shape given to a site, a camera or a light in the last frame, with the gizmo
     // or in the Properties panel
     const ElementValues& site_input() const { return site_; }
+    // Sets the axis and the properties of an edit of a joint to those that it has in the model
+    static void read_joint(const mjModel* m, const int& joint, SceneEdit& edit);
     // Changes with each click, and each time that another field is edited: what changes in between is one change
     int interaction() const { return interaction_; }
     const HarnessInput& harness_input() const { return harness_; }
@@ -794,6 +810,8 @@ private:
     bool navigation_pressed_ = false;  // the left button was pressed on the navigation gizmo
     bool gizmo_dragging_ = false;
     int gizmo_body_ = -1;          // the body being dragged
+    bool joint_dragging_ = false;  // the axis of the selected joint, with the gizmo
+    mjtNum joint_quat_[4] = {1, 0, 0, 0};  // the axes of that gizmo, in the world: z is that of the joint
     bool gizmo_hovered_ = false;   // the gizmos or the toolbar take the mouse
     GizmoInput gizmo_;
 
@@ -1092,6 +1110,13 @@ private:
     void _add_sensor_menu(const Frame& frame, const int& body);
     void _add_camera_of_view(const Frame& frame);
     void _add_light_menu(const Frame& frame, const int& body);
+    void _add_joint_menu(const mjModel* m, const int& body);
+    void _add_actuator_menu(const mjModel* m, const int& joint);
+    void _move_to_body(const mjModel* m, const int& body, const int& parent);
+    SceneEdit _joint_edit(const mjModel* m, const int& joint) const;
+    void _joint_gizmo(const Frame& frame, const float view[16], const float projection[16]);
+    void _joint_section(const mjModel* m, const int& joint);
+    void _actuator_section(const mjModel* m, const int& actuator);
     void _add_asset_menu(const mjvCamera& cam, const bool& environments = false);  // or all but them
     void _add_asset(const mjvCamera& cam, const std::string& asset, const mjtNum* pos = nullptr);
     void _add_object_menu(const mjvCamera& cam);

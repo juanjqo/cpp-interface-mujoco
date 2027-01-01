@@ -264,6 +264,7 @@ public:
                       const double& damping);
     // The joint with that name, which cannot be a free one
     mjsJoint* joint_of(const std::string& name, const std::string& function_name) const;
+    static void check_gains(const ACTUATOR& type, const double& gain, const double& damping, const std::string& function_name);
     static void set_axis(mjsJoint* joint, const DQ_robotics::DQ& position, const DQ_robotics::DQ& axis,
                          const std::string& function_name);
     // Removes what uses a joint or an actuator by its name, which MuJoCo keeps when it is deleted. Throws if a tendon does

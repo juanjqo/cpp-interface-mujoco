@@ -5,6 +5,7 @@ Copyright (C) 2025-2026 Juan Jose Quiroz Omana
 This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/juanjqo/mujoco_stage
 */
 
+#include "ActuatorGains.h"
 #include "SceneBuilderImpl.h"
 #include "MujocoPlugins.h"
 #include "ScaleObject.h"
@@ -1948,6 +1949,16 @@ void SceneBuilder::Impl::add_joint(const std::string& name, const std::string& b
     new_body_types_ = true;
 }
 
+void SceneBuilder::Impl::check_gains(const ACTUATOR& type, const double& gain, const double& damping, const std::string& function_name)
+{
+    if (!std::isfinite(gain) || !(gain > 0))
+        throw std::invalid_argument(function_name + ". The gain must be positive.");
+    if (!std::isfinite(damping) || damping < 0)
+        throw std::invalid_argument(function_name + ". The damping must not be negative.");
+    if (damping > 0 && type != ACTUATOR::POSITION)
+        throw std::invalid_argument(function_name + ". Only the POSITION actuators have damping. See set_joint_damping().");
+}
+
 void SceneBuilder::Impl::add_actuator(const std::string& name, const std::string& joint, const ACTUATOR& type,
                                       const double& gain, const double& damping)
 {
@@ -1955,12 +1966,7 @@ void SceneBuilder::Impl::add_actuator(const std::string& name, const std::string
     check_name_is_free(mjOBJ_ACTUATOR, name);
     if (joint_of(joint, function_name)->type == mjJNT_BALL)
         throw std::invalid_argument(function_name + ". The joint \"" + joint + "\" must be a HINGE or a SLIDE.");
-    if (!std::isfinite(gain) || !(gain > 0))
-        throw std::invalid_argument(function_name + ". The gain must be positive.");
-    if (!std::isfinite(damping) || damping < 0)
-        throw std::invalid_argument(function_name + ". The damping must not be negative.");
-    if (damping > 0 && type != ACTUATOR::POSITION)
-        throw std::invalid_argument(function_name + ". Only the POSITION actuators have damping. See set_joint_damping().");
+    check_gains(type, gain, damping, function_name);
 
     mjsActuator* actuator = mjs_addActuator(spec_, mjs_getSpecDefault(spec_));
     mjs_setName(actuator->element, name.c_str());
@@ -4361,6 +4367,39 @@ void SceneBuilder::add_actuator(const std::string& name, const std::string& join
                                 const double& damping)
 {
     impl_->add_actuator(name, joint, type, gain, damping);
+}
+
+/**
+ * @brief Change the gains of an actuator
+ * @param name Name of the actuator, of add_actuator() or of a robot.
+ * @param gain,damping See add_actuator().
+ *
+ * @code
+ * scene.set_actuator_gains("shoulder_motor", 400, 40);
+ * @endcode
+ *
+ * @throws std::invalid_argument If there is no such actuator, it is not of one of the types of ACTUATOR, the gain is not positive, or
+ *         the damping is negative or of another type than POSITION
+ */
+void SceneBuilder::set_actuator_gains(const std::string& name, const double& gain, const double& damping)
+{
+    const std::string function_name = error_msg_layout_ + "set_actuator_gains";
+    mjsElement* element = name.empty() ? nullptr : mjs_findElement(impl_->spec_, mjOBJ_ACTUATOR, name.c_str());
+    if (!element)
+        throw std::invalid_argument(function_name + ". There is no actuator \"" + name + "\" in the scene.");
+    mjsActuator* actuator = mjs_asActuator(element);
+    const auto type = actuator_type(actuator->gaintype, actuator->biastype, actuator->dyntype, actuator->gainprm, actuator->biasprm);
+    if (!type)
+        throw std::invalid_argument(function_name + ". The actuator \"" + name + "\" is not a MOTOR, a POSITION or a VELOCITY.");
+    Impl::check_gains(*type, gain, damping, function_name);
+    if (*type == ACTUATOR::MOTOR)
+    {
+        actuator->gear[0] = gain/actuator->gainprm[0];
+        return;
+    }
+    actuator->gainprm[0] = gain;
+    actuator->biasprm[1] = *type == ACTUATOR::POSITION ? -gain : 0;
+    actuator->biasprm[2] = *type == ACTUATOR::POSITION ? -damping : -gain;
 }
 
 /**

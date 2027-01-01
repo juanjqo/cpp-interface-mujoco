@@ -278,8 +278,10 @@ sim.set_joint_target_positions({"shoulder", "elbow"}, q);
   about the point.
 - **To join objects that are already in the scene**, also `FREE` ones, `attach_body("link", x, "base")` puts an object, or a whole robot, on
   another body, at the pose `x` in the frame of that body. It keeps its joints, sensors, actuators and welds.
+- **In the [editor](gui.md#making-a-robot)**, the same is done with the mouse.
 - **Actuators:** `MOTOR` takes torques (`set_joint_target_forces()`, `set_joint_motor_commands()`), `POSITION` takes positions
   (`set_joint_target_positions()`) and `VELOCITY`, velocities (`set_joint_target_velocities()`). A joint without an actuator swings freely.
+  `set_actuator_gains("elbow_motor", 200, 10)` changes its gains.
 - **Collisions:** a link does not collide with the one that carries it, since their shapes usually overlap at the joint. It does with the others.
 - `set_joint_axis()` and `set_joint_friction()` change the rest of a joint. `remove("elbow")` removes a joint, with its actuators and sensors:
   its body is then fixed. If a tendon uses a joint, it cannot be removed nor renamed.

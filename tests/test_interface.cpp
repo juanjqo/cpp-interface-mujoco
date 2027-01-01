@@ -6114,6 +6114,71 @@ static void scene_builder_joints()
     CHECK_NEAR(mi.get_joint_velocities({"door_hinge"})(0), 0.3);
 }
 
+static void actuator_gains_of_the_scene()
+{
+    using ACTUATOR = SceneBuilder::ACTUATOR;
+    const double inf = std::numeric_limits<double>::infinity();
+    SceneBuilder builder;
+    builder.set_gravity(DQ(0));
+    builder.add_box("rail", DQ(1), {0.5, 0.05, 0.05});
+    const std::vector<std::string> joints = {"motor", "position", "velocity"};
+    for (int i = 0; i < 3; i++)
+    {
+        builder.add_box("cart_" + joints[i], 1 + 0.5*E_*(1.0*i*j_ + 1.0*k_), {0.05, 0.05, 0.05}, BODY::FIXED, {1, 0, 0, 1}, 2.0, "rail");
+        builder.add_joint(joints[i], "cart_" + joints[i], SceneBuilder::JOINT::SLIDE, DQ(0), i_);
+    }
+    builder.add_actuator("m", "motor", ACTUATOR::MOTOR);
+    builder.add_actuator("p", "position", ACTUATOR::POSITION, 10, 1);
+    builder.add_actuator("v", "velocity", ACTUATOR::VELOCITY, 10);
+    CHECK_THROWS(std::invalid_argument, builder.set_actuator_gains("unknown", 1));
+    CHECK_THROWS(std::invalid_argument, builder.set_actuator_gains("position", 1));  // a joint
+    CHECK_THROWS(std::invalid_argument, builder.set_actuator_gains("m", 0));
+    CHECK_THROWS(std::invalid_argument, builder.set_actuator_gains("m", inf));
+    CHECK_THROWS(std::invalid_argument, builder.set_actuator_gains("m", 1, 1));
+    CHECK_THROWS(std::invalid_argument, builder.set_actuator_gains("p", 1, -1));
+    CHECK_THROWS(std::invalid_argument, builder.set_actuator_gains("v", 1, 1));
+
+    Simulator mi(HEADLESS);
+    mi.load_model(builder.build());
+    // The error of the force of each one, once they move
+    auto error_of_forces = [&](const double& gain, const double& kp, const double& kd, const double& kv) {
+        mi.reset_simulation();
+        mi.set_joint_target_forces({"motor"}, vec({2}));
+        mi.set_joint_target_positions({"position"}, vec({1}));
+        mi.set_joint_target_velocities({"velocity"}, vec({1}));
+        for (int i = 0; i < 20; i++)
+            mi.trigger_next_simulation_step();
+        const VectorXd q = mi.get_joint_positions(joints), w = mi.get_joint_velocities(joints);
+        CHECK(w.minCoeff() > 0.01);
+        mi.trigger_next_simulation_step();
+        return (mi.get_joint_forces(joints) - vec({2*gain, kp*(1 - q(1)) - kd*w(1), kv*(1 - w(2))})).norm();
+    };
+    CHECK_NEAR(error_of_forces(1, 10, 1, 10), 0.0);
+    mi.edit_scene([](SceneBuilder& scene) {
+        scene.set_actuator_gains("m", 3);
+        scene.set_actuator_gains("p", 20, 4);
+        scene.set_actuator_gains("v", 30);
+    });
+    CHECK_NEAR(error_of_forces(3, 20, 4, 30), 0.0);
+
+    // Those of a file: with a gear, and of a type that has other parameters
+    Model model;
+    model.name = "actuators.xml";
+    model.xml = R"(<mujoco><worldbody>
+        <body><joint name="a" axis="1 0 0" type="slide"/><geom size="0.1" mass="1"/></body>
+        <body><joint name="b" axis="1 0 0" type="slide"/><geom size="0.1" mass="1"/></body>
+      </worldbody><actuator>
+        <general name="geared" joint="a" gear="5" gainprm="2"/>
+        <position name="filtered" joint="b" kp="10" timeconst="0.1"/>
+      </actuator></mujoco>)";
+    mi.load_model(model);
+    CHECK_THROWS(std::invalid_argument, mi.edit_scene([](SceneBuilder& scene) { scene.set_actuator_gains("filtered", 20); }));
+    mi.edit_scene([](SceneBuilder& scene) { scene.set_actuator_gains("geared", 40); });
+    mi.set_joint_target_forces({"a"}, vec({0.5}));
+    mi.trigger_next_simulation_step();
+    CHECK_NEAR(mi.get_joint_forces({"a"})(0), 20.0);
+}
+
 static void edit_scene_joints()
 {
     using JOINT = SceneBuilder::JOINT;
@@ -17062,6 +17127,7 @@ int main(int argc, char** argv)
         {"scene_builder_collisions", scene_builder_collisions},
         {"scene_builder_objects_on_bodies", scene_builder_objects_on_bodies},
         {"scene_builder_joints", scene_builder_joints},
+        {"actuator_gains_of_the_scene", actuator_gains_of_the_scene},
         {"edit_scene_joints", edit_scene_joints},
         {"edit_scene_joints_of_a_file", edit_scene_joints_of_a_file},
         {"scene_builder_object_on_a_body_with_a_class", scene_builder_object_on_a_body_with_a_class},

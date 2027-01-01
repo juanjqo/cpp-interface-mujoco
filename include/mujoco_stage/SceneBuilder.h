@@ -329,6 +329,7 @@ public:
     // What moves a joint with the commands of the program, e.g., of Simulator::set_joint_target_positions()
     void add_actuator(const std::string& name, const std::string& joint, const ACTUATOR& type,
                       const double& gain = 1.0, const double& damping = 0.0);
+    void set_actuator_gains(const std::string& name, const double& gain, const double& damping = 0.0);
 
     // A weld between two bodies (or a body and the "world"), e.g., of a gripper and an object. It starts
     // disabled: Simulator::set_weld_enabled() holds the bodies as they are, and releases them
