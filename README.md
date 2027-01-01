@@ -138,6 +138,7 @@ with a single idea each, e.g., build a scene, read a sensor or see what a camera
 | [Sensors and cameras](docs/sensors_and_cameras.md) | Reading sensors and images, and adding them to a scene |
 | [Scene builder](docs/scene_builder.md) | Building a scene in code, and editing it while it runs |
 | [Robots library](docs/robots.md) | The generic robots, their kinematics, and embedding your own models |
+| [The window of your simulation](docs/window_options.md) | What your program can show: visual aids, panels, camera views, and Cappy |
 | [GUI and editor](docs/gui.md) | The panels, moving and adding objects, `mujoco_stage_editor`, plots, screenshots and videos |
 | [Frames, trajectories and measurements](docs/visualization.md) | Reference frames, trails, center of mass, contacts, distances, support polygon |
 | [Plugins](docs/plugins.md) | Adding your own parts to a simulator, e.g., the connection to a robot driver |

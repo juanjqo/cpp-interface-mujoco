@@ -35,6 +35,12 @@ How to do each thing, with the code. The :doc:`API summary <api>` has all the me
 
       The generic robots, their kinematics, and embedding your own models.
 
+   .. grid-item-card:: The window of your simulation
+      :link: window_options
+      :link-type: doc
+
+      What your program can show: visual aids, panels, camera views, and Cappy.
+
    .. grid-item-card:: GUI and editor
       :link: gui
       :link-type: doc
@@ -61,6 +67,7 @@ How to do each thing, with the code. The :doc:`API summary <api>` has all the me
    sensors_and_cameras
    scene_builder
    robots
+   window_options
    gui
    visualization
    plugins

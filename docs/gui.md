@@ -1,5 +1,7 @@
 # GUI and editor
 
+To choose what the window of your program shows, see [The window of your simulation](window_options.md).
+
 The window shows a GUI around the 3D view. To show only the 3D view, turn it off:
 
 ```cpp
