@@ -61,8 +61,8 @@ default folder, `/usr/local`:
 
 ```shell
 sudo rm -r /usr/local/include/dqrobotics_extensions/interfaces/mujoco /usr/local/lib/cmake/dqrobotics-interface-mujoco \
-    /usr/local/lib/dqrobotics-interface-mujoco /usr/local/lib/libdqrobotics-interface-mujoco.so \
-    /usr/local/lib/libdqrobotics-interface-mujoco-generic-robots.so /usr/local/lib/libdqrobotics-interface-mujoco-umirobot.so \
+    /usr/local/lib/dqrobotics-interface-mujoco /usr/local/lib/libdqrobotics-interface-mujoco.* \
+    /usr/local/lib/libdqrobotics-interface-mujoco-generic-robots.* /usr/local/lib/libdqrobotics-interface-mujoco-umirobot.* \
     /usr/local/share/dqrobotics-interface-mujoco /usr/local/share/doc/dqrobotics-interface-mujoco
 ```
 
@@ -77,10 +77,17 @@ project, with its editor, is now only under the LGPL. The header, the class and 
 | `mujoco_stage::umirobot` | `mujoco_stage_robots::umirobot` |
 | `share/mujoco_stage/models/umirobot` | `share/mujoco_stage_robots/models/umirobot` |
 
-Installing 2.47 does not remove the previous files, except with the Debian package. With the default folder, `/usr/local`:
+Installing 2.47 does not remove the previous files, except with the Debian package. Remove them after installing it, since the previous
+editor uses them. On Linux and macOS, with the default folder, `/usr/local`:
 
 ```shell
-sudo rm -r /usr/local/lib/libmujoco_stage_umirobot.so /usr/local/share/mujoco_stage/models/umirobot
+sudo rm -r /usr/local/lib/libmujoco_stage_umirobot.* /usr/local/share/mujoco_stage/models/umirobot
+```
+
+The header stays too. Installing mujoco_stage_robots replaces it with its own. If you do not install it, remove the header:
+
+```shell
+sudo rm /usr/local/include/mujoco_stage/robots/UMIRobot.h
 ```
 
 Besides, `mujoco_stage::mujoco_stage` now has the generic robots too. `mujoco_stage::generic_robots` still works.
