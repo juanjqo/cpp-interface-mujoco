@@ -477,7 +477,8 @@ sim.set_callout_text("tool", "Height: 0.21 m");  // also in the loop
 sim.set_callout_position("tool", {0.8, 0.7});
 sim.set_callout_color("tool", {0.5, 0.9, 1, 1});
 sim.set_callout_font_size("tool", 48);
-sim.set_callout_font("tool", "fonts/MyFont.ttf");
+sim.set_callout_font("tool", Simulator::FONT::CONDENSED);
+sim.set_callout_font("tool", "fonts/MyFont.ttf");  // or a file
 sim.set_callout_visible("tool", false);
 sim.remove_callout("tool");
 ```
@@ -486,7 +487,7 @@ sim.remove_callout("tool");
   never leaves the view: a long one is made smaller.
 - The **size of the font** is in pixels of a view with a height of 1080. It follows the height of the view, so a large window and a small one show
   the same. It does not go below 11 pixels, to be read.
-- The **font** is a TrueType or OpenType file (`.ttf`, `.otf`), with any letters. The default one, `""`, is Roboto, which is in the library.
+- The **font** is one of the [five of the library](#fonts), or a TrueType or OpenType file (`.ttf`, `.otf`).
 - The **color** is that of the text, the line and the frame, with its opacity. They have a black outline, to be seen on any background.
 - The frame is around what is seen of the **body**, or also of what hangs from it with `set_callout_with_children()`. That of a **site** or a
   **reference frame** is small, around its origin. With the text `""`, only the frame is seen.
@@ -505,7 +506,7 @@ sim.add_screen_text("state", "Waiting", {0, 1}, 32,
                     {0.6, 0.9, 1, 1});
 
 sim.set_screen_text("state", "Grasping");
-sim.set_screen_text_font("title", "fonts/MyFont.ttf");
+sim.set_screen_text_font("title", Simulator::FONT::CONDENSED);
 ```
 
 The callouts and these texts are in the window, in its screenshots and videos (also in those of `CAPTURE_AREA::VIEW_3D`, without the panels) and in
@@ -513,6 +514,26 @@ the [recordings](simulation.md#record-and-replay-a-simulation). They are not in 
 rendered with Filament. The bars of the GUI are over them: see [how to hide them](window_options.md#panels).
 
 The example [`callouts`](examples.md) explains a scene with them, one by one.
+
+### Fonts
+
+![The same text with each font: SANS, CONDENSED, SERIF, MONO and HANDWRITTEN](_static/fonts.jpg)
+
+| `Simulator::FONT` | For | Font |
+|---|---|---|
+| `SANS` | Anything: the default | Roboto |
+| `CONDENSED` | A title, or a long text | Roboto Condensed |
+| `SERIF` | A formal look, as that of a paper | Liberation Serif |
+| `MONO` | A number that changes: the text does not move | Cousine |
+| `HANDWRITTEN` | An informal note | Comic Neue |
+
+- They are in the library, so a demo looks the same on any computer.
+- A letter that a font does not have, e.g., a Greek one in `MONO`, is that of `SANS`.
+- `get_callout_font_type()` is `CUSTOM` with the font of a file, and `get_callout_font()` is that file.
+
+### With the mouse
+
+**Add > Text** adds them in the window, and the text can be dragged to its place: see [the GUI](gui.md#callouts-and-texts).
 
 ## Zones
 

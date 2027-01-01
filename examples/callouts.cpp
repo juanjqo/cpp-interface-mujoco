@@ -8,16 +8,17 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 // Explains a demo, as in a video: a title, and callouts that appear one by one. Each one is a text on the screen with a line to a part
 // of the scene, which it follows while the arm moves and the camera turns.
 //
-//   ./callouts                 with the default font
-//   ./callouts MyFont.ttf      with another one
+//   ./callouts                 with the fonts of the library
+//   ./callouts MyFont.ttf      the callouts, with the font of a file
 
 #include <mujoco_stage/SceneBuilder.h>
 #include <mujoco_stage/Simulator.h>
 #include <mujoco_stage/robots/GenericManipulatorRobot.h>
 #include <cmath>
-#include <cstdio>
 #include <exception>
+#include <format>
 #include <iostream>
+#include <string>
 
 using DQ_robotics::E_;
 using DQ_robotics::i_;
@@ -32,8 +33,6 @@ int main(int argc, char** argv)
 {
     try
     {
-        const std::string font = argc > 1 ? argv[1] : "";
-
         SceneBuilder scene("callouts");
         scene.add_floor();
         scene.add_light("light", 3*k_ - i_, 0.3*i_ - k_);
@@ -58,9 +57,13 @@ int main(int argc, char** argv)
         sim.set_callout_with_children("robot", true);  // the whole robot, and not only its base
         sim.add_callout("tip", tip, SOURCE::SITE, "", {0.82, 0.25}, 36, {1.0, 0.8, 0.2, 1.0});
         sim.add_callout("crate", "crate", SOURCE::BODY, "Crate", {0.82, 0.75}, 36, {0.5, 0.9, 1.0, 1.0});
-        sim.set_screen_text_font("title", font);
-        for (const std::string& name : sim.get_callout_names())
-            sim.set_callout_font(name, font);
+        // One of the library, or a file
+        using FONT = Simulator::FONT;
+        sim.set_screen_text_font("title", FONT::CONDENSED);
+        sim.set_callout_font("tip", FONT::MONO);  // its letters have the same width, so the text does not move while the number changes
+        if (argc > 1)
+            for (const std::string& name : sim.get_callout_names())
+                sim.set_callout_font(name, argv[1]);
 
         const VectorXd q_home = sim.get_joint_positions(robot.joint_names);
         sim.run(500, [&]()
@@ -76,9 +79,8 @@ int main(int argc, char** argv)
             sim.set_callout_visible("robot", t > 1.5);
             sim.set_callout_visible("tip", t > 3);
             sim.set_callout_visible("crate", t > 4.5);
-            char text[64];
-            std::snprintf(text, sizeof(text), "End effector\nheight: %.2f m", sim.get_site_pose(tip).translation().q(3));
-            sim.set_callout_text("tip", text);
+            const double height = sim.get_site_pose(tip).translation().q(3);
+            sim.set_callout_text("tip", std::format("End effector\nheight: {:.2f} m", height));
         });
     }
     catch (const std::exception& e)

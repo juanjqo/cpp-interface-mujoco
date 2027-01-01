@@ -312,7 +312,7 @@ public:
         std::array<float, 2> position{};      // see ScreenCaption
         float size = 32;                      // the same
         std::array<float, 4> rgba{};
-        std::shared_ptr<const ScreenFont> font = ScreenFont::roboto();
+        std::shared_ptr<const ScreenFont> font = ScreenFont::get(Simulator::FONT::SANS);
         bool with_children = false;  // the frame of a callout: with what hangs from its body
         bool enabled = true;         // it is seen
     };

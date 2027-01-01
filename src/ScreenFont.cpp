@@ -14,6 +14,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <stdexcept>
 
 // The one of Dear ImGui, which has its own copy of these functions: these are only of this file
@@ -33,6 +34,14 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 // Embedded by CMakeLists.txt
 extern const unsigned char mujoco_stage_gui_font[];
 extern const unsigned int mujoco_stage_gui_font_size;
+extern const unsigned char mujoco_stage_font_condensed[];
+extern const unsigned int mujoco_stage_font_condensed_size;
+extern const unsigned char mujoco_stage_font_serif[];
+extern const unsigned int mujoco_stage_font_serif_size;
+extern const unsigned char mujoco_stage_font_mono[];
+extern const unsigned int mujoco_stage_font_mono_size;
+extern const unsigned char mujoco_stage_font_handwritten[];
+extern const unsigned int mujoco_stage_font_handwritten_size;
 
 namespace mujoco_stage
 {
@@ -53,14 +62,16 @@ struct ScreenFont::Data
         ascent = static_cast<float>(a);
         descent = static_cast<float>(d);
         line = static_cast<float>(a - d + gap);
-        return ascent > descent && stbtt_ScaleForMappingEmToPixels(&info, 1) > 0;
+        return ascent > descent && scale(1) > 0;
     }
+    float scale(const float& size) const { return stbtt_ScaleForMappingEmToPixels(&info, size); }
 };
 
 struct ScreenFont::Line
 {
     struct Letter
     {
+        const Data* font;  // this one, or that which has the letters that are not in it
         int glyph;
         float x;  // in pixels, from the start of the line
     };
@@ -71,22 +82,65 @@ struct ScreenFont::Line
 ScreenFont::ScreenFont() : data_(std::make_unique<Data>()) {}
 ScreenFont::~ScreenFont() = default;
 
-std::shared_ptr<const ScreenFont> ScreenFont::roboto()
+namespace
 {
-    static const std::shared_ptr<const ScreenFont> font = [] {
-        std::shared_ptr<ScreenFont> f(new ScreenFont());
-        f->data_->bytes.assign(mujoco_stage_gui_font, mujoco_stage_gui_font + mujoco_stage_gui_font_size);
-        if (!f->data_->init())
-            throw std::runtime_error("The font of the texts is damaged.");
-        return f;
+struct LibraryFont
+{
+    Simulator::FONT type;
+    const char* id;  // in the recordings: do not change them. An older version does not find a file with this name, and uses the default
+    const unsigned char* bytes;
+    const unsigned int* size;
+};
+const LibraryFont LIBRARY_FONTS[] = {
+    {Simulator::FONT::SANS, "", mujoco_stage_gui_font, &mujoco_stage_gui_font_size},
+    {Simulator::FONT::CONDENSED, ":condensed", mujoco_stage_font_condensed, &mujoco_stage_font_condensed_size},
+    {Simulator::FONT::SERIF, ":serif", mujoco_stage_font_serif, &mujoco_stage_font_serif_size},
+    {Simulator::FONT::MONO, ":mono", mujoco_stage_font_mono, &mujoco_stage_font_mono_size},
+    {Simulator::FONT::HANDWRITTEN, ":handwritten", mujoco_stage_font_handwritten, &mujoco_stage_font_handwritten_size},
+};
+}  // namespace
+
+std::shared_ptr<const ScreenFont> ScreenFont::get(const Simulator::FONT& type)
+{
+    static const std::map<Simulator::FONT, std::shared_ptr<const ScreenFont>> fonts = [] {
+        std::map<Simulator::FONT, std::shared_ptr<const ScreenFont>> list;
+        for (const LibraryFont& font : LIBRARY_FONTS)
+        {
+            std::shared_ptr<ScreenFont> f(new ScreenFont());
+            f->type_ = font.type;
+            f->data_->bytes.assign(font.bytes, font.bytes + *font.size);
+            if (!f->data_->init())
+                throw std::runtime_error("A font of the texts is damaged.");
+            list[font.type] = f;
+        }
+        return list;
     }();
-    return font;
+    const auto it = fonts.find(type);
+    if (it == fonts.end())
+        throw std::invalid_argument("The font is not one of the library.");
+    return it->second;
+}
+
+std::shared_ptr<const ScreenFont> ScreenFont::from_id(const std::string& id)
+{
+    for (const LibraryFont& font : LIBRARY_FONTS)
+        if (id == font.id)
+            return get(font.type);
+    return load(id);
+}
+
+std::string ScreenFont::id() const
+{
+    for (const LibraryFont& font : LIBRARY_FONTS)
+        if (type_ == font.type)
+            return font.id;
+    return file_;
 }
 
 std::shared_ptr<const ScreenFont> ScreenFont::load(const std::string& file)
 {
     if (file.empty())
-        return roboto();
+        return get(Simulator::FONT::SANS);
     const std::filesystem::path path = file;
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error))
@@ -100,49 +154,60 @@ std::shared_ptr<const ScreenFont> ScreenFont::load(const std::string& file)
     return font;
 }
 
-std::vector<ScreenFont::Line> ScreenFont::_lines(const std::string& text, const float& scale) const
+std::vector<ScreenFont::Line> ScreenFont::_lines(const std::string& text, const float& size) const
 {
     std::vector<Line> lines(1);
-    int previous = 0;
+    Line::Letter previous{nullptr, 0, 0};
     for (const std::uint32_t& code : decode_text(text))
     {
         if (code == '\n')
         {
             lines.emplace_back();
-            previous = 0;
+            previous.font = nullptr;
             continue;
         }
         if (code < ' ' && code != '\t')
             continue;
-        int glyph = stbtt_FindGlyphIndex(&data_->info, static_cast<int>(code == '\t' ? ' ' : code));
+        const Data* font = data_.get();
+        int glyph = stbtt_FindGlyphIndex(&font->info, static_cast<int>(code == '\t' ? ' ' : code));
         if (glyph == 0)
-            glyph = stbtt_FindGlyphIndex(&data_->info, '?');
+        {
+            // Roboto has, e.g., the Greek letters
+            const Data* other = get(Simulator::FONT::SANS)->data_.get();
+            if (const int found = stbtt_FindGlyphIndex(&other->info, static_cast<int>(code)))
+            {
+                font = other;
+                glyph = found;
+            }
+            else
+                glyph = stbtt_FindGlyphIndex(&font->info, '?');
+        }
+        const float scale = font->scale(size);
         Line& line = lines.back();
-        if (previous)
-            line.width += scale*static_cast<float>(stbtt_GetGlyphKernAdvance(&data_->info, previous, glyph));
+        if (previous.font == font)
+            line.width += scale*static_cast<float>(stbtt_GetGlyphKernAdvance(&font->info, previous.glyph, glyph));
         int advance, bearing;
-        stbtt_GetGlyphHMetrics(&data_->info, glyph, &advance, &bearing);
-        line.letters.push_back({glyph, line.width});
+        stbtt_GetGlyphHMetrics(&font->info, glyph, &advance, &bearing);
+        line.letters.push_back({font, glyph, line.width});
         line.width += scale*static_cast<float>(advance);
-        previous = glyph;
+        previous = line.letters.back();
     }
     return lines;
 }
 
 void ScreenFont::measure(const std::string& text, const float& size, float& width, float& height) const
 {
-    const float scale = stbtt_ScaleForMappingEmToPixels(&data_->info, size);
-    const std::vector<Line> lines = _lines(text, scale);
+    const std::vector<Line> lines = _lines(text, size);
     width = 0;
     for (const Line& line : lines)
         width = std::max(width, line.width);
-    height = scale*(data_->ascent - data_->descent + data_->line*static_cast<float>(lines.size() - 1));
+    height = data_->scale(size)*(data_->ascent - data_->descent + data_->line*static_cast<float>(lines.size() - 1));
 }
 
 TextBitmap ScreenFont::draw(const std::string& text, const float& size) const
 {
-    const float scale = stbtt_ScaleForMappingEmToPixels(&data_->info, size);
-    const std::vector<Line> lines = _lines(text, scale);
+    const float scale = data_->scale(size);
+    const std::vector<Line> lines = _lines(text, size);
     float text_width, text_height;
     measure(text, size, text_width, text_height);
     const float radius = std::clamp(0.05f*size, 1.0f, 4.0f);  // of the outline
@@ -160,13 +225,14 @@ TextBitmap ScreenFont::draw(const std::string& text, const float& size) const
         for (const Line::Letter& l : lines[i].letters)
         {
             const float x = start + l.x, left = std::floor(x), shift = x - left;
+            const float letter_scale = l.font->scale(size);
             int x0, y0, x1, y1;
-            stbtt_GetGlyphBitmapBoxSubpixel(&data_->info, l.glyph, scale, scale, shift, 0, &x0, &y0, &x1, &y1);
+            stbtt_GetGlyphBitmapBoxSubpixel(&l.font->info, l.glyph, letter_scale, letter_scale, shift, 0, &x0, &y0, &x1, &y1);
             const int w = x1 - x0, h = y1 - y0;
             if (w <= 0 || h <= 0)
                 continue;
             letter.assign(static_cast<std::size_t>(w)*static_cast<std::size_t>(h), 0);
-            stbtt_MakeGlyphBitmapSubpixel(&data_->info, letter.data(), w, h, w, scale, scale, shift, 0, l.glyph);
+            stbtt_MakeGlyphBitmapSubpixel(&l.font->info, letter.data(), w, h, w, letter_scale, letter_scale, shift, 0, l.glyph);
             for (int row = 0; row < h; row++)
                 for (int column = 0; column < w; column++)
                 {

@@ -389,6 +389,26 @@ them. The new one is selected: the line of the selected one has a yellow outline
 The lines are only drawn: they are removed with their objects, **Undo** does not bring them back, and they are not saved with the scene. A program does the
 same with [`add_measurement()`](visualization.md#measurements).
 
+## Callouts and texts
+
+![A callout that points at a crate, with its text in a yellow outline, and its properties at the right](images/callouts.jpg)
+
+A [callout](visualization.md#callouts) explains a part of the scene, as in a video: a text on the screen, with a line to an object. To add one:
+
+1. Select a body or a site, and choose **Add > Text > Callout**, or **Add a callout** in its menu (right click) of the Scene panel. With the base of a
+   robot, the frame is around the whole robot.
+2. Write its text, which is selected in the **Properties** panel.
+3. **Drag the text** in the 3D view to its place. It can also be done while the simulation runs.
+
+**Add > Text > Text on the screen** adds a text without an object, e.g., a title.
+
+A click on a text selects it, and **Del** removes it. Its **Properties** are its text, its object, whether the frame is also around what hangs from it,
+its [font](visualization.md#fonts) (one of the library, or **From a file...**), its size, its color and its position. The **Scene** panel lists all of them in
+the group **Callouts and texts**, those of the program too. A right click on the group hides, shows or deletes all of them.
+
+They are only drawn: **Undo** does not bring them back, and they are not saved with the scene. A program does the same with
+[`add_callout()` and `add_screen_text()`](visualization.md#callouts).
+
 ## What the program draws
 
 If the program adds [smoke](visualization.md#smoke-and-sparks), **Visualization > Smoke** turns it on and off, and changes its intensity.
@@ -481,6 +501,7 @@ window does the same as the function in each frame.
 | Arrows | `set_arrow_visible()` |
 | Texts | `set_text_visible()` |
 | Callouts, Screen texts | `set_callout_visible()`, `set_screen_text_visible()` |
+| Add > Text, and the properties of a callout or a text | `add_callout()`, `add_screen_text()`, `set_callout_text()`, `set_callout_position()`, `set_callout_font()`, ... |
 | Ruler, Measurements | `add_measurement()`, `set_measurement_type()`, `set_measurement_color()`, `set_measurement_visible()`, `remove_measurement()` |
 | Zones | `set_zone_visible()` |
 | Ghosts | `set_ghost_visible()` |

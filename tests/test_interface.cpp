@@ -10464,6 +10464,25 @@ static void callouts()
     CHECK(mi.get_screen_text_color("title") == Eigen::Vector4d(0, 0, 1, 0.5) && mi.get_screen_text_font_size("title") == 20);
     CHECK(mi.get_screen_text_font("title") == font && !mi.is_screen_text_visible("title"));
 
+    // The fonts of the library, or that of a file
+    using FONT = Simulator::FONT;
+    CHECK(mi.get_callout_font_type("1") == FONT::SANS && mi.get_screen_text_font_type("title") == FONT::CUSTOM);
+    for (const FONT f : {FONT::SANS, FONT::CONDENSED, FONT::SERIF, FONT::MONO, FONT::HANDWRITTEN})
+    {
+        mi.set_callout_font("1", f);
+        mi.set_screen_text_font("title", f);
+        CHECK(mi.get_callout_font_type("1") == f && mi.get_callout_font("1").empty());
+        CHECK(mi.get_screen_text_font_type("title") == f && mi.get_screen_text_font("title").empty());
+    }
+    CHECK_THROWS(std::invalid_argument, mi.set_callout_font("1", FONT::CUSTOM));
+    CHECK_THROWS(std::invalid_argument, mi.set_screen_text_font("title", FONT::CUSTOM));
+    CHECK_THROWS(std::runtime_error, mi.set_callout_font("4", FONT::SANS));
+    CHECK_THROWS(std::runtime_error, mi.get_callout_font_type("4"));
+    CHECK_THROWS(std::runtime_error, mi.set_callout_font("1", ":serif"));  // its name in a recording is not a file
+    CHECK(mi.get_callout_font_type("1") == FONT::HANDWRITTEN);
+    mi.set_callout_font("1", "");
+    CHECK(mi.get_callout_font_type("1") == FONT::SANS);
+
     // What is wrong changes nothing
     CHECK_THROWS(std::invalid_argument, mi.add_callout("1", "a", TRAIL::BODY, "x", {0, 0}));  // already exists
     CHECK_THROWS(std::invalid_argument, mi.add_screen_text("title", "x", {0, 0}));
@@ -10517,6 +10536,7 @@ static void callouts()
     auto words = [](const int& k) { return "step " + std::to_string(k/10); };
     mi.add_text("t", "top", TRAIL::SITE, "");
     mi.add_screen_text("s", "", {0.5, 0.1}, 40);
+    mi.set_screen_text_font("s", FONT::SERIF);
     mi.add_callout("c", "top", TRAIL::SITE, "", {0.1, 0.2}, 30, {1, 0, 0, 1});
     mi.set_callout_font("c", font);
     mi.set_callout_with_children("c", true);
@@ -10547,6 +10567,7 @@ static void callouts()
         CHECK(mi.get_text("t") == words(k) && mi.get_screen_text("s") == "s" + words(k) && mi.get_callout_text("c") == "c" + words(k));
         CHECK((mi.get_callout_position("c") - (k < 200 ? Eigen::Vector2d(0.1, 0.2) : Eigen::Vector2d(0.5, 0.5))).norm() < 1e-6);
         CHECK(mi.is_screen_text_visible("s") == (k < 200) && mi.get_screen_text_font_size("s") == 40);
+        CHECK(mi.get_screen_text_font_type("s") == FONT::SERIF && mi.get_callout_font_type("c") == FONT::CUSTOM);
         CHECK(mi.get_callout_font("c") == font && mi.is_callout_with_children("c") && mi.get_callout_color("c") == Eigen::Vector4d(1, 0, 0, 1));
         mi.set_callout_text("c", "of the program");  // it does nothing
         mi.set_callout_position("c", {0.9, 0.9});
@@ -17801,7 +17822,23 @@ static void callouts_in_window()
     mi.set_screen_text_font("s", TEST_FONT);
     take();
     CHECK(std::abs((area(true).right - area(true).left) - (large.right - large.left)) > 3);  // other letters
-    mi.set_screen_text_font("s", "");
+    // Those of the library are different too, and a letter that one of them does not have is that of SANS
+    using FONT = Simulator::FONT;
+    std::vector<std::vector<unsigned char>> seen;
+    for (const FONT f : {FONT::SANS, FONT::CONDENSED, FONT::SERIF, FONT::MONO, FONT::HANDWRITTEN})
+    {
+        mi.set_screen_text_font("s", f);
+        take();
+        CHECK(area(true).count > 100 && std::find(seen.begin(), seen.end(), image.rgb) == seen.end());
+        seen.push_back(image.rgb);
+    }
+    mi.set_screen_text("s", "\u0394");  // a Greek letter
+    take();
+    const int greek = area(true).count;
+    mi.set_screen_text_font("s", FONT::SANS);
+    take();
+    CHECK(greek > 50 && area(true).count == greek);
+    mi.set_screen_text("s", "HHH");
     // It never leaves the view: neither in a corner nor if it is too long
     for (const Eigen::Vector2d& corner : {Eigen::Vector2d(0, 0), Eigen::Vector2d(1, 1)})
     {
@@ -17821,6 +17858,14 @@ static void callouts_in_window()
         take();
         CHECK(area(true).count == 0);
     }
+
+    // With the GUI, which lists them, also while they are removed
+    mi.set_gui_enabled(true);
+    mi.add_callout("c", "box", TRAIL::BODY, "a\nb", {0.5, 0.5});
+    show_for(mi, 0.2);
+    mi.remove_callout("c");
+    mi.remove_screen_text("s");
+    show_for(mi, 0.1);
     CHECK(glfw_errors == 0);
 }
 
@@ -17971,7 +18016,7 @@ static void help_window()
     const auto closed = image("closed");
     const int many = closed.width*closed.height/100;
     auto previous = closed;
-    for (const HELP topic : {HELP::OBJECT, HELP::JOINT, HELP::ACTUATOR, HELP::GEOMETRY, HELP::CONNECTION, HELP::SITE, HELP::SENSOR, HELP::LIGHT})
+    for (const HELP topic : {HELP::OBJECT, HELP::JOINT, HELP::ACTUATOR, HELP::GEOMETRY, HELP::CONNECTION, HELP::SITE, HELP::SENSOR, HELP::LIGHT, HELP::TEXT})
     {
         mi.show_help(topic);
         CHECK(mi.get_help() == topic);

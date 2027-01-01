@@ -37,7 +37,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND EXISTS C:/vcpkg/scripts/builds
 endif()
 
 project(mujoco_stage
-        VERSION 2.49.0
+        VERSION 2.50.0
         DESCRIPTION "A C++ toolkit for MuJoCo: scenes, real-time robot simulation, GUI, visualization and recording"
         HOMEPAGE_URL "https://github.com/juanjqo/mujoco_stage"
         LANGUAGES CXX)
@@ -218,6 +218,22 @@ if(NOT WIN32)
                                 PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
 endif()
 
+# The fonts of the texts on the screen and of the callouts (Simulator::FONT), besides that of the GUI. See cmake/third_party/fonts/NOTICE
+foreach(font IN ITEMS condensed:${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/RobotoCondensed-Bold.ttf
+                      serif:${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/LiberationSerif-Bold.ttf
+                      handwritten:${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/ComicNeue-Bold.otf
+                      mono:${imgui_SOURCE_DIR}/misc/fonts/Cousine-Regular.ttf)
+    string(REGEX MATCH "^([a-z]+):(.*)$" font "${font}")
+    set(font_name mujoco_stage_font_${CMAKE_MATCH_1})
+    set(font_file ${CMAKE_MATCH_2})
+    get_filename_component(font_description ${font_file} NAME)
+    embed_as_array(${font_file} ${font_name} ${font_description})
+    target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated/${font_name}.cpp)
+    if(NOT WIN32)
+        set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/generated/${font_name}.cpp PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
+    endif()
+endforeach()
+
 # The objects of SceneBuilder::add_asset(): each one is an MJCF file of the folder assets, with a body named object.
 # They are all embedded together, since they share their textures (made by tools/laboratory)
 include(cmake/MujocoStageEmbedModel.cmake)
@@ -352,6 +368,7 @@ while(BUNDLED_LICENSES)
 endwhile()
 # The font of the texts and of the GUI (Roboto, from ImGui's sources) is embedded in the library
 install(FILES cmake/third_party/roboto/NOTICE DESTINATION ${CMAKE_INSTALL_DOCDIR}/third_party/roboto)
+install(FILES cmake/third_party/fonts/NOTICE DESTINATION ${CMAKE_INSTALL_DOCDIR}/third_party/fonts)
 
 # The icon of the windows in the docks of Linux desktops
 if(UNIX AND NOT APPLE)

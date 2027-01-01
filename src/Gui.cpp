@@ -391,6 +391,12 @@ bool is_image(const std::filesystem::path& file)
     return lower_case(file.extension().string()) == ".png";  // the only format of MuJoCo
 }
 
+bool is_font(const std::filesystem::path& file)
+{
+    const std::string extension = lower_case(file.extension().string());
+    return extension == ".ttf" || extension == ".otf";
+}
+
 /**
  * @brief is_saving whether the dialog is to write a model, and not to choose one.
  */
@@ -407,6 +413,7 @@ template <typename Action>
 bool is_shown(const Action& action, const std::filesystem::path& file)
 {
     return action == Action::LIBRARY_FOLDER ? false : action == Action::PLUGIN ? is_plugin_file(file) : action == Action::TEXTURE ? is_image(file) : action == Action::ADD_MESH ? is_mesh(file)
+           : action == Action::FONT ? is_font(file)
            : action == Action::OPEN ? can_open(file) : is_model(file);
 }
 
@@ -1786,6 +1793,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
         selected_body_ = -1;  // the scene was edited
     _update_object(frame.m);
     _update_measurement(frame);
+    _update_caption(frame);
     gizmo_ = GizmoInput();  // set by the Properties panel or the gizmo
     joint_ = JointInput();
     site_ = ElementValues();
@@ -1845,6 +1853,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _update_assistant(frame);
     _assistant(frame, overlay_rect);
     _update_library_drag(frame, overlay_rect);
+    _drag_caption(frame, overlay_rect);
     wants_mouse_ = io.WantCaptureMouse || gizmo_hovered_;
 
     // A click in the 3D view selects the body under the cursor. Only a click: a drag moves the
@@ -1935,6 +1944,7 @@ void MujocoGui::select_body(const int& body, const mjtNum local_point[3])
     selected_body_ = body > 0 ? body : -1;  // the world (e.g., the floor) clears the selection
     object_ = Object();
     selected_measurement_.clear();
+    selected_caption_ = CaptionId();
     reveal_selection_ = selected_body_ > 0;
     has_selection_ = selected_body_ > 0;
     picked_body_ = selected_body_;
@@ -1961,6 +1971,7 @@ void MujocoGui::clear_selection()
 {
     object_ = Object();
     selected_measurement_.clear();
+    selected_caption_ = CaptionId();
     added_.clear();
     update_body_ids([](const int&) { return -1; });
 }
@@ -1970,6 +1981,8 @@ void MujocoGui::deselect()
     selected_body_ = -1;
     object_ = Object();
     selected_measurement_.clear();
+    selected_caption_ = CaptionId();
+    focus_caption_text_ = false;
     has_selection_ = false;
 }
 
@@ -3789,7 +3802,8 @@ void MujocoGui::_open_file_dialog(const FileRequest::Action& action, const std::
 
     std::error_code error;
     const std::filesystem::path program = std::filesystem::current_path(error);
-    if (!saving && action != FileRequest::Action::LIBRARY_FOLDER && action != FileRequest::Action::SETTING)
+    if (!saving && action != FileRequest::Action::LIBRARY_FOLDER && action != FileRequest::Action::SETTING
+        && action != FileRequest::Action::FONT)
         dialog.places.push_back({"Recent", "", static_cast<int>(FileIcon::RECENT)});
     if (!home_folder().empty())
         dialog.places.push_back({"Home", home_folder(), static_cast<int>(FileIcon::HOME)});
@@ -4272,9 +4286,10 @@ void MujocoGui::_file_dialog()
     const bool choosing_folder = dialog.action == Action::LIBRARY_FOLDER;
     const bool choosing_plugin = dialog.action == Action::PLUGIN;
     const bool choosing_setting = dialog.action == Action::SETTING;
+    const bool choosing_font = dialog.action == Action::FONT;
     const char* title = dialog.action == Action::SAVE_ROBOT ? "Save the robot" : saving ? "Save the model" : adding_mesh ? "Add a mesh" : adding ? "Add a robot or a model"
                         : choosing_image ? "Choose an image" : choosing_folder ? "Add a folder to the library" : choosing_plugin ? "Load a plugin"
-                        : choosing_setting ? "Choose a file"
+                        : choosing_setting ? "Choose a file" : choosing_font ? "Choose a font"
                         : "Open a model or a recording";
     if (std::exchange(dialog.open_popup, false))
         ImGui::OpenPopup(title);
@@ -4392,6 +4407,7 @@ void MujocoGui::_file_dialog()
                                                                    : adding_mesh ? "Meshes (.stl, .obj, .msh)"
                                                                    : adding ? "MuJoCo models (.xml)"
                                                                    : choosing_image ? "Images (.png)"
+                                                                   : choosing_font ? "Fonts (.ttf, .otf)"
                                                                    : choosing_plugin ? ("Plugins (" + plugin_extensions() + ")").c_str()
                                                                             : "MuJoCo models (.xml) and recordings (.mjrec)");
 
@@ -4524,7 +4540,7 @@ void MujocoGui::_file_dialog()
         else
         {
             if (path.extension().empty() && !choosing_plugin && !choosing_setting)
-                path += choosing_image ? ".png" : ".xml";
+                path += choosing_image ? ".png" : choosing_font ? ".ttf" : ".xml";
             const bool exists = fs::exists(path, error);
             if (!saving && !exists)
                 dialog.error = "There is no file " + path.string();
@@ -4547,6 +4563,8 @@ void MujocoGui::_file_dialog()
                     setting_edit_.value = path.string();
                     _request_edit(setting_edit_);
                 }
+                else if (choosing_font)
+                    _set_caption<std::string>(font_of_, &Simulator::set_callout_font, &Simulator::set_screen_text_font, path.string());
                 else if (choosing_plugin)
                     _load_plugin(path.string());
                 else
@@ -4583,7 +4601,7 @@ void draw_object_icon(ImDrawList* draw, const mjModel* m, const int& type, const
 enum class AddIcon { LIBRARY, SITE, SENSOR, LIGHT, ASSET, ENVIRONMENT, FLOOR, ROBOT, MESH,
                      BOX, SPHERE, CAPSULE, CYLINDER, ELLIPSOID, PLANE,
                      HINGE, SLIDE, BALL, CONNECTION, MOTOR, POSITION, VELOCITY,
-                     IMU, FORCE_TORQUE, TOUCH, RANGEFINDER, CAMERA, SPOT, SUN, HELP,
+                     IMU, FORCE_TORQUE, TOUCH, RANGEFINDER, CAMERA, SPOT, SUN, CALLOUT, TEXT, HELP,
                      LAYOUT_SINGLE, LAYOUT_SIDE_BY_SIDE, LAYOUT_STACKED, LAYOUT_ONE_AND_TWO, LAYOUT_FOUR };
 
 /**
@@ -4739,6 +4757,20 @@ void draw_add_icon(ImDrawList* draw, const AddIcon& icon, const mjtObj& type, co
         stroke({{0, 0.0f}, {0, 0.42f}});
         stroke({{0.2f, 0.0f}, {0.38f, 0.42f}});
         break;
+    case AddIcon::CALLOUT:  // the corners of a frame, with a line to a text
+        for (const float& x : {-0.45f, 0.1f})
+            for (const float& y : {-0.1f, 0.45f})
+            {
+                const float dx = x < 0 ? 0.16f : -0.16f, dy = y < 0 ? 0.16f : -0.16f;
+                stroke({{x + dx, y}, {x, y}, {x, y + dy}});
+            }
+        stroke({{0.1f, -0.1f}, {0.2f, -0.35f}, {0.48f, -0.35f}});
+        break;
+    case AddIcon::TEXT:  // a T
+        stroke({{-0.32f, -0.22f}, {-0.32f, -0.38f}, {0.32f, -0.38f}, {0.32f, -0.22f}});
+        stroke({{0, -0.38f}, {0, 0.38f}});
+        stroke({{-0.13f, 0.38f}, {0.13f, 0.38f}});
+        break;
     case AddIcon::HELP:  // a question mark in a circle
     {
         const float height = 0.72f * size;
@@ -4832,7 +4864,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
                             false, !document.redo.empty()))
             _redo();
         ImGui::Separator();
-        const bool added = !selected_measurement_.empty()
+        const bool added = !selected_measurement_.empty() || !selected_caption_.name.empty()
                            || (object_.id >= 0 ? _was_added(m, object_.type, object_.id) : _was_added(m, mjOBJ_BODY, selected_body_))
                            || (object_.type == mjOBJ_GEOM && _can_edit_geometry(m, object_.id));
         if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, object_.id >= 0 ? _can_duplicate(m, object_.type, object_.id)
@@ -4945,6 +4977,12 @@ void MujocoGui::_menu_bar(const Frame& frame)
         {
             _add_light_menu(frame, body);
             _help_item(Simulator::HELP::LIGHT);
+            ImGui::EndMenu();
+        }
+        if (begin_add_menu(AddIcon::CALLOUT, mjOBJ_UNKNOWN, "Text (only drawn)"))
+        {
+            _add_text_menu(frame);
+            _help_item(Simulator::HELP::TEXT);
             ImGui::EndMenu();
         }
         const bool from_camera = frame.cam.type == mjCAMERA_FIXED;
@@ -5643,6 +5681,8 @@ void MujocoGui::_remove_selection(const mjModel* m)
         _call([name = selected_measurement_](Simulator& sim) { sim.remove_measurement(name); });
         return;
     }
+    if (!selected_caption_.name.empty())
+        return _remove_caption(selected_caption_);
     const int type = object_.id >= 0 ? object_.type : static_cast<int>(mjOBJ_BODY);
     const int id = object_.id >= 0 ? object_.id : selected_body_;
     if (type == mjOBJ_GEOM && _can_edit_geometry(m, id))
@@ -6223,6 +6263,7 @@ void MujocoGui::_select(const mjModel* m, const int& type, const int& id)
 {
     object_ = Object();
     selected_measurement_.clear();
+    selected_caption_ = CaptionId();
     selected_body_ = type == mjOBJ_BODY || type == mjOBJ_JOINT ? object_body(m, type, id) : -1;
     if (type != mjOBJ_BODY)
     {
@@ -6380,6 +6421,12 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
             _add_light_menu(frame, body);
             _help_item(Simulator::HELP::LIGHT);
             ImGui::EndMenu();
+        }
+        if (((type == mjOBJ_BODY && id > 0) || type == mjOBJ_SITE) && mj_id2name(m, type, id))
+        {
+            if (add_item(AddIcon::CALLOUT, mjOBJ_UNKNOWN, "Add a callout"))
+                _add_callout(frame, type, id);
+            ImGui::SetItemTooltip("A text on the screen, with a line that follows it");
         }
         if (type == mjOBJ_JOINT && plots)
             _joint_plot_menu(m, id);
@@ -6541,6 +6588,7 @@ void MujocoGui::_scene_panel(const Frame& frame)
             ImGui::SetItemTooltip("Those of the bodies. Those of the world, e.g., the floor, are always shown");
             ImGui::Checkbox("Measurements", &show_tree_measurements_);
             ImGui::SetItemTooltip("The distances of the ruler (M), and of the program");
+            ImGui::Checkbox("Callouts and texts", &show_tree_captions_);
             ImGui::EndPopup();
         }
 
@@ -6564,6 +6612,7 @@ void MujocoGui::_scene_panel(const Frame& frame)
                             _scene_node(frame, type, i, false, false);
                     }
                 _measurement_nodes(frame);
+                _caption_nodes(frame);
             }
             else
             {
@@ -6573,6 +6622,7 @@ void MujocoGui::_scene_panel(const Frame& frame)
                 ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 0.8f * ImGui::GetFontSize());
                 _scene_tree(frame);
                 _measurement_nodes(frame);
+                _caption_nodes(frame);
                 ImGui::PopStyleVar();
             }
             reveal_selection_ = false;
@@ -6610,6 +6660,13 @@ void MujocoGui::_properties_panel(const Frame& frame)
         if (measurement != frame.measurements.end())
         {
             _measurement_properties(frame, *measurement);
+            ImGui::End();
+            return;
+        }
+        const auto caption = std::find_if(frame.captions.begin(), frame.captions.end(), [this](const Caption& x) { return x.id == selected_caption_; });
+        if (caption != frame.captions.end())
+        {
+            _caption_properties(frame, *caption);
             ImGui::End();
             return;
         }
@@ -9229,6 +9286,419 @@ void MujocoGui::_measurement_type(const Measurement& measurement)
                           "Origins: from the origin of one to that of the other");
 }
 
+//--------------------------------------------------------------------------------------------------
+// Callouts and texts on the screen
+//--------------------------------------------------------------------------------------------------
+
+template<typename T>
+void MujocoGui::_set_caption(const CaptionId& id, void (Simulator::*of_callout)(const std::string&, const T&),
+                             void (Simulator::*of_text)(const std::string&, const T&), const T& value)
+{
+    _call([name = id.name, function = id.is_callout ? of_callout : of_text, value](Simulator& sim) { (sim.*function)(name, value); },
+          "The text was not changed");
+}
+
+void MujocoGui::_show_caption(const CaptionId& id, const bool& flag)
+{
+    _set_caption<bool>(id, &Simulator::set_callout_visible, &Simulator::set_screen_text_visible, flag);
+}
+
+void MujocoGui::_remove_caption(const CaptionId& id)
+{
+    _call([id](Simulator& sim) { id.is_callout ? sim.remove_callout(id.name) : sim.remove_screen_text(id.name); });
+}
+
+void MujocoGui::_select_caption(const CaptionId& id)
+{
+    deselect();
+    selected_caption_ = id;
+}
+
+/**
+ * @brief _update_caption forgets the selected callout or text if it was removed, and selects the one that was just added here.
+ */
+void MujocoGui::_update_caption(const Frame& frame)
+{
+    caption_ids_.clear();
+    for (const Caption& caption : frame.captions)
+        caption_ids_.push_back(caption.id);
+    auto exists = [this](const CaptionId& id) { return std::find(caption_ids_.begin(), caption_ids_.end(), id) != caption_ids_.end(); };
+    if (!new_caption_.name.empty() && exists(new_caption_))
+    {
+        _select_caption(std::exchange(new_caption_, CaptionId()));
+        reveal_selection_ = true;
+        show_properties_ = focus_caption_text_ = true;
+    }
+    if (!exists(selected_caption_))
+        selected_caption_ = CaptionId();
+    if (!exists(dragged_caption_))
+        dragged_caption_ = CaptionId();
+}
+
+namespace
+{
+/// The name for a new callout or text: this one, or with a number if there is one with it
+std::string free_caption_name(const std::vector<MujocoGui::Caption>& captions, const bool& is_callout, const std::string& name)
+{
+    std::string free = name;
+    auto is_used = [&]() {
+        return std::any_of(captions.begin(), captions.end(), [&](const auto& c) { return c.id.is_callout == is_callout && c.id.name == free; }); };
+    for (int i = 2; is_used(); i++)
+        free = name + " " + std::to_string(i);
+    return free;
+}
+
+/// Moves the place of a new one down while there is another one there
+Eigen::Vector2d free_caption_place(const std::vector<MujocoGui::Caption>& captions, Eigen::Vector2d place)
+{
+    auto is_used = [&]() {
+        return std::any_of(captions.begin(), captions.end(), [&](const auto& c) {
+            return std::abs(c.position[0] - place(0)) < 0.1 && std::abs(c.position[1] - place(1)) < 0.06; });
+    };
+    for (int i = 0; i < 10 && is_used(); i++)
+        place(1) = place(1) > 0.8 ? 0.12 : place(1) + 0.08;
+    return place;
+}
+}  // namespace
+
+/**
+ * @brief _add_callout adds a callout to a body or a site, whose text is its name, next to where it is seen.
+ */
+void MujocoGui::_add_callout(const Frame& frame, const int& type, const int& id)
+{
+    const mjModel* m = frame.m;
+    const char* object = mj_id2name(m, type, id);
+    if (!object)
+        return;
+    const bool is_site = type == mjOBJ_SITE;
+    const int body = object_body(m, type, id);
+    // On the side with more room
+    Eigen::Vector2d place(0.75, 0.25);
+    if (3 * body + 2 < static_cast<int>(frame.state.xpos.size()) && view_size_[0] > 0 && view_size_[1] > 0)
+    {
+        float view[16], projection[16], depth = 0;
+        camera_matrices(mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1), view_size_[0] / view_size_[1], view, projection);
+        ImVec2 point;
+        if (project_point(frame.state.xpos.data() + 3 * body, view, projection, ImVec2(0, 0), ImVec2(1, 1), point, depth))
+            place = {std::clamp(point.x + (point.x > 0.5f ? -0.25 : 0.25), 0.12, 0.88), std::clamp(point.y - 0.25, 0.15, 0.85)};
+    }
+    place = free_caption_place(frame.captions, place);
+    const std::string name = free_caption_name(frame.captions, true, object);
+    new_caption_ = {true, name};
+    // A whole robot, if it is its base
+    const bool with_children = !is_site && m->body_parentid[body] == 0 && body + 1 < m->nbody && m->body_parentid[body + 1] == body;
+    _call([name, object = std::string(object), is_site, place, with_children](Simulator& sim) {
+        sim.add_callout(name, object, is_site ? Simulator::TRAIL_SOURCE::SITE : Simulator::TRAIL_SOURCE::BODY, object, place);
+        sim.set_callout_with_children(name, with_children);
+        sim.set_layer_visible(sim.get_layer(Simulator::LAYER_ELEMENT::CALLOUT, name), true);  // it was just asked for
+    }, "The callout was not added");
+}
+
+void MujocoGui::_add_screen_text(const Frame& frame)
+{
+    const Eigen::Vector2d place = free_caption_place(frame.captions, {0.5, 0.15});  // below the bar of the view modes
+    const std::string name = free_caption_name(frame.captions, false, "text");
+    new_caption_ = {false, name};
+    _call([name, place](Simulator& sim) {
+        sim.add_screen_text(name, "Text", place, 48);
+        sim.set_layer_visible(sim.get_layer(Simulator::LAYER_ELEMENT::SCREEN_TEXT, name), true);
+    }, "The text was not added");
+}
+
+/**
+ * @brief _add_text_menu adds a callout to what is selected, or a text on the screen.
+ */
+void MujocoGui::_add_text_menu(const Frame& frame)
+{
+    const mjModel* m = frame.m;
+    const bool is_site = object_.id >= 0 && object_.type == mjOBJ_SITE;
+    const int type = is_site ? mjOBJ_SITE : mjOBJ_BODY, id = is_site ? object_.id : _body_to_add(m);
+    const bool is_selected = is_site || id > 0;
+    const bool valid = is_selected && mj_id2name(m, type, id);
+    if (valid)
+        ImGui::TextDisabled("For %s", mj_id2name(m, type, id));
+    if (add_item(AddIcon::CALLOUT, mjOBJ_UNKNOWN, "Callout", valid))
+        _add_callout(frame, type, id);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", valid ? "A text with a line to the selected object, which has a frame around it. They follow it"
+                                : is_selected ? "It has no name in the model" : "Select the object first");
+    if (add_item(AddIcon::TEXT, mjOBJ_UNKNOWN, "Text on the screen"))
+        _add_screen_text(frame);
+    ImGui::SetItemTooltip("It stays in its place, e.g., a title");
+}
+
+/**
+ * @brief _caption_nodes lists the callouts and the texts on the screen in the Scene panel, below the tree. In a search, they are a flat list.
+ */
+void MujocoGui::_caption_nodes(const Frame& frame)
+{
+    if (!show_tree_captions_ || frame.captions.empty())
+        return;
+    const bool searching = filter_[0] != 0;
+    const float icon = 0.85f * ImGui::GetFontSize();
+    const int spaces = static_cast<int>(std::ceil((icon + 0.35f * ImGui::GetFontSize()) / ImGui::CalcTextSize(" ").x));
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    auto icon_corner = [&]() {
+        return ImGui::GetCursorScreenPos() + ImVec2(ImGui::GetTreeNodeToLabelSpacing(), 0.5f * (ImGui::GetTextLineHeight() - icon));
+    };
+    ImGui::PushID("captions");
+    if (!searching)
+    {
+        if (reveal_selection_ && !selected_caption_.name.empty())
+            ImGui::SetNextItemOpen(true);
+        const ImVec2 corner = icon_corner();
+        const bool is_open = ImGui::TreeNodeEx("##group", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth, "%*sCallouts and texts", spaces, "");
+        if (ImGui::BeginPopupContextItem("##menu"))
+        {
+            const bool any_shown = std::any_of(frame.captions.begin(), frame.captions.end(), [](const Caption& c) { return c.enabled; });
+            if (ImGui::MenuItem(any_shown ? "Hide all" : "Show all"))
+                for (const CaptionId& id : caption_ids_)
+                    _show_caption(id, !any_shown);
+            if (ImGui::MenuItem("Delete all"))
+                for (const CaptionId& id : caption_ids_)
+                    _remove_caption(id);
+            ImGui::SetItemTooltip("The objects stay");
+            ImGui::EndPopup();
+        }
+        draw_add_icon(draw, AddIcon::CALLOUT, mjOBJ_UNKNOWN, corner, icon);
+        ImGui::SameLine();
+        ImGui::TextDisabled("(%zu)", frame.captions.size());
+        if (!is_open)
+        {
+            ImGui::PopID();
+            return;
+        }
+    }
+    for (const Caption& caption : frame.captions)
+    {
+        const std::string& name = caption.id.name;
+        if (searching && !contains_case_insensitive(name, filter_) && !contains_case_insensitive(caption.text, filter_))
+            continue;
+        const bool selected = caption.id == selected_caption_;
+        ImGui::PushID(caption.id.is_callout);
+        ImGui::PushID(name.c_str());
+        const ImVec2 corner = icon_corner();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(caption.enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled));
+        ImGui::TreeNodeEx("##node", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth
+                                    | (selected ? ImGuiTreeNodeFlags_Selected : 0), "%*s%s", spaces, "", name.c_str());
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemClicked())
+            _select_caption(caption.id);
+        if (selected && reveal_selection_)
+            ImGui::SetScrollHereY(0.5f);
+        const std::string kind = caption.id.is_callout ? "Callout of " + caption.source_name : "Text on the screen";
+        ImGui::SetItemTooltip("%s%s", kind.c_str(), caption.enabled ? "" : "\nIt is hidden");
+        if (ImGui::BeginPopupContextItem("##menu"))
+        {
+            if (ImGui::MenuItem(caption.enabled ? "Hide" : "Show"))
+                _show_caption(caption.id, !caption.enabled);
+            if (ImGui::MenuItem("Delete", "Del"))
+                _remove_caption(caption.id);
+            ImGui::EndPopup();
+        }
+        draw_add_icon(draw, caption.id.is_callout ? AddIcon::CALLOUT : AddIcon::TEXT, mjOBJ_UNKNOWN, corner, icon);
+        // Its first line, if the name does not say it
+        const std::string line = caption.text.substr(0, caption.text.find('\n'));
+        if (line != name)
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", line.c_str());
+        }
+        ImGui::PopID();
+        ImGui::PopID();
+    }
+    if (!searching)
+        ImGui::TreePop();
+    ImGui::PopID();
+}
+
+/**
+ * @brief _caption_font chooses one of the fonts of the library, or a file.
+ */
+void MujocoGui::_caption_font(const Caption& caption)
+{
+    using FONT = Simulator::FONT;
+    const std::pair<FONT, const char*> fonts[] = {{FONT::SANS, "Sans"}, {FONT::CONDENSED, "Condensed"}, {FONT::SERIF, "Serif"},
+                                                  {FONT::MONO, "Mono"}, {FONT::HANDWRITTEN, "Handwritten"}};
+    std::string current = std::filesystem::path(caption.font_file).filename().string();
+    for (const auto& [font, label] : fonts)
+        if (caption.font == font)
+            current = label;
+    if (ImGui::BeginCombo("##font", current.c_str()))
+    {
+        for (const auto& [font, label] : fonts)
+            if (ImGui::Selectable(label, caption.font == font))
+                _set_caption<FONT>(caption.id, &Simulator::set_callout_font, &Simulator::set_screen_text_font, font);
+        ImGui::Separator();
+        if (ImGui::Selectable("From a file...", caption.font == FONT::CUSTOM))
+        {
+            font_of_ = caption.id;
+            _open_file_dialog(FileRequest::Action::FONT, std::filesystem::path(caption.font_file).parent_path().string(), "");
+        }
+        ImGui::EndCombo();
+    }
+    else if (caption.font == FONT::CUSTOM)
+        ImGui::SetItemTooltip("%s", caption.font_file.c_str());
+}
+
+/**
+ * @brief _caption_properties shows the properties of the selected callout or text on the screen.
+ */
+void MujocoGui::_caption_properties(const Frame& frame, const Caption& caption)
+{
+    const CaptionId& id = caption.id;
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.2f);
+    ImGui::TextUnformatted(id.name.c_str());
+    ImGui::PopFont();
+    ImGui::TextDisabled("%s", id.is_callout ? "Callout" : "Text on the screen");
+    ImGui::Spacing();
+    _element_layer(frame.layers, id.is_callout ? Simulator::LAYER_ELEMENT::CALLOUT : Simulator::LAYER_ELEMENT::SCREEN_TEXT, id.name.c_str());
+
+    auto label = [](const char* text) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+    };
+    ImGui::PushID(id.is_callout);
+    ImGui::PushID(id.name.c_str());
+    label("Text");
+    // The program can change it, but not while it is written here
+    if (ImGui::GetActiveID() != ImGui::GetID("##text"))
+        std::snprintf(caption_text_, sizeof(caption_text_), "%s", caption.text.c_str());
+    if (focus_caption_text_ && ImGui::GetActiveID() != ImGui::GetID("##text"))
+        ImGui::SetKeyboardFocusHere();
+    if (ImGui::InputTextMultiline("##text", caption_text_, sizeof(caption_text_), ImVec2(-FLT_MIN, 3.5f * ImGui::GetTextLineHeight())))
+        _set_caption<std::string>(id, &Simulator::set_callout_text, &Simulator::set_screen_text, caption_text_);
+    // ImGuiInputTextFlags_AutoSelectAll is only for one line
+    if (focus_caption_text_ && ImGui::GetActiveID() == ImGui::GetID("##text"))
+    {
+        if (ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetID("##text")))
+            state->SelectAll();
+        focus_caption_text_ = false;
+    }
+    if (id.is_callout)
+    {
+        label("Object");
+        const int type = caption.source == Simulator::TRAIL_SOURCE::SITE ? mjOBJ_SITE : mjOBJ_BODY;
+        const int object = caption.source == Simulator::TRAIL_SOURCE::REFERENCE_FRAME ? -1 : mj_name2id(frame.m, type, caption.source_name.c_str());
+        if (object < 0)
+            ImGui::TextUnformatted(caption.source_name.c_str());
+        else if (ImGui::TextLink(caption.source_name.c_str()))
+        {
+            _select(frame.m, type, object);
+            reveal_selection_ = true;
+        }
+        if (caption.source == Simulator::TRAIL_SOURCE::BODY)
+        {
+            label("Frame");
+            bool with_children = caption.with_children;
+            if (ImGui::Checkbox("With its children", &with_children))
+                _call([name = id.name, with_children](Simulator& sim) { sim.set_callout_with_children(name, with_children); });
+            ImGui::SetItemTooltip("Around what hangs from the body too, e.g., a whole robot");
+        }
+    }
+    label("Font");
+    _caption_font(caption);
+    label("Size");
+    float font_size = caption.font_size;
+    if (ImGui::DragFloat("##size", &font_size, 0.5f, 1, 500, "%.0f", ImGuiSliderFlags_AlwaysClamp))
+        _set_caption<double>(id, &Simulator::set_callout_font_size, &Simulator::set_screen_text_font_size, font_size);
+    ImGui::SetItemTooltip("In pixels of a view with a height of 1080. It follows the height of the view");
+    label("Color");
+    std::array<float, 4> rgba = caption.rgba;
+    if (ImGui::ColorEdit4("##color", rgba.data(), ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf))
+    {
+        Eigen::Vector4d color;
+        for (int k = 0; k < 4; k++)
+            color(k) = std::clamp(rgba[k], 0.0f, 1.0f);
+        _set_caption<Eigen::Vector4d>(id, &Simulator::set_callout_color, &Simulator::set_screen_text_color, color);
+    }
+    label("Position");
+    std::array<float, 2> position = caption.position;
+    if (ImGui::DragFloat2("##position", position.data(), 0.002f, 0, 1, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+        _set_caption<Eigen::Vector2d>(id, &Simulator::set_callout_position, &Simulator::set_screen_text_position, Eigen::Vector2d(position[0], position[1]));
+    ImGui::SetItemTooltip("Of the middle of the text, from the top left corner of the 3D view (0, 0) to the bottom right one (1, 1).\n"
+                          "The text can also be dragged with the mouse");
+    label("Shown");
+    bool enabled = caption.enabled;
+    if (ImGui::Checkbox("##shown", &enabled))
+        _show_caption(id, enabled);
+    ImGui::Spacing();
+    if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+        _remove_caption(id);
+    ImGui::SetItemTooltip(id.is_callout ? "Del. The object stays" : "Del");
+    ImGui::PopID();
+    ImGui::PopID();
+}
+
+/**
+ * @brief _drag_caption selects the callout or the text under the mouse with a click, and moves it while it is dragged. There is an outline around
+ *        the text of the one that is selected, and of the one under the mouse.
+ */
+void MujocoGui::_drag_caption(const Frame& frame, const float view_rect[4])
+{
+    const ImVec2 origin(view_rect[0], view_rect[1]), size(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
+    if (size.x <= 0 || size.y <= 0 || frame.captions.empty())
+        return;
+    const ImGuiIO& io = ImGui::GetIO();
+    auto place_of = [&](const Caption& caption) {
+        const std::array<float, 4>& p = *caption.place;
+        ImRect rect(origin + ImVec2(p[0], p[1]) * size, origin + ImVec2(p[2], p[3]) * size);
+        rect.Expand(5 * content_scale_);
+        return rect;
+    };
+    bool is_dragging = !dragged_caption_.name.empty();
+    const Caption* hovered = nullptr;
+    const bool is_over_view = ImGui::GetCurrentContext()->HoveredWindow == nullptr && ImGui::IsMousePosValid()
+                              && ImRect(origin, origin + size).Contains(io.MousePos);
+    // The gizmo, and what is done with the other keys and tools, come first
+    if (!is_dragging && is_over_view && !gizmo_hovered_ && !io.KeyCtrl && tool_ != Tool::MEASURE && library_drag_.object.empty()
+        && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || !ImGui::IsAnyMouseDown()))
+        for (const Caption& caption : frame.captions)  // the last ones are in front
+            if (caption.place && place_of(caption).Contains(io.MousePos))
+                hovered = &caption;
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+    {
+        const ImVec2 grab = place_of(*hovered).GetCenter() - io.MousePos;
+        caption_grab_[0] = grab.x, caption_grab_[1] = grab.y;
+        caption_moved_ = false;
+        dragged_caption_ = hovered->id;
+        is_dragging = true;
+        if (!(selected_caption_ == hovered->id))
+            _select_caption(hovered->id);
+        reveal_selection_ = true;
+    }
+    if (is_dragging)
+    {
+        caption_moved_ = caption_moved_ || ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+            dragged_caption_ = CaptionId();
+        else if (caption_moved_ && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0))
+        {
+            const ImVec2 middle = (io.MousePos + ImVec2(caption_grab_[0], caption_grab_[1]) - origin) / size;
+            _set_caption<Eigen::Vector2d>(dragged_caption_, &Simulator::set_callout_position, &Simulator::set_screen_text_position,
+                                          Eigen::Vector2d(std::clamp(middle.x, 0.0f, 1.0f), std::clamp(middle.y, 0.0f, 1.0f)));
+        }
+    }
+    if (hovered || is_dragging)
+    {
+        gizmo_hovered_ = true;  // the camera stays
+        ImGui::SetNextFrameWantCaptureMouse(true);
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    }
+    ImDrawList* draw = ImGui::GetBackgroundDrawList();
+    for (const Caption& caption : frame.captions)
+    {
+        const bool selected = caption.id == selected_caption_;
+        if (!caption.place || !(selected || &caption == hovered))
+            continue;
+        const ImRect rect = place_of(caption);
+        draw->AddRect(rect.Min, rect.Max, selected ? ImGui::GetColorU32(color(SELECTION_BOX)) : ImGui::GetColorU32(ImGuiCol_Text, 0.5f),
+                      3 * content_scale_, 1.5f * content_scale_);
+    }
+}
+
 /**
  * @brief _measurements_section lists the distances of the ruler and of the program, to hide, change and remove them. Nothing if there are none.
  */
@@ -9764,8 +10234,11 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         }
         _effects_section("Arrows", frame.arrows, "Show or hide the arrow", &Simulator::set_arrow_visible, nullptr);
         _effects_section("Texts", frame.texts, "Show or hide the text", &Simulator::set_text_visible, nullptr);
-        _effects_section("Screen texts", frame.screen_texts, "Show or hide the text", &Simulator::set_screen_text_visible, nullptr);
-        _effects_section("Callouts", frame.callouts, "Show or hide the callout", &Simulator::set_callout_visible, nullptr);
+        std::vector<Effect> screen_texts, callouts;
+        for (const Caption& caption : frame.captions)
+            (caption.id.is_callout ? callouts : screen_texts).push_back({caption.id.name, caption.enabled});
+        _effects_section("Screen texts", screen_texts, "Show or hide the text", &Simulator::set_screen_text_visible, nullptr);
+        _effects_section("Callouts", callouts, "Show or hide the callout", &Simulator::set_callout_visible, nullptr);
         _effects_section("Zones", frame.zones, "Show or hide the zone", &Simulator::set_zone_visible, nullptr);
         _effects_section("Ghosts", frame.ghosts, "Show or hide the ghost", &Simulator::set_ghost_visible, nullptr);
         _effects_section("Point clouds", frame.clouds, "Show or hide the point cloud", &Simulator::set_point_cloud_visible, nullptr);
@@ -10247,7 +10720,8 @@ void MujocoGui::_element_layer(const LayerList& list, const Simulator::LAYER_ELE
                                         ? "To hide its drawing with the others of its layer (Layers panel). It shines the same"
                                         : type == Simulator::LAYER_ELEMENT::SENSOR
                                         ? "To hide its drawing with the others of its layer (Layers panel). It measures the same"
-                                        : type == Simulator::LAYER_ELEMENT::MEASUREMENT
+                                        : type == Simulator::LAYER_ELEMENT::MEASUREMENT || type == Simulator::LAYER_ELEMENT::CALLOUT
+                                              || type == Simulator::LAYER_ELEMENT::SCREEN_TEXT
                                         ? "To hide it with the others of its layer (Layers panel)"
                                         : "To hide it with the others of its layer (Layers panel), with what hangs from it");
     _new_layer_popup(list, true);
@@ -12482,7 +12956,17 @@ const HelpTopic& help_topic(const Simulator::HELP& topic)
           {{AddIcon::SPOT, "Spot", "A cone of light from a point, as a lamp."},
            {AddIcon::SUN, "Sun", "It comes from far away, in the same direction everywhere."}},
           nullptr,
-          "MuJoCo draws at most 8 lights, with the one of the 3D view (the headlight)."}}};
+          "MuJoCo draws at most 8 lights, with the one of the 3D view (the headlight)."}},
+        {HELP::TEXT,
+         {"Text (only drawn)", mjOBJ_UNKNOWN,
+          "It explains the scene, as in a video. It is only drawn on the screen: it does not change the simulation.",
+          {"For a callout, select the object first.",
+           "Choose one in the menu, and write its text in the Properties panel.",
+           "Drag the text with the mouse to its place. A click on it selects it again."},
+          {{AddIcon::CALLOUT, "Callout", "A text with a line to the selected body or site, which has a frame around it. They follow it while it moves."},
+           {AddIcon::TEXT, "Text on the screen", "A text that stays in its place, e.g., a title."}},
+          "Only Callout, when no body or site is selected, or if it has no name.",
+          "They are not saved with the scene. A program adds them with add_callout() and add_screen_text()."}}};
     return topics.at(topic);
 }
 }  // namespace
@@ -12543,6 +13027,9 @@ void MujocoGui::_help_window(const mjModel* m)
             break;
         case HELP::OBJECT:
             ready = " to the world";
+            break;
+        case HELP::TEXT:
+            ready = body > 0 ? ". A callout points at " + place : ", but not a callout: no object is selected";
             break;
         default:
             ready = " to " + place;

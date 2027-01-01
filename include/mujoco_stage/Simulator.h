@@ -141,7 +141,21 @@ public:
         CONNECTION,
         SITE,
         SENSOR,
-        LIGHT
+        LIGHT,
+        TEXT  ///< the callouts and the texts on the screen
+    };
+
+    /**
+     * @brief The font of a text on the screen or of a callout (see set_callout_font()). They are in the library.
+     */
+    enum class FONT
+    {
+        SANS,         ///< the default: Roboto
+        CONDENSED,    ///< narrow and bold, e.g., for a title: Roboto Condensed
+        SERIF,        ///< as that of a book: Liberation Serif
+        MONO,         ///< all its letters have the same width, e.g., for a number that changes: Cousine
+        HANDWRITTEN,  ///< as written by hand: Comic Neue
+        CUSTOM        ///< that of a file. Only returned: give the file instead
     };
 
     /**
@@ -1085,8 +1099,10 @@ public:
     Eigen::Vector4d get_screen_text_color(const std::string& name) const;
     void set_screen_text_font_size(const std::string& name, const double& font_size);
     double get_screen_text_font_size(const std::string& name) const;
-    void set_screen_text_font(const std::string& name, const std::string& file);  // a TrueType or OpenType file. "": the default, Roboto
-    std::string get_screen_text_font(const std::string& name) const;
+    void set_screen_text_font(const std::string& name, const FONT& font);
+    void set_screen_text_font(const std::string& name, const std::string& file);  // a TrueType or OpenType file. "": the default, SANS
+    FONT get_screen_text_font_type(const std::string& name) const;
+    std::string get_screen_text_font(const std::string& name) const;  // its file, or "" if it is one of the library
     void set_screen_text_visible(const std::string& name, const bool& flag);
     bool is_screen_text_visible(const std::string& name) const;
     void remove_screen_text(const std::string& name);
@@ -1108,7 +1124,9 @@ public:
     Eigen::Vector4d get_callout_color(const std::string& name) const;
     void set_callout_font_size(const std::string& name, const double& font_size);
     double get_callout_font_size(const std::string& name) const;
+    void set_callout_font(const std::string& name, const FONT& font);
     void set_callout_font(const std::string& name, const std::string& file);  // as set_screen_text_font()
+    FONT get_callout_font_type(const std::string& name) const;
     std::string get_callout_font(const std::string& name) const;
     void set_callout_with_children(const std::string& name, const bool& flag);  // whether its frame also has what hangs from the body, e.g., a robot
     bool is_callout_with_children(const std::string& name) const;

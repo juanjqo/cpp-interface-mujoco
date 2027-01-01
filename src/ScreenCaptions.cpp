@@ -274,6 +274,7 @@ void CaptionPainter::draw(const mjvScene& scn, const mjrRect& view, const std::v
 {
     for (auto& [key, item] : textures_)
         item.first.used = false;
+    seen_.clear();
     // The views of the depth and of the segmentation replace the colors of the scene
     const bool is_seen = view.width > 0 && view.height > 0 && !scn.flags[mjRND_DEPTH] && !scn.flags[mjRND_SEGMENT];
     if (is_seen && !captions.empty())
@@ -342,6 +343,8 @@ void CaptionPainter::draw(const mjvScene& scn, const mjrRect& view, const std::v
             const float half_x = 0.5f*text_width, half_y = 0.5f*text_height;
             const float x = std::clamp(caption.position[0]*width, std::min(border + half_x, 0.5f*width), std::max(width - border - half_x, 0.5f*width));
             const float y = std::clamp((1 - caption.position[1])*height, std::min(border + half_y, 0.5f*height), std::max(height - border - half_y, 0.5f*height));
+            if (!caption.text.empty())
+                seen_.push_back({caption.name, caption.is_callout, (x - half_x)/width, 1 - (y + half_y)/height, (x + half_x)/width, 1 - (y - half_y)/height});
 
             if (caption.is_callout)
             {

@@ -3509,7 +3509,7 @@ public:
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _gui_effects(particles_.smokes()), _gui_effects(particles_.flames()),
                                              _gui_effects(particles_.lasers()), _gui_annotations(particles_.pens()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
-                                             _gui_annotations(particles_.captions(CAPTION::SCREEN_TEXT)), _gui_annotations(particles_.captions(CAPTION::CALLOUT)),
+                                             _gui_captions(),
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(), _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
@@ -4173,6 +4173,7 @@ public:
             case Action::LIBRARY_FOLDER:
             case Action::PLUGIN:
             case Action::SETTING:
+            case Action::FONT:
             case Action::NONE:
                 break;
             }
@@ -4703,6 +4704,23 @@ public:
             for (int k = 0; k < 2; k++)
                 std::copy_n(it->points[k].begin(), 3, list.back().points[k].begin());
         }
+        return list;
+    }
+
+    // The callouts and the texts on the screen, with the place where they were drawn in the last frame
+    std::vector<MujocoGui::Caption> _gui_captions()
+    {
+        std::vector<MujocoGui::Caption> list;
+        for (const CAPTION type : {CAPTION::CALLOUT, CAPTION::SCREEN_TEXT})
+            for (const auto& [name, c] : particles_.captions(type))
+            {
+                const bool is_callout = type == CAPTION::CALLOUT;
+                list.push_back({{is_callout, name}, c.text, c.position, c.size, c.rgba, c.font->type(), c.font->file(), c.enabled,
+                                c.source, is_callout ? c.source_name : "", c.with_children});
+                for (const CaptionPainter::Seen& seen : caption_painter_.seen())
+                    if (seen.is_callout == is_callout && seen.name == name)
+                        list.back().place = {seen.left, seen.top, seen.right, seen.bottom};
+            }
         return list;
     }
 
@@ -7640,6 +7658,18 @@ public:
         return static_cast<float>(size);
     }
 
+    static std::shared_ptr<const ScreenFont> _font(const FONT& font, const std::string& function_name)
+    {
+        try
+        {
+            return ScreenFont::get(font);
+        }
+        catch (const std::invalid_argument&)
+        {
+            throw std::invalid_argument(function_name + ". The font must be one of the library. For another one, give its file instead of CUSTOM.");
+        }
+    }
+
     static std::shared_ptr<const ScreenFont> _font(const std::string& file, const std::string& function_name)
     {
         try
@@ -8307,7 +8337,7 @@ public:
                         w.value(caption.position);
                         w.value(caption.size);
                         w.value(caption.rgba);
-                        w.text(caption.font->file());
+                        w.text(caption.font->id());
                         w.value(static_cast<std::uint8_t>(caption.with_children));
                         w.value(static_cast<std::uint8_t>(caption.enabled));
                     }
@@ -9281,7 +9311,7 @@ public:
                 caption.rgba = r.value<std::array<float, 4>>();
                 try
                 {
-                    caption.font = ScreenFont::load(r.text());
+                    caption.font = ScreenFont::from_id(r.text());
                 }
                 catch (const std::runtime_error&)
                 {
@@ -13825,7 +13855,27 @@ double Simulator::get_screen_text_font_size(const std::string& name) const
 }
 
 /**
- * @brief Change the font of a text on the screen
+ * @brief Change the font of a text on the screen, with one of the library
+ * @param name Name of the text.
+ * @param font SANS (the default), CONDENSED, SERIF, MONO or HANDWRITTEN.
+ *
+ * A letter that a font does not have, e.g., a Greek one, is that of SANS.
+ *
+ * @code{.cpp}
+ * sim.set_screen_text_font("title", Simulator::FONT::CONDENSED);
+ * @endcode
+ * @throws std::invalid_argument if the font is CUSTOM: give its file instead.
+ * @throws std::runtime_error if the text does not exist.
+ */
+void Simulator::set_screen_text_font(const std::string& name, const FONT& font)
+{
+    const std::string function_name = error_msg_layout_ + "set_screen_text_font";
+    const auto f = Impl::_font(font, function_name);
+    impl_->_change_caption(Impl::CAPTION::SCREEN_TEXT, name, function_name, [&](Particles::Caption& c) { c.font = f; });
+}
+
+/**
+ * @brief Change the font of a text on the screen, with that of a file
  * @param name Name of the text.
  * @param file A TrueType or OpenType file (.ttf, .otf), e.g., "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf". "": the default one, Roboto.
  *
@@ -13841,7 +13891,16 @@ void Simulator::set_screen_text_font(const std::string& name, const std::string&
 }
 
 /**
- * @brief Get the file of its font. "": the default one
+ * @brief Get which font of the library it has, or CUSTOM if it is that of a file (see get_screen_text_font())
+ * @throws std::runtime_error if the text does not exist.
+ */
+Simulator::FONT Simulator::get_screen_text_font_type(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::SCREEN_TEXT, name, error_msg_layout_ + "get_screen_text_font_type").font->type();
+}
+
+/**
+ * @brief Get the file of its font. "": it is one of the library (see get_screen_text_font_type())
  * @throws std::runtime_error if the text does not exist.
  */
 std::string Simulator::get_screen_text_font(const std::string& name) const
@@ -14017,7 +14076,27 @@ double Simulator::get_callout_font_size(const std::string& name) const
 }
 
 /**
- * @brief Change the font of a callout
+ * @brief Change the font of a callout, with one of the library
+ * @param name Name of the callout.
+ * @param font SANS (the default), CONDENSED, SERIF, MONO or HANDWRITTEN.
+ *
+ * A letter that a font does not have, e.g., a Greek one, is that of SANS.
+ *
+ * @code{.cpp}
+ * sim.set_callout_font("tool", Simulator::FONT::CONDENSED);
+ * @endcode
+ * @throws std::invalid_argument if the font is CUSTOM: give its file instead.
+ * @throws std::runtime_error if the callout does not exist.
+ */
+void Simulator::set_callout_font(const std::string& name, const FONT& font)
+{
+    const std::string function_name = error_msg_layout_ + "set_callout_font";
+    const auto f = Impl::_font(font, function_name);
+    impl_->_change_caption(Impl::CAPTION::CALLOUT, name, function_name, [&](Particles::Caption& c) { c.font = f; });
+}
+
+/**
+ * @brief Change the font of a callout, with that of a file
  * @param name Name of the callout.
  * @param file A TrueType or OpenType file (.ttf, .otf), e.g., "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf". "": the default one, Roboto.
  *
@@ -14033,7 +14112,16 @@ void Simulator::set_callout_font(const std::string& name, const std::string& fil
 }
 
 /**
- * @brief Get the file of its font. "": the default one
+ * @brief Get which font of the library it has, or CUSTOM if it is that of a file (see get_callout_font())
+ * @throws std::runtime_error if the callout does not exist.
+ */
+Simulator::FONT Simulator::get_callout_font_type(const std::string& name) const
+{
+    return impl_->_caption(Impl::CAPTION::CALLOUT, name, error_msg_layout_ + "get_callout_font_type").font->type();
+}
+
+/**
+ * @brief Get the file of its font. "": it is one of the library (see get_callout_font_type())
  * @throws std::runtime_error if the callout does not exist.
  */
 std::string Simulator::get_callout_font(const std::string& name) const

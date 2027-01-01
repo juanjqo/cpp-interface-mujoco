@@ -179,6 +179,31 @@ public:
     };
 
     /**
+     * @brief A callout or a text on the screen (Simulator::add_callout(), add_screen_text()).
+     */
+    struct CaptionId
+    {
+        bool is_callout = false;
+        std::string name;  // empty: none
+        bool operator==(const CaptionId& other) const { return is_callout == other.is_callout && name == other.name; }
+    };
+    struct Caption
+    {
+        CaptionId id;
+        std::string text;
+        std::array<float, 2> position{};
+        float font_size = 32;
+        std::array<float, 4> rgba{};
+        Simulator::FONT font = Simulator::FONT::SANS;
+        std::string font_file;
+        bool enabled = true;
+        Simulator::TRAIL_SOURCE source = Simulator::TRAIL_SOURCE::BODY;  // of a callout
+        std::string source_name;
+        bool with_children = false;
+        std::optional<std::array<float, 4>> place = {};  // of its text, if it is seen: left, top, right and bottom, as the position
+    };
+
+    /**
      * @brief What the Layers panel, and the Properties panel of a body, show. It is empty if they are not shown.
      */
     struct LayerList
@@ -228,8 +253,7 @@ public:
         const std::vector<Effect>& pens;
         const std::vector<Effect>& arrows;  // without intensity
         const std::vector<Effect>& texts;   // the same
-        const std::vector<Effect>& screen_texts;
-        const std::vector<Effect>& callouts;
+        const std::vector<Caption>& captions;
         const std::vector<Effect>& zones;
         const std::vector<Effect>& ghosts;
         const std::vector<Effect>& clouds;
@@ -316,9 +340,9 @@ public:
      */
     struct FileRequest
     {
-        // The last six: only of the dialog, for what is added to the scene, the image of an object, a folder of the library, a
-        // plugin, and a setting of a plugin
-        enum class Action { NONE, NEW, OPEN, SAVE, SAVE_ROBOT, QUIT, ADD, ADD_MESH, TEXTURE, LIBRARY_FOLDER, PLUGIN, SETTING };
+        // The last seven: only of the dialog, for what is added to the scene, the image of an object, a folder of the library, a
+        // plugin, a setting of a plugin, and the font of a text
+        enum class Action { NONE, NEW, OPEN, SAVE, SAVE_ROBOT, QUIT, ADD, ADD_MESH, TEXTURE, LIBRARY_FOLDER, PLUGIN, SETTING, FONT };
         Action action = Action::NONE;
         std::string file;  // OPEN, SAVE, SAVE_ROBOT
         std::string body;  // SAVE_ROBOT: the root of the robot
@@ -588,10 +612,10 @@ public:
 
     // Viewer thread, with the viewer lock held: the selected body (-1: none)
     int selected_body() const { return selected_body_; }
-    // Whether a camera, a light, a site or a measurement is selected, which can have a layer
+    // Whether a camera, a light, a site, a measurement, a callout or a text is selected, which can have a layer
     bool has_selected_element() const
     {
-        return !selected_measurement_.empty()
+        return !selected_measurement_.empty() || !selected_caption_.name.empty()
                || (object_.id >= 0 && (object_.type == mjOBJ_CAMERA || object_.type == mjOBJ_LIGHT || object_.type == mjOBJ_SITE));
     }
     // The selected body, or another object of the 3D view, for the outline of the view mode REALISTIC
@@ -803,6 +827,15 @@ private:
     Object object_;
     std::string selected_measurement_;  // its name, or none. Then nothing else is selected
     std::string new_measurement_;       // it was just added with the ruler: it is selected as soon as it exists
+    CaptionId selected_caption_;        // the same, for a callout or a text on the screen
+    CaptionId new_caption_;             // the same
+    CaptionId font_of_;                 // that whose font is being chosen in the dialog
+    std::vector<CaptionId> caption_ids_;  // of the last frame
+    char caption_text_[1001] = "";      // of the selected one, while it is edited
+    bool focus_caption_text_ = false;   // to write over that of a new one
+    CaptionId dragged_caption_;         // with the mouse, in the 3D view
+    float caption_grab_[2] = {0, 0};    // from the mouse to the middle of its text, in pixels
+    bool caption_moved_ = false;        // the mouse moved enough: it is not a click
     std::set<std::pair<int, std::string>> added_;  // the sites and the bodies added in the GUI
     ElementValues site_;
     bool site_in_body_ = true;     // its Pose fields are relative to its body, instead of the world
@@ -1070,6 +1103,7 @@ private:
     bool show_tree_joints_ = true, show_tree_sites_ = true, show_tree_cameras_ = true, show_tree_lights_ = true;
     bool show_tree_sensors_ = true, show_tree_geoms_ = false;  // geoms: those of the bodies
     bool show_tree_measurements_ = true;
+    bool show_tree_captions_ = true;
 
     void _push(const Event& event);
     void _process_events();
@@ -1265,6 +1299,20 @@ private:
     void _trajectories_section(const Frame& frame);
     void _effects_section(const char* title, const std::vector<Effect>& effects, const char* tooltip,
                           void (Simulator::*set_enabled)(const std::string&, const bool&), EffectInput* input);
+    void _add_text_menu(const Frame& frame);
+    void _add_callout(const Frame& frame, const int& type, const int& id);
+    void _add_screen_text(const Frame& frame);
+    void _select_caption(const CaptionId& id);
+    void _update_caption(const Frame& frame);
+    void _caption_nodes(const Frame& frame);
+    void _caption_properties(const Frame& frame, const Caption& caption);
+    void _caption_font(const Caption& caption);
+    void _drag_caption(const Frame& frame, const float view_rect[4]);
+    void _remove_caption(const CaptionId& id);
+    void _show_caption(const CaptionId& id, const bool& flag);
+    template<typename T>
+    void _set_caption(const CaptionId& id, void (Simulator::*of_callout)(const std::string&, const T&),
+                      void (Simulator::*of_text)(const std::string&, const T&), const T& value);
     void _measurements_section(const Frame& frame);
     void _measurement_type(const Measurement& measurement);
     void _select_measurement(const std::string& name);

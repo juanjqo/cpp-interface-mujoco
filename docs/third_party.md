@@ -27,6 +27,11 @@ MIT), which are downloaded at build time and built into the library. Its font is
 view and the [callouts](visualization.md#callouts) have its letters too, also without the GUI. Those of the callouts are drawn with stb_truetype
 (MIT or public domain), which is in the sources of Dear ImGui.
 
+The other [fonts](visualization.md#fonts) of the callouts are also built into the library, without changes: Roboto Condensed (Apache-2.0), and
+[Liberation Serif](https://github.com/liberationfonts), [Cousine](https://fonts.google.com/specimen/Cousine) and
+[Comic Neue](https://github.com/crozynski/comicneue) (SIL Open Font License 1.1). See
+[their notices](../cmake/third_party/fonts/NOTICE).
+
 The [realistic images](gui.md#realistic-images), if the library was built with them, are rendered with
 [Filament](https://github.com/google/filament) (Apache-2.0), through the library `libmujoco_filament.so` of the official release
 of MuJoCo, which is installed with this one, with its license and the notices of its dependencies. The shader of the
@@ -42,4 +47,4 @@ The API reference of the web page has the theme [Doxygen Awesome](https://github
 
 The installation includes the licenses, in `share/doc/mujoco_stage`: those of this library, and those
 of MuJoCo and of the libraries built into it (`third_party/`: libccd, LodePNG, MarchingCubeCpp, miniz, Qhull,
-tinyobjloader and TinyXML-2), of the libraries and the font of the GUI, and of the G1 model.
+tinyobjloader and TinyXML-2), of the libraries and the fonts of the GUI and of the callouts, and of the G1 model.

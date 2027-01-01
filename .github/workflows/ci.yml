@@ -99,6 +99,7 @@ jobs:
           test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/imoguizmo/LICENSE"
           test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/implot/LICENSE"
           test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/roboto/NOTICE"
+          test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/fonts/NOTICE"
           test -f "${{ runner.temp }}/install/share/doc/mujoco_stage/third_party/unitree_mujoco/LICENSE"
           test -f "${{ runner.temp }}/install/share/applications/mujoco_stage.desktop"
           test -f "${{ runner.temp }}/install/share/icons/hicolor/512x512/apps/mujoco_stage.png"

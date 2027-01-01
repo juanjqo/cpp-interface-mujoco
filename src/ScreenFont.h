@@ -9,6 +9,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 // size, so that they are sharp. They do not need the GUI.
 
 #pragma once
+#include "mujoco_stage/Simulator.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,26 +34,31 @@ class ScreenFont
 {
 public:
     /**
-     * @brief load reads a file.
+     * @brief load reads a file. The default font, if its name is empty.
      * @throws std::runtime_error if it cannot be read, or it is not a font.
      */
     static std::shared_ptr<const ScreenFont> load(const std::string& file);
-    static std::shared_ptr<const ScreenFont> roboto();  // the one of the GUI, which is in the library
+    static std::shared_ptr<const ScreenFont> get(const Simulator::FONT& type);  // one of the library. Not CUSTOM
+    // In a recording: the file of one that is not of the library, or the name of its type. It throws as load()
+    static std::shared_ptr<const ScreenFont> from_id(const std::string& id);
+    std::string id() const;
 
     ~ScreenFont();
-    const std::string& file() const { return file_; }  // empty: Roboto
+    const Simulator::FONT& type() const { return type_; }
+    const std::string& file() const { return file_; }  // empty: it is of the library
 
     /// The width and the height of a text (UTF-8) with its lines, in pixels, without the margin. The size is that of the font
     void measure(const std::string& text, const float& size, float& width, float& height) const;
-    /// Its lines are centered. A letter that the font does not have is a "?"
+    /// Its lines are centered. A letter that the font does not have is that of Roboto, or a "?"
     TextBitmap draw(const std::string& text, const float& size) const;
 
 private:
     ScreenFont();
     struct Data;
     struct Line;
-    std::vector<Line> _lines(const std::string& text, const float& scale) const;
+    std::vector<Line> _lines(const std::string& text, const float& size) const;
     std::unique_ptr<Data> data_;
+    Simulator::FONT type_ = Simulator::FONT::CUSTOM;
     std::string file_;
 };
 

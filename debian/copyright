@@ -12,7 +12,9 @@ Comment: The binary package also contains MuJoCo
  (https://github.com/CedricGuillemet/ImGuizmo, MIT), ImOGuizmo
  (https://github.com/fknfilewalker/imoguizmo, MIT) and ImPlot
  (https://github.com/epezent/implot, MIT), downloaded at build
- time, and the Roboto font from ImGui's sources (Apache-2.0). The model of the
+ time, and the Roboto and Cousine fonts from ImGui's sources (Apache-2.0 and
+ OFL-1.1), and the fonts of resources/fonts: Roboto Condensed (Apache-2.0),
+ Liberation Serif and Comic Neue (OFL-1.1). The model of the
  generic humanoid has the data of the Unitree G1 model of unitree_mujoco
  (https://github.com/unitreerobotics/unitree_mujoco, BSD-3-Clause). Their
  licenses are installed in /usr/share/doc/mujoco_stage/third_party/.

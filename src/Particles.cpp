@@ -2153,7 +2153,7 @@ ParticleSnapshot Particles::snapshot(const mjModel* m, const mjData* d, const bo
         {
             if (!with_captions || !caption.enabled || !layers_.is_visible(caption.layer))
                 continue;
-            ScreenCaption c{caption.text, caption.position, caption.size, caption.rgba, caption.font, type == CAPTION::CALLOUT, -1, {}};
+            ScreenCaption c{name, caption.text, caption.position, caption.size, caption.rgba, caption.font, type == CAPTION::CALLOUT, -1, {}};
             if (c.is_callout)
             {
                 Place place;

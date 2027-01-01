@@ -25,6 +25,7 @@ namespace mujoco_stage
  */
 struct ScreenCaption
 {
+    std::string name;
     std::string text;
     std::array<float, 2> position;  // of its middle, from the top left corner of the view (0, 0) to the bottom right one (1, 1)
     float size;                     // of the font, in pixels of a view with a height of 1080
@@ -65,6 +66,15 @@ public:
     void draw(const mjvScene& scn, const mjrRect& view, const std::vector<ScreenCaption>& captions);
     void free_textures();  // the context must be current
 
+    // Where a text was drawn the last time, as ScreenCaption::position
+    struct Seen
+    {
+        std::string name;
+        bool is_callout;
+        float left, top, right, bottom;
+    };
+    const std::vector<Seen>& seen() const { return seen_; }
+
 private:
     struct Texture
     {
@@ -74,6 +84,7 @@ private:
     };
     using Key = std::tuple<std::string, const ScreenFont*, int>;  // the text, its font and its size
     std::map<Key, std::pair<Texture, std::shared_ptr<const ScreenFont>>> textures_;
+    std::vector<Seen> seen_;
     const Texture& _texture(const ScreenCaption& caption, const int& size);
 };
 
