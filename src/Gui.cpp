@@ -11943,8 +11943,20 @@ void MujocoGui::_library_panel(const Frame& frame)
                 _library_places(true);
                 ImGui::SameLine();
             }
-            ImGui::SetNextItemWidth(std::min(18 * em, ImGui::GetContentRegionAvail().x));
+            const float available = ImGui::GetContentRegionAvail().x;
+            const float slider = 8 * em, space = slider + ImGui::GetStyle().ItemSpacing.x;
+            const bool beside = available >= space + 5 * em;
+            ImGui::SetNextItemWidth(std::min(18 * em, beside ? available - space : available));
             ImGui::InputTextWithHint("##search", "Search", library_search_, sizeof(library_search_));
+            if (beside)
+                ImGui::SameLine();
+            ImGui::SetNextItemWidth(std::min(available, slider));
+            int background = library_studio_ ? 0 : 1;
+            if (ImGui::SliderInt("##background", &background, 0, 1, library_studio_ ? "Studio" : "Original", ImGuiSliderFlags_NoInput))
+                library_studio_ = background == 0;
+            ImGui::SetItemTooltip("Thumbnail background: Studio or Original");
+            if (frame.thumbnails)
+                frame.thumbnails->set_studio(library_studio_);
             if (ImGui::BeginChild("##grid"))
                 _library_grid(frame, !with_details);
             ImGui::EndChild();

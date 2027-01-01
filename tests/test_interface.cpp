@@ -17859,7 +17859,8 @@ static void library_folders_in_window()
     // The square is in the center, and the rest is gray
     CHECK((pixel(arm, Thumbnail::HEIGHT / 2, Thumbnail::WIDTH / 2) == std::array<int, 3>{255, 0, 0}));
     const std::array<int, 3> background = pixel(arm, Thumbnail::HEIGHT / 2, 2);
-    CHECK(background[0] > 100 && std::abs(background[0] - background[1]) < 20);
+    CHECK(background[0] > 30 && background[0] < 80 && std::abs(background[0] - background[1]) < 20);
+    CHECK(pixel(arm, Thumbnail::HEIGHT - 1, 2)[0] > pixel(arm, 0, 2)[0]);
     CHECK(images[hand].rgb.size() == 3u * Thumbnail::WIDTH * Thumbnail::HEIGHT);
     CHECK(images[broken].rgb.empty() && !details[broken].error.empty());
     CHECK(details[hand].error.empty() && details[hand].bodies == 1 && details[hand].dof == 1 && details[hand].actuators == 0);
@@ -17875,6 +17876,17 @@ static void library_folders_in_window()
     renderer.request(hand);
     renderer.request_details(hand);
     wait(1);
+    // Switching backgrounds refreshes the pictures but keeps the model details.
+    for (const bool studio : {false, true})
+    {
+        renderer.set_studio(studio);
+        images.clear();
+        renderer.request(arm);
+        wait(1);
+        CHECK((pixel(arm, Thumbnail::HEIGHT / 2, Thumbnail::WIDTH / 2) == std::array<int, 3>{255, 0, 0}));
+        const auto grey = pixel(arm, Thumbnail::HEIGHT / 2, 2);
+        CHECK(studio ? grey == background : grey[0] > 100 && std::abs(grey[0] - grey[1]) < 20);
+    }
     CHECK(glfw_errors == 0);
 }
 

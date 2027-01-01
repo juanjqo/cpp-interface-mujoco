@@ -185,12 +185,19 @@ ModelDetails details_of(const std::string& file, const RobotDescription* robot)
     return details;
 }
 
+// A seamless grey background, lighter near the bottom and darker at the edges.
+double studio_light(const int& row, const int& column)
+{
+    const double x = 2.0 * column / Thumbnail::WIDTH - 1, y = static_cast<double>(row) / Thumbnail::HEIGHT;
+    return 47 + 31 * y - 14 * x * x;
+}
+
 /**
  * @brief read_image reads the image that is next to a model, reduced to the size of a thumbnail. If it is transparent, what it
  *        shows fills the thumbnail.
  * @return false if there is none, or it cannot be read
  */
-bool read_image(const std::string& model, Thumbnail& result)
+bool read_image(const std::string& model, const bool& studio, Thumbnail& result)
 {
     const std::filesystem::path file = std::filesystem::path(model).replace_extension(".png");
     std::error_code error;
@@ -252,8 +259,8 @@ bool read_image(const std::string& model, Thumbnail& result)
                     opacity += pixel[3] / 255.0;
                 }
             const double count = static_cast<double>(x_2 - x_1) * (y_2 - y_1);
-            const double height_ratio = static_cast<double>(row) / Thumbnail::HEIGHT;
-            const double background[3] = {110 + 60 * height_ratio, 117 + 60 * height_ratio, 127 + 60 * height_ratio};
+            const double light = studio ? studio_light(row, column) : 110 + 60.0 * row / Thumbnail::HEIGHT;
+            const double background[3] = {light, light + (studio ? 1 : 7), light + (studio ? 4 : 17)};
             for (int c = 0; c < 3; c++)
                 result.rgb[3 * (static_cast<std::size_t>(Thumbnail::WIDTH) * row + column) + c] = static_cast<unsigned char>(
                     std::clamp(sum[c] / count + background[c] * (1 - opacity / count) + 0.5, 0.0, 255.0));
@@ -261,10 +268,54 @@ bool read_image(const std::string& model, Thumbnail& result)
     return true;
 }
 
+// Menagerie includes pictures on a blue checkerboard. Render those robots on the same background as the assets.
+bool has_blue_background(const Thumbnail& image)
+{
+    for (const int column : {0, Thumbnail::WIDTH - 1})
+    {
+        const unsigned char* rgb = image.rgb.data() + 3 * column;
+        if (rgb[0] > 80 || rgb[1] < rgb[0] + 15 || rgb[2] < rgb[1] + 15)
+            return false;
+    }
+    for (const auto& folder : std::filesystem::path(image.object).parent_path())
+        if (folder.string().rfind("mujoco_menagerie", 0) == 0)
+            return true;
+    return false;
+}
+
+// OpenGL gives the image from bottom to top, with the background transparent.
+void studio_background(std::vector<unsigned char>& pixels, const int width, const int height)
+{
+    // Center a soft shadow under the lowest part of the object.
+    int bottom = height, left = width, right = 0;
+    for (int row = 0; row < height && row <= bottom + height / 16; row++)
+        for (int column = 0; column < width; column++)
+            if (pixels[4 * (row * width + column) + 3] > 16)
+            {
+                bottom = std::min(bottom, row);
+                left = std::min(left, column);
+                right = std::max(right, column);
+            }
+    const double center = 0.5 * (left + right), radius = 0.15 * width + 0.35 * std::max(0, right - left);
+    for (int row = 0; row < height; row++)
+        for (int column = 0; column < width; column++)
+        {
+            unsigned char* pixel = pixels.data() + 4 * (row * width + column);
+            if (pixel[3] == 255)
+                continue;
+            const double x = (column - center) / radius, y = (row - bottom) / (0.055 * height);
+            const double shadow = bottom < height ? 36 * std::exp(-x * x - y * y) : 0;
+            const double light = studio_light((height - 1 - row) / SAMPLES, column / SAMPLES) - shadow;
+            const double background[3] = {light, light + 1, light + 4};
+            for (int c = 0; c < 3; c++)
+                pixel[c] = static_cast<unsigned char>(std::clamp(pixel[c] + background[c] * (1 - pixel[3] / 255.0), 0.0, 255.0));
+        }
+}
+
 /**
  * @brief render renders an object alone. The OpenGL context must be current.
  */
-void render(const std::string& object, const RobotDescription* robot, Thumbnail& result)
+void render(const std::string& object, const RobotDescription* robot, const bool& use_studio, Thumbnail& result)
 {
     CompiledModel compiled;
     std::unique_ptr<mjData, decltype(&mj_deleteData)> d(nullptr, mj_deleteData);
@@ -302,18 +353,31 @@ void render(const std::string& object, const RobotDescription* robot, Thumbnail&
     mjr_defaultContext(&gpu);
     mjr_makeContext(m, &gpu, mjFONTSCALE_100);
     PreviewEnvironment preview;  // its light, its background and its floor
-    preview.make_textures(gpu);
     preview.update(m);
+    const bool studio = use_studio && has_box && preview.needs_floor()
+                        && object.rfind("environment_", 0) != 0 && !is_environment_file(object);
+    if (!studio)
+        preview.make_textures(gpu);
 
     mjv_updateScene(m, d.get(), &option, nullptr, &camera, mjCAT_ALL, &drawn);
-    preview.draw(m, drawn, gpu, true, true, false);
+    preview.draw(m, drawn, gpu, true, !studio, false);
+    if (studio)
+    {
+        drawn.flags[mjRND_SKYBOX] = 0;
+        if (drawn.nlight)
+            for (float& value : drawn.lights[0].ambient)
+                value += 0.24f;
+    }
     const mjrRect viewport = {0, 0, width, height};
-    std::vector<unsigned char> pixels(3 * static_cast<std::size_t>(width) * height);
+    gpu.readPixelFormat = GL_RGBA;
+    std::vector<unsigned char> pixels(4 * static_cast<std::size_t>(width) * height);
     mjr_setBuffer(mjFB_OFFSCREEN, &gpu);
     mjr_render(viewport, &drawn, &gpu);
     mjr_readPixels(pixels.data(), nullptr, viewport, &gpu);
     mjr_freeContext(&gpu);
     mjv_freeScene(&drawn);
+    if (studio)
+        studio_background(pixels, width, height);
 
     // The rows of OpenGL go from bottom to top
     result.rgb.resize(3 * static_cast<std::size_t>(Thumbnail::WIDTH) * Thumbnail::HEIGHT);
@@ -324,7 +388,7 @@ void render(const std::string& object, const RobotDescription* robot, Thumbnail&
                 int sum = 0;
                 for (int i = 0; i < SAMPLES; i++)
                     for (int j = 0; j < SAMPLES; j++)
-                        sum += pixels[3 * (static_cast<std::size_t>(width) * (height - 1 - SAMPLES * row - i)
+                        sum += pixels[4 * (static_cast<std::size_t>(width) * (height - 1 - SAMPLES * row - i)
                                            + SAMPLES * column + j) + c];
                 result.rgb[3 * (static_cast<std::size_t>(Thumbnail::WIDTH) * row + column) + c] =
                     static_cast<unsigned char>(sum / (SAMPLES * SAMPLES));
@@ -353,6 +417,17 @@ ThumbnailRenderer::~ThumbnailRenderer()
     thread_.join();
     forget_context(window_);
     glfwDestroyWindow(window_);
+}
+
+void ThumbnailRenderer::set_studio(const bool& studio)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (studio_ == studio)
+        return;
+    studio_ = studio;
+    requested_.clear();
+    pending_.clear();
+    finished_.clear();
 }
 
 void ThumbnailRenderer::set_robot(const std::string& object, const std::shared_ptr<const RobotDescription>& robot)
@@ -415,6 +490,7 @@ void ThumbnailRenderer::_run()
     while (true)
     {
         Thumbnail thumbnail;
+        bool studio;
         std::string file;  // of the details
         std::shared_ptr<const RobotDescription> robot;
         {
@@ -422,6 +498,7 @@ void ThumbnailRenderer::_run()
             wake_up_.wait(lock, [this]() { return stop_ || !pending_.empty() || !pending_details_.empty(); });
             if (stop_)
                 break;
+            studio = studio_;
             if (!pending_details_.empty())
             {
                 file = pending_details_.front();
@@ -442,21 +519,27 @@ void ThumbnailRenderer::_run()
             finished_details_.push_back(std::move(details));
             continue;
         }
+        bool has_image = false;
         try
         {
-            if (!is_file(thumbnail.object) || !read_image(thumbnail.object, thumbnail))
+            has_image = is_file(thumbnail.object) && read_image(thumbnail.object, studio, thumbnail);
+            if (!has_image || (studio && has_blue_background(thumbnail)))
             {
                 const ContextUse use(window_);
-                render(thumbnail.object, robot.get(), thumbnail);
+                render(thumbnail.object, robot.get(), studio, thumbnail);
             }
         }
         catch (const std::exception& e)
         {
-            thumbnail.rgb.clear();
-            report_warning("The image of \"" + thumbnail.object + "\" was not rendered: " + e.what());
+            if (!has_image)  // otherwise keep the picture next to the model
+            {
+                thumbnail.rgb.clear();
+                report_warning("The image of \"" + thumbnail.object + "\" was not rendered: " + e.what());
+            }
         }
         std::lock_guard<std::mutex> lock(mutex_);
-        finished_.push_back(std::move(thumbnail));
+        if (studio == studio_)  // the panel can change it while the image is rendered
+            finished_.push_back(std::move(thumbnail));
     }
     glfwMakeContextCurrent(nullptr);
 }

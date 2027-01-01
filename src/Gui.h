@@ -1027,6 +1027,7 @@ private:
     int library_category_ = 0;
     std::string library_selection_;  // the object
     std::string library_variant_;    // the file of the selected model
+    bool library_studio_ = true;
     char library_search_[128] = "";
 
     // The Profiler panel: a point each PROFILER_PERIOD seconds with steps, for the last PROFILER_TIME
