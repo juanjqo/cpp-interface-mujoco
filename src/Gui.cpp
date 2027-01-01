@@ -11937,24 +11937,40 @@ void MujocoGui::_library_panel(const Frame& frame)
         const float details_width = with_details ? 17 * em + ImGui::GetStyle().ItemSpacing.x : 0;
         if (ImGui::BeginChild("##objects", ImVec2(ImGui::GetContentRegionAvail().x - details_width, 0)))
         {
+            const float button = ImGui::CalcTextSize("Original").x + 2 * ImGui::GetStyle().FramePadding.x;
+            const float space = 2 * button + ImGui::GetStyle().ItemSpacing.x;
             if (!with_categories)
             {
-                ImGui::SetNextItemWidth(std::min(11 * em, 0.5f * ImGui::GetContentRegionAvail().x));
+                const float width_left = ImGui::GetContentRegionAvail().x - space - 5 * em - ImGui::GetStyle().ItemSpacing.x;
+                ImGui::SetNextItemWidth(width_left >= 6 * em ? std::min(11 * em, width_left) : -1);
                 _library_places(true);
-                ImGui::SameLine();
+                if (width_left >= 6 * em)
+                    ImGui::SameLine();
             }
             const float available = ImGui::GetContentRegionAvail().x;
-            const float slider = 8 * em, space = slider + ImGui::GetStyle().ItemSpacing.x;
             const bool beside = available >= space + 5 * em;
             ImGui::SetNextItemWidth(std::min(18 * em, beside ? available - space : available));
             ImGui::InputTextWithHint("##search", "Search", library_search_, sizeof(library_search_));
             if (beside)
                 ImGui::SameLine();
-            ImGui::SetNextItemWidth(std::min(available, slider));
-            int background = library_studio_ ? 0 : 1;
-            if (ImGui::SliderInt("##background", &background, 0, 1, library_studio_ ? "Studio" : "Original", ImGuiSliderFlags_NoInput))
-                library_studio_ = background == 0;
-            ImGui::SetItemTooltip("Thumbnail background: Studio or Original");
+
+            // Two adjoining buttons, with the background in use highlighted.
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+            for (const bool studio : {true, false})
+            {
+                if (!studio)
+                    ImGui::SameLine(0, 0);
+                const bool selected = library_studio_ == studio;
+                if (selected)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+                if (ImGui::Button(studio ? "Studio" : "Original", ImVec2(button, 0)))
+                    library_studio_ = studio;
+                if (selected)
+                    ImGui::PopStyleColor();
+                ImGui::SetItemTooltip("%s", studio ? "Show thumbnails on a grey studio background"
+                                                   : "Use the original picture or the preview floor and light");
+            }
+            ImGui::PopStyleVar();
             if (frame.thumbnails)
                 frame.thumbnails->set_studio(library_studio_);
             if (ImGui::BeginChild("##grid"))

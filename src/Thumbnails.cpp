@@ -29,7 +29,7 @@ namespace mujoco_stage
 namespace
 {
 constexpr int SAMPLES = 2;  // the image is rendered larger, and each pixel is the mean of SAMPLES x SAMPLES
-constexpr int MAX_GEOMS = 2000;  // more than those of the model
+constexpr int EXTRA_GEOMS = 2000;  // decorations, curves of tendons, etc.
 constexpr std::uintmax_t MAX_IMAGE_SIZE = 50'000'000;  // of a file, in bytes
 constexpr double MAX_IMAGE_PIXELS = 1e8;
 
@@ -379,7 +379,8 @@ void render(const std::string& object, const RobotDescription* robot, const bool
     m->vis.global.offheight = height;
     mjvScene drawn;
     mjv_defaultScene(&drawn);
-    mjv_makeScene(m, &drawn, static_cast<int>(m->ngeom) + MAX_GEOMS);
+    // Sites and tendon paths can far outnumber the geometries of a model, e.g., in MS-Human-700.
+    mjv_makeScene(m, &drawn, static_cast<int>(m->ngeom + m->nsite + m->nwrap) + EXTRA_GEOMS);
     mjrContext gpu;
     mjr_defaultContext(&gpu);
     mjr_makeContext(m, &gpu, mjFONTSCALE_100);
