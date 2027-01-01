@@ -12,6 +12,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include <mujoco_stage/Simulator.h>
 #include "SceneBuilderImpl.h"
 #include "BodyLayers.h"
+#include "SceneDrawings.h"
 #include "JointWires.h"
 #include "LightWires.h"
 #include "SensorWires.h"
@@ -1260,6 +1261,7 @@ public:
         memory_files_.clear();
         model_folder_ = std::filesystem::absolute(xml_model).parent_path();
         document_file_ = std::filesystem::absolute(xml_model).lexically_normal().string();
+        _load_drawings(compiled.texts);
     }
 
     /**
@@ -1283,6 +1285,7 @@ public:
         plugin_change.set_settings(settings);
         memory_files_ = model.assets;
         model_folder_.clear();
+        _load_drawings(compiled.texts);
     }
 
     /**
@@ -1387,6 +1390,7 @@ public:
         {
             particles_.update_sources([](const Particles::Source& s) { return s.source == TRAIL_SOURCE::REFERENCE_FRAME; });
             _update_measurement_layer();
+            _forget_file_drawings();
         }
         particles_.clear(d_->time);
         xfrc_before_wrenches_.assign(6 * m_->nbody, 0);
@@ -1406,6 +1410,7 @@ public:
         {
             view_transition_.reset();
             mjv_defaultFreeCamera(m_, &cam_);
+            first_camera_ = cam_;
             const int frames = !editor_enabled_ ? static_cast<int>(mjFRAME_SITE) : frames_chosen_ ? opt_.frame : static_cast<int>(mjFRAME_NONE);
             mjv_defaultOption(&opt_);
             opt_.frame = frames;
@@ -1430,6 +1435,7 @@ public:
         }
         model_loaded_ = true;
         _start_filament();
+        saved_drawings_ = _drawing_texts();
     }
 
     /**
@@ -4139,6 +4145,12 @@ public:
         using Action = MujocoGui::FileRequest::Action;
         if (request.action == Action::NONE)
             return;
+        struct Opening
+        {
+            bool& flag;
+            ~Opening() { flag = false; }
+        } opening{opening_document_};
+        opening_document_ = editor_enabled_ && (request.action == Action::NEW || request.action == Action::OPEN);
         try
         {
             switch (request.action)
@@ -4156,7 +4168,7 @@ public:
                 interface_->save_model(request.file);
                 document_file_ = std::filesystem::absolute(request.file).lexically_normal().string();
                 document_saved_ = true;
-                saved_revision_ = revision_;
+                _mark_saved();
                 gui_->show_message("Saved " + std::filesystem::path(request.file).filename().string(), document_file_, false);
                 break;
             case Action::SAVE_ROBOT:
@@ -4164,7 +4176,7 @@ public:
                 gui_->show_message("Saved " + request.body + " in " + std::filesystem::path(request.file).filename().string(), request.file, false);
                 break;
             case Action::QUIT:
-                saved_revision_ = revision_;
+                _mark_saved();
                 interface_->close_window();
                 break;
             case Action::ADD:  // they are a SceneEdit
@@ -4210,7 +4222,7 @@ public:
      */
     void _update_document()
     {
-        const bool modified = revision_ != saved_revision_;
+        const bool modified = revision_ != saved_revision_ || (editor_enabled_ && _has_new_drawings());
         gui_->set_document({document_file_, document_saved_, modified, editor_enabled_,
                             history_position_ > 0 ? history_[history_position_ - 1].label : "",
                             history_position_ < history_.size() ? history_[history_position_].label : "",
@@ -4593,10 +4605,314 @@ public:
         report_warning("Some of what the layers of the file have is not in the model, and is ignored: " + list + ".");
     }
 
+    //----------------------------------------------------------------------------------------------
+    // The callouts, the texts on the screen, the measurements and the view, in the file of the scene
+    //----------------------------------------------------------------------------------------------
+
+    SceneTexts saved_drawings_;  // those of the file, without the view: see _has_new_drawings()
+    std::array<long, 3> compared_drawings_{-1, -1, -1};
+    bool has_new_drawings_ = false;
+    std::set<std::string> file_layers_;  // that were added for those of the file
+    // What the file changed of the view that is kept with another model: it gets back what it had, unless it changed meanwhile
+    std::vector<std::function<void()>> file_view_changes_;
+    mjvCamera first_camera_{};  // the view when the model was loaded: that of MuJoCo changes when the scene is edited
+    bool opening_document_ = false;  // in File > New and File > Open: what is on the screen is of the other file
+
+    /**
+     * @brief _saved_view returns what the view has that is not as usual. Main thread only.
+     */
+    SavedView _saved_view()
+    {
+        std::lock_guard<std::mutex> lock(viewer_mutex_);
+        SavedView view;
+        if (view_mode_ != VIEW_MODE::NORMAL)
+            view.mode = view_mode_;
+        mjvOption usual;
+        mjv_defaultOption(&usual);
+        const bool is_dynamic = view_mode_ == VIEW_MODE::DYNAMIC;
+        for (const VIEW_OPTION& option : view_options())
+        {
+            const ViewFlag place = view_flag(option);
+            if (const EditorOption* editor_option = _editor_option(option))
+            {
+                if (editor_option->chosen)
+                    view.options[option] = editor_option->shown;
+                continue;
+            }
+            bool shown, expected;
+            if (place.is_effect)
+            {
+                shown = effects_[place.index] != 0;
+                expected = mjRNDSTRING[place.index][1][0] == '1';
+            }
+            else if (place.index >= 0)
+            {
+                shown = opt_.flags[place.index] != 0;
+                expected = usual.flags[place.index] != 0 || (is_dynamic && option == VIEW_OPTION::CENTERS_OF_MASS);
+            }
+            else
+            {
+                const bool projections = option == VIEW_OPTION::GROUND_PROJECTIONS;
+                shown = projections ? center_of_mass_projection_ : support_polygon_view_;
+                expected = projections || is_dynamic;
+            }
+            if (shown != expected)
+                view.options[option] = shown;
+        }
+        if (editor_enabled_ ? frames_chosen_ : opt_.frame != mjFRAME_SITE)
+            view.frames = static_cast<VIEW_FRAMES>(opt_.frame);
+        if (opt_.label != usual.label)
+            view.labels = static_cast<VIEW_LABELS>(opt_.label);
+        const auto save_groups = [&](const VIEW_GROUP& type, const mjtByte* groups, const mjtByte* usual_groups) {
+            if (!std::equal(groups, groups + mjNGROUP, usual_groups))
+                std::transform(groups, groups + mjNGROUP, view.groups[type].begin(), [](const mjtByte& g) { return g != 0; });
+        };
+        save_groups(VIEW_GROUP::GEOMETRIES, opt_.geomgroup, usual.geomgroup);
+        save_groups(VIEW_GROUP::SITES, opt_.sitegroup, usual.sitegroup);
+        save_groups(VIEW_GROUP::JOINTS, opt_.jointgroup, usual.jointgroup);
+        mjvCamera start;
+        mjv_defaultCamera(&start);
+        mjv_defaultFreeCamera(m_, &start);
+        if ((cam_.orthographic != 0) != (start.orthographic != 0))
+            view.orthographic = cam_.orthographic != 0;
+        view.followed_body = camera_tracking_body_;
+        const auto camera_of = [](const mjvCamera& c) {
+            return SavedView::Camera{{c.lookat[0], c.lookat[1], c.lookat[2]}, c.distance, c.azimuth, c.elevation};
+        };
+        if (!same_camera(camera_of(cam_), camera_of(start)) && !same_camera(camera_of(cam_), camera_of(first_camera_)))
+            view.camera = camera_of(cam_);
+        if (const char* name = cam_.type == mjCAMERA_FIXED ? mj_id2name(m_, mjOBJ_CAMERA, cam_.fixedcamid) : nullptr)
+            view.model_camera = name;
+        return view;
+    }
+
+    /**
+     * @brief _saved_drawings returns the callouts, the texts on the screen and the measurements, without what the file cannot have: the
+     *        callouts of the reference frames, which are of the program. From any thread.
+     */
+    SavedDrawings _saved_drawings()
+    {
+        SavedDrawings drawings;
+        for (const CAPTION type : {CAPTION::CALLOUT, CAPTION::SCREEN_TEXT})
+            for (const auto& [name, caption] : particles_.captions(type))
+                if (type == CAPTION::SCREEN_TEXT || caption.source != TRAIL_SOURCE::REFERENCE_FRAME)
+                    (type == CAPTION::CALLOUT ? drawings.callouts : drawings.screen_texts)[name] = {caption, caption.font->id()};
+        drawings.measurements = particles_.measurements();
+        return drawings;
+    }
+    SceneTexts _drawing_texts() { return write_drawings(_saved_drawings()); }
+
+    /**
+     * @brief _has_new_drawings tells whether they are not those of the file. What a recording shows does not count. Main thread only.
+     */
+    bool _has_new_drawings()
+    {
+        const std::array<long, 3> version = {particles_.version(), particles_.words_version(), layers_version_};
+        if (replaying_)
+            saved_drawings_ = version != compared_drawings_ ? _drawing_texts() : saved_drawings_;
+        if (std::exchange(compared_drawings_, version) != version)
+            has_new_drawings_ = _drawing_texts() != saved_drawings_;
+        return has_new_drawings_;
+    }
+
+    // The file has everything now
+    void _mark_saved()
+    {
+        saved_revision_ = revision_;
+        saved_drawings_ = _drawing_texts();
+        has_new_drawings_ = false;
+    }
+
+    /**
+     * @brief _forget_file_drawings removes what the file of the previous model had, and gives the view what it had before it. Main thread only.
+     */
+    void _forget_file_drawings()
+    {
+        std::set<std::string> removed;
+        for (const auto& [name, caption] : particles_.captions(CAPTION::SCREEN_TEXT))
+            if (caption.from_file || opening_document_)
+                removed.insert(name);
+        particles_.replace_captions(CAPTION::SCREEN_TEXT, removed, {});
+        _remove_unused_layers(std::exchange(file_layers_, {}));
+        for (const auto& change_back : std::exchange(file_view_changes_, {}))
+            change_back();
+    }
+
+    /**
+     * @brief _load_drawings adds what the file of the new model has, except what the program already has with the same name. What cannot be used
+     *        is ignored, with a warning. Main thread only.
+     */
+    void _load_drawings(const SceneTexts& texts)
+    {
+        SavedDrawings saved = read_drawings(texts);
+        const std::vector<std::string> hidden = read_layers(texts).hidden;
+        const auto use_layer = [&](const std::string& layer) {
+            if (layers_.add(layer))
+                file_layers_.insert(layer);
+            layers_.set_visible(layer, std::find(hidden.begin(), hidden.end(), layer) == hidden.end());
+            layers_version_++;
+        };
+        const auto load = [&](const std::string& what, const std::function<void()>& add) {
+            try
+            {
+                add();
+            }
+            catch (const std::exception& e)
+            {
+                const std::string reason = e.what();
+                saved.ignored.push_back(what + " (" + reason.substr(std::min(reason.find_first_not_of(". "), reason.size())) + ")");
+            }
+        };
+        for (const CAPTION type : {CAPTION::CALLOUT, CAPTION::SCREEN_TEXT})
+        {
+            const bool is_callout = type == CAPTION::CALLOUT;
+            const auto present = particles_.captions(type);
+            for (const auto& [name, element] : is_callout ? saved.callouts : saved.screen_texts)
+            {
+                if (present.count(name))
+                    continue;
+                const std::string what = (is_callout ? "the callout \"" : "the text \"") + name + "\"";
+                Particles::Caption caption = element.caption;
+                caption.from_file = true;
+                load("the font of " + what, [&, &font = element.font] {
+                    const bool is_relative = !font.empty() && font[0] != ':' && !model_folder_.empty();
+                    caption.font = ScreenFont::from_id(is_relative ? (model_folder_ / font).lexically_normal().string() : font);
+                });
+                load(what, [&, &name = name] {
+                    const auto& c = caption.rgba;
+                    _add_caption(type, name, caption, {caption.position[0], caption.position[1]}, caption.size, {c[0], c[1], c[2], c[3]}, "");
+                    use_layer(caption.layer);
+                });
+            }
+        }
+        const auto present = particles_.measurements();
+        for (const auto& [name, element] : saved.measurements)
+            if (!present.count(name))
+                load("the measurement \"" + name + "\"", [&, &name = name, &element = element] {
+                    Particles::Measurement measurement = element;
+                    measurement.from_file = true;
+                    _color({measurement.rgba[0], measurement.rgba[1], measurement.rgba[2], measurement.rgba[3]}, "");
+                    if (measurement.source_name == measurement.other_name)
+                        throw std::invalid_argument("Both are the same body");
+                    _check_measurement(measurement);
+                    particles_.add_measurement(name, measurement);
+                    use_layer(measurement.layer);
+                    if (measurement.layer == Layers::MEASUREMENTS)
+                        measurement_layer_added_ = measurement_layer_added_ || file_layers_.erase(Layers::MEASUREMENTS) > 0;
+                });
+        _load_view(saved.view, load);
+        saved_drawings_ = _drawing_texts();
+        compared_drawings_ = {-1, -1, -1};
+        if (saved.ignored.empty())
+            return;
+        std::string list;
+        for (const std::string& what : saved.ignored)
+            list += (list.empty() ? "" : ", ") + what;
+        report_warning("Some of what the file says about what is only drawn cannot be used, and is ignored: " + list + ".");
+    }
+
+    void _load_view(const SavedView& view, const std::function<void(const std::string&, const std::function<void()>&)>& load)
+    {
+        Simulator& sim = *interface_;
+        // These are kept with other models
+        if (view.mode)
+            load("the mode of the view", [&] {
+                const VIEW_MODE previous = view_mode_, mode = *view.mode;
+                sim.set_view_mode(mode);
+                file_view_changes_.push_back([this, previous, mode] {
+                    if (view_mode_ == mode)
+                        _change_view_mode(previous);
+                });
+            });
+        for (const auto& [option, shown] : view.options)
+        {
+            if (EditorOption* const place = _editor_option(option))
+                file_view_changes_.push_back([place, previous = *place, shown = shown] {
+                    if (place->chosen && place->shown == shown)
+                        *place = previous;
+                });
+            else if (const ViewFlag flag = view_flag(option); flag.is_effect)
+                file_view_changes_.push_back([this, i = flag.index, previous = effects_[flag.index], shown = shown] {
+                    if ((effects_[i] != 0) == shown)
+                        effects_[i] = scn_.flags[i] = previous;
+                });
+            sim.set_view_option(option, shown);
+        }
+        if (view.frames)
+        {
+            file_view_changes_.push_back([this, frame = opt_.frame, chosen = frames_chosen_, now = static_cast<int>(*view.frames)] {
+                if (opt_.frame != now)
+                    return;
+                opt_.frame = frame;
+                frames_chosen_ = chosen;
+            });
+            sim.set_view_frames(*view.frames);
+        }
+        // And these are not
+        if (view.labels)
+            sim.set_view_labels(*view.labels);
+        for (const auto& [type, groups] : view.groups)
+            for (int i = 0; i < mjNGROUP; i++)
+                sim.set_view_group(type, i, groups[static_cast<std::size_t>(i)]);
+        if (view.orthographic)
+            sim.set_orthographic_view(*view.orthographic);
+        if (!view.followed_body.empty())
+            load("the body that the view follows", [&] { sim.set_camera_tracking(view.followed_body); });
+        if (view.camera)
+            load("the point of view", [&] {
+                const auto& [target, distance, azimuth, elevation] = *view.camera;
+                sim.set_camera_view({DQ(0, target[0], target[1], target[2]), distance, azimuth, elevation});
+            });
+        if (!view.model_camera.empty())
+            load("the camera of the view", [&] { sim.set_view_camera(view.model_camera); });
+    }
+
+    /**
+     * @brief _copy_fonts changes the files of the fonts for their paths from the folder of the scene. Those that are not in it are copied to
+     *        its assets, as the meshes.
+     * @return What must be written.
+     */
+    SceneBuilder::Impl::Files _copy_fonts(SavedDrawings& drawings, const std::filesystem::path& folder)
+    {
+        namespace fs = std::filesystem;
+        SceneBuilder::Impl::Files files;
+        const auto find_path = [&](const ScreenFont& font) -> std::string {
+            std::error_code error;
+            const fs::path file = fs::absolute(font.file());
+            const fs::path relative = fs::weakly_canonical(file, error).lexically_relative(fs::weakly_canonical(folder, error));
+            if (fs::is_regular_file(file, error) && !relative.empty() && *relative.begin() != "..")
+                return relative.generic_string();
+            for (int i = 1;; i++)  // another file can have that name
+            {
+                const std::string path = "assets/" + file.stem().string() + (i > 1 ? "_" + std::to_string(i) : "") + file.extension().string();
+                if (const auto it = files.find(path); it != files.end())
+                {
+                    if (it->second == font.bytes())
+                        return path;
+                    continue;
+                }
+                if (fs::exists(folder / path, error))
+                {
+                    std::ifstream stream(folder / path, std::ios::binary);
+                    if (!std::equal(font.bytes().begin(), font.bytes().end(), std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>(),
+                                    [](const unsigned char& a, const char& b) { return a == static_cast<unsigned char>(b); }))
+                        continue;
+                }
+                files[path] = font.bytes();
+                return path;
+            }
+        };
+        for (auto* captions : {&drawings.callouts, &drawings.screen_texts})
+            for (auto& [name, caption] : *captions)
+                if (caption.caption.font->type() == FONT::CUSTOM)
+                    caption.font = find_path(*caption.caption.font);
+        return files;
+    }
+
     /**
      * @brief _layer_texts returns what save_model() writes: the layers of the bodies, the cameras, the lights and the sensors, and those of them that are hidden. Main thread only.
      */
-    SceneTexts _layer_texts() const
+    SceneTexts _layer_texts()
     {
         if (!m_)
             return {};
@@ -4613,6 +4929,11 @@ public:
                 if (valid[static_cast<std::size_t>(i)])
                     layers.insert(body_layers_.of_carried(m_, type, i));
         }
+        for (const CAPTION type : {CAPTION::CALLOUT, CAPTION::SCREEN_TEXT})
+            for (const auto& [name, caption] : particles_.captions(type))
+                layers.insert(caption.layer);
+        for (const auto& [name, measurement] : particles_.measurements())
+            layers.insert(measurement.layer);
         for (const std::string& layer : layers)
             if (!layers_.is_visible(layer))
                 saved.hidden.push_back(layer);
@@ -5495,14 +5816,18 @@ public:
     /**
      * @brief _write_model writes a specification and its files (see Simulator::save_model()). Main thread only.
      */
-    void _write_model(const mjSpec* spec, const std::filesystem::path& file, const SceneTexts& texts, const std::string& function_name)
+    void _write_model(const mjSpec* spec, const std::filesystem::path& file, SceneTexts texts, const std::string& function_name,
+                      const SceneBuilder::Impl::Files& other_files = {})
     {
         namespace fs = std::filesystem;
         const fs::path folder = file.parent_path();
         // Saving changes for a moment the attached models, which the copy that is being recorded also has
         if (const auto recorder = _state_recorder())
             recorder->wait_for_model();
-        const SceneBuilder::Impl::SavedScene scene = SceneBuilder::Impl::save(spec, memory_files_, model_folder_, folder, texts);
+        add_version(texts, get_version());
+        SceneBuilder::Impl::SavedScene scene = SceneBuilder::Impl::save(spec, memory_files_, model_folder_, folder, texts);
+        scene.xml = with_comment(scene.xml, get_version());
+        scene.files.insert(other_files.begin(), other_files.end());
 
         auto write = [&](const fs::path& path, const void* content, const std::size_t& size) {
             std::ofstream stream(path, std::ios::binary);
@@ -5543,7 +5868,11 @@ public:
         _keep_changes();
         SceneTexts texts = _layer_texts();
         texts.merge(write_plugin_settings(plugins_.all_settings()));
-        _write_model(spec_, file, texts, function_name);
+        SavedDrawings drawings = _saved_drawings();
+        drawings.view = _saved_view();
+        const SceneBuilder::Impl::Files fonts = _copy_fonts(drawings, file.parent_path());
+        texts.merge(write_drawings(drawings));
+        _write_model(spec_, file, std::move(texts), function_name, fonts);
     }
 
     /**
@@ -9799,6 +10128,12 @@ public:
         return f(static_cast<const mjData*>(d_));
     }
 
+    /// Throws an exception if it cannot be measured
+    void _check_measurement(const Particles::Measurement& measurement)
+    {
+        read_state([&](const mjData* d) { return _get_measurement(d, measurement, "").distance; });
+    }
+
     /**
      * @brief modify_state runs f, which writes d_ directly (teleports, resets), under the physics
      *        lock. While the physics thread runs, the snapshot is updated too, so that the getters
@@ -11438,7 +11773,7 @@ std::string Simulator::get_view_camera() const
  *
  * What is at the target of the view (see CameraView) keeps its size in the window, and the distance of the view zooms as before.
  * It is kept by edit_scene(). load_model() starts with that of the model, which is the perspective unless its XML has
- * `<visual><global orthographic="true"/></visual>`, and save_model() does not save this choice.
+ * `<visual><global orthographic="true"/></visual>`, and save_model() saves this choice.
  *
  * It does not change the images of the cameras of the model, nor the view of the window from one of them (see
  * set_view_camera()): they have their own projection.
@@ -13581,7 +13916,7 @@ std::vector<std::string> Simulator::get_text_names() const
  * @param rgba Color and opacity, between 0 and 1.
  *
  * It follows the bodies, also while the simulation runs, and is seen through what is in front. It is removed with any of them. The measurements
- * are at first in the layer "measurements", to show or hide them all at once (see set_layer_visible()). save_model() does not save them.
+ * are at first in the layer "measurements", to show or hide them all at once (see set_layer_visible()). save_model() saves them.
  *
  * Example usage:
  * @code
@@ -17263,6 +17598,10 @@ bool Simulator::redo()
  * The scene is saved as it starts, not as it is now: the positions of the joints and of the free objects, and the poses
  * and welds set by the program (e.g., with set_site_pose()), are not saved. In the GUI, free objects that are placed with
  * the gizmo before the simulation starts (at the time 0) do keep their pose.
+ *
+ * It also has what the window shows and MuJoCo does not have, which load_model() reads: the layers, the callouts, the texts on the screen, the
+ * measurements and the view (its mode, its options and its camera), as custom texts that any other program ignores. What the program does after
+ * load_model() goes first: it can change the view, and a callout, a text or a measurement with the same name replaces that of the file.
  *
  * MuJoCo writes the file: the comments, the includes and the format of the original one are lost, so save it with another
  * name if they matter.

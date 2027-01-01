@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_ext"))
+from cpp_lexer import StageCppLexer
 from repository_links import GITHUB, ROOT, adapt_links, make_tabs
 
 project = "mujoco_stage"
@@ -50,4 +51,7 @@ def _source_read(app, docname, source):
 
 
 def setup(app):
+    app.add_config_value("cpp_lexer", (ROOT / "docs/_ext/cpp_lexer.py").read_text(), "env")  # with other colors, all the pages are written again
     app.connect("source-read", _source_read)
+    for language in ("cpp", "c++"):
+        app.add_lexer(language, StageCppLexer)

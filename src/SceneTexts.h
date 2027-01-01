@@ -27,15 +27,19 @@ namespace mujoco_stage
  *       <text name="mujoco_stage_plugin:driver" data="address=192.168.1.10; gain=50"/>
  *     </custom>
  *
- * See BodyLayers.h and PluginSettings.h.
+ * See BodyLayers.h, PluginSettings.h and SceneDrawings.h. If there is any, the file also has the version of this library that wrote it, in
+ * mujoco_stage_version, and a comment for who reads it.
  */
 using SceneTexts = std::map<std::string, std::string>;  // the data of each one, by its name
 
 /// Removes them from a specification, and returns them
 SceneTexts take_scene_texts(mjSpec* spec);
 void add_scene_texts(mjSpec* spec, const SceneTexts& texts);
+/// Adds the version to the texts, unless there is none, and the comment before them in the file
+void add_version(SceneTexts& texts, const std::string& version);
+std::string with_comment(const std::string& xml, const std::string& version);
 
-// The data of a text is a list. Its items have %3B instead of ";", %25 instead of "%", and the codes of the spaces that would be lost
+// The data of a text is a list. Its items have %3B instead of ";", %25 instead of "%", and the codes of the spaces that would be lost and of < > & " '
 std::string join_items(const std::vector<std::string>& items);
 std::vector<std::string> split_items(const std::string& data);
 

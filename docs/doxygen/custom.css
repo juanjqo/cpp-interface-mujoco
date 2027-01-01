@@ -22,3 +22,24 @@ html.dark-mode {
     html { --top-height: 162px; }
     #doc-content { padding-top: 16px; }
 }
+
+/* The code: that of the guides too, dark in both themes. Only in the examples: the names of the functions use these colors too */
+div.fragment, pre.fragment {
+    --fragment-background: #141f2e;
+    --fragment-foreground: #dce6f2;
+    --fragment-keyword: #ff8fb8;
+    --fragment-keywordtype: #6fdbe8;
+    --fragment-keywordflow: #ff8fb8;
+    --fragment-token: #b4df8e;
+    --fragment-comment: #8a9bb2;
+    --fragment-link: #82bbff;
+    --fragment-preprocessor: #ff8fb8;
+    --fragment-linenumber-color: #8a9bb2;
+    --fragment-linenumber-background: #22324a;
+    --fragment-linenumber-border: #26364c;
+    scrollbar-color: #26364c transparent;
+}
+
+html.dark-mode :is(div.fragment, pre.fragment) { --fragment-background: #18263a; }
+
+div.fragment span.comment { font-style: italic; }

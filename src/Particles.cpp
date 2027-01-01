@@ -1319,11 +1319,24 @@ void Particles::replace_flames(const std::set<std::string>& removed, const std::
         flames_[name] = flame;
 }
 
+namespace
+{
+template <typename T>
+bool add_or_replace(std::map<std::string, T>& elements, const std::string& name, const T& element)
+{
+    const auto [it, is_new] = elements.try_emplace(name, element);
+    if (is_new || !it->second.from_file || element.from_file)
+        return is_new;
+    it->second = element;
+    return true;
+}
+}  // namespace
+
 bool Particles::add_measurement(const std::string& name, const Measurement& measurement)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     version_++;
-    return measurements_.try_emplace(name, measurement).second;
+    return add_or_replace(measurements_, name, measurement);
 }
 
 bool Particles::change_measurement(const std::string& name, const std::function<void(Measurement&)>& change)
@@ -1364,7 +1377,7 @@ bool Particles::add_caption(const CAPTION& type, const std::string& name, const 
 {
     std::lock_guard<std::mutex> lock(mutex_);
     version_++;
-    return _captions(type).try_emplace(name, caption).second;
+    return add_or_replace(_captions(type), name, caption);
 }
 
 bool Particles::change_caption(const CAPTION& type, const std::string& name, const std::function<void(Caption&)>& change)

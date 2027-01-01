@@ -108,7 +108,7 @@ The hand is disabled while the camera follows a body. With a camera of the model
 
 **5**, or the button with a grid, changes between the view in perspective and the **orthographic** one, in which what is far
 looks as large as what is near, e.g., to align objects or to compare their sizes. It is also in the Camera menu, and
-`sim.set_orthographic_view(true)` in the code. It is not saved with the scene.
+`sim.set_orthographic_view(true)` in the code.
 
 The button with a **camera** looks from a camera of the scene, and another click goes back to the free view. If there are several, it opens
 a list to choose one. In the code, it is `sim.set_view_camera("name")`. The cameras are drawn as pyramids in the editor, and in other programs with
@@ -386,7 +386,7 @@ them. The new one is selected: the line of the selected one has a yellow outline
 
 **Visualization > Measurements** has the same list, to compare the values.
 
-The lines are only drawn: they are removed with their objects, **Undo** does not bring them back, and they are not saved with the scene. A program does the
+The lines are only drawn: they are removed with their objects, and **Undo** does not bring them back. They are [saved with the scene](visualization.md#what-is-saved-with-the-scene). A program does the
 same with [`add_measurement()`](visualization.md#measurements).
 
 ## Callouts and texts
@@ -406,7 +406,7 @@ A click on a text selects it, and **Del** removes it. Its **Properties** are its
 its [font](visualization.md#fonts) (one of the library, or **From a file...**), its size, its color and its position. The **Scene** panel lists all of them in
 the group **Callouts and texts**, those of the program too. A right click on the group hides, shows or deletes all of them.
 
-They are only drawn: **Undo** does not bring them back, and they are not saved with the scene. A program does the same with
+They are only drawn, and **Undo** does not bring them back. They are [saved with the scene](visualization.md#what-is-saved-with-the-scene). A program does the same with
 [`add_callout()` and `add_screen_text()`](visualization.md#callouts).
 
 ## What the program draws
@@ -610,8 +610,9 @@ Both are saved with the model (see [Lights](visualization.md#lights)).
 The **Physics** panel has the [integrator](simulation.md#integrator) and the [timestep](simulation.md#timestep), which are also saved
 with the model. Drag the timestep, or double-click to type it. Both changes can be undone.
 
-The [layers](#layers) of the objects, robots, cameras, lights and sensors are saved too. Any program that uses MuJoCo can open the file: it ignores them, and shows
-everything.
+The [layers](#layers), the [callouts and texts](#callouts-and-texts), the [measurements](#measuring-distances) and the view (its mode, what it shows and its camera) are
+saved too, and a simulation that loads the file shows them: see [what is saved](visualization.md#what-is-saved-with-the-scene). Any program that uses MuJoCo can open the
+file: it ignores them. If only the view changed, the window does not ask to save it.
 
 The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a
 light, a floor and a background for those models, so that they can be seen well. They are only a preview: they are not saved,

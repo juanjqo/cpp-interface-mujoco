@@ -129,6 +129,11 @@ std::shared_ptr<const ScreenFont> ScreenFont::from_id(const std::string& id)
     return load(id);
 }
 
+const std::vector<unsigned char>& ScreenFont::bytes() const
+{
+    return data_->bytes;
+}
+
 std::string ScreenFont::id() const
 {
     for (const LibraryFont& font : LIBRARY_FONTS)

@@ -128,6 +128,8 @@ set(TESTS
     layers_panel_in_window
     body_layers
     body_layers_in_file
+    drawings_in_file
+    view_in_file
     camera_layers
     light_layers
     shape_of_lights

@@ -47,6 +47,8 @@ public:
     const Simulator::FONT& type() const { return type_; }
     const std::string& file() const { return file_; }  // empty: it is of the library
 
+    const std::vector<unsigned char>& bytes() const;  // of its file
+
     /// The width and the height of a text (UTF-8) with its lines, in pixels, without the margin. The size is that of the font
     void measure(const std::string& text, const float& size, float& width, float& height) const;
     /// Its lines are centered. A letter that the font does not have is that of Roboto, or a "?"

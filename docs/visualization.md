@@ -693,19 +693,41 @@ In the window, **View > Layers** opens a [panel](gui.md#layers) to do it with th
 - What is in the world itself, e.g., the floor, is not in a layer: it is always shown.
 - The layers do not change the simulation: **a hidden body still collides**, and the cameras of the scene see it. The other elements
   of a hidden layer, which are only drawn, are not in the images of the cameras.
-- `save_model()` writes the layers of the bodies, the cameras, the lights and the sensors, and whether they are hidden, and `load_model()` reads them. The other elements are not
-  part of the model, so neither are their layers.
+- `save_model()` writes the layers of the bodies, the cameras, the lights and the sensors, and whether they are hidden, and `load_model()` reads them. The [callouts](#callouts),
+  the texts on the screen and the [measurements](#measurements) are [saved](#what-is-saved-with-the-scene) with theirs. The other elements are only of the program.
 - The [recordings](simulation.md#record-and-replay-a-simulation) have the layers of everything, and what was hidden too. So a layer that
   was hidden during the simulation can be shown in the replay.
 
-In the file, the layers are custom texts, which MuJoCo ignores, so its `simulate` and any other program open the same model:
+## What is saved with the scene
+
+What is done in the [editor](gui.md#editor) can be used later in a simulation: `save_model()`, or **File > Save**, writes it in the XML file, and
+`load_model()` reads it.
+
+| Saved | Not saved |
+|---|---|
+| The [layers](#layers), and which ones are hidden | Arrows, texts in the world, zones, ghosts and point clouds |
+| [Callouts](#callouts), [texts on the screen](#texts-on-the-screen) and [measurements](#measurements) | Smoke, flames, lasers, pens and trajectories |
+| The view: its mode, what it shows, and its camera | The panels of the window, and its layout |
+
+In the file, they are custom texts, which MuJoCo ignores. So its `simulate` and any other program open the same file, without them:
 
 ```xml
 <custom>
-  <text name="mujoco_stage_layer:obstacles" data="body:box; body:shelf"/>
-  <text name="mujoco_stage_hidden_layers" data="obstacles"/>
+  <!-- Written by mujoco_stage 2.51.0 (...) -->
+  <text name="mujoco_stage_layer:obstacles"
+        data="body:box; body:shelf"/>
+  <text name="mujoco_stage_callout:tool"
+        data="site=tool; text=The tool; position=0.2 0.3; size=32"/>
+  <text name="mujoco_stage_view" data="mode=wireframe; haze=false"/>
+  <text name="mujoco_stage_version" data="2.51.0"/>
 </custom>
 ```
+
+- Only what is not as usual is written. A scene without any of this has no custom texts.
+- **What the program does after `load_model()` goes first.** It can change the view, and its `add_callout()` replaces the one of the file with the same name.
+- When another model is loaded, what the file had is removed, and the view is as before.
+- The file of a font is copied next to the scene, in `assets`, as the meshes.
+- A callout of a reference frame is not saved, since the frame is of the program.
 
 ## Center of mass
 
@@ -795,7 +817,7 @@ the [ruler](gui.md#measuring-distances) adds them with two clicks.
 - `ORIGINS` joins the origins of their frames, e.g., the centers of two boxes.
 - `"world"` is the floor, and whatever else is fixed in the world without a body.
 - They are at first in the [layer](#layers) `measurements`, which exists while there are some.
-- They are drawn where the [texts](#texts) are, also in the recordings, and are removed with any of their bodies. `save_model()` does not save them.
+- They are drawn where the [texts](#texts) are, also in the recordings, and are removed with any of their bodies. They are [saved with the scene](#what-is-saved-with-the-scene).
 
 ## Support polygon
 

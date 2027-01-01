@@ -12966,7 +12966,7 @@ const HelpTopic& help_topic(const Simulator::HELP& topic)
           {{AddIcon::CALLOUT, "Callout", "A text with a line to the selected body or site, which has a frame around it. They follow it while it moves."},
            {AddIcon::TEXT, "Text on the screen", "A text that stays in its place, e.g., a title."}},
           "Only Callout, when no body or site is selected, or if it has no name.",
-          "They are not saved with the scene. A program adds them with add_callout() and add_screen_text()."}}};
+          "They are saved with the scene. A program adds them with add_callout() and add_screen_text()."}}};
     return topics.at(topic);
 }
 }  // namespace

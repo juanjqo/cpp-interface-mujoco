@@ -2848,7 +2848,7 @@ static void plugin_settings_in_the_scene()
     // Any program can open it
     char error[1000] = "";
     mjModel* m = mj_loadXML(file.c_str(), nullptr, error, sizeof(error));
-    CHECK(m && m->ntext == 1);
+    CHECK(m && m->ntext == 2);  // with the version
     mj_deleteModel(m);
 
     Simulator mi(HEADLESS);
@@ -10642,9 +10642,7 @@ static void measurements()
     mi.remove_layer("others");
     CHECK(mi.get_layer(LAYER_TYPE::MEASUREMENT, "ghost") == "default");
 
-    // They follow the bodies that are renamed, any of the two, and are removed with them. The file does not have them
-    const std::string xml = (folder.path / "with.xml").string(), xml_without = (folder.path / "without.xml").string();
-    mi.save_model(xml);
+    // They follow the bodies that are renamed, any of the two, and are removed with them
     mi.edit_scene([](SceneBuilder& s) { s.rename("a", "b"); });
     CHECK(mi.get_measurement_names().size() == 3 && mi.get_measurement("m").other_body == "b" && mi.get_measurement("floor").body == "b");
     mi.edit_scene([](SceneBuilder& s) { s.rename("b", "a"); });
@@ -10653,8 +10651,6 @@ static void measurements()
     mi.edit_scene([](SceneBuilder& s) { s.remove("a"); });
     CHECK(mi.get_measurement_names().empty() && mi.get_layer_names() == Names{"default"});
     mi.load_model(measured_scene().build());
-    mi.save_model(xml_without);
-    CHECK(read_binary(xml) == read_binary(xml_without));
 
     // The layer of the program stays without them
     mi.add_layer("measurements");
@@ -11328,6 +11324,178 @@ static void body_layers()
 }
 
 // The layers in the file, which any program that uses MuJoCo can load
+// The callouts, the texts on the screen and the measurements are saved with the scene
+static void drawings_in_file()
+{
+    using FONT = Simulator::FONT;
+    const TestDirectory folder("mujoco_stage_test_drawings");
+    const TestDirectory elsewhere("mujoco_stage_test_drawings_moved");
+    auto path = [&folder](const std::string& name) { return (folder.path / (name + ".xml")).string(); };
+    const std::string odd = " a;b=%3B \n\"<&>'\" \u00f1: ";
+    Simulator mi(HEADLESS);
+    mi.load_model(scene_with_bodies().build());
+    mi.save_model(path("without"));
+    CHECK(read_binary(path("without")).find("mujoco_stage") == std::string::npos);  // neither a comment
+
+    mi.add_callout("box", "box", TRAIL::BODY, odd, {0.25, 0.75}, 40, {1, 0.5, 0.25, 0.75});
+    mi.set_callout_font("box", FONT::MONO);
+    mi.set_callout_with_children("box", true);
+    mi.set_callout_visible("box", false);
+    mi.set_layer(LAYER::CALLOUT, "box", "notes");
+    mi.set_layer_visible("notes", false);
+    mi.add_reference_frame("frame");
+    mi.add_callout("frame", "frame", TRAIL::REFERENCE_FRAME, "of the program", {0.5, 0.5});
+    mi.add_screen_text("title", "", {0.5, 0.1}, 60);
+    const std::filesystem::path font = TEST_FONT;
+    mi.set_screen_text_font("title", font.string());
+    mi.add_measurement("gap", "box", "shelf", Simulator::MEASUREMENT::ORIGINS, {0.5, 1, 0, 1});
+    mi.set_measurement_visible("gap", false);
+    mi.set_layer_visible("measurements", false);
+    mi.save_model(path("with"));
+    const std::string xml = read_binary(path("with"));
+    CHECK(xml.find("<!-- Written by mujoco_stage " + Simulator::get_version()) != std::string::npos);
+    CHECK(xml.find("<text name=\"mujoco_stage_version\" data=\"" + Simulator::get_version() + "\"/>") != std::string::npos);
+    CHECK(xml.find("CDATA") == std::string::npos);  // the previous versions of MuJoCo do not read it
+    CHECK(xml.find("of the program") == std::string::npos);
+    CHECK(read_binary(folder.path / "assets/Cousine-Regular.ttf") == read_binary(font));
+
+    auto check = [&](Simulator& sim, const std::filesystem::path& place) {
+        CHECK(sim.get_callout_names() == std::vector<std::string>{"box"});
+        CHECK(sim.get_callout_text("box") == odd && (sim.get_callout_position("box") - Eigen::Vector2d(0.25, 0.75)).norm() < 1e-6);
+        CHECK(sim.get_callout_font_size("box") == 40 && (sim.get_callout_color("box") - Vector4d(1, 0.5, 0.25, 0.75)).norm() < 1e-6);
+        CHECK(sim.get_callout_font_type("box") == FONT::MONO && sim.is_callout_with_children("box") && !sim.is_callout_visible("box"));
+        CHECK(sim.get_layer(LAYER::CALLOUT, "box") == "notes" && !sim.is_layer_visible("notes"));
+        CHECK(sim.get_screen_text_names() == std::vector<std::string>{"title"} && sim.get_screen_text("title").empty());
+        CHECK(std::filesystem::equivalent(sim.get_screen_text_font("title"), place / "assets/Cousine-Regular.ttf"));
+        CHECK(sim.get_measurement_names() == std::vector<std::string>{"gap"} && !sim.is_measurement_visible("gap"));
+        CHECK(sim.get_measurement_type("gap") == Simulator::MEASUREMENT::ORIGINS && !sim.is_layer_visible("measurements"));
+        CHECK(sim.get_messages().empty());
+    };
+    {
+        Simulator other(HEADLESS);
+        other.load_model(path("with"));
+        check(other, folder.path);
+        // The same file again, and after the folder was moved
+        other.save_model(path("again"));
+        CHECK(read_binary(path("again")) == xml);
+        std::filesystem::copy(folder.path, elsewhere.path, std::filesystem::copy_options::recursive);
+        other.load_model((elsewhere.path / "with.xml").string());
+        check(other, elsewhere.path);
+        // The program replaces those of the file, but not its own ones
+        other.add_callout("box", "shelf", TRAIL::BODY, "mine", {0.5, 0.5});
+        other.add_screen_text("title", "mine", {0.5, 0.5});
+        other.add_measurement("gap", "shelf", "box");
+        CHECK(other.get_callout_text("box") == "mine" && other.get_screen_text("title") == "mine" && other.is_measurement_visible("gap"));
+        CHECK_THROWS(std::invalid_argument, other.add_callout("box", "shelf", TRAIL::BODY, "mine", {0.5, 0.5}));
+        CHECK_THROWS(std::invalid_argument, other.add_screen_text("title", "mine", {0.5, 0.5}));
+        CHECK_THROWS(std::invalid_argument, other.add_measurement("gap", "shelf", "box"));
+        // A text of the program stays with another model, and is used instead of that of the file
+        other.load_model(path("with"));
+        CHECK(other.get_screen_text("title") == "mine" && other.get_callout_text("box") == odd);
+    }
+    {
+        // Those of the file are removed with it, and so are their layers
+        Simulator other(HEADLESS);
+        other.load_model(path("with"));
+        other.load_model(path("without"));
+        CHECK(other.get_callout_names().empty() && other.get_screen_text_names().empty() && other.get_measurement_names().empty());
+        const std::vector<std::string> layers = other.get_layer_names();
+        CHECK(std::find(layers.begin(), layers.end(), "notes") == layers.end());
+        CHECK(std::find(layers.begin(), layers.end(), "measurements") == layers.end());
+    }
+    // What is wrong in a file written by hand is ignored, with a warning, but not the rest
+    auto with_texts = [](const std::string& texts) {
+        return Model{"scene.xml", "<mujoco><custom>" + texts + "</custom><worldbody><body name='a'><geom size='0.1'/></body></worldbody></mujoco>", {}};
+    };
+    for (const std::string data : {"body=b; text=x", "text=x", "body=a; position=2 0", "body=a; position=0.5", "body=a; size=0", "body=a; size=big",
+                                   "body=a; color=1 1 1", "body=a; color=1 1 1 2", "body=a; visible=yes"})
+    {
+        mi.clear_messages();
+        mi.load_model(with_texts("<text name='mujoco_stage_callout:wrong' data='" + data + "'/>"
+                                 "<text name='mujoco_stage_callout:right' data='body=a; text=x; of_the_future=1'/>"));
+        CHECK(mi.get_callout_names() == (std::vector<std::string>{"frame", "right"}));
+        CHECK(mi.get_messages().size() == 1);
+    }
+    mi.clear_messages();
+    mi.load_model(with_texts("<text name='mujoco_stage_screen_text:t' data='text=x; font=none.ttf'/>"
+                             "<text name='mujoco_stage_measurement:m' data='from=a; to=a'/>"));
+    CHECK(mi.get_screen_text("t") == "x" && mi.get_screen_text_font_type("t") == FONT::SANS && mi.get_measurement_names().empty());
+    CHECK(mi.get_messages().size() == 1);
+}
+
+// And the view, if it is not as usual
+static void view_in_file()
+{
+    using OPTION = Simulator::VIEW_OPTION;
+    using MODE = Simulator::VIEW_MODE;
+    const TestDirectory folder("mujoco_stage_test_view");
+    auto path = [&folder](const std::string& name) { return (folder.path / (name + ".xml")).string(); };
+    Simulator mi(HEADLESS);
+    SceneBuilder scene = scene_with_bodies();
+    mi.load_model(scene.build());
+    mi.save_model(path("usual"));
+    CHECK(read_binary(path("usual")).find("mujoco_stage") == std::string::npos);
+
+    // Each option, on its own, and nothing else changes
+    for (int i = 0; i <= static_cast<int>(OPTION::MOVE_GUIDE); i++)
+    {
+        const OPTION option = static_cast<OPTION>(i);
+        Simulator first(HEADLESS), second(HEADLESS);
+        first.load_model(path("usual"));
+        const bool usual = first.get_view_option(option);
+        first.set_view_option(option, !usual);
+        first.save_model(path("option"));
+        second.load_model(path("option"));
+        for (int k = 0; k <= static_cast<int>(OPTION::MOVE_GUIDE); k++)
+            CHECK(second.get_view_option(static_cast<OPTION>(k)) == first.get_view_option(static_cast<OPTION>(k)));
+        // Another model is seen as before
+        second.load_model(path("usual"));
+        CHECK(second.get_view_option(option) == usual);
+    }
+
+    mi.set_view_mode(MODE::DYNAMIC);
+    mi.set_view_option(OPTION::CENTERS_OF_MASS, false);  // which that mode shows
+    mi.set_view_frames(Simulator::VIEW_FRAMES::BODIES);
+    mi.set_view_labels(Simulator::VIEW_LABELS::JOINTS);
+    mi.set_view_group(Simulator::VIEW_GROUP::GEOMETRIES, 0, false);
+    mi.set_view_group(Simulator::VIEW_GROUP::SITES, 4, true);
+    mi.set_orthographic_view(true);
+    mi.set_camera_tracking("box");
+    mi.set_camera_view({DQ(0), 3.5, 120, -35});
+    mi.save_model(path("view"));
+    Simulator other(HEADLESS);
+    other.load_model(path("view"));
+    CHECK(other.get_view_mode() == MODE::DYNAMIC && !other.get_view_option(OPTION::CENTERS_OF_MASS) && other.get_view_option(OPTION::SUPPORT_POLYGONS));
+    CHECK(other.get_view_frames() == Simulator::VIEW_FRAMES::BODIES && other.get_view_labels() == Simulator::VIEW_LABELS::JOINTS);
+    CHECK(!other.get_view_group(Simulator::VIEW_GROUP::GEOMETRIES, 0) && other.get_view_group(Simulator::VIEW_GROUP::GEOMETRIES, 1));
+    CHECK(other.get_view_group(Simulator::VIEW_GROUP::SITES, 4) && other.is_orthographic_view());
+    const Simulator::CameraView view = other.get_camera_view();
+    CHECK(view.distance == 3.5 && view.azimuth == 120 && view.elevation == -35);
+    CHECK(other.get_messages().empty());
+    other.save_model(path("again"));
+    CHECK(read_binary(path("again")) == read_binary(path("view")));
+    // What the program chooses after it stays
+    other.load_model(path("view"));
+    other.set_view_mode(MODE::WIREFRAME);
+    other.load_model(path("usual"));
+    CHECK(other.get_view_mode() == MODE::WIREFRAME && other.get_view_frames() == Simulator::VIEW_FRAMES::SITES && !other.is_orthographic_view());
+
+    // From a camera, and what is wrong
+    const auto with_view = [](const std::string& data) {
+        return Model{"scene.xml", "<mujoco><custom><text name='mujoco_stage_view' data='" + data + "'/></custom><worldbody><camera name='c'/>"
+                                  "<body name='a'><geom size='0.1'/></body></worldbody></mujoco>", {}};
+    };
+    other.load_model(with_view("camera=c; of_the_future=1"));
+    CHECK(other.get_view_camera() == "c" && other.get_messages().empty());
+    for (const std::string data : {"mode=none", "haze=1", "geometry_groups=6", "camera=d", "follow=b", "frames=x", "labels=x",
+                                   "target=0 0 0; distance=-1; azimuth=0; elevation=0"})
+    {
+        other.clear_messages();
+        other.load_model(with_view(data));
+        CHECK(other.get_messages().size() == 1);
+    }
+}
+
 static void body_layers_in_file()
 {
     const TestDirectory folder("mujoco_stage_test_body_layers");
@@ -11409,7 +11577,7 @@ static void body_layers_in_file()
             mj_step(models[i], data[i]);
     }
     const mjModel *a = models[0], *b = models[1];
-    CHECK(a->ntext == 0 && b->ntext == 5);
+    CHECK(a->ntext == 0 && b->ntext == 6);  // with the version
     CHECK(a->nbody == b->nbody && a->ngeom == b->ngeom && a->nq == b->nq && a->nu == b->nu && a->nmat == b->nmat);
     CHECK(std::equal(a->geom_rgba, a->geom_rgba + 4*a->ngeom, b->geom_rgba));
     CHECK(std::equal(data[0]->qpos, data[0]->qpos + a->nq, data[1]->qpos));
@@ -13584,7 +13752,9 @@ static void world_axes_in_window()
     const std::string axes = image();
     CHECK(axes != clean);
     CHECK(image() == axes);
-    CHECK(saved() == model);
+    // They are not objects of the scene: only the view has them
+    CHECK(model.find("mujoco_stage") == std::string::npos);
+    CHECK(saved().find("<text name=\"mujoco_stage_view\" data=\"world_axes=true\"/>") != std::string::npos);
     mi.set_view_option(Simulator::VIEW_OPTION::WORLD_AXES, false);
     CHECK(image() == clean);
 }
@@ -18260,6 +18430,8 @@ int main(int argc, char** argv)
         {"layers_in_window", layers_in_window},
         {"body_layers", body_layers},
         {"body_layers_in_file", body_layers_in_file},
+        {"drawings_in_file", drawings_in_file},
+        {"view_in_file", view_in_file},
         {"camera_layers", camera_layers},
         {"light_layers", light_layers},
         {"shape_of_lights", shape_of_lights},

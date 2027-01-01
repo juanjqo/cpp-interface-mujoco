@@ -53,3 +53,56 @@ img.capybara {
 
 .bd-article .admonition > .admonition-title { margin-right: -7.5rem; }
 .bd-article .admonition.warning:has(img) > .admonition-title { margin-right: -0.6rem; }
+
+/* The code: dark in both themes, with the blues of the 3D view. docs/doxygen/custom.css has the same colors */
+html[data-theme] {
+  --code-background: #141f2e;
+  --code-border: #26364c;
+  --code-line: #22324a;
+  --code-text: #dce6f2;
+  --code-quiet: #9fb1c7;
+  --code-comment: #8a9bb2;
+  --code-keyword: #ff8fb8;
+  --code-type: #6fdbe8;
+  --code-function: #82bbff;
+  --code-constant: #cdabff;
+  --code-number: #ffbd7a;
+  --code-string: #b4df8e;
+}
+
+html[data-theme="dark"] { --code-background: #18263a; --code-border: #30435d; }
+
+html[data-theme] .bd-article div.highlight { background: none; }
+
+html[data-theme] .bd-article div.highlight pre {
+  padding: 1rem;
+  border: 1px solid var(--code-border);
+  border-radius: 0.6rem;
+  background: var(--code-background);
+  color: var(--code-text);
+  line-height: 1.55;
+  tab-size: 4;
+  scrollbar-color: var(--code-border) transparent;
+}
+
+html[data-theme] .bd-article div.highlight pre ::selection { background: #35548a; color: #fff; }
+
+html[data-theme] .bd-article .highlight :is(span, a) { color: inherit; background: none; font-weight: inherit; }
+html[data-theme] .bd-article .highlight .hll { display: block; margin: 0 -1rem; padding: 0 1rem; background: var(--code-line); }
+html[data-theme] .bd-article .highlight :is(.p, .o, .nn) { color: var(--code-quiet); }
+html[data-theme] .bd-article .highlight :is(.c, .c1, .cm, .ch) { color: var(--code-comment); font-style: italic; }
+html[data-theme] .bd-article .highlight :is(.k, .kd, .kn, .kr, .cp, .ow) { color: var(--code-keyword); }
+html[data-theme] .bd-article .highlight :is(.kt, .nc, .nt) { color: var(--code-type); }
+html[data-theme] .bd-article .highlight :is(.nf, .fm, .nb, .na) { color: var(--code-function); }
+html[data-theme] .bd-article .highlight :is(.no, .nv, .kc) { color: var(--code-constant); }
+html[data-theme] .bd-article .highlight :is(.m, .mi, .mf, .mh, .se) { color: var(--code-number); }
+html[data-theme] .bd-article .highlight :is(.s, .s1, .s2, .sb, .cpf) { color: var(--code-string); }
+
+/* Its button to copy it */
+html[data-theme] .bd-article .highlight button.copybtn {
+  border-color: var(--code-border);
+  background: var(--code-line);
+  color: var(--code-quiet);
+}
+
+html[data-theme] .bd-article .highlight button.copybtn:hover { color: #fff; }

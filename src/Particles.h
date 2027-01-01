@@ -302,6 +302,7 @@ public:
         Simulator::MEASUREMENT type = Simulator::MEASUREMENT::SURFACES;
         std::array<float, 4> rgba{};
         bool enabled = true;  // it is seen
+        bool from_file = false;  // of the scene: the one that the program adds with the same name replaces it
     };
 
     // A text on the screen, or a callout: the text, a frame around its source and a line between them. It has no state either. The source of a text
@@ -315,6 +316,7 @@ public:
         std::shared_ptr<const ScreenFont> font = ScreenFont::get(Simulator::FONT::SANS);
         bool with_children = false;  // the frame of a callout: with what hangs from its body
         bool enabled = true;         // it is seen
+        bool from_file = false;      // as in Measurement
     };
     enum class CAPTION
     {
@@ -410,14 +412,14 @@ public:
     void replace_flames(const std::set<std::string>& removed, const std::map<std::string, Flame>& flames);
 
     // The measurements: from any thread
-    bool add_measurement(const std::string& name, const Measurement& measurement);                      // false if the name is used
+    bool add_measurement(const std::string& name, const Measurement& measurement);                      // false if the name is used, see from_file
     bool change_measurement(const std::string& name, const std::function<void(Measurement&)>& change);  // false if it does not exist
     bool remove_measurement(const std::string& name);
     std::map<std::string, Measurement> measurements();
     void replace_measurements(const std::set<std::string>& removed, const std::map<std::string, Measurement>& measurements);
 
     // The texts on the screen and the callouts: from any thread
-    bool add_caption(const CAPTION& type, const std::string& name, const Caption& caption);  // false if the name is used
+    bool add_caption(const CAPTION& type, const std::string& name, const Caption& caption);  // false if the name is used, see from_file
     bool change_caption(const CAPTION& type, const std::string& name, const std::function<void(Caption&)>& change);  // false if it does not exist
     bool set_caption_text(const CAPTION& type, const std::string& name, const std::string& text);
     bool remove_caption(const CAPTION& type, const std::string& name);
