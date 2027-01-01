@@ -312,6 +312,37 @@ void studio_background(std::vector<unsigned char>& pixels, const int width, cons
         }
 }
 
+// Blur only the floor. Neither the robot nor the background should bleed into its shadow.
+void soften_floor(std::vector<unsigned char>& rgb, const std::vector<unsigned char>& mask)
+{
+    constexpr int width = Thumbnail::WIDTH, height = Thumbnail::HEIGHT;
+    std::vector<unsigned char> temp = rgb;
+    // Two box filters give a triangular falloff. Each pass reads the result of the previous one.
+    for (const int stride : {1, width, 1, width})
+    {
+        for (int i = 0; i < width * height; i++)
+        {
+            if (!mask[i])
+                continue;
+            const int position = stride == 1 ? i % width : i / width;
+            const int length = stride == 1 ? width : height;
+            int sum[3] = {}, count = 0;
+            for (int k = std::max(-4, -position); k <= std::min(4, length - 1 - position); k++)
+            {
+                const int j = i + k * stride;
+                if (!mask[j])
+                    continue;
+                for (int c = 0; c < 3; c++)
+                    sum[c] += rgb[3 * j + c];
+                count++;
+            }
+            for (int c = 0; c < 3; c++)
+                temp[3 * i + c] = static_cast<unsigned char>((sum[c] + count / 2) / count);
+        }
+        rgb.swap(temp);
+    }
+}
+
 /**
  * @brief render renders an object alone. The OpenGL context must be current.
  */
@@ -368,10 +399,12 @@ void render(const std::string& object, const RobotDescription* robot, const bool
         for (int i = 0; i < drawn.ngeom; i++)
         {
             mjvGeom& geom = drawn.geoms[i];
+            geom.segid = 0;
             if (geom.type != mjGEOM_PLANE || geom.objtype != mjOBJ_GEOM || geom.objid < 0
                 || m->geom_bodyid[geom.objid] != 0 || geom.mat[8] < 0.999f)
                 continue;
             floor = true;
+            geom.segid = 254;  // white in the red channel of the segmentation image
             geom.matid = geom.texid = -1;
             geom.reflectance = geom.specular = 0;
             geom.rgba[0] = geom.rgba[1] = 0.22f;
@@ -399,6 +432,20 @@ void render(const std::string& object, const RobotDescription* robot, const bool
     mjr_setBuffer(mjFB_OFFSCREEN, &gpu);
     mjr_render(viewport, &drawn, &gpu);
     mjr_readPixels(pixels.data(), nullptr, viewport, &gpu);
+    std::vector<unsigned char> mask;
+    if (floor)
+    {
+        // A flat, unlit pass identifies the floor. Keep the antialiased edges of the objects sharp.
+        drawn.flags[mjRND_SEGMENT] = drawn.flags[mjRND_IDCOLOR] = 1;
+        std::vector<unsigned char> ids(pixels.size());
+        mjr_render(viewport, &drawn, &gpu);
+        mjr_readPixels(ids.data(), nullptr, viewport, &gpu);
+        mask.assign(Thumbnail::WIDTH * Thumbnail::HEIGHT, 1);
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                if (ids[4 * (y * width + x)] < 255)
+                    mask[(height - 1 - y) / SAMPLES * Thumbnail::WIDTH + x / SAMPLES] = 0;
+    }
     mjr_freeContext(&gpu);
     mjv_freeScene(&drawn);
     if (studio)
@@ -418,6 +465,8 @@ void render(const std::string& object, const RobotDescription* robot, const bool
                 result.rgb[3 * (static_cast<std::size_t>(Thumbnail::WIDTH) * row + column) + c] =
                     static_cast<unsigned char>(sum / (SAMPLES * SAMPLES));
             }
+    if (floor)
+        soften_floor(result.rgb, mask);
 }
 }  // namespace
 
