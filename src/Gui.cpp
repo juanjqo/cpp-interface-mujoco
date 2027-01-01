@@ -1081,6 +1081,42 @@ int actuated_joint(const mjModel* m, const int& b)
 }
 
 /**
+ * @brief joint_problem says why a joint cannot be added to a body, and what to do. It is empty if it can. The same for the next ones.
+ */
+std::string joint_problem(const mjModel* m, const int& body)
+{
+    if (body <= 0)
+        return "The world does not move: select a body first";
+    if (!mj_id2name(m, mjOBJ_BODY, body))
+        return "The body has no name in the model";
+    if (has_free_joint(m, body))
+        return "This body is free: it is not joined to anything.\nDrop it on the body that carries it, in the Scene panel, or make it fixed";
+    if (m->body_mocapid[body] >= 0)
+        return "This body is kinematic: make it fixed first";
+    return "";
+}
+
+std::string actuator_problem(const mjModel* m, const int& joint)
+{
+    return joint >= 0 && mj_id2name(m, mjOBJ_JOINT, joint) && has_single_dof(m, joint)
+           ? "" : "An actuator moves a hinge or a slide joint: add one first, or select it";
+}
+
+std::string geometry_problem(const mjModel* m, const int& body)
+{
+    if (body <= 0)
+        return "Select first the body that will have it.\nTo add a separate object to the world, see Object";
+    return mj_id2name(m, mjOBJ_BODY, body) ? "" : "The body has no name in the model";
+}
+
+std::string connection_problem(const mjModel* m, const int& body)
+{
+    if (body <= 0)
+        return "Select first one of the two bodies";
+    return mj_id2name(m, mjOBJ_BODY, body) ? "" : "The body has no name in the model";
+}
+
+/**
  * @brief joint_frame returns the frame in which the anchor and the axis of a joint are given: that of its body, before this joint and the
  *        next ones of the same body move it, as mj_kinematics() does.
  */
@@ -1767,6 +1803,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
     _messages_panel();
     _library_panel(frame);
     _about_window();
+    _help_window(frame.m);
     _file_windows(frame);
     _finish_object_edit();
     wants_mouse_ = io.WantCaptureMouse;
@@ -4445,7 +4482,7 @@ void draw_object_icon(ImDrawList* draw, const mjModel* m, const int& type, const
 enum class AddIcon { LIBRARY, SITE, SENSOR, LIGHT, ASSET, ENVIRONMENT, FLOOR, ROBOT, MESH,
                      BOX, SPHERE, CAPSULE, CYLINDER, ELLIPSOID, PLANE,
                      HINGE, SLIDE, BALL, CONNECTION, MOTOR, POSITION, VELOCITY,
-                     IMU, FORCE_TORQUE, TOUCH, RANGEFINDER, CAMERA, SPOT, SUN,
+                     IMU, FORCE_TORQUE, TOUCH, RANGEFINDER, CAMERA, SPOT, SUN, HELP,
                      LAYOUT_SINGLE, LAYOUT_SIDE_BY_SIDE, LAYOUT_STACKED, LAYOUT_ONE_AND_TWO, LAYOUT_FOUR };
 
 /**
@@ -4601,6 +4638,14 @@ void draw_add_icon(ImDrawList* draw, const AddIcon& icon, const mjtObj& type, co
         stroke({{0, 0.0f}, {0, 0.42f}});
         stroke({{0.2f, 0.0f}, {0.38f, 0.42f}});
         break;
+    case AddIcon::HELP:  // a question mark in a circle
+    {
+        const float height = 0.72f * size;
+        const ImVec2 text = ImGui::GetFont()->CalcTextSizeA(height, FLT_MAX, 0, "?");
+        draw->AddCircle(c, 0.46f * size, col, 0, line);
+        draw->AddText(ImGui::GetFont(), height, c - text * 0.5f, col, "?");
+        break;
+    }
     case AddIcon::SITE:
     case AddIcon::SENSOR:
     case AddIcon::CAMERA:
@@ -4745,8 +4790,7 @@ void MujocoGui::_menu_bar(const Frame& frame)
 
     if (ImGui::BeginMenu("Add"))
     {
-        // On the selected body, or that of the selected object
-        const int body = std::max(0, object_.id >= 0 ? object_body(m, object_.type, object_.id) : selected_body_);
+        const int body = _body_to_add(m);
         if (add_item(AddIcon::LIBRARY, mjOBJ_UNKNOWN, "From the library..."))
         {
             show_library_ = true;
@@ -4757,41 +4801,49 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (begin_add_menu(AddIcon::BOX, mjOBJ_GEOM, "Object (with physics)"))
         {
             _add_object_menu(frame.cam);
+            _help_item(Simulator::HELP::OBJECT);
             ImGui::EndMenu();
         }
         if (begin_add_menu(AddIcon::HINGE, mjOBJ_JOINT, "Joint"))
         {
             _add_joint_menu(m, body);
+            _help_item(Simulator::HELP::JOINT);
             ImGui::EndMenu();
         }
         if (begin_add_menu(AddIcon::MOTOR, mjOBJ_ACTUATOR, "Actuator"))
         {
-            _add_actuator_menu(m, object_.id >= 0 && object_.type == mjOBJ_JOINT ? object_.id : actuated_joint(m, body));
+            _add_actuator_menu(m, _joint_to_add(m));
+            _help_item(Simulator::HELP::ACTUATOR);
             ImGui::EndMenu();
         }
         if (begin_add_menu(AddIcon::CAPSULE, mjOBJ_GEOM, "Geometry of a body"))
         {
             _add_geometry_menu(m, body);
+            _help_item(Simulator::HELP::GEOMETRY);
             ImGui::EndMenu();
         }
         if (begin_add_menu(AddIcon::CONNECTION, mjOBJ_JOINT, "Connection"))
         {
             _add_connection_menu(m, body);
+            _help_item(Simulator::HELP::CONNECTION);
             ImGui::EndMenu();
         }
         if (begin_add_menu(AddIcon::SITE, mjOBJ_SITE, "Site (no physics)"))
         {
             _add_site_menu(m, frame.cam, body);
+            _help_item(Simulator::HELP::SITE);
             ImGui::EndMenu();
         }
         if (begin_add_menu(AddIcon::SENSOR, mjOBJ_SENSOR, "Sensor"))
         {
             _add_sensor_menu(frame, body);
+            _help_item(Simulator::HELP::SENSOR);
             ImGui::EndMenu();
         }
         if (begin_add_menu(AddIcon::LIGHT, mjOBJ_LIGHT, "Light"))
         {
             _add_light_menu(frame, body);
+            _help_item(Simulator::HELP::LIGHT);
             ImGui::EndMenu();
         }
         const bool from_camera = frame.cam.type == mjCAMERA_FIXED;
@@ -5702,8 +5754,8 @@ void MujocoGui::_add_joint_menu(const mjModel* m, const int& body)
 {
     using JOINT = SceneBuilder::JOINT;
     const char* name = mj_id2name(m, mjOBJ_BODY, body);
-    const bool is_free = has_free_joint(m, body);
-    const bool valid = body > 0 && name && !is_free && m->body_mocapid[body] < 0;
+    const std::string problem = joint_problem(m, body);
+    const bool valid = problem.empty();
     if (body > 0)
         ImGui::TextDisabled("To move %s with respect to %s", body_label(m, body).c_str(), body_label(m, m->body_parentid[body]).c_str());
     else
@@ -5724,12 +5776,7 @@ void MujocoGui::_add_joint_menu(const mjModel* m, const int& body)
             _request_edit(edit);
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", valid                 ? j.help
-                                    : body <= 0           ? "The world does not move: select a body first"
-                                    : !name               ? "The body has no name in the model"
-                                    : is_free             ? "This body is free: it is not joined to anything.\nDrop it on the body that carries "
-                                                            "it, in the Scene panel, or make it fixed"
-                                                          : "This body is kinematic: make it fixed first");
+            ImGui::SetTooltip("%s", valid ? j.help : problem.c_str());
     }
 }
 
@@ -5740,7 +5787,8 @@ void MujocoGui::_add_actuator_menu(const mjModel* m, const int& joint)
 {
     using ACTUATOR = SceneBuilder::ACTUATOR;
     const char* name = joint >= 0 ? mj_id2name(m, mjOBJ_JOINT, joint) : nullptr;
-    const bool valid = name && has_single_dof(m, joint);
+    const std::string problem = actuator_problem(m, joint);
+    const bool valid = problem.empty();
     if (valid)
         ImGui::TextDisabled("To move %s", name);
     else
@@ -5774,7 +5822,7 @@ void MujocoGui::_add_actuator_menu(const mjModel* m, const int& joint)
             _request_edit(edit);
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", valid ? a.help : "An actuator moves a hinge or a slide joint: add one first, or select it");
+            ImGui::SetTooltip("%s", valid ? a.help : problem.c_str());
     }
 }
 
@@ -5846,7 +5894,7 @@ void MujocoGui::_add_geometry_menu(const mjModel* m, const int& body)
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("%s", name ? "At its end along its z axis, with its density. Then the gizmo (W, R) and the Properties panel move it on the body"
-                                         : "To add an object to the world, see Object");
+                                         : geometry_problem(m, body).c_str());
     }
 }
 
@@ -5895,6 +5943,33 @@ void MujocoGui::_move_to_body(const mjModel* m, const int& body, const int& pare
     edit.name = name;
     edit.parent = parent_name;
     _request_edit(edit);
+}
+
+/**
+ * @brief _body_to_add returns the body to which the Add menu adds things: the selected one, or that of the selected object. Otherwise, the world.
+ */
+int MujocoGui::_body_to_add(const mjModel* m) const
+{
+    return std::max(0, object_.id >= 0 ? object_body(m, object_.type, object_.id) : selected_body_);
+}
+
+/**
+ * @brief _joint_to_add returns the joint to which the Add menu adds an actuator: the selected one, or that of the selected body, or -1.
+ */
+int MujocoGui::_joint_to_add(const mjModel* m) const
+{
+    return object_.id >= 0 && object_.type == mjOBJ_JOINT ? object_.id : actuated_joint(m, _body_to_add(m));
+}
+
+/**
+ * @brief _help_item adds to a menu, at its end, the item that explains the others (see _help_window()).
+ */
+void MujocoGui::_help_item(const Simulator::HELP& topic)
+{
+    ImGui::Separator();
+    if (add_item(AddIcon::HELP, mjOBJ_UNKNOWN, "Help"))
+        _call([topic](Simulator& sim) { sim.show_help(topic); }, "The help was not opened");
+    ImGui::SetItemTooltip("What these are, and when they can be added");
 }
 
 /**
@@ -6156,36 +6231,43 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
         if (body_name && type == mjOBJ_BODY && body > 0 && begin_add_menu(AddIcon::HINGE, mjOBJ_JOINT, "Add a joint"))
         {
             _add_joint_menu(m, body);
+            _help_item(Simulator::HELP::JOINT);
             ImGui::EndMenu();
         }
         if (body_name && type == mjOBJ_BODY && body > 0 && begin_add_menu(AddIcon::CAPSULE, mjOBJ_GEOM, "Add a geometry"))
         {
             _add_geometry_menu(m, body);
+            _help_item(Simulator::HELP::GEOMETRY);
             ImGui::EndMenu();
         }
         if (body_name && type == mjOBJ_BODY && body > 0 && begin_add_menu(AddIcon::CONNECTION, mjOBJ_JOINT, "Add a connection"))
         {
             _add_connection_menu(m, body);
+            _help_item(Simulator::HELP::CONNECTION);
             ImGui::EndMenu();
         }
         if (type == mjOBJ_JOINT && plots && mj_id2name(m, mjOBJ_JOINT, id) && begin_add_menu(AddIcon::MOTOR, mjOBJ_ACTUATOR, "Add an actuator"))
         {
             _add_actuator_menu(m, id);
+            _help_item(Simulator::HELP::ACTUATOR);
             ImGui::EndMenu();
         }
         if (body_name && begin_add_menu(AddIcon::SITE, mjOBJ_SITE, "Add a site"))
         {
             _add_site_menu(m, frame.cam, body);
+            _help_item(Simulator::HELP::SITE);
             ImGui::EndMenu();
         }
         if (body_name && begin_add_menu(AddIcon::SENSOR, mjOBJ_SENSOR, "Add a sensor"))
         {
             _add_sensor_menu(frame, body);
+            _help_item(Simulator::HELP::SENSOR);
             ImGui::EndMenu();
         }
         if (body_name && begin_add_menu(AddIcon::LIGHT, mjOBJ_LIGHT, "Add a light"))
         {
             _add_light_menu(frame, body);
+            _help_item(Simulator::HELP::LIGHT);
             ImGui::EndMenu();
         }
         if (type == mjOBJ_JOINT && plots)
@@ -6945,6 +7027,7 @@ void MujocoGui::_joint_section(const mjModel* m, const int& j)
         if (ImGui::BeginPopup("##actuator"))
         {
             _add_actuator_menu(m, j);
+            _help_item(Simulator::HELP::ACTUATOR);
             ImGui::EndPopup();
         }
     }
@@ -11715,6 +11798,26 @@ bool MujocoGui::_draw_plot(const mjModel* m, const Plot& plot, const float& widt
     return closed;
 }
 
+namespace
+{
+// mujoco_stage_assistant has the poses, the closed eyes, and two wider drawings: the one that celebrates, whose body begins after
+// WIDE_LEFT pixels, and the one that sleeps
+struct CappyImage
+{
+    static constexpr int WIDTH = 120, HEIGHT = 200, POSES = 8, WIDE = 192, WIDE_LEFT = 32;
+    static constexpr int ALL = (POSES + 1) * WIDTH + 2 * WIDE;
+};
+
+/// Whether its eyes are closed at an instant: sometimes twice in a row
+bool cappy_blinks(const double& time)
+{
+    constexpr double PERIOD = 4.3, BLINK = 0.15;  // seconds
+    const double blink = std::fmod(time, PERIOD);
+    const bool twice = std::fmod(time, 3 * PERIOD) < PERIOD;
+    return blink < BLINK || (twice && blink > 2 * BLINK && blink < 3 * BLINK);
+}
+}  // namespace
+
 /**
  * @brief _draw_logo draws the logo of the library. Its pixels are added to the texture of the fonts the
  *        first time, so that ImGui's backend manages it.
@@ -11750,6 +11853,24 @@ void MujocoGui::_draw_embedded(int& id, const unsigned char* pixels, const int& 
     const ImVec2 start(corner[0], corner[1]);
     ImGui::GetWindowDrawList()->AddImage(atlas->TexRef, start, start + ImVec2(size[0], size[1]), uv(part[0], part[1]),
                                          uv(part[2], part[3]));
+}
+
+
+/**
+ * @brief _draw_cappy draws one of the poses of the capybara of the assistant, which blinks, in the current window.
+ */
+void MujocoGui::_draw_cappy(const Simulator::CAPPY& cappy, const float corner[2], const float size[2])
+{
+    // CELEBRATING is not among the poses
+    const int pose = std::clamp(static_cast<int>(cappy) - (cappy > Simulator::CAPPY::CELEBRATING ? 1 : 0), 0, CappyImage::POSES - 1);
+    auto draw = [&](const int& column) {
+        const float first = static_cast<float>(column * CappyImage::WIDTH);
+        const float part[4] = {first + 0.5f, 0, first + CappyImage::WIDTH - 0.5f, CappyImage::HEIGHT};
+        _draw_embedded(assistant_image_, mujoco_stage_assistant, CappyImage::ALL, CappyImage::HEIGHT, part, corner, size);
+    };
+    draw(pose);
+    if (cappy_blinks(ImGui::GetTime()))
+        draw(CappyImage::POSES);
 }
 
 
@@ -11855,9 +11976,8 @@ void MujocoGui::_update_assistant(const Frame& frame)
  */
 void MujocoGui::_assistant(const Frame&, const float view_rect[4])
 {
-    // mujoco_stage_assistant has the poses, the closed eyes, and two wider drawings: the one that celebrates, whose body begins after
-    // WIDE_LEFT pixels, and the one that sleeps
-    constexpr int IMAGE_WIDTH = 120, IMAGE_HEIGHT = 200, POSES = 8, WIDE = 192, WIDE_LEFT = 32;
+    constexpr int IMAGE_WIDTH = CappyImage::WIDTH, IMAGE_HEIGHT = CappyImage::HEIGHT, POSES = CappyImage::POSES, WIDE = CappyImage::WIDE,
+                  WIDE_LEFT = CappyImage::WIDE_LEFT;
     const float margin = 12 * content_scale_;
     const ImVec2 size = ImVec2(60, 100) * content_scale_;
     const ImVec2 view(view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
@@ -11909,12 +12029,10 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
         const float height = size.y * (0.985f + breath);
         const float top = corner.y + size.y - height - jump;
         const Assistant::CAPPY cappy = tip.text.empty() ? quiet : tip.cappy;
-        // CELEBRATING is not among the poses
-        const int pose = std::clamp(static_cast<int>(cappy) - (cappy > Assistant::CAPPY::CELEBRATING ? 1 : 0), 0, POSES - 1);
         auto draw = [&](const int& first, const int& width, const float& x) {  // columns of the image
             const float part[4] = {first + 0.5f, 0, first + width - 0.5f, IMAGE_HEIGHT};
             const float place[2] = {x, top}, drawn[2] = {width * pixel, height};
-            _draw_embedded(assistant_image_, mujoco_stage_assistant, (POSES + 1) * IMAGE_WIDTH + 2 * WIDE, IMAGE_HEIGHT, part, place, drawn);
+            _draw_embedded(assistant_image_, mujoco_stage_assistant, CappyImage::ALL, IMAGE_HEIGHT, part, place, drawn);
         };
         // The wide ones do not fit in this window, which only takes the clicks on its body
         constexpr int WIDE_START = (POSES + 1) * IMAGE_WIDTH;
@@ -11922,14 +12040,16 @@ void MujocoGui::_assistant(const Frame&, const float view_rect[4])
         if (asleep)
             draw(WIDE_START + WIDE, WIDE, corner.x);
         else if (celebrating)
+        {
             draw(WIDE_START, WIDE, corner.x - WIDE_LEFT * pixel);
+            if (cappy_blinks(time))
+                draw(POSES * IMAGE_WIDTH, IMAGE_WIDTH, corner.x);
+        }
         else
-            draw(pose * IMAGE_WIDTH, IMAGE_WIDTH, corner.x);
-        constexpr double BLINK_PERIOD = 4.3, BLINK = 0.15;  // seconds
-        const double blink = std::fmod(time, BLINK_PERIOD);
-        const bool twice = std::fmod(time, 3 * BLINK_PERIOD) < BLINK_PERIOD;
-        if (!asleep && (blink < BLINK || (twice && blink > 2 * BLINK && blink < 3 * BLINK)))
-            draw(POSES * IMAGE_WIDTH, IMAGE_WIDTH, corner.x);
+        {
+            const float place[2] = {corner.x, top}, drawn[2] = {size.x, height};
+            _draw_cappy(cappy, place, drawn);
+        }
         ImGui::PopClipRect();
     }
     ImGui::End();
@@ -12079,6 +12199,256 @@ void MujocoGui::_about_window()
         }
     }
     ImGui::End();
+}
+
+
+namespace
+{
+// What the help window explains of a submenu of the Add menu
+struct HelpTopic
+{
+    struct Item
+    {
+        AddIcon icon;
+        const char *label, *text;
+    };
+    const char* title;  // as in the menu
+    mjtObj type;        // the color of its icons
+    const char* what;
+    std::vector<std::string> steps;
+    std::vector<Item> items;
+    const char* disabled;  // when its items are disabled, or nullptr if they never are
+    const char* more;      // or nullptr
+};
+
+const HelpTopic& help_topic(const Simulator::HELP& topic)
+{
+    using HELP = Simulator::HELP;
+    static const std::map<HELP, HelpTopic> topics = {
+        {HELP::OBJECT,
+         {"Object (with physics)", mjOBJ_GEOM,
+          "A new body in the world, separate from the others. It has mass, so it falls, and it collides with what it touches.",
+          {"Choose a shape. Nothing has to be selected: it is added where the 3D view looks.",
+           "Move it with the gizmo (W), and turn it (R).",
+           "In the Properties panel, change its name, size, color, mass and friction. Its Type can be free, fixed (it does not move) or "
+           "kinematic (it pushes the others, but nothing moves it)."},
+          {{AddIcon::BOX, "Box", "A block, e.g., a crate or the top of a table."},
+           {AddIcon::SPHERE, "Sphere", "A ball. It rolls in any direction."},
+           {AddIcon::CYLINDER, "Cylinder", "With two flat ends, e.g., a can or a wheel."},
+           {AddIcon::CAPSULE, "Capsule", "A cylinder with round ends, e.g., the link of an arm."}},
+          nullptr,
+          "To add another shape to a body that is already there, see Geometry of a body."}},
+        {HELP::JOINT,
+         {"Joint", mjOBJ_JOINT,
+          "It lets a body move with respect to the one that carries it, as an elbow does between the arm and the forearm. Without a joint, a body that is "
+          "on another one is fixed to it.",
+          {"In the Scene panel, drop the body that will move on the one that carries it. To join it to the world, make it fixed instead (Type, in the Properties panel).",
+           "Select the body that will move, and choose a joint.",
+           "Its axis is at first the z axis of the body. Move it with the gizmo (W), turn it (R), or change it in the Properties panel, which also has its limits."},
+          {{AddIcon::HINGE, "Hinge", "It turns about an axis, e.g., a door, a wheel or an elbow."},
+           {AddIcon::SLIDE, "Slide", "It moves along an axis, e.g., a drawer or a lift."},
+           {AddIcon::BALL, "Ball", "It turns in any direction about a point, e.g., a shoulder. The actuators of the Add menu cannot move it."}},
+          "No body is selected, or the selected one is free or kinematic: those are not joined to anything.",
+          "A joint swings freely until it has an actuator: see Actuator."}},
+        {HELP::ACTUATOR,
+         {"Actuator", mjOBJ_ACTUATOR,
+          "The motor of a joint. It moves the joint with the commands that it receives, e.g., from your program.",
+          {"Select a hinge or a slide joint, or the body that it moves.",
+           "Choose an actuator. Position is the simplest one to start with.",
+           "Its name and its gains are in the properties of the joint."},
+          {{AddIcon::MOTOR, "Motor", "Its command is a torque (hinge) or a force (slide), for your own controller. Without a command, it does not hold the joint."},
+           {AddIcon::POSITION, "Position", "Its command is where the joint has to go. It takes the joint there and holds it, as a servomotor."},
+           {AddIcon::VELOCITY, "Velocity", "Its command is how fast the joint has to move, e.g., for a wheel."}},
+          "No joint is selected, and the selected body has no hinge nor slide joint.",
+          "To add a joint first, see Joint."}},
+        {HELP::GEOMETRY,
+         {"Geometry of a body", mjOBJ_GEOM,
+          "Another shape for a body that is already there. A body can have several, and they move together as a single piece: a hammer is a cylinder "
+          "and a box.",
+          {"Select the body, in the 3D view or in the Scene panel.",
+           "Choose a shape. It is added at the end of the body along its z axis, with the same density.",
+           "It is then selected: move it on the body with the gizmo (W), turn it (R), and change its size in the Properties panel. Del removes it."},
+          {{AddIcon::BOX, "Box", "A block."},
+           {AddIcon::SPHERE, "Sphere", "A ball."},
+           {AddIcon::CYLINDER, "Cylinder", "With two flat ends."},
+           {AddIcon::CAPSULE, "Capsule", "A cylinder with round ends."},
+           {AddIcon::ELLIPSOID, "Ellipsoid", "A ball with a different radius along each axis, e.g., an egg."}},
+          "No body is selected: a geometry is always part of one.",
+          "To add something that moves on its own, see Object (with physics). To add only a mark, without mass nor collisions, see Site."}},
+        {HELP::CONNECTION,
+         {"Connection", mjOBJ_JOINT,
+          "It keeps a point of a body at a point of another one, as a pin through both. It closes a chain of links, e.g., a four-bar linkage: "
+          "the joints alone cannot, since each body is carried by only one other.",
+          {"Place the two links with their ends together.",
+           "Select one of them.",
+           "Choose the other one in the menu. Press play to see it move."},
+          {{AddIcon::CONNECTION, "The names of the menu", "The bodies that move with respect to the selected one. They are joined where they are the closest now, and can "
+                                                          "still turn about that point."},
+           {AddIcon::SITE, "Its two sites", "One on each body, at the point that they share. Their properties say how far they are from each other, and delete the connection."}},
+          "No body is selected, so the menu is empty.",
+          nullptr}},
+        {HELP::SITE,
+         {"Site (no physics)", mjOBJ_SITE,
+          "A mark on a body, or in the world. It has no mass and no collisions, so the simulation is the same with it. It is used, e.g., for the tip "
+          "of a tool: a program reads its pose with get_site_pose().",
+          {"Select the body that carries it. Without one, it is added to the world, where the 3D view looks.",
+           "Choose how it looks. On a body, it is added at its origin.",
+           "Place it with the gizmo (W, R) or in the Properties panel."},
+          {{AddIcon::SPHERE, "Sphere", "For a point."},
+           {AddIcon::CAPSULE, "Capsule", "For a region around a segment, e.g., a link."},
+           {AddIcon::CYLINDER, "Cylinder", "For a line or an axis."},
+           {AddIcon::ELLIPSOID, "Ellipsoid", "For a region with a different radius along each axis."},
+           {AddIcon::BOX, "Box", "For a region with flat sides."},
+           {AddIcon::PLANE, "Plane", "A thin box, for a limit such as a wall."}},
+          nullptr,
+          "To add a shape that collides, see Geometry of a body."}},
+        {HELP::SENSOR,
+         {"Sensor", mjOBJ_SENSOR,
+          "It measures something of a body while the simulation runs. A program reads it by its name, and the Sensors panel shows its values.",
+          {"Select the body that carries it. Without one, it is added to the world.",
+           "Choose a sensor, and place it with the gizmo (W, R).",
+           "Right-click it in the Scene panel to plot what it measures."},
+          {{AddIcon::IMU, "IMU", "The orientation, the angular velocity and the linear acceleration of the body."},
+           {AddIcon::FORCE_TORQUE, "Force/torque", "The force and the torque that the parent of the body exerts on it, e.g., at the wrist of a robot."},
+           {AddIcon::TOUCH, "Touch", "The normal force of the contacts of the body inside a box. Put the box over the part that touches."},
+           {AddIcon::RANGEFINDER, "Rangefinder", "The distance to the first object along its z axis, as a laser."},
+           {AddIcon::CAMERA, "Camera", "The images that are seen from the body."}},
+          "Only Force/torque, when no body is selected: the world has no parent.",
+          nullptr}},
+        {HELP::LIGHT,
+         {"Light", mjOBJ_LIGHT,
+          "It lights the scene. It does not change the simulation, only how it is seen.",
+          {"Select the body that carries it, e.g., the head of a robot. Without one, it is added to the world.",
+           "Choose a light. In the world, it shines down on what the 3D view looks at. On a body, along its x axis.",
+           "In the Properties panel, change its direction, its color and its shadows, or turn it off."},
+          {{AddIcon::SPOT, "Spot", "A cone of light from a point, as a lamp."},
+           {AddIcon::SUN, "Sun", "It comes from far away, in the same direction everywhere."}},
+          nullptr,
+          "MuJoCo draws at most 8 lights, with the one of the 3D view (the headlight)."}}};
+    return topics.at(topic);
+}
+}  // namespace
+
+void MujocoGui::show_help(const Simulator::HELP& topic)
+{
+    help_ = topic;
+    help_in_front_ = topic != Simulator::HELP::NONE;
+}
+
+/**
+ * @brief _help_window explains a submenu of the Add menu: what it adds, each of its items, and whether they can be used now.
+ */
+void MujocoGui::_help_window(const mjModel* m)
+{
+    using HELP = Simulator::HELP;
+    if (help_ == HELP::NONE)
+        return;
+    const HelpTopic& topic = help_topic(help_);
+    const float em = ImGui::GetFontSize();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const ImVec2 space = ImGui::GetMainViewport()->WorkSize;
+    const float width = std::min(36 * em, 0.9f * space.x - 2 * style.WindowPadding.x - style.ScrollbarSize);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, 0.9f * space.y));  // in a small window, it scrolls
+    if (help_in_front_)
+        ImGui::SetNextWindowFocus();
+    help_in_front_ = false;
+    bool open = true;
+    if (ImGui::Begin(("Help: " + std::string(topic.title) + "###help").c_str(), &open,
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse
+                     | ImGuiWindowFlags_NoSavedSettings))
+    {
+        const float start = ImGui::GetCursorPosX();
+        ImGui::PushTextWrapPos(start + width);
+
+        // With what is selected now
+        const int body = _body_to_add(m);
+        const std::string place = body > 0 ? body_label(m, body) : "the world";
+        std::string problem, ready;
+        switch (help_)
+        {
+        case HELP::JOINT:
+            problem = joint_problem(m, body);
+            ready = ", to move " + place;
+            break;
+        case HELP::ACTUATOR:
+            problem = actuator_problem(m, _joint_to_add(m));
+            ready = problem.empty() ? ", to move " + object_label(m, mjOBJ_JOINT, _joint_to_add(m), "joint") : "";
+            break;
+        case HELP::GEOMETRY:
+            problem = geometry_problem(m, body);
+            ready = " to " + place;
+            break;
+        case HELP::CONNECTION:
+            problem = connection_problem(m, body);
+            ready = ", to join " + place + " to another body";
+            break;
+        case HELP::OBJECT:
+            ready = " to the world";
+            break;
+        default:
+            ready = " to " + place;
+        }
+
+        // Cappy explains it: with its notebook, or with a sign if there is a problem
+        const ImVec2 cappy = ImVec2(72, 120) * content_scale_;
+        const ImVec2 cappy_corner = ImGui::GetCursorScreenPos();
+        const float cappy_place[2] = {cappy_corner.x, cappy_corner.y}, cappy_size[2] = {cappy.x, cappy.y};
+        _draw_cappy(problem.empty() ? Simulator::CAPPY::NOTES : Simulator::CAPPY::WARNING, cappy_place, cappy_size);
+        ImGui::Dummy(cappy);
+        ImGui::SameLine(0, em);
+        ImGui::BeginGroup();
+        ImGui::TextUnformatted(topic.what);
+        ImGui::SeparatorText("Now");
+        if (problem.empty())
+            ImGui::TextColored(color(ACCENT), "It can be added now%s.", ready.c_str());
+        else
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, color(SELECTION));
+            ImGui::TextUnformatted(("It is disabled. " + problem + ".").c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndGroup();
+
+        ImGui::SeparatorText("How to add it");
+        for (std::size_t i = 0; i < topic.steps.size(); i++)
+        {
+            ImGui::Text("%zu.", i + 1);
+            ImGui::SameLine(start + 1.5f * em);
+            ImGui::TextUnformatted(topic.steps[i].c_str());
+        }
+
+        ImGui::SeparatorText("What is in the menu");
+        float label_width = 0;
+        for (const HelpTopic::Item& item : topic.items)
+            label_width = std::max(label_width, ImGui::CalcTextSize(item.label).x);
+        for (const HelpTopic::Item& item : topic.items)
+        {
+            draw_add_icon(ImGui::GetWindowDrawList(), item.icon, item.icon == AddIcon::SITE     ? mjOBJ_SITE
+                                                                 : item.icon == AddIcon::CAMERA ? mjOBJ_CAMERA
+                                                                                                : topic.type, ImGui::GetCursorScreenPos(), em);
+            ImGui::SetCursorPosX(start + 1.5f * em);
+            ImGui::TextColored(color(ACCENT), "%s", item.label);
+            ImGui::SameLine(start + 2.5f * em + label_width);
+            ImGui::TextUnformatted(item.text);
+        }
+
+        if (topic.disabled)
+        {
+            ImGui::SeparatorText("When it is disabled");
+            ImGui::TextUnformatted(topic.disabled);
+        }
+        if (topic.more)
+        {
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s", topic.more);
+        }
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(width, 0));
+    }
+    ImGui::End();
+    if (!open)
+        help_ = HELP::NONE;
 }
 
 

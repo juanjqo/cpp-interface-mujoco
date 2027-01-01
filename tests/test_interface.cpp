@@ -17501,6 +17501,69 @@ static void camera_windows()
     CHECK(glfw_errors == 0);
 }
 
+// The help of the submenus of Add, with the items that are disabled until something is selected
+static void help_window()
+{
+    using HELP = Simulator::HELP;
+    const std::filesystem::path folder = empty_folder("help_window");
+    SceneBuilder scene("help");
+    scene.add_floor();
+    scene.add_box("box", 1 + E_*0.5*(0.5*k_), {0.1, 0.1, 0.1}, BODY::FIXED);
+    {
+        Simulator mi(HEADLESS);
+        mi.load_model(scene.build());
+        mi.show_help(HELP::JOINT);  // no window: no effect
+        CHECK(mi.get_help() == HELP::NONE);
+    }
+    glfwSetErrorCallback(count_glfw_error);
+    Simulator mi;
+    mi.load_model(scene.build());
+    auto image = [&](const std::string& name) {
+        show_for(mi, 0.2);
+        const std::string file = (folder / (name + ".png")).string();
+        mi.save_screenshot(file);
+        return read_png(file);
+    };
+    // The pixels of a part of the window, in its middle, that are not the same
+    auto changed = [](const auto& a, const auto& b) {
+        int count = 0;
+        for (int row = a.height/4; row < 3*a.height/4; row++)
+            for (int col = a.width/3; col < 2*a.width/3; col++)
+                count += pixel(a, row, col) != pixel(b, row, col);
+        return count;
+    };
+    CHECK(mi.get_help() == HELP::NONE);
+    const auto closed = image("closed");
+    const int many = closed.width*closed.height/100;
+    auto previous = closed;
+    for (const HELP topic : {HELP::OBJECT, HELP::JOINT, HELP::ACTUATOR, HELP::GEOMETRY, HELP::CONNECTION, HELP::SITE, HELP::SENSOR, HELP::LIGHT})
+    {
+        mi.show_help(topic);
+        CHECK(mi.get_help() == topic);
+        const auto now = image(std::to_string(static_cast<int>(topic)));
+        CHECK(changed(now, closed) > many);
+        CHECK(changed(now, previous) > many);
+        previous = now;
+    }
+    // It follows the selection
+    mi.show_help(HELP::GEOMETRY);
+    image("geometry");
+    const auto disabled = image("disabled");
+    mi.select("box");
+    CHECK(changed(image("enabled"), disabled) > 0);
+    mi.select("");
+    mi.show_help(HELP::NONE);
+    CHECK(mi.get_help() == HELP::NONE);
+    CHECK(changed(image("closed_again"), closed) < many);
+    // Also while the scene changes
+    mi.show_help(HELP::GEOMETRY);
+    mi.select("box");
+    mi.edit_scene([](SceneBuilder& s) { s.remove("box"); });
+    image("removed");
+    CHECK(mi.get_help() == HELP::GEOMETRY);
+    CHECK(glfw_errors == 0);
+}
+
 static void view_layouts()
 {
     using LAYOUT = Simulator::LAYOUT;
@@ -17945,6 +18008,7 @@ int main(int argc, char** argv)
         {"large_scene_in_window", large_scene_in_window},
         {"window_functions_without_window", window_functions_without_window},
         {"gui_functions_in_window", gui_functions_in_window},
+        {"help_window", help_window},
         {"maximized_window", maximized_window},
         {"library_panel_in_window", library_panel_in_window},
         {"library_has_collection", library_has_collection},

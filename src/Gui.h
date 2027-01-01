@@ -610,6 +610,8 @@ public:
     void deselect();
     bool& panel(const Simulator::PANEL& panel);  // whether it is shown
     void reset_panels();
+    void show_help(const Simulator::HELP& topic);
+    Simulator::HELP help() const { return help_; }
     // The assistant (PANEL::ASSISTANT)
     void next_tip();
     void close_tip() { assistant_.close(); }
@@ -891,6 +893,8 @@ private:
     std::optional<LayerElement> dragged_element_;  // the last one that was dragged in the Layers panel
     std::optional<double> edited_timestep_;  // in ms, while it is edited in the Physics panel
     bool show_about_ = false;
+    Simulator::HELP help_ = Simulator::HELP::NONE;  // what the help window explains
+    bool help_in_front_ = false;                    // in the next frame
 
     // The assistant
     bool show_assistant_ = false;
@@ -1128,6 +1132,9 @@ private:
     void _color_rows(const mjModel* m, const int& type, const int& id);
     void _finish_object_edit();
     void _request_edit(const SceneEdit& edit);
+    int _body_to_add(const mjModel* m) const;
+    int _joint_to_add(const mjModel* m) const;
+    void _help_item(const Simulator::HELP& topic);
     void _add_site_menu(const mjModel* m, const mjvCamera& cam, const int& body);
     void _add_sensor_menu(const Frame& frame, const int& body);
     void _add_camera_of_view(const Frame& frame);
@@ -1212,10 +1219,12 @@ private:
     bool _draw_plot(const mjModel* m, const Plot& plot, const float& width, const float& height, bool& hovered);
     void _profiler_chart(const float& height, const double& mean);
     void _about_window();
+    void _help_window(const mjModel* m);
     // Puts an image in the texture of the fonts the first time (id is then -1), and draws a part of it, in pixels
     void _draw_embedded(int& id, const unsigned char* pixels, const int& width, const int& height, const float part[4],
                         const float corner[2], const float size[2]);
     void _draw_logo(const float& size);
+    void _draw_cappy(const Simulator::CAPPY& cappy, const float corner[2], const float size[2]);
     void _update_assistant(const Frame& frame);
     void _assistant(const Frame& frame, const float view_rect[4]);
     void _camera_windows(const Frame& frame, const float view_rect[4]);

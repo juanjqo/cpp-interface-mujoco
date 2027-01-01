@@ -129,6 +129,22 @@ public:
     };
 
     /**
+     * @brief What the help window of the GUI explains: a submenu of its Add menu (see show_help()).
+     */
+    enum class HELP
+    {
+        NONE,  ///< the window is closed
+        OBJECT,
+        JOINT,
+        ACTUATOR,
+        GEOMETRY,  ///< the shapes of a body
+        CONNECTION,
+        SITE,
+        SENSOR,
+        LIGHT
+    };
+
+    /**
      * @brief How the window draws the scene (see set_view_mode()).
      *
      * - WIREFRAME: the edges of the geometries.
@@ -707,6 +723,8 @@ public:
     void set_panel_visible(const PANEL& panel, const bool& flag);
     bool is_panel_visible(const PANEL& panel) const;
     void reset_panels();  // to their places
+    void show_help(const HELP& topic);  // HELP::NONE closes it
+    HELP get_help() const;
     void set_large_tools_enabled(const bool& flag);  // the buttons of the bars of the 3D view. By default, small
     bool is_large_tools_enabled() const;
     // What Cappy says (see PANEL::ASSISTANT)

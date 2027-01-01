@@ -159,6 +159,15 @@ it with the gizmo, or with exact values in the Properties panel, relative to the
 name, size, color and material there. To move it to another body, drop it on that body (or on the joint that moves it) in the
 Scene panel: it stays where it is in the world. The program reads its pose with `get_site_pose()`.
 
+**Help**, at the end of each submenu from **Object** to **Light**, opens a window where Cappy explains it: what it adds, how, each of its items, and
+when they are disabled. With what is selected now, it says whether they can be added, and what to do if not. For example, **Geometry of a body** is
+disabled until a body is selected, since it adds a shape to it. The window can stay open while you work. From the code:
+
+```cpp
+sim.show_help(Simulator::HELP::GEOMETRY);
+sim.show_help(Simulator::HELP::NONE);  // closes it
+```
+
 The menu also adds **objects with physics**: a box, a sphere, a cylinder or a capsule. In the Properties panel, change their
 name, shape, size, color, mass and friction, whether they collide, and their type: free, fixed or kinematic (it moves and
 pushes the others, but nothing moves it). The mass stays the same when the size changes there, and not with the [Scale tool](#moving-bodies-with-the-mouse).
@@ -464,6 +473,7 @@ window does the same as the function in each frame.
 | Cappy, the assistant | `set_panel_visible()`, `show_assistant_tip()`, `close_assistant_tip()`, `get_assistant_tip()` |
 | Plugins panel | `set_plugin_setting()`, `press_plugin_button()` |
 | Plugins menu (editor) | `load_plugin()`, `load_mujoco_plugins()`, `remove_plugin()`, `get_recent_plugins()`, `clear_recent_plugins()` |
+| Help, in the submenus of Add | `show_help()` |
 | View menu, selection | `set_panel_visible()`, `reset_panels()`, `set_view_layout()`, `set_camera_window()`, `select()` |
 | Windows of the cameras | `set_camera_window()`, `set_camera_window_resolution()`, `set_camera_renderer()` |
 | Plots | `plot_joint()`, `plot_sensor()`, `remove_plot()`, `set_plot_time()`, `set_plots_frozen()`, `save_plots()` |

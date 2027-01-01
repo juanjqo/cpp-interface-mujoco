@@ -16381,6 +16381,34 @@ void Simulator::reset_panels()
 }
 
 /**
+ * @brief Open the help window of the GUI, as Help in the submenus of its Add menu
+ * @param topic What it explains (see HELP): what it is, each item of its submenu, and when they can be used. It also says whether they can be
+ *        used now, with what is selected. HELP::NONE closes the window.
+ *
+ * Example usage:
+ * @code
+ * sim.show_help(Simulator::HELP::GEOMETRY);
+ * @endcode
+ *
+ * Call it from the main thread, after load_model(), and with the GUI enabled. It has no effect in HEADLESS mode, or without the GUI.
+ */
+void Simulator::show_help(const HELP& topic)
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (impl_->gui_)
+        impl_->gui_->show_help(topic);
+}
+
+/**
+ * @brief What the help window of the GUI explains (see show_help()), or HELP::NONE if it is closed, including what the user did in the GUI
+ */
+Simulator::HELP Simulator::get_help() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->gui_ ? impl_->gui_->help() : HELP::NONE;
+}
+
+/**
  * @brief Select a body, a site, a camera, a light or a joint in the GUI, as a click on it: the Properties panel shows it
  * @param name Its name. If it is empty, nothing is selected.
  * @param type Its type, only needed if something else has the same name.
