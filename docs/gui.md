@@ -458,8 +458,10 @@ A hidden body is still in the simulation: the panels say **Hidden, but it still 
 it can be selected in the Scene panel.
 
 The **eye in Scene** temporarily hides a body in the 3D view. The eye of a base (a direct child of the world) hides
-the entire model, including parts in other layers. The eye of a link hides only that body. An open but dimmed eye
-means that the base or the layer is hiding the body. Showing a base or a layer again respects the individual eyes.
+the entire model, including parts in other layers. Click the eye of a link to hide only that body, or **Shift + click**
+to hide the link and all its descendants, even in a collapsed branch. Shift + click again to restore the branch.
+This preserves individual eyes, nested hidden branches and hidden layers. A dimmed open eye means that an ancestor
+or the layer is hiding the body.
 The eyes in Scene do not affect physics or camera images and are not saved with the model.
 
 Layer changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies, the cameras, the lights and the sensors are saved with the scene. The changes that the

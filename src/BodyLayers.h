@@ -114,21 +114,59 @@ inline bool is_hidden(const HiddenBodies& hidden, const int& body)
     return body >= 0 && body < static_cast<int>(hidden.size()) && hidden[static_cast<std::size_t>(body)];
 }
 
-// An eye in Scene belongs to one body. Only the eye of the base hides its whole tree.
-// Keep these preferences apart from layers and from the resulting mask used for drawing.
-inline bool hidden_in_scene(const mjModel* m, const HiddenBodies& closed, const int& body)
+// The individual and branch preferences are independent of each other and of the layers.
+struct SceneEye
 {
-    return is_hidden(closed, body) || is_hidden(closed, m->body_rootid[body]);
+    bool body = false;
+    bool branch = false;
+    bool inherited = false;  // a branch above this body is hidden
+
+    bool closed() const { return body || branch; }
+    bool hidden() const { return closed() || inherited; }
+};
+
+using SceneEyes = std::vector<SceneEye>;  // by body id, empty when all eyes are open
+
+// Parents precede their children. Update only on a click or a change of the tree, not every frame.
+inline void update_scene_eyes(const mjModel* m, SceneEyes& eyes)
+{
+    bool any = false;
+    for (int b = 1; b < m->nbody; b++)
+    {
+        // A body detached from its parent now has only the model eye.
+        if (m->body_parentid[b] == 0 && eyes[b].body)
+        {
+            eyes[b].branch = true;
+            eyes[b].body = false;
+        }
+        const SceneEye& parent = eyes[m->body_parentid[b]];
+        eyes[b].inherited = parent.inherited || parent.branch;
+        any |= eyes[b].closed();
+    }
+    if (!any)
+        eyes.clear();
 }
 
-inline void apply_scene_visibility(const mjModel* m, const HiddenBodies& closed, HiddenBodies& hidden)
+inline void toggle_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, const bool& branch)
 {
-    if (closed.empty())
+    if (eyes.empty())
+        eyes.resize(m->nbody);
+    SceneEye& eye = eyes[body];
+    if (branch || m->body_parentid[body] == 0)
+        eye.branch = !eye.branch;
+    else
+        eye.body = !eye.body;
+    update_scene_eyes(m, eyes);
+}
+
+inline void apply_scene_visibility(const mjModel* m, const SceneEyes& eyes, HiddenBodies& hidden)
+{
+    if (eyes.empty())
         return;
     if (hidden.empty())
         hidden.resize(m->nbody);
     for (int b = 1; b < m->nbody; b++)
-        if (hidden_in_scene(m, closed, b))
+        if (eyes[b].hidden())
             hidden[b] = true;
 }
 

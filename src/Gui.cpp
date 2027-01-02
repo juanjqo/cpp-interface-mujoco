@@ -6500,8 +6500,9 @@ void MujocoGui::_scene_row()
                                                   ImGui::GetColorU32(ImGuiCol_TableRowBgAlt));
 }
 
-int MujocoGui::take_scene_eye()
+int MujocoGui::take_scene_eye(bool& branch)
 {
+    branch = scene_branch_;
     return std::exchange(scene_eye_, -1);
 }
 
@@ -6710,27 +6711,30 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
         ImGui::Dummy(ImVec2(eye_width, height));  // scroll far enough to read the whole name and tag
         if (corner.y + height > area.Min.y && corner.y < area.Max.y)
         {
-            const bool closed = is_hidden(frame.closed_eyes, id);
+            const SceneEye state = frame.scene_eyes.empty() ? SceneEye{} : frame.scene_eyes[id];
             const bool base = m->body_parentid[id] == 0;
-            const char* action = closed ? (base ? "Show this model" : "Show this body")
-                                        : (base ? "Hide this model" : "Hide only this body");
+            const bool branch = !base && (mujoco_stage::has_children(m, id) || state.branch);
             ImGui::SameLine(0, 0);
             ImGui::SetCursorScreenPos(ImVec2(right, corner.y));
             ImGui::PushID(id);
-            if (hidden_body && !closed)
+            if (hidden_body && !state.closed())
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            if (icon_button("##eye", closed ? Icon::EYE_CLOSED : Icon::EYE, nullptr, true, false, height / ImGui::GetFrameHeight()))
+            if (icon_button("##eye", state.closed() ? Icon::EYE_CLOSED : Icon::EYE, nullptr, true, false, height / ImGui::GetFrameHeight()))
                 scene_eye_ = id;
-            if (hidden_body && !closed)
+            if (ImGui::IsItemActivated())
+                scene_branch_ = branch && ImGui::GetIO().KeyShift;
+            if (hidden_body && !state.closed())
                 ImGui::PopStyleColor();
             if (ImGui::IsItemHovered())
             {
-                if (!base && is_hidden(frame.closed_eyes, m->body_rootid[id]))
-                    ImGui::SetTooltip("%s\nHidden by the eye of its base", action);
-                else if (hidden_body && !closed)
-                    ImGui::SetTooltip("%s\nIts layer is hidden", action);
-                else
-                    ImGui::SetTooltip("%s in the 3D view. Physics and cameras are unchanged.", action);
+                const char* action = base ? (state.branch ? "Show this model" : "Hide this model")
+                                          : (state.body ? "Show this body" : "Hide only this body");
+                const char* shortcut = !branch ? "" : state.branch ? "\nShift + click: Show this branch"
+                                                                    : "\nShift + click: Hide this branch";
+                const char* reason = state.inherited ? "\nHidden by a parent branch"
+                                   : hidden_body && !state.closed() ? "\nIts layer is hidden"
+                                   : "\nPhysics and cameras are unchanged.";
+                ImGui::SetTooltip("%s%s%s", action, shortcut, reason);
             }
             ImGui::PopID();
         }

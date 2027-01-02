@@ -11374,25 +11374,57 @@ static void scene_eyes()
     const int base = mj_name2id(m, mjOBJ_BODY, "r_base"), arm = mj_name2id(m, mjOBJ_BODY, "r_arm");
     const int hand = mj_name2id(m, mjOBJ_BODY, "r_hand"), box = mj_name2id(m, mjOBJ_BODY, "box");
     CHECK(base > 0 && arm > 0 && hand > 0 && box > 0);
-    HiddenBodies closed, hidden;
-    apply_scene_visibility(m, closed, hidden);
+    const int wrist = m->body_parentid[hand];  // unnamed
+    SceneEyes eyes;
+    HiddenBodies hidden;
+    auto view = [&](int in_hidden_layer = -1) {
+        hidden.clear();
+        if (in_hidden_layer > 0)
+        {
+            hidden.resize(m->nbody);
+            hidden[in_hidden_layer] = true;
+        }
+        apply_scene_visibility(m, eyes, hidden);
+    };
+    view();
     CHECK(hidden.empty());
 
-    closed.resize(m->nbody);
-    closed[arm] = true;
-    apply_scene_visibility(m, closed, hidden);
+    toggle_scene_eye(m, eyes, arm, false);
+    view();
     CHECK(hidden[arm] && !hidden[base] && !hidden[hand] && !hidden[box]);
 
-    // The base hides even the unnamed link and the hand in its own visible layer.
-    closed[base] = true;
-    hidden.assign(m->nbody, false);
-    hidden[box] = true;  // its layer is hidden
-    apply_scene_visibility(m, closed, hidden);
-    CHECK(!hidden[0] && hidden[base] && hidden[arm] && hidden[m->body_parentid[hand]] && hidden[hand] && hidden[box]);
-    closed[base] = false;
-    hidden.clear();  // both the base and the layer are shown again
-    apply_scene_visibility(m, closed, hidden);
+    // Closing and reopening the base keeps the link's own eye closed.
+    toggle_scene_eye(m, eyes, base, false);
+    view(box);
+    CHECK(!hidden[0] && hidden[base] && hidden[arm] && hidden[wrist] && hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, base, false);
+    view();
     CHECK(hidden[arm] && !hidden[base] && !hidden[hand] && !hidden[box]);
+
+    // A branch hides the descendants even if the parent already had its individual eye closed.
+    toggle_scene_eye(m, eyes, arm, true);
+    view();
+    CHECK(!hidden[base] && hidden[arm] && hidden[wrist] && hidden[hand] && !hidden[box]);
+    CHECK(!eyes[hand].closed() && eyes[hand].inherited);
+    toggle_scene_eye(m, eyes, arm, true);
+    view(hand);
+    CHECK(hidden[arm] && !hidden[wrist] && hidden[hand] && !eyes[hand].hidden());
+    toggle_scene_eye(m, eyes, arm, false);
+    CHECK(eyes.empty());
+
+    // An inner branch and an individually hidden child survive the outer branch being shown.
+    toggle_scene_eye(m, eyes, hand, false);
+    toggle_scene_eye(m, eyes, wrist, true);
+    toggle_scene_eye(m, eyes, arm, true);
+    toggle_scene_eye(m, eyes, arm, true);
+    view();
+    CHECK(!hidden[arm] && hidden[wrist] && hidden[hand]);
+    toggle_scene_eye(m, eyes, wrist, true);
+    view();
+    CHECK(!hidden[wrist] && hidden[hand]);
+    toggle_scene_eye(m, eyes, hand, false);
+    view();
+    CHECK(eyes.empty() && hidden.empty());
     mj_deleteModel(m);
     mj_deleteSpec(spec);
 }
