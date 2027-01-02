@@ -12,8 +12,8 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 namespace mujoco_stage
 {
 
-/// Background and XY grid of Local View, immediately after mjr_render().
-void draw_local_grid(const mjvScene& scn, const mjrRect& rect, float scale);
+/// Background and XY grid of the viewer, immediately after mjr_render().
+void draw_floor_grid(const mjvScene& scn, const mjrRect& rect, float scale);
 
 /**
  * @brief The PreviewEnvironment class draws a light, a floor and a background with the models that do not have them, as
@@ -38,7 +38,7 @@ public:
 
     /**
      * @brief draw adds the environment to a scene that mjv_updateScene() just made, or hides the background.
-     * @param visible false to not draw it.
+     * @param visible Whether to add the preview light and background.
      * @param with_floor false to not draw the floor.
      * @param textured false to draw the floor without its tiles.
      */

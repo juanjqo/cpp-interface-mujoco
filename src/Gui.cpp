@@ -3084,8 +3084,10 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
         ImGui::SameLine();
         const bool filament = Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT);
         button("##realistic", Icon::VIEW_REALISTIC, VIEW_MODE::REALISTIC,
-               filament ? "Realistic: with a physically based renderer (Filament)"
-                        : "Realistic: it needs a library built with MUJOCO_STAGE_BUILD_FILAMENT (and Vulkan, on Linux)", filament);
+               frame.local_body ? "Leave Local View to use Realistic"
+               : filament ? "Realistic: with a physically based renderer (Filament)"
+                          : "Realistic: it needs a library built with MUJOCO_STAGE_BUILD_FILAMENT (and Vulkan, on Linux)",
+               filament && !frame.local_body);
     }
     ImGui::End();
     ImGui::PopStyleVar(3);
@@ -5687,7 +5689,7 @@ void MujocoGui::_status_bar(const Frame& frame)
                 status_separator();
                 ImGui::TextColored(color(ACCENT), "The floor is only a preview");
                 explain("The model has no floor, so nothing holds what falls. The one in the window is only drawn\n"
-                        "(Visualization > Preview light and floor).");
+                        "(Visualization > Rendering).");
             }
             _unread_messages();
             // The result of a screenshot or a video (not in the next ones)
@@ -7992,7 +7994,7 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
                                  : "The relief, Metallic and Roughness are only seen in the realistic view, which this library was built "
                                    "without.");
     ImGui::PopStyleColor();
-    if (available && property_button("Realistic view"))
+    if (available && !frame.local_body && property_button("Realistic view"))
         _call([](Simulator& sim) { sim.set_view_mode(VIEW_MODE::REALISTIC); }, "The view mode was not changed");
 }
 
@@ -10680,10 +10682,42 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         ImGui::SeparatorText("Rendering");
         checkboxes("##rendering", {VIEW_OPTION::SHADOWS, VIEW_OPTION::REFLECTIONS, VIEW_OPTION::SKYBOX, VIEW_OPTION::HAZE,
                                    VIEW_OPTION::FOG});
-        checkbox("Preview light and floor", frame.preview_environment, VIEW_OPTION::PREVIEW_ENVIRONMENT);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("A light, a floor and a background for the models that do not have them, as most files\n"
-                              "of robots. They are only drawn: they are not saved, and nothing collides with them.");
+        checkbox("Preview light", frame.preview_environment, VIEW_OPTION::PREVIEW_ENVIRONMENT);
+        ImGui::SetItemTooltip("Add preview lighting and a background where needed.");
+        {
+            using Floor = Simulator::FLOOR_MODE;
+            const Floor active = frame.floor;
+            const bool realistic = frame.view_mode == Simulator::VIEW_MODE::REALISTIC;
+            const float width = ImGui::CalcTextSize("MuJoCo").x + 2 * ImGui::GetStyle().FramePadding.x;
+            const float available = ImGui::GetContentRegionAvail().x;
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Floor");
+            if (available >= ImGui::CalcTextSize("Floor").x + ImGui::GetStyle().ItemSpacing.x + 3 * width)
+                ImGui::SameLine();
+            ImGui::BeginDisabled(frame.local_body || realistic);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+            auto segment = [&](Floor floor, const char* label, const char* tip) {
+                if (floor != Floor::MUJOCO)
+                    ImGui::SameLine(0, 0);
+                if (active == floor)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+                if (ImGui::Button(label, ImVec2(width, 0)) && floor != active)
+                {
+                    std::lock_guard<std::mutex> lock(requests_mutex_);
+                    requests_.floor = floor;
+                }
+                if (active == floor)
+                    ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("%s", frame.local_body ? "Local View always uses Grid."
+                                            : realistic ? "Realistic uses its own environment." : tip);
+            };
+            segment(Floor::MUJOCO, "MuJoCo", "Show the model floor or preview tiles if it has none.");
+            segment(Floor::GRID, "Grid", "A metric grid at z = 0. Physics is unchanged.");
+            segment(Floor::OFF, "Off", "Hide the preview floor. Keep the model floor.");
+            ImGui::PopStyleVar();
+            ImGui::EndDisabled();
+        }
 
         ElementValues headlight = read_headlight(frame.m->vis);
         float intensity = headlight_intensity(headlight);

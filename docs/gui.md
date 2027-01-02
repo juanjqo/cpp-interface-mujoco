@@ -472,14 +472,14 @@ The eyes in Scene do not affect physics or camera images and are not saved with 
 Select a body in **Scene** or in the 3D view to use the visibility shortcuts.
 
 - **H** hides the selected body, or the entire model if its base is selected.
-- **Shift + H** isolates the selection, like Alt + click. Repeat to restore the previous view.
+- **Shift + H** isolates the selection, like Alt + click, keeping the chosen floor. Repeat to restore the previous view.
 - **Alt + H** ends isolation and opens all eyes in Scene, including hidden branches. This also works without a
   selection. Hidden layers stay hidden.
 
 Select a body and press **/** (also on the numeric keypad) or choose **View > Local View** to frame the body
 and its descendants. Local View starts with the eyes of that branch open. Hidden layers stay hidden.
-In the standard 3D view, the sky and world floor give way to a gray background and a metric grid at z = 0.
-The grid is a visual guide only. Realistic keeps its own environment.
+Local View always uses **Grid**. If you enter from Realistic, it temporarily switches to the classic renderer.
+The floor selector shows Grid until you leave Local View.
 You can move the camera and use the eyes within the branch. Press **/** again or click **Local View** in the
 3D view to restore the previous camera and eyes, even if the selection has changed. Changes to the model
 and its layers are kept.
@@ -653,10 +653,16 @@ The [layers](#layers), the [callouts and texts](#callouts-and-texts), the [measu
 saved too, and a simulation that loads the file shows them: see [what is saved](visualization.md#what-is-saved-with-the-scene). Any program that uses MuJoCo can open the
 file: it ignores them. If only the view changed, the window does not ask to save it.
 
-The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a
-light, a floor and a background for those models, so that they can be seen well. They are only a preview: they are not saved,
-and nothing collides with that floor, so a robot with a floating base falls through it (the status bar says so). To hide them,
-use **Visualization > Preview light and floor** (see [Models without a light or a floor](visualization.md#models-without-a-light-or-a-floor)).
+In **Visualization > Rendering**, choose a **Floor**. The editor remembers this choice separately from the XML.
+
+- **MuJoCo** keeps the model floor or adds preview tiles when the model has no plane or height field.
+- **Grid** (the editor default) draws a metric grid at z = 0 against a gray background. It replaces horizontal,
+  upward-facing world planes at that height in the view. Walls, raised platforms and terrain remain visible.
+- **Off** removes the preview floor and keeps the model floor.
+
+**Preview light** controls the extra light and background for models that need them. Realistic has its own
+environment. The grid and preview tiles have no collisions. A robot with a floating base needs a physical floor.
+See [Choosing the floor from C++](visualization.md#models-without-a-light-or-a-floor).
 
 Your own programs with the GUI have **File > Save** too, e.g., to place a site by hand while the robot moves, and keep it.
 `sim.save_model("scene.xml")` does the same from the code, and `sim.set_editor_enabled(true)` makes the window an editor.

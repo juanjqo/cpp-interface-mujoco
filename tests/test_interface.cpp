@@ -13853,6 +13853,22 @@ static void dynamic_mode_options()
 // The light and the floor that the editor draws with the models that do not have them
 static void preview_environment()
 {
+    using Floor = Simulator::FLOOR_MODE;
+    Simulator sim(HEADLESS);
+    CHECK(sim.get_floor_mode() == Floor::OFF);
+    sim.set_view_option(Simulator::VIEW_OPTION::PREVIEW_ENVIRONMENT, true);
+    CHECK(sim.get_floor_mode() == Floor::MUJOCO);
+    sim.set_editor_enabled(true);
+    CHECK(sim.get_floor_mode() == Floor::GRID);
+    sim.set_floor_mode(Floor::OFF);
+    sim.load_model(scene_with_bodies().build());
+    CHECK(sim.get_floor_mode() == Floor::OFF);
+    sim.set_floor_mode(Floor::MUJOCO);
+    sim.set_view_option(Simulator::VIEW_OPTION::PREVIEW_ENVIRONMENT, false);
+    CHECK(sim.get_floor_mode() == Floor::MUJOCO);
+    sim.set_floor_mode(Floor::GRID);
+    CHECK(sim.get_floor_mode() == Floor::GRID);
+
     auto check = [](const std::string& world, const bool& needs_floor, const double& height, const int& lights) {
         const std::string xml = "<mujoco><worldbody>" + world + "</worldbody></mujoco>";
         char error[500] = "";
@@ -13872,8 +13888,11 @@ static void preview_environment()
         mjv_makeScene(m, &scene, 1);
         const auto context = std::make_unique<mjrContext>();
         mjr_defaultContext(context.get());
-        preview.draw(m, scene, *context, false, true, true);
+        preview.draw(m, scene, *context, false, false, true);
         CHECK(scene.ngeom == 0 && scene.nlight == 0);
+        preview.draw(m, scene, *context, false, true, true);
+        CHECK(scene.ngeom == (needs_floor ? 1 : 0) && scene.nlight == 0);
+        scene.ngeom = 0;
         preview.draw(m, scene, *context, true, false, true);
         CHECK(scene.ngeom == 0 && scene.nlight == lights);
         for (int i = 0; i < 2; i++)  // the second one does not fit

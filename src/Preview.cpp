@@ -63,7 +63,7 @@ double round_length(const double& x)
 }
 }  // namespace
 
-void draw_local_grid(const mjvScene& scn, const mjrRect& rect, float scale)
+void draw_floor_grid(const mjvScene& scn, const mjrRect& rect, float scale)
 {
     if (rect.height <= 0 || rect.width <= 0)
         return;
@@ -200,12 +200,12 @@ void PreviewEnvironment::draw(const mjModel* m, mjvScene& scn, mjrContext& con, 
     // MuJoCo draws the first texture of this type, so the background of the model is used if it has one
     if (sky_texture_ >= 0)
         con.textureType[sky_texture_] = visible ? mjTEXTURE_SKYBOX : mjTEXTURE_CUBE;
-    if (!visible)
+    if (!visible && !with_floor)
         return;
 
     const double extent = m->stat.extent;
     // Many robots only have a spotlight for a part of them, and expect the lights of a scene: a weaker light fills the rest
-    if ((m->nlight == 0 || needs_floor_) && scn.nlight < mjMAXLIGHT)
+    if (visible && (m->nlight == 0 || needs_floor_) && scn.nlight < mjMAXLIGHT)
     {
         const float strength = m->nlight == 0 ? 1.0f : 0.5f;
         mjvLight& light = scn.lights[scn.nlight++];

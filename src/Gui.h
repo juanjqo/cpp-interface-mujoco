@@ -270,6 +270,7 @@ public:
         bool capture_busy;   // a screenshot or a video is being started or written
         bool screenshot;     // this frame is a screenshot
         Simulator::VIEW_MODE view_mode;
+        Simulator::FLOOR_MODE floor;
         bool preview_environment;  // the light, floor and background that are only drawn
         bool preview_floor;        // the model has no floor, so one of those is drawn
         bool world_axes;
@@ -296,6 +297,7 @@ public:
         bool step = false;               // trigger_next_simulation_step(), if not running
         bool reset = false;              // reset_simulation(), to reset_keyframe if >= 0
         int reset_keyframe = -1;
+        std::optional<Simulator::FLOOR_MODE> floor = {};
         std::optional<double> replay_time = {};  // set_replay_time()
     };
 

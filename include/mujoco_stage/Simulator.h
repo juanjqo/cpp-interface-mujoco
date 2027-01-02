@@ -180,6 +180,14 @@ public:
         REALISTIC
     };
 
+    /// The floor of the 3D view, without changing the model or its collisions (see set_floor_mode()).
+    enum class FLOOR_MODE
+    {
+        MUJOCO,  ///< the model floor, or preview tiles when the model has no plane or height field
+        GRID,    ///< a metric grid at z = 0 on a gray background
+        OFF      ///< only the floor of the model, if any
+    };
+
     /**
      * @brief What the window can draw (see set_view_option()), as the checkboxes of the Visualization panel of the GUI.
      *
@@ -203,6 +211,7 @@ public:
      * - SUPPORT_POLYGONS: that of each robot with a floating base (see set_support_polygon_view()).
      * - PREVIEW_ENVIRONMENT: a light, a floor and a background, each one only if the model does not have it, as most files
      *   of robots. They are only drawn: they are not saved in the model, and nothing collides with that floor.
+     *   The editor and set_floor_mode() choose the floor independently.
      * - WORLD_AXES: the X axis (red) and the Y axis (green) of the world, which cross at its origin, as in Blender. They are only
      *   drawn too.
      * - MOVE_GUIDE: while something is dragged with Move in the GUI, a vertical dashed line from it to the first surface below, with a circle
@@ -691,6 +700,8 @@ public:
     // How the window draws the scene, as the buttons of the GUI. It can be set before load_model().
     void set_view_mode(const VIEW_MODE& mode);
     VIEW_MODE get_view_mode() const;
+    void set_floor_mode(const FLOOR_MODE& mode);
+    FLOOR_MODE get_floor_mode() const;
     // What it draws, as the checkboxes of the Visualization panel of the GUI
     void set_view_option(const VIEW_OPTION& option, const bool& flag);
     bool get_view_option(const VIEW_OPTION& option) const;

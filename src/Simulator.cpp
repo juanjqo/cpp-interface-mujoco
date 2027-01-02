@@ -942,6 +942,16 @@ public:
 
     // The light, floor and background of VIEW_OPTION::PREVIEW_ENVIRONMENT, with viewer_mutex_
     PreviewEnvironment preview_;
+    std::optional<FLOOR_MODE> floor_mode_;  // explicit choice, with viewer_mutex_
+    FLOOR_MODE editor_floor_ = FLOOR_MODE::GRID;
+    FLOOR_MODE _floor_mode() const
+    {
+        if (floor_mode_)
+            return *floor_mode_;
+        if (editor_enabled_)
+            return editor_floor_;
+        return preview_view_ ? FLOOR_MODE::MUJOCO : FLOOR_MODE::OFF;
+    }
     // What is only drawn to edit a scene. It is shown in the editor, unless set_view_option() chose something else
     struct EditorOption
     {
@@ -3381,7 +3391,10 @@ public:
             std::lock_guard<std::mutex> viewer_lock(viewer_mutex_);
             MujocoGui* gui = gui_enabled_ ? gui_.get() : nullptr;
             _move_view();
-            const mjvOption view_options = view_mode_options(view_mode_, _with_objects(opt_));
+            const bool local = local_view_.has_value();
+            const FLOOR_MODE floor = local ? FLOOR_MODE::GRID : _floor_mode();
+            const VIEW_MODE mode = local && view_mode_ == VIEW_MODE::REALISTIC ? VIEW_MODE::NORMAL : view_mode_;
+            const mjvOption view_options = view_mode_options(mode, _with_objects(opt_));
             double simulation_time;
             int model_geoms = 0;  // of the scene: those after them are drawn by this class
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
@@ -3393,10 +3406,11 @@ public:
             std::vector<SupportPolygonMarker> support_polygons;
             ParticleSnapshot particles;
             // Keep the same background for the whole frame, even if / is pressed in begin_frame.
-            const bool grid = local_view_ && view_mode_ != VIEW_MODE::REALISTIC
+            const bool grid = floor == FLOOR_MODE::GRID && mode != VIEW_MODE::REALISTIC
                               && !scn_.flags[mjRND_DEPTH] && !scn_.flags[mjRND_SEGMENT];
+            const bool tiles = floor == FLOOR_MODE::MUJOCO && mode != VIEW_MODE::COLLISION && mode != VIEW_MODE::REALISTIC;
             HiddenBodies hidden = _hidden_bodies();
-            if (grid)
+            if (local && grid)
             {
                 hidden.resize(m_->nbody);
                 hidden[0] = true;  // the floor and other geometries attached directly to the world
@@ -3427,7 +3441,7 @@ public:
                         scn_.geoms[scn_.ngeom++] = geom;
                     }
                 fit_near_plane(scn_, cam_, has_environment(m_));
-                apply_view_mode(view_mode_, m_, d_, options, scn_);
+                apply_view_mode(mode, m_, d_, options, scn_);
                 remove_hidden_bodies(m_, d_, options, hidden, scn_);
                 bool any_hidden = !hidden.empty();
                 remove_hidden_rays(m_, hidden, hidden_sites, scn_);
@@ -3450,16 +3464,24 @@ public:
                                  [](const mjvGeom& geom) { return geom.category == mjCAT_DECOR; });
 #endif
                 // COLLISION shows only what collides, and REALISTIC has its own light
-                if (view_mode_ != VIEW_MODE::REALISTIC)
-                    preview_.draw(m_, scn_, con_, preview_view_, !grid && view_mode_ != VIEW_MODE::COLLISION,
-                                  options.flags[mjVIS_TEXTURE] != 0);
+                if (mode != VIEW_MODE::REALISTIC)
+                    preview_.draw(m_, scn_, con_, preview_view_, tiles, options.flags[mjVIS_TEXTURE] != 0);
+                if (grid && !local && !preview_.needs_floor())
+                {
+                    // Only replace a world plane coincident with the grid. Keep platforms, walls and terrain.
+                    auto ground = [this](const mjvGeom& geom) {
+                        return geom.type == mjGEOM_PLANE && geom.objtype == mjOBJ_GEOM && geom.objid >= 0
+                               && m_->geom_bodyid[geom.objid] == 0 && geom.mat[8] > 0.999999f && std::abs(geom.pos[2]) < 1e-6f;
+                    };
+                    scn_.ngeom = static_cast<int>(std::remove_if(scn_.geoms, scn_.geoms + scn_.ngeom, ground) - scn_.geoms);
+                }
                 model_geoms = scn_.ngeom;
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
                 mjvOption shot_options = _with_objects(opt_);
                 shot_options.flags[mjVIS_COM] = 0;
                 if (capture.filament)
                     shot = filament_->take_shot(d_, shot_options, cam_);
-                if (view_mode_ == VIEW_MODE::REALISTIC && _wants_realistic_view(!capture.screenshots.empty()))
+                if (mode == VIEW_MODE::REALISTIC && _wants_realistic_view(!capture.screenshots.empty()))
                 {
                     view_shot = filament_->take_shot(d_, shot_options, cam_);
                     if (view_shot)
@@ -3545,7 +3567,7 @@ public:
                     view_bottom_ = static_cast<float>(rect.bottom)/window_height;
                 }
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
-                if (view_mode_ == VIEW_MODE::REALISTIC)
+                if (mode == VIEW_MODE::REALISTIC)
                     _draw_realistic_view(rect, std::move(view_shot), screenshot_of_window ? &capture : nullptr);
                 else
 #endif
@@ -3554,7 +3576,7 @@ public:
                     const mjtByte sky = std::exchange(scn_.flags[mjRND_SKYBOX], 0);
                     mjr_render(rect, &scn_, &con_);
                     scn_.flags[mjRND_SKYBOX] = sky;
-                    draw_local_grid(scn_, rect, pixel_scale_);
+                    draw_floor_grid(scn_, rect, pixel_scale_);
                 }
                 else
                     mjr_render(rect, &scn_, &con_);
@@ -3590,7 +3612,7 @@ public:
                                              _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(),
                                              local_view_ ? local_view_->body : 0, scene_eyes_, hidden, _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
-                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, move_guide_view_, move_guide, large_tools_,
+                                             mode, floor, preview_view_, (tiles || grid) && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, move_guide_view_, move_guide, large_tools_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT, camera_renderers_,
                                              thumbnails_.get()});
                 SceneEyeAction action;
@@ -7347,6 +7369,12 @@ public:
                     std::cerr << "mujoco_stage: " << e.what() << std::endl;
                     gui_->show_message(call.error, e.what(), true);
                 }
+            }
+            if (requests.floor)
+            {
+                interface_->set_floor_mode(*requests.floor);
+                if (editor_enabled_)
+                    file_history_.set_floor(*requests.floor);
             }
             for (const std::string& tip : gui_->take_seen_tips())
                 file_history_.add_tip(tip);
@@ -11515,6 +11543,29 @@ Simulator::VIEW_MODE Simulator::get_view_mode() const
 {
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     return impl_->view_mode_;
+}
+
+/**
+ * @brief Choose the floor of the window independently of the preview light, also before load_model().
+ * @param mode See FLOOR_MODE. The editor starts with GRID or its saved choice. Other programs follow
+ *        PREVIEW_ENVIRONMENT (MUJOCO if on, OFF otherwise) until a floor is chosen.
+ *
+ * The choice survives a change of model. It is not written to the model or to the editor preferences.
+ * Local View temporarily uses GRID. REALISTIC has its own environment outside Local View.
+ */
+void Simulator::set_floor_mode(const FLOOR_MODE& mode)
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->floor_mode_ = mode;
+}
+
+/**
+ * @brief The choice for the normal view, including a change made in the GUI, even during Local View.
+ */
+Simulator::FLOOR_MODE Simulator::get_floor_mode() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->_floor_mode();
 }
 
 /**
@@ -17241,8 +17292,8 @@ void Simulator::set_editor_enabled(const bool& flag)
 {
     if (flag)
         set_gui_enabled(true);
-    impl_->editor_enabled_ = flag;
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->editor_enabled_ = flag;
     for (Impl::EditorOption* option : {&impl_->preview_view_, &impl_->world_axes_, &impl_->cameras_view_, &impl_->lights_view_,
                                        &impl_->sensors_view_, &impl_->move_guide_view_})
         if (!option->chosen)
@@ -17419,6 +17470,9 @@ std::vector<std::string> Simulator::get_library_robots() const
 void Simulator::set_file_history(const std::string& file)
 {
     impl_->file_history_.set_file(file);
+    const FLOOR_MODE floor = impl_->file_history_.floor();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->editor_floor_ = floor;
 }
 
 /**

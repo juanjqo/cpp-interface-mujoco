@@ -7,6 +7,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 
 #pragma once
+#include "mujoco_stage/Simulator.h"
 #include <mutex>
 #include <set>
 #include <string>
@@ -40,6 +41,10 @@ public:
     std::vector<std::string> recent_plugins() const;
     std::vector<std::string> favorites() const;
     std::vector<std::string> library_folders() const;
+    using Floor = Simulator::FLOOR_MODE;
+    void set_floor(Floor floor);
+    Floor floor() const;
+
     // The assistant of the GUI: the tips that it already gave, and whether the user wants it
     void add_tip(const std::string& id);
     std::set<std::string> tips() const;
@@ -53,6 +58,7 @@ private:
     std::string file_;
     std::vector<std::string> recent_, plugins_, favorites_, library_;
     std::set<std::string> tips_;
+    Floor floor_ = Floor::GRID;
     bool assistant_ = true;
 
     void _read();

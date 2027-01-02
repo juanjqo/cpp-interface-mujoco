@@ -171,6 +171,23 @@ In the GUI, use **Visualization > Move guide**.
 
 ### Models without a light or a floor
 
+Use the same choices as **Visualization > Floor** before or after loading a model.
+
+```cpp
+using Floor = mujoco_stage::Simulator::FLOOR_MODE;
+sim.set_floor_mode(Floor::GRID);  // or Floor::MUJOCO or Floor::OFF
+const auto floor = sim.get_floor_mode();
+```
+
+`GRID` draws a metric grid on a gray background at z = 0. `MUJOCO` shows the model floor or adds preview tiles
+if needed. `OFF` keeps only the model floor. The choice survives loading another model. The getter returns the
+normal view choice even while Local View temporarily shows Grid. Calling the setter leaves editor preferences
+and XML unchanged. Realistic uses its own environment outside Local View.
+
+The editor starts with Grid unless another floor was chosen in the GUI. Outside the editor, until you choose
+a floor, the preview floor follows `PREVIEW_ENVIRONMENT`. After a choice, that option controls the preview
+light and background independently of the floor.
+
 The file of a robot usually has no floor, and often no light: these are in the scene that includes it. To see such a model
 well, `PREVIEW_ENVIRONMENT` draws what it does not have:
 
