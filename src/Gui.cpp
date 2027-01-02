@@ -2110,6 +2110,7 @@ void MujocoGui::select_body(const int& body, const mjtNum local_point[3])
 
 void MujocoGui::update_body_ids(const std::function<int(const int&)>& new_id)
 {
+    scene_expansion_.clear();  // the tree will supply the new body ids
     for (int* body : {&selected_body_, &picked_body_, &gizmo_body_, &transform_body_})
         if (*body >= 0)
             *body = body == &transform_body_ && transform_type_ != mjOBJ_BODY ? -1 : new_id(*body);
@@ -2316,6 +2317,7 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
 {
     const int root = selected_body_;
     const bool is_body = root > 0 && root < m->nbody;
+    const bool with_children = _selection_with_children();
     if (!is_body && object_.type != mjOBJ_GEOM)
         return;  // a site has a mark over it (_object_overlay()), and its own color
     for (int i = 0; i < m->nlight && is_body; i++)
@@ -2342,12 +2344,16 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
     for (int i = 0; i < scn.ngeom; i++)
     {
         mjvGeom& geom = scn.geoms[i];
+        bool tint = true;
         if (is_body)
         {
             if (geom.objtype != mjOBJ_GEOM || geom.objid < 0 || geom.objid >= m->ngeom)
                 continue;  // decorations: frames, contacts, labels, ...
             // MuJoCo numbers the bodies in tree order (a parent before its children)
             int body = m->geom_bodyid[geom.objid];
+            tint = with_children || body == root;
+            if (!tint && !draft_.changed && !draft_.sent)
+                continue;
             while (body > root)
                 body = m->body_parentid[body];
             if (body != root)
@@ -2420,6 +2426,8 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
             for (int k = 0; k < 3; k++)
                 geom.size[k] = static_cast<float>(size[sizes == 3 ? k : sizes == 2 && k == 2 ? 1 : 0]);
         }
+        if (!tint)
+            continue;  // edits still preview the whole branch
         // Mostly the selection color, so that the hue does not mix with that of the geom (blue and
         // amber would make gray), with some of the geom's color to keep its shading and texture
         geom.emission += 0.2f;
@@ -6813,6 +6821,7 @@ void MujocoGui::_scene_tree(const Frame& frame)
     auto is_geom_shown = [&](const int& g) { return show_tree_geoms_ || m->geom_bodyid[g] == 0; };
     // What is on each body, and the sensors of each object
     struct Children { std::vector<int> bodies, sites, cameras, lights, geoms; };
+    scene_expansion_.resize(m->nbody);
     std::vector<Children> children(m->nbody);
     for (int b = 1; b < m->nbody; b++)
         children[m->body_parentid[b]].bodies.push_back(b);
@@ -6892,7 +6901,9 @@ void MujocoGui::_scene_tree(const Frame& frame)
         const Children& c = children[b];
         const bool has_children = !c.bodies.empty() || !c.sites.empty() || !c.cameras.empty() || !c.lights.empty()
                                   || !c.geoms.empty() || sensors.count({mjOBJ_BODY, b}) > 0;
-        if (!node(mjOBJ_BODY, b, has_children, b == 0 || m->body_parentid[b] == 0))
+        const bool open = node(mjOBJ_BODY, b, has_children, b == 0 || m->body_parentid[b] == 0);
+        scene_expansion_.set(b, open);
+        if (!open)
             return;
         if (b > 0 && m->body_parentid[b] == 0)
             root = mj_id2name(m, mjOBJ_BODY, b);
@@ -8803,7 +8814,8 @@ void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], con
         for (int k = 0; k < 3; k++)
             box.half[k] *= factors[k];
     }
-    else if ((body < 0 && geom < 0) || !selection_box_.find(m, frame.scn, body, geom, frame.state.xpos, frame.state.xquat, box))
+    else if ((body < 0 && geom < 0)
+             || !selection_box_.find(m, frame.scn, body, geom, frame.state.xpos, frame.state.xquat, box, _selection_with_children()))
         return;
     else
         unscaled_box_ = box;

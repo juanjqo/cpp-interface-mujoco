@@ -342,6 +342,7 @@ set(TESTS
     object_drags
     near_plane_of_view
     fit_view
+    scene_expansion
     selection_box
     scale_objects
     size_of_the_site_frames

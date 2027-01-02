@@ -16638,6 +16638,23 @@ static void near_plane_of_view()
 
 // The camera that sees an object whole (fit_view())
 // The box that the GUI draws around the selected object
+static void scene_expansion()
+{
+    SceneExpansion tree;
+    CHECK(tree.with_children(2, false));
+    tree.resize(6);
+    tree.set(1, true);
+    tree.set(2, false);
+    CHECK(!tree.with_children(1, false) && tree.with_children(2, false));
+    tree.set(2, true);
+    tree.set(1, false);
+    tree.resize(6);  // the child is not drawn while its parent is collapsed
+    CHECK(tree.with_children(1, false) && !tree.with_children(2, false));
+    CHECK(tree.with_children(2, true));  // selecting the joint still includes the branch
+    tree.clear();
+    CHECK(tree.with_children(2, false));
+}
+
 static void selection_box()
 {
     // The mesh is a thin rod along the diagonal of its body: the box of MuJoCo has other axes
@@ -16690,7 +16707,13 @@ static void selection_box()
     CHECK(std::abs(box.mat[0] - std::cos(M_PI/4)) < 1e-6);
     CHECK(find(nullptr, "box") && near(box.half, 0.1, 0.2, 0.3));
     // With what hangs from it, also when it moves
-    CHECK(find("arm"));
+    SceneExpansion tree;
+    tree.resize(m->nbody);
+    const int arm = mj_name2id(m, mjOBJ_BODY, "arm");
+    tree.set(arm, true);
+    CHECK(find("arm", nullptr, tree.with_children(arm, false)) && near(box.half, 0.1, 0.1, 0.1));
+    tree.set(arm, false);
+    CHECK(find("arm", nullptr, tree.with_children(arm, false)));
     CHECK(near(box.half, 0.575, 0.1, 0.25) && near(box.pos, 0.475, 0, 1));
     d->qpos[0] = 1;
     CHECK(find("arm") && near(box.half, 1.075, 0.1, 0.25));
@@ -19222,6 +19245,7 @@ int main(int argc, char** argv)
         {"object_drags", object_drags},
         {"near_plane_of_view", near_plane_of_view},
         {"fit_view", fit_view},
+        {"scene_expansion", scene_expansion},
         {"selection_box", selection_box},
         {"fit_distance_to_points", fit_distance_to_points},
         {"library_robots_in_window", library_robots_in_window},

@@ -348,6 +348,8 @@ public:
         renderables_->SetOptions(shot.options);
         renderables_->MarkAsSelected(shot.selected_type, shot.selected_id);
         renderables_->Update(shot.data_);
+        if (shot.selected_children && shot.selected_id > 0)
+            _outline_children(shot.selected_id);
         _update_mapped(shot);
         _update_glass();
         const mjrRect viewport = {0, 0, shot.width, shot.height};
@@ -893,6 +895,21 @@ private:
             material.uv_offset[i] = static_cast<float>(std::fmod((0.5*place - 0.5*radius)*repeat - 0.5, 1.0));
         }
         mjrf_setRenderableMaterial(item.floor.get(), &material);
+    }
+
+    // MarkAsSelected only outlines the body itself. Update restores the materials on the next frame.
+    void _outline_children(int root)
+    {
+        // MuJoCo stores a subtree in depth-first order. Stop at the first sibling or ancestor's sibling.
+        for (int b = root + 1; b < m_->nbody && m_->body_parentid[b] >= root; b++)
+            for (int i = 0; i < m_->body_geomnum[b]; i++)
+                if (mjrfRenderable* geom = renderables_->GetRenderable(mjOBJ_GEOM, m_->body_geomadr[b] + i))
+                {
+                    mjrfMaterial material;
+                    mjrf_getRenderableMaterial(geom, &material);
+                    material.selected = true;
+                    mjrf_setRenderableMaterial(geom, &material);
+                }
     }
 
     /**

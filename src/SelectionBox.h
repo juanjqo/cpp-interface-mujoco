@@ -16,6 +16,24 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 namespace mujoco_stage
 {
 
+/// Only tree rows change this state. Search results and hidden panels keep the last expansion.
+class SceneExpansion
+{
+public:
+    void clear() { expanded_.clear(); }
+    void resize(int bodies) { expanded_.resize(bodies); }
+    void set(int body, bool open) { expanded_[body] = open; }
+
+    // A joint still selects the branch it moves. An unseen body starts collapsed.
+    bool with_children(int body, bool joint) const
+    {
+        return joint || body <= 0 || body >= static_cast<int>(expanded_.size()) || !expanded_[body];
+    }
+
+private:
+    std::vector<char> expanded_;
+};
+
 /// A box in the world: its center, its axes (the columns of mat) and half of its sizes
 struct OrientedBox
 {

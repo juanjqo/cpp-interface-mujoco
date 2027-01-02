@@ -629,10 +629,11 @@ public:
                || (object_.id >= 0 && (object_.type == mjOBJ_CAMERA || object_.type == mjOBJ_LIGHT || object_.type == mjOBJ_SITE));
     }
     // The selected body, or another object of the 3D view, for the outline of the view mode REALISTIC
-    void selection(mjtObj& type, int& id) const
+    void selection(mjtObj& type, int& id, bool& with_children) const
     {
         type = selected_body_ > 0 ? mjOBJ_BODY : static_cast<mjtObj>(object_.type);
         id = selected_body_ > 0 ? selected_body_ : object_.id;
+        with_children = type == mjOBJ_BODY && _selection_with_children();
     }
     // From the 3D view (the Scene panel reveals it), with the clicked point in the body frame
     void select_body(const int& body, const mjtNum local_point[3]);
@@ -830,6 +831,11 @@ private:
 
     // State of the panels (viewer thread only)
     int selected_body_ = -1;
+    SceneExpansion scene_expansion_;
+    bool _selection_with_children() const
+    {
+        return scene_expansion_.with_children(selected_body_, object_.type == mjOBJ_JOINT && object_.id >= 0);
+    }
     // An object of the Scene panel that is not a body: a joint (selected_body_ is then the body that it moves), or a
     // site, a camera, a light, a sensor or a geometry (then no body is selected)
     struct Object

@@ -3496,11 +3496,15 @@ public:
                     shot->lines.push_back({polyline.points, polyline.rgba, polyline.line_width});
                 }
             if (view_shot && gui)
-                gui->selection(view_shot->selected_type, view_shot->selected_id);
-            if (view_shot && is_hidden(hidden, view_shot->selected_type == mjOBJ_BODY
-                                                   ? view_shot->selected_id
-                                                   : body_of_object(m_, view_shot->selected_type, view_shot->selected_id)))
-                view_shot->selected_id = -1;
+                gui->selection(view_shot->selected_type, view_shot->selected_id, view_shot->selected_children);
+            // A hidden link may still have visible children. Filament already omits the hidden renderables.
+            if (view_shot && !view_shot->selected_children)
+            {
+                const int body = view_shot->selected_type == mjOBJ_BODY ? view_shot->selected_id
+                                 : body_of_object(m_, view_shot->selected_type, view_shot->selected_id);
+                if (is_hidden(hidden, body))
+                    view_shot->selected_id = -1;
+            }
             const bool screenshot_of_window = !capture.screenshots.empty() && !capture.filament;
 #endif
             if (gui)
