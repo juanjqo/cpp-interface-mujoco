@@ -12479,12 +12479,16 @@ void MujocoGui::_library_grid(const Frame& frame, const bool& with_tooltips)
         const bool hovered = ImGui::IsItemHovered();
         if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
             _add_library_item(frame.cam, item);
-        if (with_tooltips && ImGui::BeginItemTooltip())
+        const float text_width = name_height > 0 ? ImGui::CalcTextSize(item.label.c_str()).x : 0;
+        if ((with_tooltips || name_height == 0 || text_width > image_size.x) && ImGui::BeginItemTooltip())
         {
             ImGui::PushTextWrapPos(24 * em);
             ImGui::TextUnformatted(item.label.c_str());
-            ImGui::TextDisabled("%s", item.description.c_str());
-            ImGui::TextDisabled("Double-click to add it, or drag it to the 3D view");
+            if (with_tooltips)
+            {
+                ImGui::TextDisabled("%s", item.description.c_str());
+                ImGui::TextDisabled("Double-click to add it, or drag it to the 3D view");
+            }
             ImGui::PopTextWrapPos();
             ImGui::EndTooltip();
         }
@@ -12493,20 +12497,20 @@ void MujocoGui::_library_grid(const Frame& frame, const bool& with_tooltips)
 
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const float rounding = style.FrameRounding;
-        if (item.object == library_selection_ || hovered)
-            draw->AddRectFilled(corner, corner + cell,
-                                ImGui::GetColorU32(item.object == library_selection_ ? ImGuiCol_Header : ImGuiCol_FrameBgHovered),
-                                rounding);
+        const bool selected = item.object == library_selection_;
+        const ImGuiCol background = selected ? ImGuiCol_Header : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg;
+        draw->AddRectFilled(corner, corner + cell, ImGui::GetColorU32(background), rounding + padding);
+        if (selected)
+            draw->AddRect(corner, corner + cell, ImGui::GetColorU32(color(ACCENT)), rounding + padding, content_scale_);
         const ImVec2 image = corner + ImVec2(padding, padding);
         const auto rendered = library_images_.find(item.object);
         if (rendered != library_images_.end() && rendered->second.texture)
             draw->AddImageRounded(static_cast<ImTextureID>(rendered->second.texture), image, image + image_size, ImVec2(0, 0), ImVec2(1, 1),
                                   IM_COL32_WHITE, rounding);
         else
-            draw->AddRectFilled(image, image + image_size, ImGui::GetColorU32(ImGuiCol_FrameBg), rounding);
+            draw->AddRectFilled(image, image + image_size, ImGui::GetColorU32(ImGuiCol_WindowBg), rounding);
         if (name_height == 0)
             continue;
-        const float text_width = ImGui::CalcTextSize(item.label.c_str()).x;
         const float text_x = image.x + std::max(0.0f, 0.5f * (image_size.x - text_width));
         const ImVec2 text(text_x, image.y + image_size.y + padding);
         ImGui::RenderTextEllipsis(draw, text, ImVec2(image.x + image_size.x, text.y + line), image.x + image_size.x,
