@@ -970,6 +970,7 @@ public:
 
     Layers layers_;  // before the particles, which read them
     BodyLayers body_layers_;
+    HiddenBodies closed_eyes_;  // temporary, only in the viewer (viewer_mutex_)
     bool sensor_layer_added_ = false;  // by _update_sensor_layer(), not by the program
     bool measurement_layer_added_ = false;  // by add_measurement(), the same
     SeenModel seen_model_;  // of the viewer thread
@@ -1370,7 +1371,10 @@ public:
         harnesses_.clear();
         external_wrenches_.clear();
         if (!same_model)
+        {
+            closed_eyes_.clear();
             _load_body_layers(compiled.texts);
+        }
         {
             std::lock_guard<std::mutex> lock(centers_of_mass_mutex_);
             centers_of_mass_.clear();
@@ -2043,6 +2047,26 @@ public:
             _set_named_state(m_, d_, attached_state);
         }
         _apply_visual_settings();
+        // Follow the surviving bodies, not the ids that a new object might now have.
+        if (!closed_eyes_.empty())
+        {
+            HiddenBodies closed;
+            for (int b = 1; b < m_->nbody; b++)
+            {
+                const char* name = mj_id2name(m_, mjOBJ_BODY, b);
+                if (!name || scene.was_removed(mjOBJ_BODY, name))
+                    continue;
+                const auto renamed = scene.renamed_bodies_.find(name);
+                const char* before = renamed == scene.renamed_bodies_.end() ? name : renamed->second.c_str();
+                if (is_hidden(closed_eyes_, mj_name2id(previous.model, mjOBJ_BODY, before)))
+                {
+                    if (closed.empty())
+                        closed.resize(m_->nbody);
+                    closed[b] = true;
+                }
+            }
+            closed_eyes_ = std::move(closed);
+        }
         // The body ids can change: stop dragging any body
         mjv_defaultPerturb(&pert_);
         mju_zero(d_->xfrc_applied, 6 * m_->nbody);
@@ -3517,11 +3541,20 @@ public:
                                              _gui_effects(particles_.lasers()), _gui_annotations(particles_.pens()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
                                              _gui_captions(),
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
-                                             _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(), _is_recording(),
+                                             _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(),
+                                             closed_eyes_, hidden, _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, move_guide_view_, move_guide, large_tools_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT, camera_renderers_,
                                              thumbnails_.get()});
+                if (const int b = gui->take_scene_eye(); b > 0 && b < m_->nbody)
+                {
+                    if (closed_eyes_.empty())
+                        closed_eyes_.resize(m_->nbody);
+                    closed_eyes_[b] = !closed_eyes_[b];
+                    if (std::none_of(closed_eyes_.begin(), closed_eyes_.end(), [](char x) { return x; }))
+                        closed_eyes_.clear();
+                }
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -4487,9 +4520,15 @@ public:
         return trajectories;
     }
 
-    // The bodies in hidden layers, or nothing if there is none. What is in the world itself (e.g., the floor) is always shown. The caller
-    // must hold viewer_mutex_, or be the main thread.
+    // The viewer and fit_view use the same mask. The caller holds viewer_mutex_.
     HiddenBodies _hidden_bodies() const
+    {
+        HiddenBodies hidden = _hidden_by_layers();
+        apply_scene_visibility(m_, closed_eyes_, hidden);
+        return hidden;
+    }
+
+    HiddenBodies _hidden_by_layers() const
     {
         const std::map<std::string, bool> layers = layers_.all();
         if (!m_ || std::all_of(layers.begin(), layers.end(), [](const auto& layer) { return layer.second; }))
@@ -4954,7 +4993,7 @@ public:
     }
 
     // Everything that is in the layers. The caller must hold viewer_mutex_ or physics_mutex_, or be the main thread.
-    std::vector<LayerElement> _layer_elements()
+    std::vector<LayerElement> _layer_elements(const bool& for_gui = false)
     {
         std::vector<LayerElement> elements;
         if (m_)
@@ -4967,6 +5006,8 @@ public:
                 if (const char* name = mj_id2name(m_, mjOBJ_BODY, b))
                 {
                     LayerElement& element = elements.emplace_back(LayerElement{LAYER_ELEMENT::BODY, name, layers[b], true});
+                    if (for_gui)
+                        element.shown = !hidden_in_scene(m_, closed_eyes_, b);
                     element.collides = collide[b];
                     element.listed = m_->body_parentid[b] == 0 || given.count(name) > 0;
                 }
@@ -5012,7 +5053,7 @@ public:
     {
         if (!gui_->panel(PANEL::LAYERS) && !(gui_->panel(PANEL::PROPERTIES) && (gui_->selected_body() > 0 || gui_->has_selected_element())))
             return {};
-        return {layers_.all(), _layer_elements()};
+        return {layers_.all(), _layer_elements(true)};
     }
 
     // The arrows, the texts, the zones, the ghosts or the point clouds
@@ -11617,8 +11658,10 @@ void Simulator::fit_view(const std::string& name, const double& transition_time,
     mjtNum forward[3] = {0, 0, 0};  // and where it looks
     std::unique_ptr<ScenePoses> poses;
     std::vector<mjtNum> subtree_com;
+    HiddenBodies hidden;
     {
         std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+        hidden = impl_->_hidden_bodies();
         std::copy(impl_->opt_.geomgroup, impl_->opt_.geomgroup + mjNGROUP, geomgroup);
         if (impl_->cam_.type == mjCAMERA_FIXED)
             fixed_camera = impl_->cam_.fixedcamid;
@@ -11633,7 +11676,7 @@ void Simulator::fit_view(const std::string& name, const double& transition_time,
                 forward[k] = -impl_->d_->cam_xmat[9*fixed_camera + 3*k + 2];
     }
     FitTarget target;
-    if (!find_fit_target(m, *poses, found, id, geomgroup, impl_->_hidden_bodies(), target))
+    if (!find_fit_target(m, *poses, found, id, geomgroup, hidden, target))
     {
         // Only a floor: as the view starts
         mjvCamera start;

@@ -114,6 +114,24 @@ inline bool is_hidden(const HiddenBodies& hidden, const int& body)
     return body >= 0 && body < static_cast<int>(hidden.size()) && hidden[static_cast<std::size_t>(body)];
 }
 
+// An eye in Scene belongs to one body. Only the eye of the base hides its whole tree.
+// Keep these preferences apart from layers and from the resulting mask used for drawing.
+inline bool hidden_in_scene(const mjModel* m, const HiddenBodies& closed, const int& body)
+{
+    return is_hidden(closed, body) || is_hidden(closed, m->body_rootid[body]);
+}
+
+inline void apply_scene_visibility(const mjModel* m, const HiddenBodies& closed, HiddenBodies& hidden)
+{
+    if (closed.empty())
+        return;
+    if (hidden.empty())
+        hidden.resize(m->nbody);
+    for (int b = 1; b < m->nbody; b++)
+        if (hidden_in_scene(m, closed, b))
+            hidden[b] = true;
+}
+
 /**
  * @brief SeenModel is a copy of a model where the geometries and the sites of the hidden bodies are transparent, so MuJoCo does not
  *        draw them, nor their frames and labels, and the rays go through them. The model itself never changes, since the

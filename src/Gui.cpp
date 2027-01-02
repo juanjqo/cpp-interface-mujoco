@@ -6500,6 +6500,11 @@ void MujocoGui::_scene_row()
                                                   ImGui::GetColorU32(ImGuiCol_TableRowBgAlt));
 }
 
+int MujocoGui::take_scene_eye()
+{
+    return std::exchange(scene_eye_, -1);
+}
+
 bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, const bool& has_children,
                             const bool& open, const char* root)
 {
@@ -6527,8 +6532,21 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     const char* shown = scene_label(label, root);
     const ImVec2 corner = ImGui::GetCursorScreenPos();
     _scene_row();
+    // Keep the eye outside the tree item's hit area, even when the name scrolls under it.
+    const bool eye = type == mjOBJ_BODY && id > 0;
+    const bool hidden_body = eye && is_hidden(frame.hidden_bodies, id);
+    const float height = ImGui::GetTextLineHeight();
+    const float eye_width = eye ? ICON_BUTTON_WIDTH * height : 0;
+    const ImRect area = ImGui::GetCurrentWindow()->InnerRect;
+    const float right = area.Max.x - eye_width;
+    if (eye)
+        ImGui::PushClipRect(area.Min, ImVec2(right, area.Max.y), true);
+    if (hidden_body)
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     const bool is_open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(id)), flags, "%*s%s", spaces, "",
                                            shown);
+    if (hidden_body)
+        ImGui::PopStyleColor();
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
         _select(m, type, id);
     if (selected && reveal_selection_)
@@ -6537,7 +6555,7 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
         ImGui::SetScrollHereY(0.5f);
         const float end = corner.x + ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(shown).x + 2 * icon;
         // The vertical scroll bar can appear in the next frame, if nodes were opened
-        const float hidden = end + ImGui::GetStyle().ScrollbarSize - ImGui::GetCurrentWindow()->InnerRect.Max.x;
+        const float hidden = end + ImGui::GetStyle().ScrollbarSize - right;
         ImGui::SetScrollX(std::max(0.0f, ImGui::GetScrollX() + hidden));
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
@@ -6672,12 +6690,10 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     {
         // Reserve only the space needed after a long name. Short names share a right-aligned column.
         ImGui::SameLine();
-        const float height = ImGui::GetTextLineHeight();
         const float size = 0.85f * height;
         const ImVec2 text = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, kind);
         const float width = std::ceil(text.x + 0.7f * height);
-        const float right = ImGui::GetCurrentWindow()->InnerRect.Max.x - 0.25f * height;
-        const ImVec2 a(std::floor(std::max(ImGui::GetCursorScreenPos().x, right - width)), corner.y);
+        const ImVec2 a(std::floor(std::max(ImGui::GetCursorScreenPos().x, right - 0.25f * height - width)), corner.y);
         ImGui::Dummy(ImVec2(width, height));
         if (ImGui::IsRectVisible(a, a + ImVec2(width, height)))
         {
@@ -6685,6 +6701,38 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
             draw->AddRectFilled(a, a + ImVec2(width, height), ImGui::GetColorU32(ImGuiCol_Text, 0.09f), 0.25f * height);
             draw->AddText(ImGui::GetFont(), size, a + (ImVec2(width, height) - text) * 0.5f,
                           ImGui::GetColorU32(ImGuiCol_Text, selected ? 1.0f : 0.75f), kind);
+        }
+    }
+    if (eye)
+    {
+        ImGui::PopClipRect();
+        ImGui::SameLine(0, 0);
+        ImGui::Dummy(ImVec2(eye_width, height));  // scroll far enough to read the whole name and tag
+        if (corner.y + height > area.Min.y && corner.y < area.Max.y)
+        {
+            const bool closed = is_hidden(frame.closed_eyes, id);
+            const bool base = m->body_parentid[id] == 0;
+            const char* action = closed ? (base ? "Show this model" : "Show this body")
+                                        : (base ? "Hide this model" : "Hide only this body");
+            ImGui::SameLine(0, 0);
+            ImGui::SetCursorScreenPos(ImVec2(right, corner.y));
+            ImGui::PushID(id);
+            if (hidden_body && !closed)
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            if (icon_button("##eye", closed ? Icon::EYE_CLOSED : Icon::EYE, nullptr, true, false, height / ImGui::GetFrameHeight()))
+                scene_eye_ = id;
+            if (hidden_body && !closed)
+                ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered())
+            {
+                if (!base && is_hidden(frame.closed_eyes, m->body_rootid[id]))
+                    ImGui::SetTooltip("%s\nHidden by the eye of its base", action);
+                else if (hidden_body && !closed)
+                    ImGui::SetTooltip("%s\nIts layer is hidden", action);
+                else
+                    ImGui::SetTooltip("%s in the 3D view. Physics and cameras are unchanged.", action);
+            }
+            ImGui::PopID();
         }
     }
     ImGui::PopID();
@@ -11018,7 +11066,8 @@ void MujocoGui::_layer_row(const mjModel* m, const LayerList& list, const LayerE
     ImGui::GetWindowDrawList()->AddText(position + ImVec2(5.5f * ImGui::GetFontSize(), 0),
                                         visible && element.shown ? ImGui::GetColorU32(ImGuiCol_Text) : disabled, label.c_str());
     if (!element.shown)
-        ImGui::SetItemTooltip("It is hidden on its own (Visualization panel).\nDrag it to another layer, or right click");
+        ImGui::SetItemTooltip("It is hidden in %s.\nDrag it to another layer, or right click",
+                              element.type == Simulator::LAYER_ELEMENT::BODY ? "Scene" : "Visualization");
     else
         ImGui::SetItemTooltip("Drag it to another layer, or right click");
     if (ImGui::BeginDragDropSource())
@@ -11103,6 +11152,13 @@ void MujocoGui::_element_layer(const LayerList& list, const Simulator::LAYER_ELE
             hidden_but_collides();
         else
             ImGui::TextDisabled("Its layer is hidden");
+    }
+    else if (type == Simulator::LAYER_ELEMENT::BODY && !element->shown)
+    {
+        if (element->collides)
+            hidden_but_collides();
+        else
+            ImGui::TextDisabled("Hidden in Scene");
     }
     ImGui::Spacing();
 }

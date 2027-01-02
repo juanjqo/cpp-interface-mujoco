@@ -38,6 +38,7 @@ ffmpeg (it is skipped without it).
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
 #include "LayerEdit.h"  // internal: the changes of the Layers panel
+#include "BodyLayers.h"  // internal: temporary eyes of the Scene panel and the mask of the viewer
 #include "SensorWires.h"  // internal: how the sensors are drawn
 #include "JointWires.h"  // internal: how the joints are drawn
 #include "LightWires.h"  // internal: how the cameras and the lights of the model are drawn
@@ -11362,6 +11363,40 @@ static SceneBuilder scene_with_bodies()
     return scene;
 }
 
+static void scene_eyes()
+{
+    const Model model = scene_with_bodies().build();
+    char error[500] = "";
+    mjSpec* spec = mj_parseXMLString(model.xml.c_str(), nullptr, error, sizeof(error));
+    CHECK(spec != nullptr);
+    mjModel* m = mj_compile(spec, nullptr);
+    CHECK(m != nullptr);
+    const int base = mj_name2id(m, mjOBJ_BODY, "r_base"), arm = mj_name2id(m, mjOBJ_BODY, "r_arm");
+    const int hand = mj_name2id(m, mjOBJ_BODY, "r_hand"), box = mj_name2id(m, mjOBJ_BODY, "box");
+    CHECK(base > 0 && arm > 0 && hand > 0 && box > 0);
+    HiddenBodies closed, hidden;
+    apply_scene_visibility(m, closed, hidden);
+    CHECK(hidden.empty());
+
+    closed.resize(m->nbody);
+    closed[arm] = true;
+    apply_scene_visibility(m, closed, hidden);
+    CHECK(hidden[arm] && !hidden[base] && !hidden[hand] && !hidden[box]);
+
+    // The base hides even the unnamed link and the hand in its own visible layer.
+    closed[base] = true;
+    hidden.assign(m->nbody, false);
+    hidden[box] = true;  // its layer is hidden
+    apply_scene_visibility(m, closed, hidden);
+    CHECK(!hidden[0] && hidden[base] && hidden[arm] && hidden[m->body_parentid[hand]] && hidden[hand] && hidden[box]);
+    closed[base] = false;
+    hidden.clear();  // both the base and the layer are shown again
+    apply_scene_visibility(m, closed, hidden);
+    CHECK(hidden[arm] && !hidden[base] && !hidden[hand] && !hidden[box]);
+    mj_deleteModel(m);
+    mj_deleteSpec(spec);
+}
+
 // The layers of the bodies, which hang from others
 static void body_layers()
 {
@@ -18635,6 +18670,7 @@ int main(int argc, char** argv)
         {"layer_changes", layer_changes},
         {"layers_in_window", layers_in_window},
         {"body_layers", body_layers},
+        {"scene_eyes", scene_eyes},
         {"body_layers_in_file", body_layers_in_file},
         {"drawings_in_file", drawings_in_file},
         {"view_in_file", view_in_file},

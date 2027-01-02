@@ -457,7 +457,12 @@ added in the window.
 A hidden body is still in the simulation: the panels say **Hidden, but it still collides**. A click in the 3D view goes through it, but
 it can be selected in the Scene panel.
 
-All these changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies, the cameras, the lights and the sensors are saved with the scene. The changes that the
+The **eye in Scene** temporarily hides a body in the 3D view. The eye of a base (a direct child of the world) hides
+the entire model, including parts in other layers. The eye of a link hides only that body. An open but dimmed eye
+means that the base or the layer is hiding the body. Showing a base or a layer again respects the individual eyes.
+The eyes in Scene do not affect physics or camera images and are not saved with the model.
+
+Layer changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies, the cameras, the lights and the sensors are saved with the scene. The changes that the
 program makes cannot be undone.
 
 In a [replay](simulation.md#record-and-replay-a-simulation), the eye also shows what was hidden during the simulation. What the recording

@@ -127,6 +127,7 @@ set(TESTS
     layers_in_window
     layers_panel_in_window
     body_layers
+    scene_eyes
     body_layers_in_file
     drawings_in_file
     view_in_file
