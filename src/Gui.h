@@ -268,7 +268,6 @@ public:
         Simulator::VIEW_MODE view_mode;
         bool preview_environment;  // the light, floor and background that are only drawn
         bool preview_floor;        // the model has no floor, so one of those is drawn
-        bool has_grid;
         bool world_axes;
         bool cameras_view;
         bool lights_view;
@@ -652,7 +651,6 @@ public:
     std::string tip() const { return show_assistant_ ? assistant_.tip().text : ""; }
     std::vector<std::string> take_seen_tips();  // main thread: those that it gave on its own, to keep them
     void read_library_folder(const std::string& folder);  // again, if it was already read
-    bool grid() const { return grid_; }
     void set_editor(const bool& flag);  // whether the Library panel is shown at first, and with reset_panels()
     // The Plots panel. The signals of the program are hidden instead of removed, since their samples keep coming.
     void add_plot(const mjModel* m, const PlotSource::Kind& kind, const int& object);
@@ -822,7 +820,6 @@ private:
     bool pending_after_save_ = false;
 
     // State of the panels (viewer thread only)
-    bool grid_ = true;
     int selected_body_ = -1;
     // An object of the Scene panel that is not a body: a joint (selected_body_ is then the body that it moves), or a
     // site, a camera, a light, a sensor or a geometry (then no body is selected)

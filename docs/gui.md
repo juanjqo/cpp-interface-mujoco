@@ -631,10 +631,6 @@ light, a floor and a background for those models, so that they can be seen well.
 and nothing collides with that floor, so a robot with a floating base falls through it (the status bar says so). To hide them,
 use **Visualization > Preview light and floor** (see [Models without a light or a floor](visualization.md#models-without-a-light-or-a-floor)).
 
-In Normal view with textures enabled, the editor shows a grid on the preview floor and on the default floor of a new
-scene. The main lines are 1 m apart and the finer lines are 10 cm apart. Uncheck **Visualization > Grid** to see the
-original tiles. The grid only changes the display. It does not change collisions or the saved model.
-
 Your own programs with the GUI have **File > Save** too, e.g., to place a site by hand while the robot moves, and keep it.
 `sim.save_model("scene.xml")` does the same from the code, and `sim.set_editor_enabled(true)` makes the window an editor.
 

@@ -25,16 +25,13 @@ public:
      * @brief update must be called when the model changes. It finds what the model does not have, and the height of the
      *        floor: z = 0, or the lowest point of the model if a good part of it is below (a hand, a drone, ...).
      */
-    void update(const mjModel* m, mjSpec* spec = nullptr);
+    void update(const mjModel* m);
 
     /**
      * @brief make_textures adds the textures of the floor and the background to a context that mjr_makeContext() just made.
      *        mjr_freeContext() frees them. The OpenGL context must be current.
      */
-    void make_textures(mjrContext& con, const bool& with_grid = false);
-
-    /// The editor can show a metric grid on the preview floor or the default floor of a new scene.
-    bool has_grid() const { return grid_texture_ >= 0 && (needs_floor_ || default_floor_ >= 0); }
+    void make_textures(mjrContext& con);
 
     /**
      * @brief draw adds the environment to a scene that mjv_updateScene() just made, or hides the background.
@@ -43,7 +40,7 @@ public:
      * @param textured false to draw the floor without its tiles.
      */
     void draw(const mjModel* m, mjvScene& scn, mjrContext& con, const bool& visible, const bool& with_floor,
-              const bool& textured, const bool& grid = false) const;
+              const bool& textured) const;
 
     /// Whether the model has no floor, so that draw() adds one
     bool needs_floor() const { return needs_floor_; }
@@ -55,8 +52,6 @@ private:
     double floor_height_ = 0;
     double tile_ = 0.5;       // side of a tile of the floor, in meters
     int sky_texture_ = -1;    // in the context
-    int grid_texture_ = -1;
-    int default_floor_ = -1;  // the geometry of SceneBuilder::add_floor()
     int floor_texture_ = -1;
 };
 
