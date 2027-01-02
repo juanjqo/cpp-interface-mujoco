@@ -854,6 +854,7 @@ private:
         bool sent = false;     // the main thread is changing the scene
     };
     ObjectDraft draft_;
+    int scene_row_ = 0;                // including the open branches and the results of a search
     bool reveal_selection_ = false;     // open the tree of the Scene panel at the selection
     bool reveal_after_search_ = false;  // it was selected in the results of a search, or with a shortcut
     bool click_in_view_ = false;     // the left button was pressed in the 3D view
@@ -1174,6 +1175,7 @@ private:
     void _fit_library();
     void _scene_panel(const Frame& frame);
     void _select(const mjModel* m, const int& type, const int& id);  // in a panel
+    void _scene_row();  // alternating background of the next row
     // A row of the Scene panel, with its icon and its menu. Returns whether its children are shown
     bool _scene_node(const Frame& frame, const int& type, const int& id, const bool& has_children, const bool& open,
                      const char* root = nullptr);

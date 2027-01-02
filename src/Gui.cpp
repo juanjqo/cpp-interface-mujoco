@@ -6384,6 +6384,19 @@ void MujocoGui::_update_object(const mjModel* m)
         object_ = Object();
 }
 
+// Draw behind the node so that selection and hover keep their colors, also in deep branches.
+void MujocoGui::_scene_row()
+{
+    if (scene_row_++ % 2 == 0)
+        return;
+    const ImRect& area = ImGui::GetCurrentWindow()->InnerRect;
+    const float top = ImGui::GetCursorScreenPos().y - std::floor(0.5f * ImGui::GetStyle().ItemSpacing.y);
+    const float bottom = top + ImGui::GetTextLineHeightWithSpacing();
+    if (bottom > area.Min.y && top < area.Max.y)
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(area.Min.x, top), ImVec2(area.Max.x, bottom),
+                                                  ImGui::GetColorU32(ImGuiCol_TableRowBgAlt));
+}
+
 bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, const bool& has_children,
                             const bool& open, const char* root)
 {
@@ -6407,6 +6420,7 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
                                                  : object_label(m, static_cast<mjtObj>(type), id, object_kind(type));
     const char* shown = scene_label(label, root);
     const ImVec2 corner = ImGui::GetCursorScreenPos();
+    _scene_row();
     const bool is_open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(id)), flags, "%*s%s", spaces, "",
                                            shown);
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
@@ -6548,8 +6562,22 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
                        : has_free_joint(m, id) ? "free" : m->body_mocapid[id] >= 0 ? "kinematic" : nullptr;
     if (kind)
     {
+        // Reserve only the space needed after a long name. Short names share a right-aligned column.
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", kind);
+        const float height = ImGui::GetTextLineHeight();
+        const float size = 0.85f * height;
+        const ImVec2 text = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, kind);
+        const float width = std::ceil(text.x + 0.7f * height);
+        const float right = ImGui::GetCurrentWindow()->InnerRect.Max.x - 0.25f * height;
+        const ImVec2 a(std::floor(std::max(ImGui::GetCursorScreenPos().x, right - width)), corner.y);
+        ImGui::Dummy(ImVec2(width, height));
+        if (ImGui::IsRectVisible(a, a + ImVec2(width, height)))
+        {
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled(a, a + ImVec2(width, height), ImGui::GetColorU32(ImGuiCol_Text, 0.09f), 0.25f * height);
+            draw->AddText(ImGui::GetFont(), size, a + (ImVec2(width, height) - text) * 0.5f,
+                          ImGui::GetColorU32(ImGuiCol_Text, selected ? 1.0f : 0.75f), kind);
+        }
     }
     ImGui::PopID();
     return is_open && has_children;
@@ -6695,6 +6723,7 @@ void MujocoGui::_scene_panel(const Frame& frame)
         // Deep trees can be wider than the panel
         if (ImGui::BeginChild("##objects", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar))
         {
+            scene_row_ = 0;
             if (filter_[0])
             {
                 // Search: a flat list of the matching objects
@@ -9312,6 +9341,7 @@ void MujocoGui::_measurement_nodes(const Frame& frame)
         if (reveal_selection_ && !selected_measurement_.empty())
             ImGui::SetNextItemOpen(true);
         const ImVec2 center = icon_center();
+        _scene_row();
         const bool is_open = ImGui::TreeNodeEx("##group", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth, "%*sMeasurements", spaces, "");
         ImGui::SetItemTooltip("The distances of the ruler (M), and of the program");
         if (ImGui::BeginPopupContextItem("##menu"))
@@ -9352,6 +9382,7 @@ void MujocoGui::_measurement_nodes(const Frame& frame)
         const ImGuiTreeNodeFlags kind = searching ? ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen
                                                   : ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(measurement.distance ? ImGuiCol_Text : ImGuiCol_TextDisabled));
+        _scene_row();
         const bool is_open = ImGui::TreeNodeEx("##node", kind | ImGuiTreeNodeFlags_SpanAvailWidth | (selected ? ImGuiTreeNodeFlags_Selected : 0),
                                                "%*s%s", spaces, "", name.c_str());
         ImGui::PopStyleColor();
@@ -9387,6 +9418,7 @@ void MujocoGui::_measurement_nodes(const Frame& frame)
                 const ImVec2 place = icon_center();
                 ImGui::PushID(id);
                 ImGui::PushStyleColor(ImGuiCol_Text, faint);
+                _scene_row();
                 ImGui::TreeNodeEx("##shortcut", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth,
                                   "%*s%s", spaces, "", body->c_str());
                 ImGui::PopStyleColor();
@@ -9640,6 +9672,7 @@ void MujocoGui::_caption_nodes(const Frame& frame)
         if (reveal_selection_ && !selected_caption_.name.empty())
             ImGui::SetNextItemOpen(true);
         const ImVec2 corner = icon_corner();
+        _scene_row();
         const bool is_open = ImGui::TreeNodeEx("##group", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth, "%*sCallouts and texts", spaces, "");
         if (ImGui::BeginPopupContextItem("##menu"))
         {
@@ -9672,6 +9705,7 @@ void MujocoGui::_caption_nodes(const Frame& frame)
         ImGui::PushID(name.c_str());
         const ImVec2 corner = icon_corner();
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(caption.enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled));
+        _scene_row();
         ImGui::TreeNodeEx("##node", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth
                                     | (selected ? ImGuiTreeNodeFlags_Selected : 0), "%*s%s", spaces, "", name.c_str());
         ImGui::PopStyleColor();
