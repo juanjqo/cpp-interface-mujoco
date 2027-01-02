@@ -12141,7 +12141,7 @@ void MujocoGui::_library_panel(const Frame& frame)
             ImGui::EndChild();
             ImGui::SameLine();
         }
-        const float details_width = with_details ? 17 * em + ImGui::GetStyle().ItemSpacing.x : 0;
+        const float details_width = with_details ? 14 * em + ImGui::GetStyle().ItemSpacing.x : 0;
         if (ImGui::BeginChild("##objects", ImVec2(ImGui::GetContentRegionAvail().x - details_width, 0)))
         {
             const float button = ImGui::CalcTextSize("Original").x + 2 * ImGui::GetStyle().FramePadding.x;
@@ -12568,14 +12568,15 @@ void MujocoGui::_library_details(const Frame& frame)
                                    [this](const LibraryItem& i) { return i.object == library_selection_; });
     if (item == library_.end())
     {
-        ImGui::TextDisabled("Select an object to see what it is,");
-        ImGui::TextDisabled("double-click it to add it, or");
-        ImGui::TextDisabled("drag it to the 3D view");
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("Select an object to see what it is, double-click it to add it, or drag it to the 3D view");
+        ImGui::PopTextWrapPos();
         return;
     }
     // The button is always seen: the text can be longer than the panel
     if (ImGui::BeginChild("##text", ImVec2(0, -ImGui::GetFrameHeightWithSpacing())))
     {
+        ImGui::PushTextWrapPos(0);
         ImGui::TextUnformatted(item->label.c_str());
         const bool is_model = !item->folder.empty() || item->robot;
         if (item->robot)
@@ -12588,20 +12589,20 @@ void MujocoGui::_library_details(const Frame& frame)
         else if (item->files.size() > 1)
         {
             // The model or a variant
+            const std::string variant = std::filesystem::path(library_variant_).filename().string();
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::BeginCombo("##variant", std::filesystem::path(library_variant_).filename().string().c_str()))
+            if (ImGui::BeginCombo("##variant", variant.c_str()))
             {
                 for (const std::string& file : item->files)
                     if (ImGui::Selectable(std::filesystem::path(file).filename().string().c_str(), file == library_variant_))
                         library_variant_ = file;
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip("The variants of this model");
+            ImGui::SetItemTooltip("The variants of this model\n%s", variant.c_str());
         }
         else
             ImGui::TextDisabled("%s", std::filesystem::path(item->object).filename().string().c_str());
         ImGui::Spacing();
-        ImGui::PushTextWrapPos(0);
         if (is_model)
         {
             if (frame.thumbnails)
