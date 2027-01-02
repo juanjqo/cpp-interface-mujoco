@@ -6564,8 +6564,10 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
         ImGui::EndPopup();
     }
     ImGui::PopID();
-    const char* kind = type != mjOBJ_BODY ? nullptr
-                       : has_free_joint(m, id) ? "free" : m->body_mocapid[id] >= 0 ? "kinematic" : nullptr;
+    const char* kind = type != mjOBJ_BODY || id == 0 ? nullptr
+                       : has_free_joint(m, id) ? "free"
+                       : m->body_mocapid[id] >= 0 ? "kinematic"
+                       : m->body_weldid[id] == 0 ? "fixed" : nullptr;
     if (kind)
     {
         // Reserve only the space needed after a long name. Short names share a right-aligned column.
