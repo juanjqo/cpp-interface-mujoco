@@ -896,6 +896,27 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
     return pressed && enabled;
 }
 
+// DockSpace draws each tab with the colors saved by Begin() of its panel in the previous frame.
+// Change only the label, leaving the text inside the panel alone.
+void dock_tab_labels(ImGuiDockNode* node)
+{
+    if (!node)
+        return;
+    if (node->IsSplitNode())
+    {
+        for (ImGuiDockNode* child : node->ChildNodes)
+            dock_tab_labels(child);
+        return;
+    }
+    const ImGuiContext& context = *ImGui::GetCurrentContext();
+    for (ImGuiWindow* panel : node->Windows)
+    {
+        const bool hovered = context.HoveredWindow == node->HostWindow && panel->DC.DockTabItemRect.Contains(context.IO.MousePos);
+        const bool active = node->SelectedTabId == panel->TabId || hovered || context.ActiveId == panel->TabId;
+        panel->DockStyle.Colors[ImGuiWindowDockStyleCol_Text] = ImGui::ColorConvertFloat4ToU32(color(active ? 0xEBEDF0 : 0xA1A7B0));
+    }
+}
+
 // Only the section headers are grey. Lists and menus keep the blue of the selection.
 bool property_header(const char* name)
 {
@@ -1460,7 +1481,7 @@ void MujocoGui::_apply_style()
     style.PopupRounding = 3;
     style.ScrollbarRounding = 6;
     style.GrabRounding = 2;
-    style.TabRounding = 2;
+    style.TabRounding = 3;
     style.WindowTitleAlign = ImVec2(0.0f, 0.5f);
     style.WindowMenuButtonPosition = ImGuiDir_None;
     style.SeparatorTextBorderSize = 1;
@@ -1506,12 +1527,12 @@ void MujocoGui::_apply_style()
     c[ImGuiCol_ResizeGripActive]          = color(ACCENT);
     c[ImGuiCol_InputTextCursor]           = color(0xD5D8DC);
     c[ImGuiCol_Tab]                       = color(0x17181B);
-    c[ImGuiCol_TabHovered]                = color(0x2E3238);
+    c[ImGuiCol_TabHovered]                = color(0x30343B);
     c[ImGuiCol_TabSelected]               = color(BACKGROUND);
     c[ImGuiCol_TabSelectedOverline]       = color(ACCENT);
     c[ImGuiCol_TabDimmed]                 = color(0x17181B);
     c[ImGuiCol_TabDimmedSelected]         = color(BACKGROUND);
-    c[ImGuiCol_TabDimmedSelectedOverline] = color(0x3A3E45);
+    c[ImGuiCol_TabDimmedSelectedOverline] = color(0x52667A);
     c[ImGuiCol_DockingPreview]            = color(ACCENT, 0.45f);
     c[ImGuiCol_DockingEmptyBg]            = color(BACKGROUND);
     c[ImGuiCol_PlotLines]                 = color(ACCENT);
@@ -1877,6 +1898,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
         reset_layout_ = false;
     }
     _fit_library();
+    dock_tab_labels(ImGui::DockBuilderGetNode(dockspace_id));
     // A panel can be docked beside the 3D view, but not over it
     ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(),
                                  ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
