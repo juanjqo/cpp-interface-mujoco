@@ -6405,6 +6405,9 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
                                              : object_.type == type && object_.id == id;
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick
                                | ImGuiTreeNodeFlags_SpanAvailWidth;
+    // A model's guide spans its whole visible subtree, even when the base has only one joint below it.
+    if (has_children && type == mjOBJ_BODY && id > 0 && m->body_parentid[id] == 0)
+        flags |= ImGuiTreeNodeFlags_DrawLinesFull;
     if (!has_children)
         flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (open)
