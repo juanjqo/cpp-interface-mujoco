@@ -8630,6 +8630,13 @@ void MujocoGui::_choose_tool(const Tool& tool)
     measured_body_.clear();
 }
 
+Simulator::BODY_SCOPE MujocoGui::_measurement_scope(const mjModel* m, int body) const
+{
+    // MuJoCo numbers bodies in tree order. A leaf and the world count alone.
+    const bool has_children = body > 0 && body + 1 < m->nbody && m->body_parentid[body + 1] == body;
+    return has_children && scene_expansion_.with_children(body, false) ? Simulator::BODY_SCOPE::BRANCH : Simulator::BODY_SCOPE::BODY;
+}
+
 void MujocoGui::pick_to_measure(const mjModel* m, const int& body, const mjtNum local_point[3])
 {
     if (body < 0)
@@ -8646,6 +8653,7 @@ void MujocoGui::pick_to_measure(const mjModel* m, const int& body, const mjtNum 
     if (measured_body_.empty())
     {
         measured_body_ = name;
+        measured_scope_ = _measurement_scope(m, body);
         mju_copy3(measured_point_, local_point);
         return;
     }
@@ -8660,8 +8668,8 @@ void MujocoGui::pick_to_measure(const mjModel* m, const int& body, const mjtNum 
         new_name = pair + " " + std::to_string(i);
     new_measurement_ = new_name;
     _choose_tool(Tool::SELECT);  // the next click is for an object, not for another line
-    _call([new_name, first, second = std::string(name)](Simulator& sim) {
-        sim.add_measurement(new_name, first, second);
+    _call([new_name, first, second = std::string(name), from = measured_scope_, to = _measurement_scope(m, body)](Simulator& sim) {
+        sim.add_measurement(new_name, first, second, Simulator::MEASUREMENT::SURFACES, from, to);
         sim.set_layer_visible(sim.get_layer(Simulator::LAYER_ELEMENT::MEASUREMENT, new_name), true);  // it was just asked for
     }, "The distance was not measured");
 }
@@ -8721,7 +8729,7 @@ void MujocoGui::_measure_overlay(const Frame& frame, const float view_rect[4], c
     const char* name = target.known && target.body >= 0 && target.body < m->nbody ? mj_id2name(m, mjOBJ_BODY, target.body) : nullptr;
     const int second = !target.name.empty() && name && target.name == name ? target.body : -1;
 
-    const auto draw_box = [&](const int& body, const int& other) {
+    const auto draw_box = [&](const int& body, const int& other, Simulator::BODY_SCOPE scope) {
         bool has_box = body > 0;  // the world, e.g., the floor, has no end
         for (int i = 0; i < m->nlight; i++)
             has_box &= m->light_type[i] != mjLIGHT_IMAGE || m->light_bodyid[i] != body;  // an environment: the view is inside it
@@ -8729,14 +8737,15 @@ void MujocoGui::_measure_overlay(const Frame& frame, const float view_rect[4], c
             has_box &= m->geom_type[g] != mjGEOM_PLANE;  // a floor
         // As the distance: if the other one hangs from it, only the body itself
         OrientedBox box;
-        if (has_box && selection_box_.find(m, frame.scn, body, -1, frame.state.xpos, frame.state.xquat, box, other < 0 || !is_attached_to(m, other, body)))
+        const bool children = scope == Simulator::BODY_SCOPE::BRANCH && (other < 0 || !is_attached_to(m, other, body));
+        if (has_box && selection_box_.find(m, frame.scn, body, -1, frame.state.xpos, frame.state.xquat, box, children))
             _draw_box(frame, box, MEASUREMENT, true, view_rect, view, projection);
     };
     ImDrawList* draw = ImGui::GetWindowDrawList();
     if (first >= 0)
-        draw_box(first, second == first ? -1 : second);
+        draw_box(first, second == first ? -1 : second, measured_scope_);
     if (second >= 0 && second != first)
-        draw_box(second, first);
+        draw_box(second, first, _measurement_scope(m, second));
     if (!is_over_view)
         return;
     const ImU32 line_color = ImGui::GetColorU32(color(MEASUREMENT));
@@ -9704,6 +9713,34 @@ void MujocoGui::_measurement_properties(const Frame& frame, const Measurement& m
         {
             _select(frame.m, mjOBJ_BODY, b);
             reveal_selection_ = true;
+        }
+        if (measurement.type == Simulator::MEASUREMENT::SURFACES)
+        {
+            using Scope = Simulator::BODY_SCOPE;
+            auto scopes = measurement.scopes;
+            auto& end = body == &measurement.body ? scopes.from : scopes.to;
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 6.0f);
+            const float width = ImGui::GetContentRegionAvail().x * 0.5f;
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+            for (const auto scope : {Scope::BODY, Scope::BRANCH})
+            {
+                if (scope == Scope::BRANCH)
+                    ImGui::SameLine(0, 0);
+                const bool active = scope == end;
+                if (active)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+                if (ImGui::Button(scope == Scope::BODY ? "Body##scope" : "Branch##scope", ImVec2(width, 0)) && !active)
+                {
+                    end = scope;
+                    _call([name, scopes](Simulator& sim) { sim.set_measurement_scopes(name, scopes.from, scopes.to); },
+                          "The measurement was not changed");
+                }
+                if (active)
+                    ImGui::PopStyleColor();
+                ImGui::SetItemTooltip("%s", scope == Scope::BODY ? "Only this body" :
+                                      "Include children unless the other end is in this branch");
+            }
+            ImGui::PopStyleVar();
         }
         ImGui::PopID();
     }

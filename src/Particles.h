@@ -301,6 +301,7 @@ public:
     {
         std::string other_name;  // of the other body
         Simulator::MEASUREMENT type = Simulator::MEASUREMENT::SURFACES;
+        Simulator::MeasurementScopes scopes;
         std::array<float, 4> rgba{};
         bool enabled = true;  // it is seen
         bool from_file = false;  // of the scene: the one that the program adds with the same name replaces it

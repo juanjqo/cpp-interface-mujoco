@@ -175,6 +175,7 @@ public:
         bool enabled = true;
         Simulator::MEASUREMENT type = Simulator::MEASUREMENT::SURFACES;
         std::array<float, 4> rgba{};
+        Simulator::MeasurementScopes scopes;
         std::optional<double> distance = {};  // only if it is seen
         std::array<std::array<mjtNum, 3>, 2> points{};  // the ends of its line, then
     };
@@ -886,6 +887,8 @@ private:
     // Gizmo (ImGuizmo) and navigation gizmo (ImOGuizmo), in the 3D view
     enum class Tool { SELECT, MOVE, ROTATE, SCALE, MEASURE };
     Tool tool_ = Tool::MOVE;
+    Simulator::BODY_SCOPE _measurement_scope(const mjModel* m, int body) const;
+    Simulator::BODY_SCOPE measured_scope_ = Simulator::BODY_SCOPE::BODY;
     std::string measured_body_;                  // the first one that was clicked with the ruler, or none
     mjtNum measured_point_[3] = {0, 0, 0};       // where, in its frame
     struct MeasureTarget  // what is under the cursor with the ruler

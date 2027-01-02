@@ -32,6 +32,10 @@ int main()
     sim.add_trail_trajectory("trail", tip, site);
     sim.add_text("name", tip, site, "Hello, I am a robot");
 
+    // Clearance from link3 alone to the floor, even if the wrist moves closer.
+    using Scope = Simulator::BODY_SCOPE;
+    sim.add_measurement("clearance", "link3", "world", Simulator::MEASUREMENT::SURFACES, Scope::BODY, Scope::BODY);
+
     sim.run(500, [&]()
     {
         const double offset = 0.3*std::sin(sim.get_simulation_time());

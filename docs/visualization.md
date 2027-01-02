@@ -880,11 +880,23 @@ sim.remove_measurement("gap");
 A measurement is a line between two bodies with its length, in meters, which follows them. It is seen through what is in front. In the window,
 the [ruler](gui.md#measuring-distances) adds them with two clicks.
 
-- `SURFACES` joins the closest points of the bodies, those of [`get_distance()`](#distances), with the same rules: each body includes what is attached below it,
-  and it is negative if they overlap. But if a body has nothing that collides, what is only seen counts. The distance is always the
+By default both ends include descendants, as in [`get_distance()`](#distances). To measure from the torso alone to a whole robot, use
+
+```cpp
+using Scope = Simulator::BODY_SCOPE;
+sim.add_measurement("clearance", "torso", "robot", Simulator::MEASUREMENT::SURFACES, Scope::BODY, Scope::BRANCH);
+const auto ends = sim.get_measurement_scopes("clearance");
+sim.set_measurement_scopes("clearance", ends.from, Scope::BODY);
+```
+
+Each end keeps its choice across changes to the Scene tree, saves and recordings. If one end is a descendant of the other,
+the ancestor always counts alone, so the two sets of surfaces stay separate.
+
+- `SURFACES` joins the closest points of the chosen surfaces. The distance is negative if they overlap.
+  If an end has nothing that collides, what is only seen counts. The distance is always the
   shortest one, but the line does not jump when several places are almost as close: between two parallel faces, it is in the middle of what is in front of each
   other, and goes smoothly to the closest corner if one of them tilts.
-- `ORIGINS` joins the origins of their frames, e.g., the centers of two boxes.
+- `ORIGINS` joins the origins of their frames, e.g., the centers of two boxes. It keeps the scopes for when you return to `SURFACES`.
 - `"world"` is the floor, and whatever else is fixed in the world without a body.
 - They are at first in the [layer](#layers) `measurements`, which exists while there are some.
 - They are drawn where the [texts](#texts) are, also in the recordings, and are removed with any of their bodies. They are [saved with the scene](#what-is-saved-with-the-scene).

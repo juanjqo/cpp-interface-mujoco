@@ -111,6 +111,8 @@ The documentation of each class and method, with all its details, is at
 | `set_screen_text_position()`, `_color()`, `_font_size()`, `_font()`, `_visible()` | The same as those of a callout |
 | `add_measurement(name, body, other_body, type, rgba)` / `remove_measurement(name)` | A [line with the distance](visualization.md#measurements) between two bodies, between their `SURFACES` or their `ORIGINS`, only drawn / remove it |
 | `get_measurement(name)` / `get_measurement_names()` | What it measures now, as `get_distance()` / the names of all |
+| `add_measurement(name, body, other_body, type, from, to, rgba)` | Choose `BODY_SCOPE::BODY` or `BODY_SCOPE::BRANCH` independently for each end. Color is optional |
+| `set_measurement_scopes(name, from, to)` / `get_measurement_scopes(name)` | Change both ends together or get their choices as `MeasurementScopes` |
 | `set_measurement_type(name, type)` / `get_measurement_type(name)` | Between what it measures |
 | `set_measurement_color(name, rgba)` / `get_measurement_color(name)` | The color and the opacity of a measurement |
 | `set_measurement_visible(name, flag)` / `is_measurement_visible(name)` | Show or hide a measurement / whether it is shown |

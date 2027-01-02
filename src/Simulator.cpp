@@ -2689,26 +2689,28 @@ public:
 
     // The last geometries of each measurement, by its bodies. If the model changed, those that are not of the bodies are ignored
     mutable std::mutex measured_geoms_mutex_;
-    mutable std::map<std::pair<int, int>, std::array<int, 2>> measured_geoms_;
+    mutable std::map<std::tuple<int, int, bool, bool>, std::array<int, 2>> measured_geoms_;
 
     /**
      * @brief _get_distance returns the distance between two bodies, with the data that read_state() gives.
-     * @param for_measurement If a body has nothing that collides, what is only seen counts, and the points are those of find_steady_distance().
+     * @param scopes For measurements, also allow visual geometries as a fallback and stabilize the closest points.
      */
     BodyDistance _get_distance(const mjData* d, const int& body, const int& other_body,
-                               const std::string& function_name, const bool& for_measurement = false) const
+                               const std::string& function_name, const MeasurementScopes* scopes = nullptr) const
     {
-        // If one is attached below the other, only the geometries of the upper one itself
-        std::vector<int> geoms = distance_geoms(m_, body, !is_attached_to(m_, other_body, body));
-        std::vector<int> other_geoms = distance_geoms(m_, other_body, !is_attached_to(m_, body, other_body));
-        if (for_measurement && geoms.empty())
-            geoms = distance_geoms(m_, body, !is_attached_to(m_, other_body, body), true);
-        if (for_measurement && other_geoms.empty())
-            other_geoms = distance_geoms(m_, other_body, !is_attached_to(m_, body, other_body), true);
+        // Never include the other endpoint in its own comparison.
+        const bool from = (!scopes || scopes->from == BODY_SCOPE::BRANCH) && !is_attached_to(m_, other_body, body);
+        const bool to = (!scopes || scopes->to == BODY_SCOPE::BRANCH) && !is_attached_to(m_, body, other_body);
+        std::vector<int> geoms = distance_geoms(m_, body, from);
+        std::vector<int> other_geoms = distance_geoms(m_, other_body, to);
+        if (scopes && geoms.empty())
+            geoms = distance_geoms(m_, body, from, true);
+        if (scopes && other_geoms.empty())
+            other_geoms = distance_geoms(m_, other_body, to, true);
         for (const auto& [id, list] : {std::pair(body, &geoms), std::pair(other_body, &other_geoms)})
             if (list->empty())
                 throw std::runtime_error(function_name + ". The body \"" + mj_id2name(m_, mjOBJ_BODY, id)
-                                         + (for_measurement ? "\" has no geometries." : "\" has no geometries that collide."));
+                                         + (scopes ? "\" has no geometries." : "\" has no geometries that collide."));
         // MuJoCo writes in the stack of the data, which the lock of read_state() also protects
         mjData* data = d == snapshot_ ? snapshot_ : d_;
         if (data == snapshot_)  // it has only the poses of the bodies
@@ -2718,10 +2720,11 @@ public:
         }
         try
         {
-            if (!for_measurement)
+            if (!scopes)
                 return find_distance(m_, data, geoms, other_geoms);
             const std::lock_guard<std::mutex> lock(measured_geoms_mutex_);
-            return find_steady_distance(m_, data, geoms, other_geoms, measured_geoms_.try_emplace({body, other_body}, std::array<int, 2>{-1, -1}).first->second);
+            auto& last = measured_geoms_.try_emplace({body, other_body, from, to}, std::array<int, 2>{-1, -1}).first->second;
+            return find_steady_distance(m_, data, geoms, other_geoms, last);
         }
         catch (const std::runtime_error& e)
         {
@@ -2744,7 +2747,7 @@ public:
                 throw std::runtime_error(function_name + ". The body \"" + name + "\" does not exist in the model.");
         }
         if (measurement.type == MEASUREMENT::SURFACES)
-            return _get_distance(d, bodies[0], bodies[1], function_name, true);
+            return _get_distance(d, bodies[0], bodies[1], function_name, &measurement.scopes);
         BodyDistance measured{0, bodies, {}};
         for (int k = 0; k < 2; k++)
             mju_copy3(measured.points[k].data(), d->xpos + 3*bodies[k]);
@@ -5159,7 +5162,7 @@ public:
         for (const auto& [name, m] : particles_.measurements())
         {
             const auto it = std::find_if(seen.measurements.begin(), seen.measurements.end(), [&name = name](const auto& s) { return s.name == name; });
-            list.push_back({name, m.source_name, m.other_name, m.enabled, m.type, m.rgba});
+            list.push_back({name, m.source_name, m.other_name, m.enabled, m.type, m.rgba, m.scopes});
             if (it == seen.measurements.end())
                 continue;
             list.back().distance = it->distance;
@@ -8828,6 +8831,11 @@ public:
                         w.value(color.value_or(std::array<float, 4>{}));
                     }
                 }
+                for (const auto& [name, measurement] : measurements)  // since 2.57
+                {
+                    w.value(static_cast<std::uint8_t>(measurement.scopes.from == BODY_SCOPE::BODY));
+                    w.value(static_cast<std::uint8_t>(measurement.scopes.to == BODY_SCOPE::BODY));
+                }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
                 recorded_vectors_ = vectors_version;
@@ -9819,6 +9827,13 @@ public:
                 if (is_chosen)
                     *color = rgba;
             }
+        }
+        for (auto& [name, measurement] : measurements)
+        {
+            if (r.at_end())
+                break;
+            measurement.scopes.from = r.value<std::uint8_t>() ? BODY_SCOPE::BODY : BODY_SCOPE::BRANCH;
+            measurement.scopes.to = r.value<std::uint8_t>() ? BODY_SCOPE::BODY : BODY_SCOPE::BRANCH;
         }
         return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens, screen_texts, callouts};
     }
@@ -14257,9 +14272,42 @@ void Simulator::add_measurement(const std::string& name,
                                 const std::string& bodyname,
                                 const std::string& other_bodyname,
                                 const MEASUREMENT& type,
-                                const Vector4d& rgba)
+                                const Eigen::Vector4d& rgba)
+{
+    add_measurement(name, bodyname, other_bodyname, type, BODY_SCOPE::BRANCH, BODY_SCOPE::BRANCH, rgba);
+}
+
+static void check_measurement_scopes(Simulator::BODY_SCOPE from, Simulator::BODY_SCOPE to, const std::string& function_name)
+{
+    for (const auto scope : {from, to})
+        if (scope != Simulator::BODY_SCOPE::BODY && scope != Simulator::BODY_SCOPE::BRANCH)
+            throw std::invalid_argument(function_name + ". Choose BODY or BRANCH for each end.");
+}
+
+/**
+ * @brief Add a measurement with independent choices of surfaces. Can be called from any thread.
+ * @param name Unique name of the measurement.
+ * @param bodyname,other_bodyname Names of the first and second bodies.
+ * @param type SURFACES or ORIGINS. Distances are in meters, with points in the world frame.
+ * @param from,to BODY or BRANCH for the first and second bodies. ORIGINS keeps these choices for later.
+ * @param rgba Color and opacity, each between 0 and 1.
+ * @throws std::invalid_argument for an invalid scope, name, color or two identical bodies.
+ * @throws std::runtime_error if either body is missing or the distance cannot be measured.
+ * @code
+ * using Scope = Simulator::BODY_SCOPE;
+ * sim.add_measurement("gap", "torso", "arm", Simulator::MEASUREMENT::SURFACES, Scope::BODY, Scope::BRANCH);
+ * @endcode
+ */
+void Simulator::add_measurement(const std::string& name,
+                                const std::string& bodyname,
+                                const std::string& other_bodyname,
+                                const MEASUREMENT& type,
+                                const BODY_SCOPE& from,
+                                const BODY_SCOPE& to,
+                                const Eigen::Vector4d& rgba)
 {
     const std::string function_name = error_msg_layout_ + "add_measurement";
+    check_measurement_scopes(from, to, function_name);
     if (name.empty())
         throw std::invalid_argument(function_name + ". The name cannot be empty.");
     const std::array<float, 4> color = Impl::_color(rgba, function_name);
@@ -14270,6 +14318,7 @@ void Simulator::add_measurement(const std::string& name,
     measurement.source_name = bodyname;
     measurement.other_name = other_bodyname;
     measurement.type = type;
+    measurement.scopes = {from, to};
     measurement.layer = Layers::MEASUREMENTS;
     measurement.rgba = color;
     impl_->read_state([&](const mjData* d) { return impl_->_get_measurement(d, measurement, function_name).distance; });
@@ -14280,6 +14329,36 @@ void Simulator::add_measurement(const std::string& name,
     if (impl_->layers_.add(Layers::MEASUREMENTS))
         impl_->measurement_layer_added_ = true;
     impl_->layers_version_++;
+}
+
+/**
+ * @brief Change both surface choices together from any thread. ORIGINS keeps them for later.
+ * @param name Name of the measurement.
+ * @param from,to BODY or BRANCH for the first and second bodies.
+ * @throws std::invalid_argument for an invalid scope.
+ * @throws std::runtime_error if the measurement does not exist or cannot measure those surfaces.
+ */
+void Simulator::set_measurement_scopes(const std::string& name, const BODY_SCOPE& from, const BODY_SCOPE& to)
+{
+    const std::string function_name = error_msg_layout_ + "set_measurement_scopes";
+    check_measurement_scopes(from, to, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::measurements, name))
+        return;
+    const auto model = impl_->use_model();
+    Particles::Measurement measurement = impl_->_measurement(name, function_name);
+    measurement.scopes = {from, to};
+    impl_->read_state([&](const mjData* d) { return impl_->_get_measurement(d, measurement, function_name).distance; });
+    impl_->particles_.change_measurement(name, [&](Particles::Measurement& m) { m.scopes = measurement.scopes; });
+}
+
+/**
+ * @brief Get the saved surface choices for both ends from any thread.
+ * @param name Name of the measurement.
+ * @throws std::runtime_error if the measurement does not exist.
+ */
+Simulator::MeasurementScopes Simulator::get_measurement_scopes(const std::string& name) const
+{
+    return impl_->_measurement(name, error_msg_layout_ + "get_measurement_scopes").scopes;
 }
 
 /**

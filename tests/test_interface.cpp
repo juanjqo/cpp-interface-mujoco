@@ -10759,6 +10759,57 @@ static void callouts()
     mi.end_replay();
 }
 
+static void measurement_scopes()
+{
+    using Scope = Simulator::BODY_SCOPE;
+    using Type = Simulator::MEASUREMENT;
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.get_measurement_scopes("gap"));
+    Model model;
+    model.name = "scopes.xml";
+    model.xml = R"(<mujoco><worldbody>
+        <body name="a"><geom size=".1"/><body name="tip_a" pos="1 0 0"><geom size=".1"/></body></body>
+        <body name="b" pos="5 0 0"><geom size=".1"/><body name="tip_b" pos="-2 0 0"><geom size=".1"/></body></body>
+        <body name="empty"><body name="child" pos="7 0 0"><geom size=".1"/></body></body>
+    </worldbody></mujoco>)";
+    mi.load_model(model);
+    mi.add_measurement("all", "a", "b");
+    mi.add_measurement("gap", "a", "b", Type::SURFACES, Scope::BODY, Scope::BRANCH);
+    CHECK_NEAR(mi.get_measurement("all").distance, 1.8);
+    CHECK_NEAR(mi.get_measurement("gap").distance, 2.8);
+    CHECK(mi.get_measurement("gap").other_body == "tip_b");
+    mi.set_measurement_scopes("gap", Scope::BRANCH, Scope::BODY);
+    CHECK_NEAR(mi.get_measurement("gap").distance, 3.8);
+    mi.set_measurement_scopes("gap", Scope::BODY, Scope::BODY);
+    CHECK_NEAR(mi.get_measurement("gap").distance, 4.8);
+    CHECK_NEAR(mi.get_distance("a", "b").distance, 1.8);
+    mi.set_measurement_type("gap", Type::ORIGINS);
+    CHECK_NEAR(mi.get_measurement("gap").distance, 5.0);
+    mi.set_measurement_type("gap", Type::SURFACES);
+    mi.add_measurement("inside", "a", "tip_a");
+    CHECK_NEAR(mi.get_measurement("inside").distance, 0.8);
+
+    mi.add_measurement("child", "empty", "a");
+    CHECK_THROWS(std::runtime_error, mi.set_measurement_scopes("child", Scope::BODY, Scope::BODY));
+    CHECK(mi.get_measurement_scopes("child").from == Scope::BRANCH && mi.get_measurement_scopes("child").to == Scope::BRANCH);
+    CHECK_THROWS(std::invalid_argument, mi.set_measurement_scopes("gap", Scope::BRANCH, static_cast<Scope>(99)));
+    CHECK_THROWS(std::invalid_argument, mi.add_measurement("bad", "a", "b", Type::SURFACES, static_cast<Scope>(99), Scope::BODY));
+    CHECK_THROWS(std::runtime_error, mi.set_measurement_scopes("missing", Scope::BODY, Scope::BODY));
+    mi.reset_simulation();
+    CHECK_NEAR(mi.get_measurement("gap").distance, 4.8);
+
+    const TestDirectory folder("mujoco_stage_test_measurement_scopes");
+    const std::string file = (folder.path / "scopes.xml").string();
+    mi.set_measurement_scopes("gap", Scope::BRANCH, Scope::BODY);
+    mi.save_model(file);
+    CHECK(compiled_file(file)->nbody == 7);
+    Simulator other(HEADLESS);
+    other.load_model(file);
+    CHECK(other.get_measurement_scopes("gap").from == Scope::BRANCH && other.get_measurement_scopes("gap").to == Scope::BODY);
+    CHECK_NEAR(other.get_measurement("gap").distance, 3.8);
+    CHECK_NEAR(other.get_measurement("all").distance, 1.8);
+}
+
 static void measurements()
 {
     using Names = std::vector<std::string>;
@@ -10851,7 +10902,10 @@ static void measurements()
         if (k == 100)
             mi.add_measurement("n", "a", "world", TYPE::ORIGINS);
         if (k == 150)
+        {
             mi.set_measurement_type("m", TYPE::ORIGINS);
+            mi.set_measurement_scopes("m", Simulator::BODY_SCOPE::BODY, Simulator::BODY_SCOPE::BRANCH);
+        }
         if (k == 200)
         {
             mi.remove_measurement("n");
@@ -10869,6 +10923,8 @@ static void measurements()
     {
         mi.set_replay_time(k*0.002);
         CHECK((mi.get_measurement_names() == (k >= 100 && k < 200 ? Names{"m", "mine", "n"} : Names{"m", "mine"})));
+        CHECK(mi.get_measurement_scopes("m").from == (k < 150 ? Simulator::BODY_SCOPE::BRANCH : Simulator::BODY_SCOPE::BODY));
+        CHECK(mi.get_measurement_scopes("m").to == Simulator::BODY_SCOPE::BRANCH);
         CHECK(mi.get_measurement_type("m") == (k < 150 ? TYPE::SURFACES : TYPE::ORIGINS) && mi.is_measurement_visible("m") == (k < 250));
         CHECK(std::abs(mi.get_measurement("m").distance - (k < 150 ? 0.7 : 1.0) - 0.001*k) < 0.002);
         CHECK(mi.get_measurement_color("m") == (k < 200 ? Vector4d(1, 0, 0, 0.5) : Vector4d(0, 1, 0, 1)));
@@ -19019,6 +19075,7 @@ int main(int argc, char** argv)
         {"texts", texts},
         {"callouts", callouts},
         {"callouts_in_window", callouts_in_window},
+        {"measurement_scopes", measurement_scopes},
         {"measurements", measurements},
         {"measurements_in_cameras", measurements_in_cameras},
         {"steady_measurements", steady_measurements},

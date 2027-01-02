@@ -379,8 +379,10 @@ back to **Select**: press M again to add another line. Esc forgets the first obj
 
 Before the click, the name of the object under the cursor is next to it, and the corners of a box show what would be measured:
 
-- The box also has what is attached to the object, since it counts for the distance: with the base of a robot, it is around the whole robot, and with a
-  link, from that link to the tip. Between the base and one of its links, the base counts alone.
+- Each click uses the expansion of that body in **Scene**. Expand a torso to measure just the torso (**Body**). Collapse it to include the
+  arms and everything else below it (**Branch**). A body without children and the world use **Body**.
+- Each end keeps its choice even if you change the tree between clicks or later. If one end is inside the other branch, only the parent body's
+  own surfaces count at that end.
 - A floor and an environment only show their name.
 - The text is gray if there is nothing to measure there, or the body has no name.
 
@@ -389,11 +391,10 @@ Open one to see its two objects, which are shortcuts: a click selects the real o
 them. The new one is selected: the line of the selected one has a yellow outline in the 3D view, to find it. **Del**, or
 **Delete** in its menu (right click), removes the selected line, and the two objects stay. Its **Properties** are:
 
-- **From** and **To**, the two objects. A click selects them.
+- **From** and **To**, the two objects. Click a name to select it. For **Surfaces**, switch each end between **Body** and **Branch** here.
 - **Between**, what is measured:
   - **Surfaces** is the shortest distance between the two, i.e., the free space. It is negative if they overlap. Between two
-    parallel faces, the line is in the middle of what is in front of each other. An object includes what is attached
-    to it: from the base of a robot, it is that of the whole robot.
+    parallel faces, the line is in the middle of what is in front of each other.
   - **Origins** goes from the origin of one to that of the other, e.g., between the centers of two boxes.
 - **Color**, of the line and its text, with its opacity.
 - **Shown** hides the line. All of them can be hidden at once with their [layer](#layers), `measurements`.
@@ -553,7 +554,7 @@ window does the same as the function in each frame.
 | Texts | `set_text_visible()` |
 | Callouts, Screen texts | `set_callout_visible()`, `set_screen_text_visible()` |
 | Add > Text, and the properties of a callout or a text | `add_callout()`, `add_screen_text()`, `set_callout_text()`, `set_callout_position()`, `set_callout_style()`, `set_callout_font()`, ... |
-| Ruler, Measurements | `add_measurement()`, `set_measurement_type()`, `set_measurement_color()`, `set_measurement_visible()`, `remove_measurement()` |
+| Ruler, Measurements | `add_measurement()`, `set_measurement_scopes()`, `set_measurement_type()`, `set_measurement_color()`, `set_measurement_visible()`, `remove_measurement()` |
 | Zones | `set_zone_visible()` |
 | Ghosts | `set_ghost_visible()` |
 | Point clouds | `set_point_cloud_visible()` |

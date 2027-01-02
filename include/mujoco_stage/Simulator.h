@@ -356,6 +356,20 @@ public:
         ORIGINS    ///< the origins of their frames, e.g., the center of a box
     };
 
+    /// Which surfaces to consider at one end of a measurement.
+    enum class BODY_SCOPE
+    {
+        BODY,    ///< Only this body's own geometries.
+        BRANCH   ///< Include descendants unless the other end belongs to this branch.
+    };
+
+    /// The choices for SURFACES, kept even when measuring ORIGINS.
+    struct MeasurementScopes
+    {
+        BODY_SCOPE from = BODY_SCOPE::BRANCH;  ///< First body of add_measurement().
+        BODY_SCOPE to = BODY_SCOPE::BRANCH;    ///< Second body of add_measurement().
+    };
+
     /**
      * @brief The point of view of the window (see set_camera_view()): it looks at a point from a distance.
      */
@@ -1124,6 +1138,15 @@ public:
                          const std::string& other_bodyname,
                          const MEASUREMENT& type = MEASUREMENT::SURFACES,
                          const Eigen::Vector4d& rgba = Eigen::Vector4d(0.35, 0.85, 1.0, 1.0));
+    void add_measurement(const std::string& name,
+                         const std::string& bodyname,
+                         const std::string& other_bodyname,
+                         const MEASUREMENT& type,
+                         const BODY_SCOPE& from,
+                         const BODY_SCOPE& to,
+                         const Eigen::Vector4d& rgba = Eigen::Vector4d(0.35, 0.85, 1.0, 1.0));
+    void set_measurement_scopes(const std::string& name, const BODY_SCOPE& from, const BODY_SCOPE& to);
+    MeasurementScopes get_measurement_scopes(const std::string& name) const;
     void set_measurement_type(const std::string& name, const MEASUREMENT& type);
     MEASUREMENT get_measurement_type(const std::string& name) const;
     // What it measures now, also if it is hidden

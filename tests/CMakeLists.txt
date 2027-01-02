@@ -116,6 +116,7 @@ set(TESTS
     texts
     callouts
     callouts_in_window
+    measurement_scopes
     measurements
     measurements_in_cameras
     steady_measurements
