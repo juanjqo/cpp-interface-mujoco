@@ -2110,7 +2110,7 @@ void MujocoGui::select_body(const int& body, const mjtNum local_point[3])
 
 void MujocoGui::update_body_ids(const std::function<int(const int&)>& new_id)
 {
-    scene_expansion_.clear();  // the tree will supply the new body ids
+    scene_expansion_.update_ids(new_id);  // the tree may not be drawn to supply them
     for (int* body : {&selected_body_, &picked_body_, &gizmo_body_, &transform_body_})
         if (*body >= 0)
             *body = body == &transform_body_ && transform_type_ != mjOBJ_BODY ? -1 : new_id(*body);
@@ -8813,7 +8813,9 @@ void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], con
     }
     else if (mjtNum change[9]; _is_scaled(m, body, change))
     {
-        box = unscaled_box_;
+        if (!unscaled_box_)
+            return;  // nothing of the selection had a box
+        box = *unscaled_box_;
         mjtNum from[3], to[3], in_axes[9], factors[3];
         mju_sub3(from, box.pos, scale_pos_);
         mju_mulMatVec3(to, change, from);
@@ -8825,7 +8827,10 @@ void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], con
     }
     else if ((body < 0 && geom < 0)
              || !selection_box_.find(m, frame.scn, body, geom, frame.state.xpos, frame.state.xquat, box, _selection_with_children()))
+    {
+        unscaled_box_.reset();  // not that of another object
         return;
+    }
     else
         unscaled_box_ = box;
     if (geom >= 0 && (draft_.changed || draft_.sent) && draft_.edit.action == SceneEdit::Action::EDIT_GEOMETRY && _can_edit_geometry(m, geom))

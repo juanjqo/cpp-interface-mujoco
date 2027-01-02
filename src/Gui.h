@@ -1263,7 +1263,7 @@ private:
     void _selection_box(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _measurement_outline(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     SelectionBox selection_box_;
-    OrientedBox unscaled_box_;  // the last one of the selected body before it is scaled with the gizmo
+    std::optional<OrientedBox> unscaled_box_;  // the last one of the selected body before it is scaled with the gizmo, if it has one
     // While the gizmo scales a body or a site: a body changes when it is released (see _finish_object_edit()), and a site at once
     bool scaling_ = false;
     bool scale_changed_ = false;  // the handle is not where the drag started

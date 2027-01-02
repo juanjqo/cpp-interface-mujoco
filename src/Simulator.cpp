@@ -2337,6 +2337,9 @@ public:
                 follow_camera(local_view_->camera, local_view_->tracked);
             if (gui_)
                 gui_->update_body_ids([&](const int& body) {
+                    for (const auto& [new_name, old_name] : scene.renamed_bodies_)
+                        if (body < static_cast<int>(old_body_names.size()) && old_body_names[body] == old_name)
+                            return mj_name2id(m_, mjOBJ_BODY, new_name.c_str());
                     return new_id(mjOBJ_BODY, m_->nbody, old_body_names, body);
                 });
         }

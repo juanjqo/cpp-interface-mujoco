@@ -16763,7 +16763,15 @@ static void scene_expansion()
     tree.resize(6);  // the child is not drawn while its parent is collapsed
     CHECK(tree.with_children(1, false) && !tree.with_children(2, false));
     CHECK(tree.with_children(2, true));  // selecting the joint still includes the branch
-    tree.clear();
+
+    // After an edit, each body keeps its state with its new id, also if the tree is not drawn
+    tree.set(4, true);
+    tree.update_ids([](const int& body) { return body == 4 ? -1 : body + 5; });  // one was removed, others were added before
+    CHECK(!tree.with_children(7, false));
+    CHECK(tree.with_children(2, false) && tree.with_children(4, false) && tree.with_children(6, false) && tree.with_children(9, false));
+    tree.update_ids([](const int& body) { return body - 5; });
+    CHECK(!tree.with_children(2, false));
+    tree.update_ids([](const int&) { return -1; });  // another model
     CHECK(tree.with_children(2, false));
 }
 

@@ -9,7 +9,9 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 
 #pragma once
 #include <array>
+#include <functional>
 #include <map>
+#include <utility>
 #include <vector>
 #include "mujoco/mujoco.h"
 
@@ -20,9 +22,21 @@ namespace mujoco_stage
 class SceneExpansion
 {
 public:
-    void clear() { expanded_.clear(); }
     void resize(int bodies) { expanded_.resize(bodies); }
     void set(int body, bool open) { expanded_[body] = open; }
+
+    /// After an edit of the scene: new_id gives the id of a body now, or -1 if it is gone
+    void update_ids(const std::function<int(const int&)>& new_id)
+    {
+        const std::vector<char> before = std::exchange(expanded_, {});
+        for (int b = 0; b < static_cast<int>(before.size()); b++)
+            if (const int id = before[b] ? new_id(b) : -1; id >= 0)
+            {
+                if (id >= static_cast<int>(expanded_.size()))
+                    resize(id + 1);
+                set(id, true);
+            }
+    }
 
     // A joint still selects the branch it moves. An unseen body starts collapsed.
     bool with_children(int body, bool joint) const
