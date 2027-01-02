@@ -138,6 +138,7 @@ The documentation of each class and method, with all its details, is at
 | `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |
 | `get_contacts(body)` | Contact points of a body and everything attached below it: the other body, the point, the normal, the force and the distance |
 | `get_distance(body, other_body)` | Shortest distance between two bodies and everything attached below them, and their closest points |
+| `get_distance(body, other_body, from, to)` | Choose `BODY_SCOPE::BODY` or `BODY_SCOPE::BRANCH` independently for each end of the [distance](visualization.md#distances) |
 | `get_support_polygon(body)` | Support polygon of a robot, given its floating base: its vertices in the world (pure quaternions) |
 | `get_stability_margin(body)` | Horizontal distance from the center of mass to the border of the support polygon, negative outside |
 | `add_support_polygon(body, opacity)` / `remove_support_polygon(body)` | Draw it / stop drawing it |

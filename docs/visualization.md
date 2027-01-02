@@ -856,10 +856,20 @@ std::cout << d.body << " is at " << d.distance << " m from " << d.other_body << 
 DQ to_the_table = d.other_point - d.point;  // the closest points, in the world (pure quaternions)
 ```
 
-It is the shortest distance between two bodies, e.g., to avoid a collision before there is a contact. Each one includes
+It is the shortest distance between two bodies, e.g., to avoid a collision before there is a contact. By default each one includes
 everything attached below it: the base is the whole robot. `body` and `other_body` tell which links are the closest
 ones. If a body is attached below the other, the upper one counts alone, e.g., two links of an arm, or a robot and the
 `"world"`, which is the floor.
+
+Use `BODY` to check one link and `BRANCH` to include its descendants. For example, to check the torso alone against an entire arm, use
+
+```cpp
+using Scope = Simulator::BODY_SCOPE;
+const auto gap = sim.get_distance("torso", "arm_base", Scope::BODY, Scope::BRANCH);
+```
+
+The Scene tree does not affect this query. If either end has no collision geometries in its chosen scope, the query throws
+`std::runtime_error`. The [ruler](#measurements) can also measure purely visual geometries.
 
 The distance is negative if one is inside the other: it is the depth, and moving the first one by `other_point - point`
 separates them. Only the geometries that can collide count, and a mesh is its convex hull (see [how MuJoCo computes it](https://mujoco.readthedocs.io/en/stable/computation/index.html#geom-distance)). Height fields and SDFs are

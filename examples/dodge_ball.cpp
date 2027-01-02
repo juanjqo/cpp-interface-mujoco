@@ -52,6 +52,7 @@ using mujoco_stage::Simulator;
 using mujoco_stage::robots::GenericHumanoidRobot;
 using BODY = SceneBuilder::BODY;
 using PANEL = Simulator::PANEL;
+using Scope = Simulator::BODY_SCOPE;
 
 /*********************************************
  * SIGNAL HANDLER
@@ -232,7 +233,10 @@ static void record(const std::string& file)
                 shot[n] = true;
             }
             if (shot[n] && std::abs(t - SHOTS[n].time) < 0.05)
-                closest[n] = std::min(closest[n], sim.get_distance(humanoid.floating_base, balls[n]).distance);
+            {
+                const auto gap = sim.get_distance(humanoid.floating_base, balls[n], Scope::BRANCH, Scope::BODY);
+                closest[n] = std::min(closest[n], gap.distance);
+            }
         }
         sim.trigger_next_simulation_step();
     }

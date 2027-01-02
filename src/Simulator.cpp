@@ -2693,24 +2693,24 @@ public:
 
     /**
      * @brief _get_distance returns the distance between two bodies, with the data that read_state() gives.
-     * @param scopes For measurements, also allow visual geometries as a fallback and stabilize the closest points.
+     * @param for_measurement Also allow visual geometries as a fallback and stabilize the closest points.
      */
     BodyDistance _get_distance(const mjData* d, const int& body, const int& other_body,
-                               const std::string& function_name, const MeasurementScopes* scopes = nullptr) const
+                               const std::string& function_name, const MeasurementScopes& scopes, bool for_measurement = false) const
     {
         // Never include the other endpoint in its own comparison.
-        const bool from = (!scopes || scopes->from == BODY_SCOPE::BRANCH) && !is_attached_to(m_, other_body, body);
-        const bool to = (!scopes || scopes->to == BODY_SCOPE::BRANCH) && !is_attached_to(m_, body, other_body);
+        const bool from = scopes.from == BODY_SCOPE::BRANCH && !is_attached_to(m_, other_body, body);
+        const bool to = scopes.to == BODY_SCOPE::BRANCH && !is_attached_to(m_, body, other_body);
         std::vector<int> geoms = distance_geoms(m_, body, from);
         std::vector<int> other_geoms = distance_geoms(m_, other_body, to);
-        if (scopes && geoms.empty())
+        if (for_measurement && geoms.empty())
             geoms = distance_geoms(m_, body, from, true);
-        if (scopes && other_geoms.empty())
+        if (for_measurement && other_geoms.empty())
             other_geoms = distance_geoms(m_, other_body, to, true);
         for (const auto& [id, list] : {std::pair(body, &geoms), std::pair(other_body, &other_geoms)})
             if (list->empty())
                 throw std::runtime_error(function_name + ". The body \"" + mj_id2name(m_, mjOBJ_BODY, id)
-                                         + (scopes ? "\" has no geometries." : "\" has no geometries that collide."));
+                                         + (for_measurement ? "\" has no geometries." : "\" has no geometries that collide."));
         // MuJoCo writes in the stack of the data, which the lock of read_state() also protects
         mjData* data = d == snapshot_ ? snapshot_ : d_;
         if (data == snapshot_)  // it has only the poses of the bodies
@@ -2720,7 +2720,7 @@ public:
         }
         try
         {
-            if (!scopes)
+            if (!for_measurement)
                 return find_distance(m_, data, geoms, other_geoms);
             const std::lock_guard<std::mutex> lock(measured_geoms_mutex_);
             auto& last = measured_geoms_.try_emplace({body, other_body, from, to}, std::array<int, 2>{-1, -1}).first->second;
@@ -2747,7 +2747,7 @@ public:
                 throw std::runtime_error(function_name + ". The body \"" + name + "\" does not exist in the model.");
         }
         if (measurement.type == MEASUREMENT::SURFACES)
-            return _get_distance(d, bodies[0], bodies[1], function_name, &measurement.scopes);
+            return _get_distance(d, bodies[0], bodies[1], function_name, measurement.scopes, true);
         BodyDistance measured{0, bodies, {}};
         for (int k = 0; k < 2; k++)
             mju_copy3(measured.points[k].data(), d->xpos + 3*bodies[k]);
@@ -14277,7 +14277,7 @@ void Simulator::add_measurement(const std::string& name,
     add_measurement(name, bodyname, other_bodyname, type, BODY_SCOPE::BRANCH, BODY_SCOPE::BRANCH, rgba);
 }
 
-static void check_measurement_scopes(Simulator::BODY_SCOPE from, Simulator::BODY_SCOPE to, const std::string& function_name)
+static void check_body_scopes(Simulator::BODY_SCOPE from, Simulator::BODY_SCOPE to, const std::string& function_name)
 {
     for (const auto scope : {from, to})
         if (scope != Simulator::BODY_SCOPE::BODY && scope != Simulator::BODY_SCOPE::BRANCH)
@@ -14307,7 +14307,7 @@ void Simulator::add_measurement(const std::string& name,
                                 const Eigen::Vector4d& rgba)
 {
     const std::string function_name = error_msg_layout_ + "add_measurement";
-    check_measurement_scopes(from, to, function_name);
+    check_body_scopes(from, to, function_name);
     if (name.empty())
         throw std::invalid_argument(function_name + ". The name cannot be empty.");
     const std::array<float, 4> color = Impl::_color(rgba, function_name);
@@ -14341,7 +14341,7 @@ void Simulator::add_measurement(const std::string& name,
 void Simulator::set_measurement_scopes(const std::string& name, const BODY_SCOPE& from, const BODY_SCOPE& to)
 {
     const std::string function_name = error_msg_layout_ + "set_measurement_scopes";
-    check_measurement_scopes(from, to, function_name);
+    check_body_scopes(from, to, function_name);
     if (impl_->_is_replayed(&Impl::ReplayNames::measurements, name))
         return;
     const auto model = impl_->use_model();
@@ -15964,14 +15964,34 @@ std::vector<Simulator::Contact> Simulator::get_contacts(const std::string& bodyn
 Simulator::Distance Simulator::get_distance(const std::string& bodyname,
                                             const std::string& other_bodyname) const
 {
-    const auto model = impl_->use_model();
+    return get_distance(bodyname, other_bodyname, BODY_SCOPE::BRANCH, BODY_SCOPE::BRANCH);
+}
+
+/**
+ * @brief Get the shortest distance between two sets of collision geometries from any thread.
+ * @param bodyname,other_bodyname Names of the first and second bodies.
+ * @param from,to BODY uses only that body's geometries. BRANCH includes its descendants unless the other body is one of them.
+ * @return Signed distance in meters, closest points in the world frame and the names of their bodies.
+ * @note While the simulation runs, the next step waits until the distance is computed.
+ * @throws std::invalid_argument If a scope is invalid or both names refer to the same body.
+ * @throws std::runtime_error If a body is missing, either set has no collision geometries or the geometry pair is unsupported.
+ * @code
+ * using Scope = Simulator::BODY_SCOPE;
+ * const auto d = sim.get_distance("torso", "robot_base", Scope::BODY, Scope::BRANCH);
+ * @endcode
+ */
+Simulator::Distance Simulator::get_distance(const std::string& bodyname, const std::string& other_bodyname,
+                                            const BODY_SCOPE& from, const BODY_SCOPE& to) const
+{
     const std::string function_name = error_msg_layout_ + "get_distance";
+    check_body_scopes(from, to, function_name);
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     const int other_body = impl_->_get_body_handle(other_bodyname);
     if (body == other_body)
         throw std::invalid_argument(function_name + ". Both are the body \"" + bodyname + "\".");
     return impl_->read_state([&](const mjData* d) {
-        return impl_->_public_distance(impl_->_get_distance(d, body, other_body, function_name));
+        return impl_->_public_distance(impl_->_get_distance(d, body, other_body, function_name, {from, to}));
     });
 }
 

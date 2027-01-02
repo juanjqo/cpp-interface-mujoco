@@ -4204,6 +4204,52 @@ static void contacts_of_robots()
     CHECK(!mi.get_contacts("crate").empty());
 }
 
+static Model distance_scope_model()
+{
+    Model model;
+    model.name = "scopes.xml";
+    model.xml = R"(<mujoco><worldbody>
+        <body name="a"><geom size=".1"/><body name="tip_a" pos="1 0 0"><geom size=".1"/></body></body>
+        <body name="b" pos="5 0 0"><geom size=".1"/><body name="tip_b" pos="-2 0 0"><geom size=".1"/></body></body>
+        <body name="empty"><body name="child" pos="7 0 0"><geom size=".1"/></body></body>
+    </worldbody></mujoco>)";
+    return model;
+}
+
+static void distance_scopes()
+{
+    using Scope = Simulator::BODY_SCOPE;
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.get_distance("a", "b", Scope::BODY, Scope::BRANCH));
+    mi.load_model(distance_scope_model());
+    auto check = [&]() {
+        for (auto from : {Scope::BODY, Scope::BRANCH})
+            for (auto to : {Scope::BODY, Scope::BRANCH})
+            {
+                const auto d = mi.get_distance("a", "b", from, to);
+                const auto reverse = mi.get_distance("b", "a", to, from);
+                CHECK(d.body == (from == Scope::BODY ? "a" : "tip_a"));
+                CHECK(d.other_body == (to == Scope::BODY ? "b" : "tip_b"));
+                CHECK_NEAR(d.distance, 4.8 - (from == Scope::BRANCH ? 1 : 0) - (to == Scope::BRANCH ? 2 : 0));
+                CHECK_NEAR(reverse.distance, d.distance);
+                CHECK(error_of(reverse.point - d.other_point) < 1e-6);
+                CHECK(error_of(reverse.other_point - d.point) < 1e-6);
+            }
+        CHECK_NEAR(mi.get_distance("a", "b").distance, 1.8);
+        CHECK_NEAR(mi.get_distance("a", "tip_a", Scope::BRANCH, Scope::BODY).distance, 0.8);
+    };
+    check();
+    mi.start_simulation();
+    simulate_for(mi, 0.02);
+    check();
+    mi.stop_simulation();
+    CHECK_THROWS(std::invalid_argument, mi.get_distance("a", "b", static_cast<Scope>(99), Scope::BRANCH));
+    CHECK_THROWS(std::invalid_argument, mi.get_distance("a", "b", Scope::BODY, static_cast<Scope>(99)));
+    CHECK_THROWS(std::invalid_argument, mi.get_distance("a", "a", Scope::BODY, Scope::BRANCH));
+    CHECK_THROWS(std::runtime_error, mi.get_distance("a", "empty", Scope::BODY, Scope::BODY));
+    CHECK_THROWS(std::runtime_error, mi.get_distance("missing", "b", Scope::BODY, Scope::BRANCH));
+}
+
 static void distances()
 {
     const Vector4d gray(0.7, 0.7, 0.7, 1);
@@ -4269,7 +4315,8 @@ static void distances()
     CHECK_THROWS(std::runtime_error, mi.get_distance("unknown", "box"));
     CHECK_THROWS(std::runtime_error, mi.get_distance("box", "unknown"));
     CHECK_THROWS(std::invalid_argument, mi.get_distance("box", "box"));
-    CHECK_THROWS(std::runtime_error, mi.get_distance("box", "ghost"));  // it does not collide
+    CHECK_THROWS(std::runtime_error, mi.get_distance("box", "ghost"));
+    CHECK_THROWS(std::runtime_error, mi.get_distance("box", "ghost", Simulator::BODY_SCOPE::BRANCH, Simulator::BODY_SCOPE::BODY));  // it does not collide
     CHECK_THROWS(std::runtime_error, mi.get_distance("wall", "world"));  // planes
 
     Model terrain;
@@ -10765,14 +10812,7 @@ static void measurement_scopes()
     using Type = Simulator::MEASUREMENT;
     Simulator mi(HEADLESS);
     CHECK_THROWS(std::runtime_error, mi.get_measurement_scopes("gap"));
-    Model model;
-    model.name = "scopes.xml";
-    model.xml = R"(<mujoco><worldbody>
-        <body name="a"><geom size=".1"/><body name="tip_a" pos="1 0 0"><geom size=".1"/></body></body>
-        <body name="b" pos="5 0 0"><geom size=".1"/><body name="tip_b" pos="-2 0 0"><geom size=".1"/></body></body>
-        <body name="empty"><body name="child" pos="7 0 0"><geom size=".1"/></body></body>
-    </worldbody></mujoco>)";
-    mi.load_model(model);
+    mi.load_model(distance_scope_model());
     mi.add_measurement("all", "a", "b");
     mi.add_measurement("gap", "a", "b", Type::SURFACES, Scope::BODY, Scope::BRANCH);
     CHECK_NEAR(mi.get_measurement("all").distance, 1.8);
@@ -19115,6 +19155,7 @@ int main(int argc, char** argv)
         {"center_of_mass_in_window", center_of_mass_in_window},
         {"contacts", contacts},
         {"contacts_of_robots", contacts_of_robots},
+        {"distance_scopes", distance_scopes},
         {"distances", distances},
         {"distances_of_robots", distances_of_robots},
         {"support_polygon", support_polygon},

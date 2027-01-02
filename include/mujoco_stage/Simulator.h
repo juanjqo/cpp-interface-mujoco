@@ -356,7 +356,7 @@ public:
         ORIGINS    ///< the origins of their frames, e.g., the center of a box
     };
 
-    /// Which surfaces to consider at one end of a measurement.
+    /// Which surfaces to consider at one end of get_distance() or add_measurement().
     enum class BODY_SCOPE
     {
         BODY,    ///< Only this body's own geometries.
@@ -1302,6 +1302,9 @@ public:
     // Shortest distance between two bodies, each one with everything attached below it (e.g., the base: the
     // whole robot), and their closest points. If one is below the other (e.g., "world"), the upper one alone
     Distance get_distance(const std::string& bodyname, const std::string& other_bodyname) const;
+    // Choose independently whether each body includes its descendants.
+    Distance get_distance(const std::string& bodyname, const std::string& other_bodyname,
+                          const BODY_SCOPE& from, const BODY_SCOPE& to) const;
 
     // Support polygon of a robot, given its floating base: the convex hull, seen from above, of its contacts
     // with the environment (pure quaternions in the world, counterclockwise; empty in the air)

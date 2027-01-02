@@ -157,6 +157,7 @@ set(TESTS
     orthographic_view_in_window
     contacts
     contacts_of_robots
+    distance_scopes
     distances
     distances_of_robots
     support_polygon
