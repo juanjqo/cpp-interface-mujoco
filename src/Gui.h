@@ -854,7 +854,7 @@ private:
         bool sent = false;     // the main thread is changing the scene
     };
     ObjectDraft draft_;
-    int scene_row_ = 0;                // including the open branches and the results of a search
+    int search_row_ = 0;               // alternating rows in the search results of the Scene panel
     bool reveal_selection_ = false;     // open the tree of the Scene panel at the selection
     bool reveal_after_search_ = false;  // it was selected in the results of a search, or with a shortcut
     bool click_in_view_ = false;     // the left button was pressed in the 3D view

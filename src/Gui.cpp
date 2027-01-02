@@ -6387,9 +6387,12 @@ void MujocoGui::_update_object(const mjModel* m)
 // Draw behind the node so that selection and hover keep their colors, also in deep branches.
 void MujocoGui::_scene_row()
 {
-    if (scene_row_++ % 2 == 0)
+    // Siblings share a background. Search results form a flat list instead.
+    const ImGuiWindow* window = ImGui::GetCurrentWindow();
+    const int stripe = filter_[0] ? search_row_++ : window->DC.TreeDepth;
+    if (stripe % 2 == 0)
         return;
-    const ImRect& area = ImGui::GetCurrentWindow()->InnerRect;
+    const ImRect& area = window->InnerRect;
     const float top = ImGui::GetCursorScreenPos().y - std::floor(0.5f * ImGui::GetStyle().ItemSpacing.y);
     const float bottom = top + ImGui::GetTextLineHeightWithSpacing();
     if (bottom > area.Min.y && top < area.Max.y)
@@ -6726,10 +6729,10 @@ void MujocoGui::_scene_panel(const Frame& frame)
         // Deep trees can be wider than the panel
         if (ImGui::BeginChild("##objects", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar))
         {
-            scene_row_ = 0;
             if (filter_[0])
             {
                 // Search: a flat list of the matching objects
+                search_row_ = 0;
                 const std::pair<int, bool> kinds[] = {
                     {mjOBJ_BODY, true}, {mjOBJ_JOINT, show_tree_joints_}, {mjOBJ_SITE, show_tree_sites_},
                     {mjOBJ_CAMERA, show_tree_cameras_}, {mjOBJ_LIGHT, show_tree_lights_},
