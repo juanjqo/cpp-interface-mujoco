@@ -12,6 +12,9 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 namespace mujoco_stage
 {
 
+/// Background and XY grid of Local View, immediately after mjr_render().
+void draw_local_grid(const mjvScene& scn, const mjrRect& rect, float scale);
+
 /**
  * @brief The PreviewEnvironment class draws a light, a floor and a background with the models that do not have them, as
  *        most files of robots (Simulator::VIEW_OPTION::PREVIEW_ENVIRONMENT).

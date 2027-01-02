@@ -63,6 +63,89 @@ double round_length(const double& x)
 }
 }  // namespace
 
+void draw_local_grid(const mjvScene& scn, const mjrRect& rect, float scale)
+{
+    if (rect.height <= 0 || rect.width <= 0)
+        return;
+    glPushAttrib(GL_ENABLE_BIT | GL_LINE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT
+                 | GL_POLYGON_BIT | GL_TRANSFORM_BIT | GL_LIGHTING_BIT);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_FOG);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+
+    // MuJoCo clears depth to zero (reversed Z). Fill only the empty pixels, leaving the depth for the overlays.
+    glDepthFunc(GL_EQUAL);
+    glDepthRange(0, 0);
+    // Transparent objects leave the depth clear. Keep their contribution to the color.
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE_MINUS_DST_ALPHA, GL_ONE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    glColor3ub(63, 63, 63);
+    glRectf(-1, -1, 1, 1);
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    glDepthRange(0, 1);
+    glDepthFunc(GL_GEQUAL);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glShadeModel(GL_SMOOTH);
+    glLineWidth(std::max(1.0f, 0.65f*scale));
+
+    // Keep the lines on whole metric divisions. As the view recedes the minor lines fade
+    // and every tenth line becomes a minor one of the next scale.
+    const mjvGLCamera eye = mjv_averageCamera(scn.camera, scn.camera + 1);
+    const double height = eye.frustum_top - eye.frustum_bottom;
+    const double pitch = std::abs(eye.forward[2]);
+    const double distance = std::abs(eye.pos[2])/std::max(0.2, pitch);
+    const double span = std::max(1e-6, height*(eye.orthographic ? 1.0 : distance/eye.frustum_near));
+    const double level = std::log10(span/6);
+    const double step = std::pow(10.0, std::floor(level));
+    const double fade = std::min(1.0, 2.5*(1 - (level - std::floor(level))));
+    const double radius = span*std::max(4.0, 0.75*rect.width/rect.height);
+    const double visibility = eye.orthographic ? std::min(1.0, pitch*10) : 1.0;
+    const int count = std::min(400, static_cast<int>(std::ceil(radius/step)));
+    const double x = eye.pos[0] + distance*eye.forward[0];
+    const double y = eye.pos[1] + distance*eye.forward[1];
+    glBegin(GL_LINES);
+    for (int axis = 0; axis < 2; axis++)
+    {
+        const double center = std::round((axis ? x : y)/step);
+        for (int i = -count; i <= count; i++)
+        {
+            const double index = center + i;
+            const double across = index*step;
+            const bool major = std::fmod(index, 10) == 0;
+            const double opacity = std::fmod(index, 100) == 0 ? 0.22 : major ? 0.11 + 0.11*fade : 0.11*fade;
+            const double offset = (across - (axis ? x : y))/radius;
+            auto vertex = [&](double t) {
+                const double r2 = t*t + offset*offset;
+                const double alpha = opacity*visibility*std::clamp(1.1 - 1.1*r2, 0.0, 1.0);
+                glColor4d(1, 1, 1, alpha);
+                const double along = (axis ? y : x) + t*radius;
+                glVertex3d(axis ? across : along, axis ? along : across, 0);
+            };
+            for (int j = -8; j < 8; j++)
+            {
+                vertex(j/8.0);
+                vertex((j + 1)/8.0);
+            }
+        }
+    }
+    glEnd();
+    glPopAttrib();
+}
+
 void PreviewEnvironment::update(const mjModel* m)
 {
     needs_floor_ = std::none_of(m->geom_type, m->geom_type + m->ngeom,

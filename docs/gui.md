@@ -478,6 +478,8 @@ Select a body in **Scene** or in the 3D view to use the visibility shortcuts.
 
 Select a body and press **/** (also on the numeric keypad) or choose **View > Local View** to frame the body
 and its descendants. Local View starts with the eyes of that branch open. Hidden layers stay hidden.
+In the standard 3D view, the sky and world floor give way to a gray background and a metric grid at z = 0.
+The grid is a visual guide only. Realistic keeps its own environment.
 You can move the camera and use the eyes within the branch. Press **/** again or click **Local View** in the
 3D view to restore the previous camera and eyes, even if the selection has changed. Changes to the model
 and its layers are kept.

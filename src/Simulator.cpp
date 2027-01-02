@@ -3392,7 +3392,15 @@ public:
             std::vector<CenterOfMassMarker> centers_of_mass;
             std::vector<SupportPolygonMarker> support_polygons;
             ParticleSnapshot particles;
-            const HiddenBodies hidden = _hidden_bodies();
+            // Keep the same background for the whole frame, even if / is pressed in begin_frame.
+            const bool grid = local_view_ && view_mode_ != VIEW_MODE::REALISTIC
+                              && !scn_.flags[mjRND_DEPTH] && !scn_.flags[mjRND_SEGMENT];
+            HiddenBodies hidden = _hidden_bodies();
+            if (grid)
+            {
+                hidden.resize(m_->nbody);
+                hidden[0] = true;  // the floor and other geometries attached directly to the world
+            }
             std::map<mjtObj, std::vector<char>> hidden_carried;  // cameras, lights and sensors
             for (const mjtObj& type : CARRIED_TYPES)
                 hidden_carried[type] = _hidden_carried(type);
@@ -3443,7 +3451,7 @@ public:
 #endif
                 // COLLISION shows only what collides, and REALISTIC has its own light
                 if (view_mode_ != VIEW_MODE::REALISTIC)
-                    preview_.draw(m_, scn_, con_, preview_view_, view_mode_ != VIEW_MODE::COLLISION,
+                    preview_.draw(m_, scn_, con_, preview_view_, !grid && view_mode_ != VIEW_MODE::COLLISION,
                                   options.flags[mjVIS_TEXTURE] != 0);
                 model_geoms = scn_.ngeom;
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
@@ -3541,6 +3549,14 @@ public:
                     _draw_realistic_view(rect, std::move(view_shot), screenshot_of_window ? &capture : nullptr);
                 else
 #endif
+                if (grid)
+                {
+                    const mjtByte sky = std::exchange(scn_.flags[mjRND_SKYBOX], 0);
+                    mjr_render(rect, &scn_, &con_);
+                    scn_.flags[mjRND_SKYBOX] = sky;
+                    draw_local_grid(scn_, rect, pixel_scale_);
+                }
+                else
                     mjr_render(rect, &scn_, &con_);
                 _draw_polylines(polylines);
                 draw_support_polygons(scn_, support_polygons);
