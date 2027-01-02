@@ -63,12 +63,6 @@ double round_length(const double& x)
 }
 }  // namespace
 
-bool has_floor(const mjModel* m)
-{
-    return std::any_of(m->geom_type, m->geom_type + m->ngeom,
-                       [](const int& type) { return type == mjGEOM_PLANE || type == mjGEOM_HFIELD; });
-}
-
 void draw_floor_grid(const mjvScene& scn, const mjrRect& rect, float scale)
 {
     if (rect.height <= 0 || rect.width <= 0)
@@ -154,7 +148,8 @@ void draw_floor_grid(const mjvScene& scn, const mjrRect& rect, float scale)
 
 void PreviewEnvironment::update(const mjModel* m)
 {
-    needs_floor_ = !has_floor(m);
+    needs_floor_ = std::none_of(m->geom_type, m->geom_type + m->ngeom,
+                                [](const int& type) { return type == mjGEOM_PLANE || type == mjGEOM_HFIELD; });
     floor_height_ = 0;
     tile_ = round_length(std::clamp<double>(m->stat.extent / 4, 1e-3, 1e3));
     if (!needs_floor_ || m->ngeom == 0)

@@ -12837,13 +12837,12 @@ static void local_view_in_window()
     sim.load_model(scene.build());
     shot();  // the first image of a scene can have other roundings
 
-    // The editor shows the floor of the model, and only hides it if the grid is chosen
+    // The floor of the model, and the grid instead of it
     const auto own_floor = shot();
     sim.set_floor_mode(Floor::MUJOCO);
     CHECK(shot() == own_floor);
     sim.set_floor_mode(Floor::GRID);
-    const auto grid = shot();
-    CHECK(grid != own_floor);
+    CHECK(shot() != own_floor);
     sim.set_floor_mode(Floor::MUJOCO);
     CHECK(shot() == own_floor);
 
@@ -14000,16 +13999,7 @@ static void preview_environment()
     sim.set_view_option(Simulator::VIEW_OPTION::PREVIEW_ENVIRONMENT, true);
     CHECK(sim.get_floor_mode() == Floor::MUJOCO);
     sim.set_editor_enabled(true);
-    CHECK(sim.get_floor_mode() == Floor::GRID);
-    // The editor shows the floor of the model, if it has one
-    SceneBuilder without_floor("scene");
-    without_floor.add_box("box", DQ(1), {0.1, 0.1, 0.1});
-    sim.load_model(without_floor.build());
-    CHECK(sim.get_floor_mode() == Floor::GRID);
-    sim.edit_scene([](SceneBuilder& scene) { scene.add_floor("floor"); });
-    CHECK(sim.get_floor_mode() == Floor::MUJOCO);
-    sim.edit_scene([](SceneBuilder& scene) { scene.remove("floor"); });
-    CHECK(sim.get_floor_mode() == Floor::GRID);
+    CHECK(sim.get_floor_mode() == Floor::MUJOCO);  // it is the program mujoco_stage_editor that chooses the grid
     sim.set_floor_mode(Floor::OFF);
     sim.load_model(scene_with_bodies().build());
     CHECK(sim.get_floor_mode() == Floor::OFF);
@@ -16395,7 +16385,7 @@ static void recent_files()
     CHECK(second.get_recent_files().empty());
     CHECK(second.get_favorite_folders().size() == 1);
 
-    // The floor of the editor: the one that suits each model, until one is chosen
+    // The floor that was chosen in the window replaces that of the program
     using Floor = Simulator::FLOOR_MODE;
     FileHistory writer;
     writer.set_file(history);
@@ -16408,8 +16398,12 @@ static void recent_files()
         CHECK(reader.floor() == floor);
         Simulator editor(HEADLESS);
         editor.set_editor_enabled(true);
-        editor.set_file_history(history);
-        CHECK(editor.get_floor_mode() == floor.value_or(Floor::GRID));
+        for (const Floor of_program : {Floor::GRID, Floor::MUJOCO})
+        {
+            editor.set_floor_mode(of_program);
+            editor.set_file_history(history);
+            CHECK(editor.get_floor_mode() == floor.value_or(of_program));
+        }
     }
 
     // At most 12, and a file that cannot be written is not an error

@@ -211,7 +211,7 @@ public:
      * - SUPPORT_POLYGONS: that of each robot with a floating base (see set_support_polygon_view()).
      * - PREVIEW_ENVIRONMENT: a light, a floor and a background, each one only if the model does not have it, as most files
      *   of robots. They are only drawn: they are not saved in the model, and nothing collides with that floor.
-     *   The editor and set_floor_mode() choose the floor independently.
+     *   set_floor_mode() chooses the floor independently.
      * - WORLD_AXES: the X axis (red) and the Y axis (green) of the world, which cross at its origin, as in Blender. They are only
      *   drawn too.
      * - MOVE_GUIDE: while something is dragged with Move in the GUI, a vertical dashed line from it to the first surface below, with a circle

@@ -666,12 +666,11 @@ The [layers](#layers), the [callouts and texts](#callouts-and-texts), the [measu
 saved too, and a simulation that loads the file shows them: see [what is saved](visualization.md#what-is-saved-with-the-scene). Any program that uses MuJoCo can open the
 file: it ignores them. If only the view changed, the window does not ask to save it.
 
-The editor shows the floor of the model, or a grid if it has none. To see another one, choose a **Floor** in
-**Visualization > Rendering**. The editor remembers this choice separately from the XML, also for the other models, until you
-choose the one that the model would have anyway.
+`mujoco_stage_editor` opens with a gray metric grid as the floor, also with the models that have their own one. To see that one, choose
+**Floor > MuJoCo** in **Visualization > Rendering**. The editor remembers this choice separately from the XML, for all the models.
 
 - **MuJoCo** keeps the model floor or adds preview tiles when the model has no plane or height field.
-- **Grid** draws a metric grid at z = 0 against a gray background. It replaces horizontal,
+- **Grid** (the default of `mujoco_stage_editor`) draws a metric grid at z = 0 against a gray background. It replaces horizontal,
   upward-facing world planes at that height in the view. Walls, raised platforms and terrain remain visible.
 - **Off** removes the preview floor and keeps the model floor.
 

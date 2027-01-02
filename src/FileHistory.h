@@ -43,7 +43,7 @@ public:
     std::vector<std::string> favorites() const;
     std::vector<std::string> library_folders() const;
     using Floor = Simulator::FLOOR_MODE;
-    // The floor chosen in the editor. Empty: the one that suits each model
+    // The floor chosen in the editor. Empty: none yet
     void set_floor(const std::optional<Floor>& floor);
     std::optional<Floor> floor() const;
 

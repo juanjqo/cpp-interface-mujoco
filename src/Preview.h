@@ -12,9 +12,6 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 namespace mujoco_stage
 {
 
-/// Whether the model has a plane or a height field: the others are drawn with a floor of the preview.
-bool has_floor(const mjModel* m);
-
 /// Background and XY grid of the viewer, immediately after mjr_render().
 void draw_floor_grid(const mjvScene& scn, const mjrRect& rect, float scale);
 

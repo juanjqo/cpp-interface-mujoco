@@ -184,9 +184,9 @@ if needed. `OFF` keeps only the model floor. The choice survives loading another
 normal view choice even while Local View temporarily shows Grid. Calling the setter leaves editor preferences
 and XML unchanged. Realistic uses its own environment outside Local View.
 
-Unless a floor was chosen, the editor uses `MUJOCO` with the models that have a floor, and `GRID` with the others. Outside the editor, until you choose
-a floor, the preview floor follows `PREVIEW_ENVIRONMENT`. After a choice, that option controls the preview
-light and background independently of the floor.
+Until you choose a floor, the preview floor follows `PREVIEW_ENVIRONMENT`. After a choice, that option controls the
+preview light and background independently of the floor. The program `mujoco_stage_editor` chooses `GRID`, unless another
+floor was chosen in its window before.
 
 The file of a robot usually has no floor, and often no light: these are in the scene that includes it. To see such a model
 well, `PREVIEW_ENVIRONMENT` draws what it does not have:

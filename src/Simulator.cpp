@@ -943,17 +943,12 @@ public:
     // The light, floor and background of VIEW_OPTION::PREVIEW_ENVIRONMENT, with viewer_mutex_
     PreviewEnvironment preview_;
     std::optional<FLOOR_MODE> floor_mode_;  // explicit choice, with viewer_mutex_
-    std::optional<FLOOR_MODE> editor_floor_;  // chosen in the editor, which keeps it in file_history_
     FLOOR_MODE _floor_mode() const
     {
         if (floor_mode_)
             return *floor_mode_;
-        if (editor_enabled_)
-            return editor_floor_.value_or(_suitable_floor());
         return preview_view_ ? FLOOR_MODE::MUJOCO : FLOOR_MODE::OFF;
     }
-    // In the editor, a model is seen with its own floor, as in the other programs, and with a grid if it has none
-    FLOOR_MODE _suitable_floor() const { return m_ && has_floor(m_) ? FLOOR_MODE::MUJOCO : FLOOR_MODE::GRID; }
     // What is only drawn to edit a scene. It is shown in the editor, unless set_view_option() chose something else
     struct EditorOption
     {
@@ -7394,14 +7389,7 @@ public:
             {
                 interface_->set_floor_mode(*requests.floor);
                 if (editor_enabled_)
-                {
-                    std::lock_guard<std::mutex> lock(viewer_mutex_);
-                    // To choose the one that suits the model is to go back to choosing it for each model
-                    editor_floor_ = std::exchange(floor_mode_, std::nullopt);
-                    if (editor_floor_ == _suitable_floor())
-                        editor_floor_.reset();
-                    file_history_.set_floor(editor_floor_);
-                }
+                    file_history_.set_floor(*requests.floor);
             }
             for (const std::string& tip : gui_->take_seen_tips())
                 file_history_.add_tip(tip);
@@ -11574,8 +11562,8 @@ Simulator::VIEW_MODE Simulator::get_view_mode() const
 
 /**
  * @brief Choose the floor of the window independently of the preview light, also before load_model().
- * @param mode See FLOOR_MODE. Until a floor is chosen, the editor uses MUJOCO with the models that have one and GRID with
- *        the others, and the other programs follow PREVIEW_ENVIRONMENT (MUJOCO if on, OFF otherwise).
+ * @param mode See FLOOR_MODE. Until a floor is chosen, it follows PREVIEW_ENVIRONMENT: MUJOCO if it is on, as in an editor, and
+ *        OFF otherwise.
  *
  * The choice survives a change of model. It is not written to the model or to the editor preferences.
  * Local View temporarily uses GRID. REALISTIC has its own environment outside Local View.
@@ -17623,15 +17611,14 @@ std::vector<std::string> Simulator::get_library_robots() const
  *        Empty: from now on, they are not written.
  *
  * By default they are forgotten when the program ends, since the library writes no files on its own. The program
- * mujoco_stage_editor calls it. What the file has replaces the lists of this object. If it cannot be written, they are only kept
- * while the program runs.
+ * mujoco_stage_editor calls it. What the file has replaces the lists of this object, and the floor of the window if one was chosen
+ * in the GUI of an editor (see set_floor_mode()). If it cannot be written, they are only kept while the program runs.
  */
 void Simulator::set_file_history(const std::string& file)
 {
     impl_->file_history_.set_file(file);
-    const std::optional<FLOOR_MODE> floor = impl_->file_history_.floor();
-    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
-    impl_->editor_floor_ = floor;
+    if (const std::optional<FLOOR_MODE> floor = impl_->file_history_.floor())
+        set_floor_mode(*floor);
 }
 
 /**

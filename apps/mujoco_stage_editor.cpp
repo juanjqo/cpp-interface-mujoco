@@ -111,6 +111,7 @@ int main(int argc, char** argv)
         Simulator sim(Simulator::DISPLAY::WINDOW, "mujoco_stage_editor");
         sim.set_editor_enabled(true);
         sim.set_window_maximized(true);
+        sim.set_floor_mode(Simulator::FLOOR_MODE::GRID);  // the first time. The next line brings the one that was chosen in the window
         sim.set_file_history(history_file());
 #ifdef HAS_GENERIC_ROBOTS
         sim.add_library_robot("Generic manipulator", robots::GenericManipulatorRobot::description(), "An arm with 6 joints");
