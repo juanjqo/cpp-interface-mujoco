@@ -3288,6 +3288,22 @@ void MujocoGui::_shortcuts(const Frame& frame)
         _restore_state();
     if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
         _remove_selection(frame.m);
+    // Only a selected body has an eye. Alt+H also works without a selection.
+    if (ImGui::IsKeyPressed(ImGuiKey_H, false) && !ImGui::IsAnyItemActive()
+        && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
+    {
+        const ImGuiKeyChord mods = ImGui::GetIO().KeyMods;
+        if (mods == ImGuiMod_Alt)
+        {
+            scene_eye_ = 0;
+            scene_eye_action_ = SceneEyeAction::SHOW_ALL;
+        }
+        else if ((mods == 0 || mods == ImGuiMod_Shift) && object_.id < 0 && selected_body_ > 0 && selected_body_ < frame.m->nbody)
+        {
+            scene_eye_ = selected_body_;
+            scene_eye_action_ = mods == ImGuiMod_Shift ? SceneEyeAction::ISOLATE : SceneEyeAction::HIDE;
+        }
+    }
     // Not while something is dragged
     if (ImGui::GetIO().KeyCtrl && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
     {
@@ -6742,7 +6758,8 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
                                    : state.inherited && !state.isolated ? "Hidden by a parent branch"
                                    : hidden_body && !state.hidden() ? "Its layer is hidden"
                                    : "Physics and cameras are unchanged.";
-                ImGui::SetTooltip("%s%s\nAlt + click: %s\n%s", action, shortcut, isolate, reason);
+                ImGui::SetTooltip("%s%s\nAlt + click: %s\n%s\nH: Hide selection    Shift+H: Isolate selection\nAlt+H: Reset Scene visibility",
+                                  action, shortcut, isolate, reason);
             }
             ImGui::PopID();
         }

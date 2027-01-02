@@ -11460,6 +11460,24 @@ static void scene_eyes()
     toggle_scene_eye(m, eyes, box, Action::ISOLATE);
     view();
     CHECK(eyes.empty() && hidden.empty());
+
+    // H is not a toggle. A link hides on its own and a base hides its entire model.
+    toggle_scene_eye(m, eyes, arm, Action::HIDE);
+    toggle_scene_eye(m, eyes, arm, Action::HIDE);
+    view();
+    CHECK(hidden[arm] && !hidden[hand] && !hidden[base]);
+    toggle_scene_eye(m, eyes, base, Action::HIDE);
+    toggle_scene_eye(m, eyes, base, Action::HIDE);
+    view();
+    CHECK(hidden[base] && hidden[hand] && !hidden[box]);
+
+    // Shift+H and Alt+click share the same isolation. Alt+H clears only the Scene eyes.
+    toggle_scene_eye(m, eyes, hand, Action::ISOLATE);
+    view();
+    CHECK(!hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, 0, Action::SHOW_ALL);
+    view(box);
+    CHECK(eyes.empty() && !hidden[base] && !hidden[arm] && !hidden[hand] && hidden[box]);
     mj_deleteModel(m);
     mj_deleteSpec(spec);
 }

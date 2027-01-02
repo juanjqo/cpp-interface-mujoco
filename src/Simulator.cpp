@@ -3546,7 +3546,7 @@ public:
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT, camera_renderers_,
                                              thumbnails_.get()});
                 SceneEyeAction action;
-                if (const int b = gui->take_scene_eye(action); b > 0 && b < m_->nbody)
+                if (const int b = gui->take_scene_eye(action); b >= 0 && b < m_->nbody)
                     toggle_scene_eye(m_, scene_eyes_, b, action);
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;

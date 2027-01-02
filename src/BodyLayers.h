@@ -160,10 +160,15 @@ inline void update_scene_eyes(const mjModel* m, SceneEyes& eyes)
         eyes.clear();
 }
 
-enum class SceneEyeAction { BODY, BRANCH, ISOLATE };
+enum class SceneEyeAction { BODY, BRANCH, ISOLATE, HIDE, SHOW_ALL };
 
 inline void toggle_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, const SceneEyeAction& action)
 {
+    if (action == SceneEyeAction::SHOW_ALL)
+    {
+        eyes.clear();
+        return;
+    }
     if (eyes.empty())
         eyes.resize(m->nbody);
     SceneEye& eye = eyes[body];
@@ -176,12 +181,10 @@ inline void toggle_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body,
     }
     else
     {
-        // A normal click on the isolated eye edits it in the regular view.
+        // H hides the selection even if its eye was already closed. A click toggles it.
         eye.isolated = false;
-        if (action == SceneEyeAction::BRANCH || m->body_parentid[body] == 0)
-            eye.branch = !eye.branch;
-        else
-            eye.body = !eye.body;
+        bool& closed = (action == SceneEyeAction::BRANCH || m->body_parentid[body] == 0) ? eye.branch : eye.body;
+        closed = action == SceneEyeAction::HIDE || !closed;
     }
     update_scene_eyes(m, eyes);
 }

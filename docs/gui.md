@@ -469,6 +469,13 @@ Isolation can reveal the selected body temporarily, even inside a hidden branch.
 and all layer settings still apply. A regular click on the blue eye ends isolation and toggles its usual setting.
 The eyes in Scene do not affect physics or camera images and are not saved with the model.
 
+Select a body in **Scene** or in the 3D view to use the visibility shortcuts.
+
+- **H** hides the selected body, or the entire model if its base is selected.
+- **Shift + H** isolates the selection, like Alt + click. Repeat to restore the previous view.
+- **Alt + H** ends isolation and opens all eyes in Scene, including hidden branches. This also works without a
+  selection. Hidden layers stay hidden.
+
 Layer changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies, the cameras, the lights and the sensors are saved with the scene. The changes that the
 program makes cannot be undone.
 

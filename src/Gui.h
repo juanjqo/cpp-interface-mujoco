@@ -678,7 +678,7 @@ public:
     std::vector<std::string> view_layout_cameras(const mjModel* m) const;
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
-    int take_scene_eye(SceneEyeAction& action);  // the body whose eye was clicked, or -1
+    int take_scene_eye(SceneEyeAction& action);  // the body, 0 for all eyes, or -1 for no action
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
     bool is_measuring() const { return tool_ == Tool::MEASURE; }
     // The body that was clicked with the ruler, or -1, and the point, in its frame
