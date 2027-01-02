@@ -970,6 +970,14 @@ public:
 
     Layers layers_;  // before the particles, which read them
     BodyLayers body_layers_;
+    struct LocalView
+    {
+        int body;
+        mjvCamera camera;
+        std::string tracked;
+        SceneEyes eyes;
+    };
+    std::optional<LocalView> local_view_;
     SceneEyes scene_eyes_;  // temporary, only in the viewer (viewer_mutex_)
     bool sensor_layer_added_ = false;  // by _update_sensor_layer(), not by the program
     bool measurement_layer_added_ = false;  // by add_measurement(), the same
@@ -1372,6 +1380,7 @@ public:
         external_wrenches_.clear();
         if (!same_model)
         {
+            local_view_.reset();
             scene_eyes_.clear();
             _load_body_layers(compiled.texts);
         }
@@ -2050,7 +2059,10 @@ public:
         // Follow the surviving bodies, not the ids that a new object might now have.
         if (!scene_eyes_.empty())
         {
-            SceneEyes eyes(m_->nbody);
+            SceneEyes eyes(m_->nbody), saved;
+            int local = 0;
+            if (local_view_ && !local_view_->eyes.empty())
+                saved.resize(m_->nbody);
             for (int b = 1; b < m_->nbody; b++)
             {
                 const char* name = mj_id2name(m_, mjOBJ_BODY, b);
@@ -2060,10 +2072,25 @@ public:
                 const char* before = renamed == scene.renamed_bodies_.end() ? name : renamed->second.c_str();
                 const int old = mj_name2id(previous.model, mjOBJ_BODY, before);
                 if (old > 0)
+                {
                     eyes[b] = scene_eyes_[old];
+                    if (local_view_ && old == local_view_->body)
+                        local = b;
+                    if (!saved.empty())
+                        saved[b] = local_view_->eyes[old];
+                }
             }
-            update_scene_eyes(m_, eyes);
+            if (local_view_)
+            {
+                if (!saved.empty())
+                    update_scene_eyes(m_, saved);
+                local_view_->eyes = std::move(saved);
+                local_view_->body = local;
+            }
+            update_scene_eyes(m_, eyes, local);
             scene_eyes_ = std::move(eyes);
+            if (local_view_ && !local)
+                _leave_local_view();
         }
         // The body ids can change: stop dragging any body
         mjv_defaultPerturb(&pert_);
@@ -2316,33 +2343,38 @@ public:
                 preview_.make_textures(con_);
             }
             preview_.update(m_);
-            for (const auto& [new_name, old_name] : scene.renamed_bodies_)
-                if (camera_tracking_body_ == old_name)
+            auto follow_camera = [&](mjvCamera& camera, std::string& tracked) {
+                for (const auto& [new_name, old_name] : scene.renamed_bodies_)
+                    if (tracked == old_name)
+                    {
+                        tracked = new_name;
+                        break;
+                    }
+                const int body_id = tracked.empty()
+                                    ? -1 : mj_name2id(m_, mjOBJ_BODY, tracked.c_str());
+                if (camera.type == mjCAMERA_TRACKING)
                 {
-                    camera_tracking_body_ = new_name;
-                    break;
+                    if (body_id >= 0)
+                        camera.trackbodyid = body_id;
+                    else
+                    {
+                        camera.type = mjCAMERA_FREE;
+                        camera.trackbodyid = -1;
+                        tracked.clear();
+                    }
                 }
-            const int body_id = camera_tracking_body_.empty()
-                                ? -1 : mj_name2id(m_, mjOBJ_BODY, camera_tracking_body_.c_str());
-            if (cam_.type == mjCAMERA_TRACKING)
-            {
-                if (body_id >= 0)
-                    cam_.trackbodyid = body_id;
-                else
+                else if (camera.type == mjCAMERA_FIXED)
                 {
-                    cam_.type = mjCAMERA_FREE;
-                    cam_.trackbodyid = -1;
-                    camera_tracking_body_.clear();
+                    // A camera of the model, chosen in the GUI. If it was removed, the view is free again:
+                    // MuJoCo exits the program when it draws from a camera that does not exist.
+                    camera.fixedcamid = new_id(mjOBJ_CAMERA, m_->ncam, old_camera_names, camera.fixedcamid);
+                    if (camera.fixedcamid < 0)
+                        camera.type = mjCAMERA_FREE;
                 }
-            }
-            else if (cam_.type == mjCAMERA_FIXED)
-            {
-                // A camera of the model, chosen in the GUI. If it was removed, the view is free again:
-                // MuJoCo exits the program when it draws from a camera that does not exist.
-                cam_.fixedcamid = new_id(mjOBJ_CAMERA, m_->ncam, old_camera_names, cam_.fixedcamid);
-                if (cam_.fixedcamid < 0)
-                    cam_.type = mjCAMERA_FREE;
-            }
+            };
+            follow_camera(cam_, camera_tracking_body_);
+            if (local_view_)
+                follow_camera(local_view_->camera, local_view_->tracked);
             if (gui_)
                 gui_->update_body_ids([&](const int& body) {
                     return new_id(mjOBJ_BODY, m_->nbody, old_body_names, body);
@@ -3540,14 +3572,21 @@ public:
                                              _gui_captions(),
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
                                              _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(),
-                                             scene_eyes_, hidden, _is_recording(),
+                                             local_view_ ? local_view_->body : 0, scene_eyes_, hidden, _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, move_guide_view_, move_guide, large_tools_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT, camera_renderers_,
                                              thumbnails_.get()});
                 SceneEyeAction action;
                 if (const int b = gui->take_scene_eye(action); b >= 0 && b < m_->nbody)
-                    toggle_scene_eye(m_, scene_eyes_, b, action);
+                    toggle_scene_eye(m_, scene_eyes_, b, action, local_view_ ? local_view_->body : 0);
+                if (const int b = gui->take_local_view(); b >= 0 && b < m_->nbody)
+                {
+                    if (local_view_)
+                        _leave_local_view();
+                    else if (b && !_enter_local_view(b))
+                        gui->show_message("Local View", "The selected branch is hidden by Layers.", false);
+                }
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -4513,6 +4552,48 @@ public:
         return trajectories;
     }
 
+    // The viewer lock is held. Local eyes are temporary, even when the user resets them with Alt+H.
+    bool _enter_local_view(int body)
+    {
+        SceneEyes eyes(m_->nbody);
+        update_scene_eyes(m_, eyes, body);
+        HiddenBodies hidden = _hidden_by_layers();
+        apply_scene_visibility(m_, eyes, hidden);
+        std::unique_ptr<ScenePoses> poses;
+        {
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            poses = std::make_unique<ScenePoses>(m_, d_);
+        }
+        FitTarget target;
+        if (!find_fit_target(m_, *poses, mjOBJ_BODY, body, opt_.geomgroup, hidden, target, true))
+            return false;
+
+        local_view_ = LocalView{body, cam_, camera_tracking_body_, std::move(scene_eyes_)};
+        scene_eyes_ = std::move(eyes);
+        view_transition_.reset();
+        if (cam_.type == mjCAMERA_FIXED)
+        {
+            const auto& forward = scn_.camera[0].forward;
+            cam_.azimuth = mju_atan2(forward[1], forward[0])*180/mjPI;
+            cam_.elevation = std::asin(std::clamp<double>(forward[2], -1, 1))*180/mjPI;
+        }
+        cam_.type = mjCAMERA_FREE;
+        cam_.trackbodyid = cam_.fixedcamid = -1;
+        camera_tracking_body_.clear();
+        mju_copy3(cam_.lookat, target.center);
+        cam_.distance = fit_distance(target.points, cam_, target.center, m_->vis.global.fovy, view_aspect_ratio_);
+        return true;
+    }
+
+    void _leave_local_view()
+    {
+        view_transition_.reset();
+        cam_ = local_view_->camera;
+        camera_tracking_body_ = std::move(local_view_->tracked);
+        scene_eyes_ = std::move(local_view_->eyes);
+        local_view_.reset();
+    }
+
     // The viewer and fit_view use the same mask. The caller holds viewer_mutex_.
     HiddenBodies _hidden_bodies() const
     {
@@ -4715,15 +4796,16 @@ public:
         mjvCamera start;
         mjv_defaultCamera(&start);
         mjv_defaultFreeCamera(m_, &start);
-        if ((cam_.orthographic != 0) != (start.orthographic != 0))
-            view.orthographic = cam_.orthographic != 0;
-        view.followed_body = camera_tracking_body_;
+        const mjvCamera& camera = local_view_ ? local_view_->camera : cam_;
+        if ((camera.orthographic != 0) != (start.orthographic != 0))
+            view.orthographic = camera.orthographic != 0;
+        view.followed_body = local_view_ ? local_view_->tracked : camera_tracking_body_;
         const auto camera_of = [](const mjvCamera& c) {
             return SavedView::Camera{{c.lookat[0], c.lookat[1], c.lookat[2]}, c.distance, c.azimuth, c.elevation};
         };
-        if (!same_camera(camera_of(cam_), camera_of(start)) && !same_camera(camera_of(cam_), camera_of(first_camera_)))
-            view.camera = camera_of(cam_);
-        if (const char* name = cam_.type == mjCAMERA_FIXED ? mj_id2name(m_, mjOBJ_CAMERA, cam_.fixedcamid) : nullptr)
+        if (!same_camera(camera_of(camera), camera_of(start)) && !same_camera(camera_of(camera), camera_of(first_camera_)))
+            view.camera = camera_of(camera);
+        if (const char* name = camera.type == mjCAMERA_FIXED ? mj_id2name(m_, mjOBJ_CAMERA, camera.fixedcamid) : nullptr)
             view.model_camera = name;
         return view;
     }

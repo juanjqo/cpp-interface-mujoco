@@ -263,6 +263,7 @@ public:
         const std::vector<Effect>& clouds;
         const std::vector<Measurement>& measurements;
         const LayerList& layers;
+        int local_body;
         const SceneEyes& scene_eyes;
         const HiddenBodies& hidden_bodies;  // including the layers and hidden branches
         bool recording;      // the window is being recorded
@@ -678,6 +679,7 @@ public:
     std::vector<std::string> view_layout_cameras(const mjModel* m) const;
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
+    int take_local_view();  // the branch, 0 to leave, or -1 for no action
     int take_scene_eye(SceneEyeAction& action);  // the body, 0 for all eyes, or -1 for no action
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
     bool is_measuring() const { return tool_ == Tool::MEASURE; }
@@ -858,6 +860,7 @@ private:
         bool sent = false;     // the main thread is changing the scene
     };
     ObjectDraft draft_;
+    int local_view_ = -1;
     int scene_eye_ = -1;
     SceneEyeAction scene_eye_action_ = SceneEyeAction::BODY;
     int search_row_ = 0;               // alternating rows in the search results of the Scene panel

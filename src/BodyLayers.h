@@ -124,14 +124,16 @@ struct SceneEye
     bool isolated = false;  // the one eye chosen with Alt
     bool outside = false;   // hidden by the isolation of another object
 
+    bool outside_local = false;  // outside the branch of Local View
+
     bool closed() const { return body || branch; }
-    bool hidden() const { return outside || (!isolated && (closed() || inherited)); }
+    bool hidden() const { return outside_local || outside || (!isolated && (closed() || inherited)); }
 };
 
 using SceneEyes = std::vector<SceneEye>;  // by body id, empty when nothing is hidden or isolated
 
 // Parents precede their children. Update only on a click or a change of the tree, not every frame.
-inline void update_scene_eyes(const mjModel* m, SceneEyes& eyes)
+inline void update_scene_eyes(const mjModel* m, SceneEyes& eyes, int local = 0)
 {
     int isolated = 0;
     for (int b = 1; b < m->nbody; b++)
@@ -140,7 +142,7 @@ inline void update_scene_eyes(const mjModel* m, SceneEyes& eyes)
             isolated = b;
             break;
         }
-    bool any = isolated != 0;
+    bool any = isolated != 0 || local != 0;
     for (int b = 1; b < m->nbody; b++)
     {
         // A body detached from its parent now has only the model eye.
@@ -150,6 +152,7 @@ inline void update_scene_eyes(const mjModel* m, SceneEyes& eyes)
             eyes[b].body = false;
         }
         const SceneEye& parent = eyes[m->body_parentid[b]];
+        eyes[b].outside_local = local && b != local && (m->body_parentid[b] == 0 || parent.outside_local);
         // A base includes its model. A link is isolated on its own. The original eyes
         // stay intact, including those of hidden links inside an isolated model.
         eyes[b].outside = isolated && b != isolated && m->body_rootid[b] != isolated;
@@ -162,16 +165,23 @@ inline void update_scene_eyes(const mjModel* m, SceneEyes& eyes)
 
 enum class SceneEyeAction { BODY, BRANCH, ISOLATE, HIDE, SHOW_ALL };
 
-inline void toggle_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, const SceneEyeAction& action)
+inline void toggle_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, const SceneEyeAction& action, int local = 0)
 {
     if (action == SceneEyeAction::SHOW_ALL)
     {
         eyes.clear();
+        if (local)
+        {
+            eyes.resize(m->nbody);
+            update_scene_eyes(m, eyes, local);
+        }
         return;
     }
     if (eyes.empty())
         eyes.resize(m->nbody);
     SceneEye& eye = eyes[body];
+    if (eye.outside_local)
+        return;
     if (action == SceneEyeAction::ISOLATE)
     {
         const bool isolate = !eye.isolated;
@@ -186,7 +196,7 @@ inline void toggle_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body,
         bool& closed = (action == SceneEyeAction::BRANCH || m->body_parentid[body] == 0) ? eye.branch : eye.body;
         closed = action == SceneEyeAction::HIDE || !closed;
     }
-    update_scene_eyes(m, eyes);
+    update_scene_eyes(m, eyes, local);
 }
 
 inline void apply_scene_visibility(const mjModel* m, const SceneEyes& eyes, HiddenBodies& hidden)

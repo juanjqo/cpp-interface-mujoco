@@ -152,6 +152,7 @@ ImGuiKey glfw_to_imgui_key(const int& key)
     case GLFW_KEY_MINUS:         return ImGuiKey_Minus;
     case GLFW_KEY_PERIOD:        return ImGuiKey_Period;
     case GLFW_KEY_COMMA:         return ImGuiKey_Comma;
+    case GLFW_KEY_KP_DIVIDE:     return ImGuiKey_KeypadDivide;
     case GLFW_KEY_SLASH:         return ImGuiKey_Slash;
     case GLFW_KEY_LEFT_CONTROL:  return ImGuiKey_LeftCtrl;
     case GLFW_KEY_RIGHT_CONTROL: return ImGuiKey_RightCtrl;
@@ -2988,7 +2989,20 @@ void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
                                                                      : "Fit the whole scene to the view (F)", true, false, size))
             _fit_view(frame.m);
     }
+    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowWidth();
     ImGui::End();
+    if (frame.local_body)
+    {
+        ImGui::SetNextWindowPos(ImVec2(right + margin, view_rect[1] + margin));
+        ImGui::SetNextWindowBgAlpha(0.85f);
+        if (ImGui::Begin("##local_view", nullptr, flags))
+        {
+            if (ImGui::Button("Local View"))
+                local_view_ = 0;
+            ImGui::SetItemTooltip("%s\nLeave Local View (/)", body_label(frame.m, frame.local_body).c_str());
+        }
+        ImGui::End();
+    }
     ImGui::PopStyleVar(2);
 }
 
@@ -3288,6 +3302,15 @@ void MujocoGui::_shortcuts(const Frame& frame)
         _restore_state();
     if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
         _remove_selection(frame.m);
+    if ((ImGui::IsKeyPressed(ImGuiKey_Slash, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadDivide, false))
+        && !ImGui::GetIO().KeyMods && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)
+        && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
+    {
+        if (frame.local_body)
+            local_view_ = 0;
+        else if (object_.id < 0 && selected_body_ > 0 && selected_body_ < frame.m->nbody)
+            local_view_ = selected_body_;
+    }
     // Only a selected body has an eye. Alt+H also works without a selection.
     if (ImGui::IsKeyPressed(ImGuiKey_H, false) && !ImGui::IsAnyItemActive()
         && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
@@ -5254,6 +5277,9 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (ImGui::MenuItem("Cappy, the assistant", nullptr, show_assistant_))
             _call([flag = !show_assistant_](Simulator& sim) { sim.set_panel_visible(Simulator::PANEL::ASSISTANT, flag); });
         ImGui::Separator();
+        if (ImGui::MenuItem("Local View", "/", frame.local_body != 0,
+                            frame.local_body || (object_.id < 0 && selected_body_ > 0 && selected_body_ < m->nbody)))
+            local_view_ = frame.local_body ? 0 : selected_body_;
         if (ImGui::MenuItem("Reset layout"))
             reset_panels();
         ImGui::EndMenu();
@@ -6516,6 +6542,11 @@ void MujocoGui::_scene_row()
                                                   ImGui::GetColorU32(ImGuiCol_TableRowBgAlt));
 }
 
+int MujocoGui::take_local_view()
+{
+    return std::exchange(local_view_, -1);
+}
+
 int MujocoGui::take_scene_eye(SceneEyeAction& action)
 {
     action = scene_eye_action_;
@@ -6754,7 +6785,8 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
                 const char* shortcut = !branch ? "" : state.branch ? "\nShift + click: Show this branch"
                                                                     : "\nShift + click: Hide this branch";
                 const char* isolate = state.isolated ? "Restore the previous view" : base ? "Isolate this model" : "Isolate this body";
-                const char* reason = state.outside ? "Hidden by isolation"
+                const char* reason = state.outside_local ? "Outside Local View"
+                                   : state.outside ? "Hidden by isolation"
                                    : state.inherited && !state.isolated ? "Hidden by a parent branch"
                                    : hidden_body && !state.hidden() ? "Its layer is hidden"
                                    : "Physics and cameras are unchanged.";

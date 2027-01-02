@@ -11478,6 +11478,20 @@ static void scene_eyes()
     toggle_scene_eye(m, eyes, 0, Action::SHOW_ALL);
     view(box);
     CHECK(eyes.empty() && !hidden[base] && !hidden[arm] && !hidden[hand] && hidden[box]);
+
+    // Local View includes descendants of a link. Neither Alt+H nor isolation can reveal another branch.
+    toggle_scene_eye(m, eyes, 0, Action::SHOW_ALL, arm);
+    view(hand);
+    CHECK(hidden[base] && !hidden[arm] && !hidden[wrist] && hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, box, Action::ISOLATE, arm);
+    view();
+    CHECK(!hidden[arm] && !hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, hand, Action::ISOLATE, arm);
+    view();
+    CHECK(hidden[arm] && !hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, 0, Action::SHOW_ALL, arm);
+    view();
+    CHECK(hidden[base] && !hidden[arm] && !hidden[wrist] && !hidden[hand] && hidden[box]);
     mj_deleteModel(m);
     mj_deleteSpec(spec);
 }

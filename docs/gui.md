@@ -476,6 +476,12 @@ Select a body in **Scene** or in the 3D view to use the visibility shortcuts.
 - **Alt + H** ends isolation and opens all eyes in Scene, including hidden branches. This also works without a
   selection. Hidden layers stay hidden.
 
+Select a body and press **/** (also on the numeric keypad) or choose **View > Local View** to frame the body
+and its descendants. Local View starts with the eyes of that branch open. Hidden layers stay hidden.
+You can move the camera and use the eyes within the branch. Press **/** again or click **Local View** in the
+3D view to restore the previous camera and eyes, even if the selection has changed. Changes to the model
+and its layers are kept.
+
 Layer changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies, the cameras, the lights and the sensors are saved with the scene. The changes that the
 program makes cannot be undone.
 
