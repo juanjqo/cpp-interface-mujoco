@@ -121,16 +121,26 @@ struct SceneEye
     bool branch = false;
     bool inherited = false;  // a branch above this body is hidden
 
+    bool isolated = false;  // the one eye chosen with Alt
+    bool outside = false;   // hidden by the isolation of another object
+
     bool closed() const { return body || branch; }
-    bool hidden() const { return closed() || inherited; }
+    bool hidden() const { return outside || (!isolated && (closed() || inherited)); }
 };
 
-using SceneEyes = std::vector<SceneEye>;  // by body id, empty when all eyes are open
+using SceneEyes = std::vector<SceneEye>;  // by body id, empty when nothing is hidden or isolated
 
 // Parents precede their children. Update only on a click or a change of the tree, not every frame.
 inline void update_scene_eyes(const mjModel* m, SceneEyes& eyes)
 {
-    bool any = false;
+    int isolated = 0;
+    for (int b = 1; b < m->nbody; b++)
+        if (eyes[b].isolated)
+        {
+            isolated = b;
+            break;
+        }
+    bool any = isolated != 0;
     for (int b = 1; b < m->nbody; b++)
     {
         // A body detached from its parent now has only the model eye.
@@ -140,22 +150,39 @@ inline void update_scene_eyes(const mjModel* m, SceneEyes& eyes)
             eyes[b].body = false;
         }
         const SceneEye& parent = eyes[m->body_parentid[b]];
-        eyes[b].inherited = parent.inherited || parent.branch;
+        // A base includes its model. A link is isolated on its own. The original eyes
+        // stay intact, including those of hidden links inside an isolated model.
+        eyes[b].outside = isolated && b != isolated && m->body_rootid[b] != isolated;
+        eyes[b].inherited = !parent.isolated && (parent.inherited || parent.branch);
         any |= eyes[b].closed();
     }
     if (!any)
         eyes.clear();
 }
 
-inline void toggle_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, const bool& branch)
+enum class SceneEyeAction { BODY, BRANCH, ISOLATE };
+
+inline void toggle_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, const SceneEyeAction& action)
 {
     if (eyes.empty())
         eyes.resize(m->nbody);
     SceneEye& eye = eyes[body];
-    if (branch || m->body_parentid[body] == 0)
-        eye.branch = !eye.branch;
+    if (action == SceneEyeAction::ISOLATE)
+    {
+        const bool isolate = !eye.isolated;
+        for (SceneEye& other : eyes)
+            other.isolated = false;
+        eye.isolated = isolate;
+    }
     else
-        eye.body = !eye.body;
+    {
+        // A normal click on the isolated eye edits it in the regular view.
+        eye.isolated = false;
+        if (action == SceneEyeAction::BRANCH || m->body_parentid[body] == 0)
+            eye.branch = !eye.branch;
+        else
+            eye.body = !eye.body;
+    }
     update_scene_eyes(m, eyes);
 }
 

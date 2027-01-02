@@ -462,6 +462,11 @@ the entire model, including parts in other layers. Click the eye of a link to hi
 to hide the link and all its descendants, even in a collapsed branch. Shift + click again to restore the branch.
 This preserves individual eyes, nested hidden branches and hidden layers. A dimmed open eye means that an ancestor
 or the layer is hiding the body.
+
+**Alt + click** an eye to isolate a model by its base, or a single link by its own eye. The isolated eye has a blue
+background. Alt + click another eye to switch targets, or repeat on the blue eye to restore the previous view.
+Isolation can reveal the selected body temporarily, even inside a hidden branch. Other eyes in an isolated model
+and all layer settings still apply. A regular click on the blue eye ends isolation and toggles its usual setting.
 The eyes in Scene do not affect physics or camera images and are not saved with the model.
 
 Layer changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies, the cameras, the lights and the sensors are saved with the scene. The changes that the

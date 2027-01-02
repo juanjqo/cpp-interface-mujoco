@@ -11375,6 +11375,7 @@ static void scene_eyes()
     const int hand = mj_name2id(m, mjOBJ_BODY, "r_hand"), box = mj_name2id(m, mjOBJ_BODY, "box");
     CHECK(base > 0 && arm > 0 && hand > 0 && box > 0);
     const int wrist = m->body_parentid[hand];  // unnamed
+    using Action = SceneEyeAction;
     SceneEyes eyes;
     HiddenBodies hidden;
     auto view = [&](int in_hidden_layer = -1) {
@@ -11389,40 +11390,74 @@ static void scene_eyes()
     view();
     CHECK(hidden.empty());
 
-    toggle_scene_eye(m, eyes, arm, false);
+    toggle_scene_eye(m, eyes, arm, Action::BODY);
     view();
     CHECK(hidden[arm] && !hidden[base] && !hidden[hand] && !hidden[box]);
 
     // Closing and reopening the base keeps the link's own eye closed.
-    toggle_scene_eye(m, eyes, base, false);
+    toggle_scene_eye(m, eyes, base, Action::BODY);
     view(box);
     CHECK(!hidden[0] && hidden[base] && hidden[arm] && hidden[wrist] && hidden[hand] && hidden[box]);
-    toggle_scene_eye(m, eyes, base, false);
+    toggle_scene_eye(m, eyes, base, Action::BODY);
     view();
     CHECK(hidden[arm] && !hidden[base] && !hidden[hand] && !hidden[box]);
 
     // A branch hides the descendants even if the parent already had its individual eye closed.
-    toggle_scene_eye(m, eyes, arm, true);
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
     view();
     CHECK(!hidden[base] && hidden[arm] && hidden[wrist] && hidden[hand] && !hidden[box]);
     CHECK(!eyes[hand].closed() && eyes[hand].inherited);
-    toggle_scene_eye(m, eyes, arm, true);
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
     view(hand);
     CHECK(hidden[arm] && !hidden[wrist] && hidden[hand] && !eyes[hand].hidden());
-    toggle_scene_eye(m, eyes, arm, false);
+    toggle_scene_eye(m, eyes, arm, Action::BODY);
     CHECK(eyes.empty());
 
     // An inner branch and an individually hidden child survive the outer branch being shown.
-    toggle_scene_eye(m, eyes, hand, false);
-    toggle_scene_eye(m, eyes, wrist, true);
-    toggle_scene_eye(m, eyes, arm, true);
-    toggle_scene_eye(m, eyes, arm, true);
+    toggle_scene_eye(m, eyes, hand, Action::BODY);
+    toggle_scene_eye(m, eyes, wrist, Action::BRANCH);
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
     view();
     CHECK(!hidden[arm] && hidden[wrist] && hidden[hand]);
-    toggle_scene_eye(m, eyes, wrist, true);
+    toggle_scene_eye(m, eyes, wrist, Action::BRANCH);
     view();
     CHECK(!hidden[wrist] && hidden[hand]);
-    toggle_scene_eye(m, eyes, hand, false);
+    toggle_scene_eye(m, eyes, hand, Action::BODY);
+    view();
+    CHECK(eyes.empty() && hidden.empty());
+
+    // Isolate a model with a hidden link and a hand in a hidden layer.
+    toggle_scene_eye(m, eyes, arm, Action::BODY);
+    view(hand);
+    const HiddenBodies before = hidden;
+    toggle_scene_eye(m, eyes, base, Action::ISOLATE);
+    view(hand);
+    CHECK(!hidden[0] && !hidden[base] && hidden[arm] && !hidden[wrist] && hidden[hand] && hidden[box]);
+
+    // Switching targets keeps the original eyes. Even the isolated body obeys its layer.
+    toggle_scene_eye(m, eyes, arm, Action::ISOLATE);
+    view(arm);
+    CHECK(hidden[arm] && eyes[arm].isolated && !eyes[base].isolated);
+    view();
+    CHECK(hidden[base] && !hidden[arm] && hidden[wrist] && hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, arm, Action::ISOLATE);
+    view(hand);
+    CHECK(hidden == before);
+
+    toggle_scene_eye(m, eyes, arm, Action::BODY);
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
+    toggle_scene_eye(m, eyes, hand, Action::ISOLATE);
+    view();
+    CHECK(!hidden[hand] && hidden[arm] && hidden[box]);
+    toggle_scene_eye(m, eyes, hand, Action::ISOLATE);
+    view();
+    CHECK(hidden[arm] && hidden[hand] && !hidden[box]);
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
+    toggle_scene_eye(m, eyes, box, Action::ISOLATE);
+    view();
+    CHECK(hidden[base] && !hidden[box]);
+    toggle_scene_eye(m, eyes, box, Action::ISOLATE);
     view();
     CHECK(eyes.empty() && hidden.empty());
     mj_deleteModel(m);

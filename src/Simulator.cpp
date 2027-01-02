@@ -3545,9 +3545,9 @@ public:
                                              view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, move_guide_view_, move_guide, large_tools_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT, camera_renderers_,
                                              thumbnails_.get()});
-                bool branch = false;
-                if (const int b = gui->take_scene_eye(branch); b > 0 && b < m_->nbody)
-                    toggle_scene_eye(m_, scene_eyes_, b, branch);
+                SceneEyeAction action;
+                if (const int b = gui->take_scene_eye(action); b > 0 && b < m_->nbody)
+                    toggle_scene_eye(m_, scene_eyes_, b, action);
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))

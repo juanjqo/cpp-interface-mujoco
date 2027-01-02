@@ -6500,9 +6500,9 @@ void MujocoGui::_scene_row()
                                                   ImGui::GetColorU32(ImGuiCol_TableRowBgAlt));
 }
 
-int MujocoGui::take_scene_eye(bool& branch)
+int MujocoGui::take_scene_eye(SceneEyeAction& action)
 {
-    branch = scene_branch_;
+    action = scene_eye_action_;
     return std::exchange(scene_eye_, -1);
 }
 
@@ -6717,13 +6717,19 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
             ImGui::SameLine(0, 0);
             ImGui::SetCursorScreenPos(ImVec2(right, corner.y));
             ImGui::PushID(id);
-            if (hidden_body && !state.closed())
+            const bool dimmed = hidden_body && (!state.closed() || state.isolated);
+            if (dimmed)
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            if (icon_button("##eye", state.closed() ? Icon::EYE_CLOSED : Icon::EYE, nullptr, true, false, height / ImGui::GetFrameHeight()))
+            const Icon icon = state.closed() && !state.isolated ? Icon::EYE_CLOSED : Icon::EYE;
+            if (icon_button("##eye", icon, nullptr, true, state.isolated, height / ImGui::GetFrameHeight()))
                 scene_eye_ = id;
             if (ImGui::IsItemActivated())
-                scene_branch_ = branch && ImGui::GetIO().KeyShift;
-            if (hidden_body && !state.closed())
+            {
+                const ImGuiIO& io = ImGui::GetIO();
+                scene_eye_action_ = io.KeyAlt ? SceneEyeAction::ISOLATE
+                                  : branch && io.KeyShift ? SceneEyeAction::BRANCH : SceneEyeAction::BODY;
+            }
+            if (dimmed)
                 ImGui::PopStyleColor();
             if (ImGui::IsItemHovered())
             {
@@ -6731,10 +6737,12 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
                                           : (state.body ? "Show this body" : "Hide only this body");
                 const char* shortcut = !branch ? "" : state.branch ? "\nShift + click: Show this branch"
                                                                     : "\nShift + click: Hide this branch";
-                const char* reason = state.inherited ? "\nHidden by a parent branch"
-                                   : hidden_body && !state.closed() ? "\nIts layer is hidden"
-                                   : "\nPhysics and cameras are unchanged.";
-                ImGui::SetTooltip("%s%s%s", action, shortcut, reason);
+                const char* isolate = state.isolated ? "Restore the previous view" : base ? "Isolate this model" : "Isolate this body";
+                const char* reason = state.outside ? "Hidden by isolation"
+                                   : state.inherited && !state.isolated ? "Hidden by a parent branch"
+                                   : hidden_body && !state.hidden() ? "Its layer is hidden"
+                                   : "Physics and cameras are unchanged.";
+                ImGui::SetTooltip("%s%s\nAlt + click: %s\n%s", action, shortcut, isolate, reason);
             }
             ImGui::PopID();
         }

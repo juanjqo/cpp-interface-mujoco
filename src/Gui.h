@@ -678,7 +678,7 @@ public:
     std::vector<std::string> view_layout_cameras(const mjModel* m) const;
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
-    int take_scene_eye(bool& branch);  // the body whose eye was clicked, or -1
+    int take_scene_eye(SceneEyeAction& action);  // the body whose eye was clicked, or -1
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
     bool is_measuring() const { return tool_ == Tool::MEASURE; }
     // The body that was clicked with the ruler, or -1, and the point, in its frame
@@ -859,7 +859,7 @@ private:
     };
     ObjectDraft draft_;
     int scene_eye_ = -1;
-    bool scene_branch_ = false;
+    SceneEyeAction scene_eye_action_ = SceneEyeAction::BODY;
     int search_row_ = 0;               // alternating rows in the search results of the Scene panel
     bool reveal_selection_ = false;     // open the tree of the Scene panel at the selection
     bool reveal_after_search_ = false;  // it was selected in the results of a search, or with a shortcut
