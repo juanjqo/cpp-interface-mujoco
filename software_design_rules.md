@@ -46,8 +46,9 @@ Reference for P1 (version 2.55.1, 2 January 2027, one Linux computer, HEADLESS, 
 | Generic quadruped | 4.8 µs | 0.15 to 0.17 µs |
 | Generic humanoid | 30 µs | from nothing measurable to 1.0 µs |
 
-The joint positions were identical after 10 000 steps or more. It does not cover the real-time mode, the window, nor the plugins. There is no automatic
-performance test yet, so CI does not notice a regression: you have to measure.
+The joint positions were identical after 10 000 steps or more. It does not cover the real-time mode, the window, nor the plugins. Run
+`cmake --build build --config Release --target performance` before and after a change. The [benchmark](docs/development.md#performance)
+compares steps and distance queries with MuJoCo and the previous measured version. Timing warnings are advisory.
 
 ## 3. Platforms
 

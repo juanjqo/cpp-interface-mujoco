@@ -34,6 +34,7 @@ ffmpeg (it is skipped without it).
 #include "MoveGuide.h"  // internal: the line to the floor of what is moved in the GUI
 #include "TurnSteps.h"  // internal: the angle of what is turned in the GUI
 #include "MarkerSize.h"
+#include "Performance.h"
 #include "WorldAxes.h"  // internal: the lines of the axes of the world
 #include "ViewDrag.h"  // internal: how the mouse moves it
 #include "LibraryFolder.h"  // internal: the models of a folder
@@ -8179,6 +8180,21 @@ static void viewer_draws_in_both_modes()
 /*********************************************
  * GUI
  * *******************************************/
+
+// Test the warning policy with fixed numbers, independent of the speed of the test machine.
+static void performance_warnings()
+{
+    using performance::Timing;
+    const Timing reference{1000, 1100};
+    CHECK(!reference.high_overhead());
+    CHECK((Timing{1000, 1400}.high_overhead()));
+    CHECK((!Timing{10, 130}.high_overhead()));  // a large percentage of a small cost
+    CHECK((!Timing{10000, 10400}.high_overhead()));
+    CHECK((Timing{1000, 1400}.regression(reference)));
+    CHECK((!Timing{1500, 1650}.regression(reference)));  // the machine slowed down
+    CHECK((!Timing{500, 1100}.regression(reference)));   // only MuJoCo got faster
+    CHECK((!Timing{10, 65}.regression({10, 50})));
+}
 
 static void version()
 {
@@ -19284,6 +19300,7 @@ int main(int argc, char** argv)
         {"scene_builder_model_from_file", scene_builder_model_from_file},
         {"edit_scene_robot_with_meshes", edit_scene_robot_with_meshes},
         {"remove_and_add_again", remove_and_add_again},
+        {"performance_warnings", performance_warnings},
         {"version", version},
         {"gui_api", gui_api},
         {"gui_in_window_mode", gui_in_window_mode},

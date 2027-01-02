@@ -288,6 +288,7 @@ set(TESTS
     scene_builder_model_from_file
     edit_scene_robot_with_meshes
     remove_and_add_again
+    performance_warnings
     version
     gui_api
     gui_in_window_mode
@@ -513,3 +514,13 @@ if(VALGRIND)
              COMMAND ${VALGRIND} -q --error-exitcode=1 $<TARGET_FILE:test_interface> destroy_without_loading
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/models)
 endif()
+
+# Only a broken benchmark fails. Timings are advisory and run without competing CTest jobs.
+add_executable(test_performance performance.cpp)
+set_target_properties(test_performance PROPERTIES CXX_STANDARD 17)
+target_link_libraries(test_performance PRIVATE mujoco_stage::generic_robots mujoco::mujoco)
+target_compile_definitions(test_performance PRIVATE
+    PERFORMANCE_CONFIG="v1-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}-${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}-$<CONFIG>")
+add_test(NAME performance COMMAND test_performance)
+set_tests_properties(performance PROPERTIES LABELS performance RUN_SERIAL TRUE)
+add_custom_target(performance COMMAND test_performance DEPENDS test_performance USES_TERMINAL)

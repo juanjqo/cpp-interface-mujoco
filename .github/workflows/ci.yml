@@ -81,11 +81,24 @@ jobs:
         id: build
         run: cmake --build build
 
+      - name: Keep performance results across versions
+        uses: actions/cache@v6
+        with:
+          path: build/tests/performance
+          key: performance-v1-${{ matrix.os }}-${{ matrix.filament }}-${{ github.sha }}
+          restore-keys: |
+            performance-v1-${{ matrix.os }}-${{ matrix.filament }}-
+
+      - name: Compare with MuJoCo and the previous measured version
+        shell: bash
+        run: |
+          cmake --build build --target performance | sed 's/^WARNING: /::warning::/'
+
       # Most tests are headless (the headless camera tests render with EGL, Mesa's software device).
       # The window tests run on a virtual display with software OpenGL, and those of Filament, with Mesa's
       # software Vulkan. Those tests, and those that compare the simulation with the clock, run one by one.
       - name: Test
-        run: xvfb-run -a -s "-screen 0 1280x1024x24" ctest --test-dir build --output-on-failure -LE "window|real_time" --parallel 4
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" ctest --test-dir build --output-on-failure -LE "window|real_time|^performance$" --parallel 4
 
       - name: Test the window and the real time
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}  # also if the previous ones fail
