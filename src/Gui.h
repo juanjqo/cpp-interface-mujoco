@@ -883,6 +883,7 @@ private:
     std::vector<std::string> measurement_names_;  // of the last frame
     bool gizmo_local_ = false;     // the axes of the body, instead of the world's
     bool show_navigation_ = true;
+    double slow_since_ = -1;  // when the simulation fell behind real time, for the status bar
     bool show_tools_ = true, show_view_modes_ = true, show_menu_bar_ = true, show_status_bar_ = true;
     bool navigation_pressed_ = false;  // the left button was pressed on the navigation gizmo
     bool gizmo_dragging_ = false;

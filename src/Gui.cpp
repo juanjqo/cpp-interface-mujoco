@@ -1297,16 +1297,58 @@ const float* drawn_color(const mjModel* m, const int& g)
     return default_color && m->geom_matid[g] >= 0 ? m->mat_rgba + 4 * m->geom_matid[g] : rgba;
 }
 
-/**
- * @brief status_dot draws a filled circle aligned with the current line of text.
- */
-void status_dot(const ImU32& col)
+// Keep a whole field as one item for its tooltip, including its label and units.
+struct StatusText
 {
-    const float r = ImGui::GetFontSize() * 0.28f;
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float line = ImGui::GetTextLineHeight();
-    ImGui::GetWindowDrawList()->AddCircleFilled(p + ImVec2(r, line * 0.5f), r, col);
-    ImGui::Dummy(ImVec2(2 * r, line));
+    const char* text;
+    ImU32 color;
+    const char* reserve = nullptr;  // Room for digits so that the next field stays in place
+};
+
+void status_field(std::initializer_list<StatusText> parts)
+{
+    const float h = ImGui::GetFontSize();
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    const float start = pos.x;
+    pos.y = std::floor(ImGui::GetWindowPos().y + (ImGui::GetWindowHeight() - h) * 0.5f);
+    for (const StatusText& part : parts)
+    {
+        const float width = ImGui::CalcTextSize(part.text).x;
+        if (part.reserve)
+            pos.x += std::max(0.0f, ImGui::CalcTextSize(part.reserve).x - width);
+        ImGui::GetWindowDrawList()->AddText(pos, part.color, part.text);
+        pos.x += width;
+    }
+    ImGui::Dummy(ImVec2(pos.x - start, h));
+}
+
+void status_separator()
+{
+    const float h = ImGui::GetFontSize();
+    const float x = ImGui::GetCursorScreenPos().x;
+    const float y = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() * 0.5f;
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(x, y - 0.32f * h), ImVec2(x, y + 0.32f * h),
+                                        ImGui::GetColorU32(ImGuiCol_Border), ImGui::GetStyle().SeparatorTextBorderSize);
+    ImGui::Dummy(ImVec2(1, h));
+}
+
+float status_badge_width(const char* text)
+{
+    return std::ceil(ImGui::CalcTextSize(text).x + 1.35f * ImGui::GetFontSize());
+}
+
+void status_badge(const char* text, const ImVec4& tint)
+{
+    const float h = ImGui::GetFontSize();
+    const float width = status_badge_width(text);
+    const float x = ImGui::GetCursorScreenPos().x;
+    const float y = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() * 0.5f;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(ImVec2(x, y - 0.59f * h), ImVec2(x + width, y + 0.59f * h),
+                        ImGui::GetColorU32(ImVec4(tint.x, tint.y, tint.z, 0.14f)), 0.25f * h);
+    draw->AddCircleFilled(ImVec2(x + 0.5f * h, y), 0.18f * h, ImGui::GetColorU32(tint));
+    draw->AddText(ImVec2(x + h, std::floor(y - 0.5f * h)), ImGui::GetColorU32(ImGuiCol_Text), text);
+    ImGui::Dummy(ImVec2(width, h));
 }
 }  // namespace
 
@@ -5501,62 +5543,98 @@ void MujocoGui::_status_bar(const Frame& frame)
             };
             if (frame.replay.active)
             {
-                status_dot(ImGui::GetColorU32(color(ACCENT)));
-                ImGui::TextUnformatted(s.running ? "Replaying" : "Replay");
+                status_badge(s.running ? "Replaying" : "Replay", color(ACCENT));
                 explain("What is shown is a recording of a simulation: the commands of the program have no effect.\n"
                         "Continue from here, below the 3D view, simulates again");
             }
             else if (s.running)
             {
-                status_dot(IM_COL32(95, 190, 110, 255));
-                ImGui::TextUnformatted("Running");
+                status_badge("Running", color(0x5FBE6E));
                 explain("The simulation runs in real time (Space: pause)");
             }
             else if (s.stepped_by_program)
             {
-                status_dot(ImGui::GetColorU32(color(ACCENT)));
-                ImGui::TextUnformatted("Stepped by the program");
+                status_badge("Stepped by the program", color(ACCENT));
                 explain(STEPPED_BY_PROGRAM);
             }
             else
             {
-                status_dot(IM_COL32(220, 165, 60, 255));
-                ImGui::TextUnformatted("Paused");
+                status_badge("Paused", color(0xDCA53C));
                 explain("The simulation is paused (Space: play, Right: one step)");
             }
-            ImGui::TextDisabled("|");
-            ImGui::Text("t = %.3f s", frame.state.time);
+            const ImU32 value = ImGui::GetColorU32(ImGuiCol_Text);
+            const ImU32 label = ImGui::GetColorU32(color(0xA1A7B0));
+            char number[64], timestep[48];
+            status_separator();
+            std::snprintf(number, sizeof(number), "%.3f", frame.state.time);
+            status_field({{"t ", label}, {number, value, "00.000"}, {" s", label}});
             explain("Simulated time");
+
+            // RTF samples cover half a second. Ignore a single slow sample and the initial zero.
+            const double now = ImGui::GetTime();
+            if (!s.running || frame.replay.active || s.stepped_by_program || s.real_time_factor <= 0 || s.real_time_factor >= 0.99)
+                slow_since_ = -1;
+            else if (slow_since_ < 0)
+                slow_since_ = now;
             if (s.running)
             {
-                ImGui::TextDisabled("|");
-                ImGui::Text("RTF %.2f", s.real_time_factor);
-                explain("Real-time factor: simulated time / real time.\n"
-                        "Below 1, the computer cannot keep up with real time.");
+                status_separator();
+                const bool slow = slow_since_ >= 0 && now - slow_since_ >= 0.6;
+                const ImU32 rtf = slow ? ImGui::GetColorU32(color(s.real_time_factor < 0.90 ? 0xED817B : 0xE5B45E)) : value;
+                std::snprintf(number, sizeof(number), "%.2f", s.real_time_factor);
+                status_field({{"RTF ", label}, {number, rtf}});
+                explain(frame.replay.active ? "Playback time / real time"
+                                            : "Real-time factor: simulated time / real time.\n"
+                                              "Below 1, the computer cannot keep up with real time.");
             }
-            ImGui::TextDisabled("|");
-            ImGui::Text("Step %.0f us / %g ms", s.step_time_us, 1000 * frame.m->opt.timestep);
-            explain("Time to compute a step / simulated time of a step (the timestep of the model).\n"
-                    "View > Profiler shows what takes the time.");
-            ImGui::TextDisabled("|");
-            ImGui::TextUnformatted(integrator_name(frame.m->opt.integrator));
-            explain(is_editor_ ? "Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
-                                 "The Physics panel changes it."
-                               : "Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
-                                 "The program changes it with set_integrator().");
-            ImGui::TextDisabled("|");
-            ImGui::Text("%.0f FPS", s.fps);
-            explain("Frames per second: how often the window is drawn (the simulation steps do not depend on it)");
+            // Leave room for the recording indicator before fitting the remaining statistics.
+            const float gap = 1 + 2 * ImGui::GetStyle().ItemSpacing.x;
+            const float right = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
+            char recording[64];
+            float limit = right;
             if (frame.replay.recording)
             {
-                ImGui::TextDisabled("|");
-                status_dot(IM_COL32(225, 75, 70, 255));
-                ImGui::Text("Recording %.1f s", frame.replay.recorded_time);
+                std::snprintf(recording, sizeof(recording), "Recording %.1f s", frame.replay.recorded_time);
+                limit -= gap + status_badge_width(recording);
+            }
+            auto fits = [&](const float& width) { return ImGui::GetCursorPosX() + gap + width <= limit; };
+            std::snprintf(number, sizeof(number), "%.0f", s.step_time_us);
+            std::snprintf(timestep, sizeof(timestep), "%g", 1000 * frame.m->opt.timestep);
+            if (fits(ImGui::CalcTextSize("Step 000 \u00B5s /  ms").x + ImGui::CalcTextSize(timestep).x
+                     + std::max(0.0f, ImGui::CalcTextSize(number).x - ImGui::CalcTextSize("000").x)))
+            {
+                status_separator();
+                status_field({{"Step ", label}, {number, value, "000"}, {" \u00B5s / ", label}, {timestep, value}, {" ms", label}});
+                explain("Time to compute a step / simulated time of a step (the timestep of the model).\n"
+                        "View > Profiler shows what takes the time.");
+            }
+            const char* integrator = integrator_name(frame.m->opt.integrator);
+            const float fps_width = ImGui::CalcTextSize("000 FPS").x;
+            if (fits(ImGui::CalcTextSize(integrator).x + gap + fps_width))
+            {
+                status_separator();
+                ImGui::TextUnformatted(integrator);
+                explain(is_editor_ ? "Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
+                                     "The Physics panel changes it."
+                                   : "Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
+                                     "The program changes it with set_integrator().");
+            }
+            if (fits(fps_width))
+            {
+                status_separator();
+                std::snprintf(number, sizeof(number), "%.0f", s.fps);
+                status_field({{number, value, "000"}, {" FPS", label}});
+                explain("Frames per second: how often the window is drawn (the simulation steps do not depend on it)");
+            }
+            if (frame.replay.recording)
+            {
+                status_separator();
+                status_badge(recording, color(0xE14B46));
                 explain("The simulation is being recorded (Capture > Stop recording the simulation)");
             }
             if (perturb_button_ >= 0 && selected_body_ > 0)
             {
-                ImGui::TextDisabled("|");
+                status_separator();
                 ImGui::TextColored(color(SELECTION), "%s %s",
                                    perturb_button_ == ImGuiMouseButton_Right ? "Moving" : "Rotating",
                                    body_label(frame.m, selected_body_).c_str());
@@ -5564,7 +5642,7 @@ void MujocoGui::_status_bar(const Frame& frame)
             const auto* joints = frame.m->jnt_type;
             if (s.running && frame.preview_floor && std::find(joints, joints + frame.m->njnt, mjJNT_FREE) != joints + frame.m->njnt)
             {
-                ImGui::TextDisabled("|");
+                status_separator();
                 ImGui::TextColored(color(ACCENT), "The floor is only a preview");
                 explain("The model has no floor, so nothing holds what falls. The one in the window is only drawn\n"
                         "(Visualization > Preview light and floor).");
@@ -5579,56 +5657,56 @@ void MujocoGui::_status_bar(const Frame& frame)
             if (!message.text.empty() && !frame.screenshot && !frame.recording
                 && std::chrono::steady_clock::now() - message.time < std::chrono::seconds(message.is_error ? 15 : 6))
             {
-                ImGui::TextDisabled("|");
+                status_separator();
                 ImGui::TextColored(color(message.is_error ? SELECTION : ACCENT), "%s", message.text.c_str());
                 explain(message.details.c_str());
             }
 
-            // On the right, the name of the model, and this library and its author. In a narrow window, only what
-            // fits of them. The space for what is on the left is that of long numbers, so that they do not
-            // blink when the numbers change.
-            const char* model = frame.m->names;  // the first name is the model's
-            const char* library = "mujoco_stage v" MUJOCO_STAGE_VERSION;
-            const char* author = AUTHOR;
+            // Fit the credits in the remaining space, keeping the model name and About separate.
+            const char* model = frame.m->names;
+            const char* library = "mujoco_stage";
+            const char* version = " v" MUJOCO_STAGE_VERSION;
             const char* author_version = "\u00A9 Juan Jose Quiroz Omana v" MUJOCO_STAGE_VERSION;
-            std::vector<const char*> texts;
-            const std::vector<std::vector<const char*>> options = {
-                {model, library, author}, {model, author_version}, {author_version}, {author}, {model}};
-            const char* longest = s.running ? "Running|t = 0000.000 s|RTF 0.00|Step 000 us / 2 ms|implicitfast|000 FPS"
-                                            : "Stepped by the program|t = 0000.000 s|Step 000 us / 2 ms|implicitfast|000 FPS";
-            const float spacing = ImGui::GetStyle().ItemSpacing.x;
-            const float dot = ImGui::GetFontSize();
-            const float left = std::max(ImGui::GetCursorPosX(), dot + ImGui::CalcTextSize(longest).x
-                                                                    + (s.running ? 12 : 10) * spacing);
-            const float right = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
-            float width = 0;
+            const char* options[][3] = {{model, library, AUTHOR}, {model, author_version}, {author_version}, {AUTHOR}, {model}};
+            const ImU32 muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
             for (const auto& option : options)
             {
-                texts.clear();
+                float width = 0;
                 for (const char* text : option)
-                    if (text && text[0])  // the model may have no name
-                        texts.push_back(text);
-                width = 0;
-                for (std::size_t i = 0; i < texts.size(); i++)
-                    width += ImGui::CalcTextSize(texts[i]).x
-                             + (i > 0 ? ImGui::CalcTextSize("|").x + 2 * spacing : 0);
-                if (left + width < right)
-                    break;
-            }
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - width));
-            for (std::size_t i = 0; i < texts.size(); i++)
-            {
-                if (i > 0)
-                    ImGui::TextDisabled("|");
-                ImGui::TextDisabled("%s", texts[i]);
-                if (texts[i] == model)
-                    explain("Name of the model");
-                else
+                    if (text && text[0])
+                    {
+                        width += (width > 0 ? gap : 0) + ImGui::CalcTextSize(text).x;
+                        if (text == library)
+                            width += ImGui::CalcTextSize(version).x;
+                    }
+                if (width == 0 || ImGui::GetCursorPosX() + width > right)
+                    continue;
+                ImGui::SetCursorPosX(right - width);
+                bool first = true;
+                for (const char* text : option)
                 {
-                    explain("About mujoco_stage: its version, license and libraries");
-                    if (ImGui::IsItemClicked())
-                        show_about_ = true;
+                    if (!text || !text[0])
+                        continue;
+                    if (!first)
+                        status_separator();
+                    first = false;
+                    if (text == model)
+                    {
+                        ImGui::TextUnformatted(model);
+                        explain("Name of the model");
+                    }
+                    else
+                    {
+                        if (text == library)
+                            status_field({{library, label}, {version, muted}});
+                        else
+                            ImGui::TextDisabled("%s", text);
+                        explain("About mujoco_stage: its version, license and libraries");
+                        if (ImGui::IsItemClicked())
+                            show_about_ = true;
+                    }
                 }
+                break;
             }
             ImGui::EndMenuBar();
         }
@@ -11922,7 +12000,7 @@ void MujocoGui::_unread_messages()
     std::string text = errors > 0 ? count_of(errors, "error") : "";
     if (warnings > 0)
         text += (errors > 0 ? ", " : "") + count_of(warnings, "warning");
-    ImGui::TextDisabled("|");
+    status_separator();
     ImGui::TextColored(message_color(errors > 0 ? MESSAGE::FAILURE : MESSAGE::WARNING), "%s", text.c_str());
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Click to open the Messages panel");
