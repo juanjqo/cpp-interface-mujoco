@@ -20,6 +20,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "Capture.h"
 #include "Filament.h"
 #include "CenterOfMass.h"
+#include "MarkerSize.h"
 #include "Contacts.h"
 #include "ContextUse.h"
 #include "Distance.h"
@@ -927,6 +928,8 @@ public:
     };
     std::map<std::string, CenterOfMass> centers_of_mass_;
     std::mutex centers_of_mass_mutex_;
+    MarkerSize center_size_, projection_size_;  // viewer_mutex_
+    std::vector<RobotSize> robot_sizes_;  // rebuilt on load and edit
     bool center_of_mass_projection_{true};  // of set_center_of_mass_view(), with viewer_mutex_
 
     // Support polygons drawn in the viewer (add_support_polygon()), by body
@@ -1746,61 +1749,11 @@ public:
         // the objects, unless the model sets it (<statistic meansize>). If nothing moves, e.g., in a room, it is not larger than
         // that of a scene without bodies
         constexpr double LARGEST_FIXED = 0.2;  // m
+        const double size = moving_body_sizes(m_, find_environments(m_), robot_sizes_);
         if (std::isnan(spec_->stat.meansize))
         {
-            const double size = _mean_size_of_moving_bodies(m_);
             m_->stat.meansize = size > 0 ? size : std::min<double>(m_->stat.meansize, LARGEST_FIXED);
         }
-    }
-
-    /**
-     * @brief _mean_size_of_moving_bodies returns the mean size of the bodies of the robots (the kinematic trees with hinge, slide or
-     *        ball joints) or, if there are none, of the free objects. It is 0 if nothing moves. The size of a body is computed as
-     *        MuJoCo does for stat.meansize, which is the mean of all the bodies: a room around a small robot makes it much larger than
-     *        the robot. An environment does not count, even if it has doors.
-     */
-    static double _mean_size_of_moving_bodies(const mjModel* m)
-    {
-        std::vector<bool> is_robot(m->nbody, false), is_free(m->nbody, false);  // by the root of the tree
-        for (int j = 0; j < m->njnt; j++)
-            (m->jnt_type[j] != mjJNT_FREE ? is_robot : is_free)[m->body_rootid[m->jnt_bodyid[j]]] = true;
-        const std::set<int> environments = find_environments(m);
-
-        // The distances from the center of mass of each body to its joints, to those of its children, and to the far side of
-        // its geoms, in the frame of the body
-        std::vector<double> sizes(m->nbody, 1e-5);
-        auto reach = [&](const int& body, const mjtNum* point, const double& radius) {
-            sizes[body] = std::max<double>(sizes[body], mju_dist3(m->body_ipos + 3 * body, point) + radius);
-        };
-        for (int j = 0; j < m->njnt; j++)
-        {
-            const int body = m->jnt_bodyid[j];
-            if (m->jnt_type[j] == mjJNT_FREE)
-                continue;
-            reach(body, m->jnt_pos + 3 * j, 0);
-            mjtNum in_parent[3];
-            mju_rotVecQuat(in_parent, m->jnt_pos + 3 * j, m->body_quat + 4 * body);
-            mju_addTo3(in_parent, m->body_pos + 3 * body);
-            reach(m->body_parentid[body], in_parent, 0);
-        }
-        for (int g = 0; g < m->ngeom; g++)
-            if (m->geom_rbound[g] > 0)
-                reach(m->geom_bodyid[g], m->geom_pos + 3 * g, m->geom_rbound[g]);
-
-        for (const std::vector<bool>& is_chosen : {is_robot, is_free})
-        {
-            double sum = 0;
-            int count = 0;
-            for (int b = 1; b < m->nbody; b++)
-                if (is_chosen[m->body_rootid[b]] && !environments.count(b))
-                {
-                    sum += sizes[b];
-                    count++;
-                }
-            if (count > 0)
-                return sum / count;
-        }
-        return 0;
     }
 
     /**
@@ -2384,6 +2337,9 @@ public:
                 follow_camera(local_view_->camera, local_view_->tracked);
             if (gui_)
                 gui_->update_body_ids([&](const int& body) {
+                    for (const auto& [new_name, old_name] : scene.renamed_bodies_)
+                        if (body < static_cast<int>(old_body_names.size()) && old_body_names[body] == old_name)
+                            return mj_name2id(m_, mjOBJ_BODY, new_name.c_str());
                     return new_id(mjOBJ_BODY, m_->nbody, old_body_names, body);
                 });
         }
@@ -2672,11 +2628,13 @@ public:
             }
         }
         if (opt_.flags[mjVIS_COM])
-            for (int j = 0; j < m_->njnt; j++)
+            for (const RobotSize& robot : robot_sizes_)
             {
-                const int root = m_->body_rootid[m_->jnt_bodyid[j]];
-                if (m_->jnt_type[j] != mjJNT_FREE && bodies.insert(root).second)
-                    add({root, m_->stat.meansize * m_->vis.scale.com, 0.6, center_of_mass_projection_, 0});
+                if (bodies.count(robot.root))
+                    continue;
+                const double radius = marker_radius(center_size_, robot.mean, m_, 1.0);
+                const double disc = marker_radius(projection_size_, robot.mean, m_, 0.6);
+                add({robot.root, radius, 0.6, center_of_mass_projection_, disc});
             }
         return markers;
     }
@@ -2734,22 +2692,24 @@ public:
 
     // The last geometries of each measurement, by its bodies. If the model changed, those that are not of the bodies are ignored
     mutable std::mutex measured_geoms_mutex_;
-    mutable std::map<std::pair<int, int>, std::array<int, 2>> measured_geoms_;
+    mutable std::map<std::tuple<int, int, bool, bool>, std::array<int, 2>> measured_geoms_;
 
     /**
      * @brief _get_distance returns the distance between two bodies, with the data that read_state() gives.
-     * @param for_measurement If a body has nothing that collides, what is only seen counts, and the points are those of find_steady_distance().
+     * @param for_measurement Also allow visual geometries as a fallback and stabilize the closest points.
      */
     BodyDistance _get_distance(const mjData* d, const int& body, const int& other_body,
-                               const std::string& function_name, const bool& for_measurement = false) const
+                               const std::string& function_name, const MeasurementScopes& scopes, bool for_measurement = false) const
     {
-        // If one is attached below the other, only the geometries of the upper one itself
-        std::vector<int> geoms = distance_geoms(m_, body, !is_attached_to(m_, other_body, body));
-        std::vector<int> other_geoms = distance_geoms(m_, other_body, !is_attached_to(m_, body, other_body));
+        // Never include the other endpoint in its own comparison.
+        const bool from = scopes.from == BODY_SCOPE::BRANCH && !is_attached_to(m_, other_body, body);
+        const bool to = scopes.to == BODY_SCOPE::BRANCH && !is_attached_to(m_, body, other_body);
+        std::vector<int> geoms = distance_geoms(m_, body, from);
+        std::vector<int> other_geoms = distance_geoms(m_, other_body, to);
         if (for_measurement && geoms.empty())
-            geoms = distance_geoms(m_, body, !is_attached_to(m_, other_body, body), true);
+            geoms = distance_geoms(m_, body, from, true);
         if (for_measurement && other_geoms.empty())
-            other_geoms = distance_geoms(m_, other_body, !is_attached_to(m_, body, other_body), true);
+            other_geoms = distance_geoms(m_, other_body, to, true);
         for (const auto& [id, list] : {std::pair(body, &geoms), std::pair(other_body, &other_geoms)})
             if (list->empty())
                 throw std::runtime_error(function_name + ". The body \"" + mj_id2name(m_, mjOBJ_BODY, id)
@@ -2766,7 +2726,8 @@ public:
             if (!for_measurement)
                 return find_distance(m_, data, geoms, other_geoms);
             const std::lock_guard<std::mutex> lock(measured_geoms_mutex_);
-            return find_steady_distance(m_, data, geoms, other_geoms, measured_geoms_.try_emplace({body, other_body}, std::array<int, 2>{-1, -1}).first->second);
+            auto& last = measured_geoms_.try_emplace({body, other_body, from, to}, std::array<int, 2>{-1, -1}).first->second;
+            return find_steady_distance(m_, data, geoms, other_geoms, last);
         }
         catch (const std::runtime_error& e)
         {
@@ -2789,7 +2750,7 @@ public:
                 throw std::runtime_error(function_name + ". The body \"" + name + "\" does not exist in the model.");
         }
         if (measurement.type == MEASUREMENT::SURFACES)
-            return _get_distance(d, bodies[0], bodies[1], function_name, true);
+            return _get_distance(d, bodies[0], bodies[1], function_name, measurement.scopes, true);
         BodyDistance measured{0, bodies, {}};
         for (int k = 0; k < 2; k++)
             mju_copy3(measured.points[k].data(), d->xpos + 3*bodies[k]);
@@ -3541,11 +3502,15 @@ public:
                     shot->lines.push_back({polyline.points, polyline.rgba, polyline.line_width});
                 }
             if (view_shot && gui)
-                gui->selection(view_shot->selected_type, view_shot->selected_id);
-            if (view_shot && is_hidden(hidden, view_shot->selected_type == mjOBJ_BODY
-                                                   ? view_shot->selected_id
-                                                   : body_of_object(m_, view_shot->selected_type, view_shot->selected_id)))
-                view_shot->selected_id = -1;
+                gui->selection(view_shot->selected_type, view_shot->selected_id, view_shot->selected_children);
+            // A hidden link may still have visible children. Filament already omits the hidden renderables.
+            if (view_shot && !view_shot->selected_children)
+            {
+                const int body = view_shot->selected_type == mjOBJ_BODY ? view_shot->selected_id
+                                 : body_of_object(m_, view_shot->selected_type, view_shot->selected_id);
+                if (is_hidden(hidden, body))
+                    view_shot->selected_id = -1;
+            }
             const bool screenshot_of_window = !capture.screenshots.empty() && !capture.filament;
 #endif
             if (gui)
@@ -3599,7 +3564,7 @@ public:
                 signals_.take(signal_samples_);
                 gui->add_samples(signal_samples_, [this](const int& id) { return signals_.program_name(id); });
                 viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_,
-                                             center_of_mass_projection_, support_polygon_view_, statistics,
+                                             center_size_, projection_size_, center_of_mass_projection_, support_polygon_view_, statistics,
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _gui_effects(particles_.smokes()), _gui_effects(particles_.flames()),
@@ -5200,7 +5165,7 @@ public:
         for (const auto& [name, m] : particles_.measurements())
         {
             const auto it = std::find_if(seen.measurements.begin(), seen.measurements.end(), [&name = name](const auto& s) { return s.name == name; });
-            list.push_back({name, m.source_name, m.other_name, m.enabled, m.type, m.rgba});
+            list.push_back({name, m.source_name, m.other_name, m.enabled, m.type, m.rgba, m.scopes});
             if (it == seen.measurements.end())
                 continue;
             list.back().distance = it->distance;
@@ -8869,6 +8834,11 @@ public:
                         w.value(color.value_or(std::array<float, 4>{}));
                     }
                 }
+                for (const auto& [name, measurement] : measurements)  // since 2.57
+                {
+                    w.value(static_cast<std::uint8_t>(measurement.scopes.from == BODY_SCOPE::BODY));
+                    w.value(static_cast<std::uint8_t>(measurement.scopes.to == BODY_SCOPE::BODY));
+                }
                 state_recorder_->add_smokes(std::move(w.bytes));
                 recorded_smokes_ = smokes_version;
                 recorded_vectors_ = vectors_version;
@@ -9860,6 +9830,13 @@ public:
                 if (is_chosen)
                     *color = rgba;
             }
+        }
+        for (auto& [name, measurement] : measurements)
+        {
+            if (r.at_end())
+                break;
+            measurement.scopes.from = r.value<std::uint8_t>() ? BODY_SCOPE::BODY : BODY_SCOPE::BRANCH;
+            measurement.scopes.to = r.value<std::uint8_t>() ? BODY_SCOPE::BODY : BODY_SCOPE::BRANCH;
         }
         return {smokes, lasers, arrows, texts, zones, ghosts, clouds, flames, measurements, pens, screen_texts, callouts};
     }
@@ -12224,6 +12201,52 @@ void Simulator::set_center_of_mass_view(const bool &flag)
 }
 
 /**
+ * @brief Size the center of mass spheres of set_center_of_mass_view(). Call from any thread, even before load_model().
+ * @param mode AUTO uses the mean link size times the model COM scale per robot. MODEL uses the scene mean.
+ *        MANUAL sets a fixed radius. Markers of add_center_of_mass() keep their own sizes.
+ * @param value Positive multiplier for AUTO or MODEL, or radius in meters for MANUAL.
+ * @throws std::invalid_argument For an unknown mode or a nonpositive or nonfinite value.
+ */
+void Simulator::set_center_of_mass_size(const MARKER_SIZE_MODE& mode, const double& value)
+{
+    const MarkerSize size = marker_size(mode, value, error_msg_layout_ + "set_center_of_mass_size");
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->center_size_ = size;
+}
+
+/**
+ * @brief Return the size setting of the center of mass spheres, including changes from the GUI. Call from any thread.
+ */
+Simulator::MarkerSize Simulator::get_center_of_mass_size() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->center_size_;
+}
+
+/**
+ * @brief Size the ground projection discs of set_center_of_mass_view(). Call from any thread, even before load_model().
+ * @param mode AUTO uses 0.6 times the mean link size times the model COM scale per robot. MODEL uses the scene mean.
+ *        MANUAL sets a fixed radius. Markers of add_center_of_mass() keep their own sizes.
+ * @param value Positive multiplier for AUTO or MODEL, or radius in meters for MANUAL.
+ * @throws std::invalid_argument For an unknown mode or a nonpositive or nonfinite value.
+ */
+void Simulator::set_ground_projection_size(const MARKER_SIZE_MODE& mode, const double& value)
+{
+    const MarkerSize size = marker_size(mode, value, error_msg_layout_ + "set_ground_projection_size");
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->projection_size_ = size;
+}
+
+/**
+ * @brief Return the size setting of the ground projection discs, including changes from the GUI. Call from any thread.
+ */
+Simulator::MarkerSize Simulator::get_ground_projection_size() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->projection_size_;
+}
+
+/**
  * @brief Show or hide the support polygon of all the robots of the scene with a floating base
  *
  * They are the kinematic trees with a free joint and hinge, slide or ball joints: loose objects and robots
@@ -14252,9 +14275,42 @@ void Simulator::add_measurement(const std::string& name,
                                 const std::string& bodyname,
                                 const std::string& other_bodyname,
                                 const MEASUREMENT& type,
-                                const Vector4d& rgba)
+                                const Eigen::Vector4d& rgba)
+{
+    add_measurement(name, bodyname, other_bodyname, type, BODY_SCOPE::BRANCH, BODY_SCOPE::BRANCH, rgba);
+}
+
+static void check_body_scopes(Simulator::BODY_SCOPE from, Simulator::BODY_SCOPE to, const std::string& function_name)
+{
+    for (const auto scope : {from, to})
+        if (scope != Simulator::BODY_SCOPE::BODY && scope != Simulator::BODY_SCOPE::BRANCH)
+            throw std::invalid_argument(function_name + ". Choose BODY or BRANCH for each end.");
+}
+
+/**
+ * @brief Add a measurement with independent choices of surfaces. Can be called from any thread.
+ * @param name Unique name of the measurement.
+ * @param bodyname,other_bodyname Names of the first and second bodies.
+ * @param type SURFACES or ORIGINS. Distances are in meters, with points in the world frame.
+ * @param from,to BODY or BRANCH for the first and second bodies. ORIGINS keeps these choices for later.
+ * @param rgba Color and opacity, each between 0 and 1.
+ * @throws std::invalid_argument for an invalid scope, name, color or two identical bodies.
+ * @throws std::runtime_error if either body is missing or the distance cannot be measured.
+ * @code
+ * using Scope = Simulator::BODY_SCOPE;
+ * sim.add_measurement("gap", "torso", "arm", Simulator::MEASUREMENT::SURFACES, Scope::BODY, Scope::BRANCH);
+ * @endcode
+ */
+void Simulator::add_measurement(const std::string& name,
+                                const std::string& bodyname,
+                                const std::string& other_bodyname,
+                                const MEASUREMENT& type,
+                                const BODY_SCOPE& from,
+                                const BODY_SCOPE& to,
+                                const Eigen::Vector4d& rgba)
 {
     const std::string function_name = error_msg_layout_ + "add_measurement";
+    check_body_scopes(from, to, function_name);
     if (name.empty())
         throw std::invalid_argument(function_name + ". The name cannot be empty.");
     const std::array<float, 4> color = Impl::_color(rgba, function_name);
@@ -14265,6 +14321,7 @@ void Simulator::add_measurement(const std::string& name,
     measurement.source_name = bodyname;
     measurement.other_name = other_bodyname;
     measurement.type = type;
+    measurement.scopes = {from, to};
     measurement.layer = Layers::MEASUREMENTS;
     measurement.rgba = color;
     impl_->read_state([&](const mjData* d) { return impl_->_get_measurement(d, measurement, function_name).distance; });
@@ -14275,6 +14332,36 @@ void Simulator::add_measurement(const std::string& name,
     if (impl_->layers_.add(Layers::MEASUREMENTS))
         impl_->measurement_layer_added_ = true;
     impl_->layers_version_++;
+}
+
+/**
+ * @brief Change both surface choices together from any thread. ORIGINS keeps them for later.
+ * @param name Name of the measurement.
+ * @param from,to BODY or BRANCH for the first and second bodies.
+ * @throws std::invalid_argument for an invalid scope.
+ * @throws std::runtime_error if the measurement does not exist or cannot measure those surfaces.
+ */
+void Simulator::set_measurement_scopes(const std::string& name, const BODY_SCOPE& from, const BODY_SCOPE& to)
+{
+    const std::string function_name = error_msg_layout_ + "set_measurement_scopes";
+    check_body_scopes(from, to, function_name);
+    if (impl_->_is_replayed(&Impl::ReplayNames::measurements, name))
+        return;
+    const auto model = impl_->use_model();
+    Particles::Measurement measurement = impl_->_measurement(name, function_name);
+    measurement.scopes = {from, to};
+    impl_->read_state([&](const mjData* d) { return impl_->_get_measurement(d, measurement, function_name).distance; });
+    impl_->particles_.change_measurement(name, [&](Particles::Measurement& m) { m.scopes = measurement.scopes; });
+}
+
+/**
+ * @brief Get the saved surface choices for both ends from any thread.
+ * @param name Name of the measurement.
+ * @throws std::runtime_error if the measurement does not exist.
+ */
+Simulator::MeasurementScopes Simulator::get_measurement_scopes(const std::string& name) const
+{
+    return impl_->_measurement(name, error_msg_layout_ + "get_measurement_scopes").scopes;
 }
 
 /**
@@ -15880,14 +15967,34 @@ std::vector<Simulator::Contact> Simulator::get_contacts(const std::string& bodyn
 Simulator::Distance Simulator::get_distance(const std::string& bodyname,
                                             const std::string& other_bodyname) const
 {
-    const auto model = impl_->use_model();
+    return get_distance(bodyname, other_bodyname, BODY_SCOPE::BRANCH, BODY_SCOPE::BRANCH);
+}
+
+/**
+ * @brief Get the shortest distance between two sets of collision geometries from any thread.
+ * @param bodyname,other_bodyname Names of the first and second bodies.
+ * @param from,to BODY uses only that body's geometries. BRANCH includes its descendants unless the other body is one of them.
+ * @return Signed distance in meters, closest points in the world frame and the names of their bodies.
+ * @note While the simulation runs, the next step waits until the distance is computed.
+ * @throws std::invalid_argument If a scope is invalid or both names refer to the same body.
+ * @throws std::runtime_error If a body is missing, either set has no collision geometries or the geometry pair is unsupported.
+ * @code
+ * using Scope = Simulator::BODY_SCOPE;
+ * const auto d = sim.get_distance("torso", "robot_base", Scope::BODY, Scope::BRANCH);
+ * @endcode
+ */
+Simulator::Distance Simulator::get_distance(const std::string& bodyname, const std::string& other_bodyname,
+                                            const BODY_SCOPE& from, const BODY_SCOPE& to) const
+{
     const std::string function_name = error_msg_layout_ + "get_distance";
+    check_body_scopes(from, to, function_name);
+    const auto model = impl_->use_model();
     const int body = impl_->_get_body_handle(bodyname);
     const int other_body = impl_->_get_body_handle(other_bodyname);
     if (body == other_body)
         throw std::invalid_argument(function_name + ". Both are the body \"" + bodyname + "\".");
     return impl_->read_state([&](const mjData* d) {
-        return impl_->_public_distance(impl_->_get_distance(d, body, other_body, function_name));
+        return impl_->_public_distance(impl_->_get_distance(d, body, other_body, function_name, {from, to}));
     });
 }
 

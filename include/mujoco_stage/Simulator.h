@@ -180,6 +180,21 @@ public:
         REALISTIC
     };
 
+    /// How to size the markers drawn by set_center_of_mass_view().
+    enum class MARKER_SIZE_MODE
+    {
+        MODEL,  ///< use the scene scale shared by all robots (library default)
+        AUTO,   ///< scale each robot by its own mean link size
+        MANUAL  ///< use a fixed radius in meters
+    };
+
+    /// Size of the center of mass sphere or its ground projection disc.
+    struct MarkerSize
+    {
+        MARKER_SIZE_MODE mode = MARKER_SIZE_MODE::MODEL;  ///< how to interpret value
+        double value = 1.0;  ///< positive scale for MODEL or AUTO, radius in meters for MANUAL
+    };
+
     /// The floor of the 3D view, without changing the model or its collisions (see set_floor_mode()).
     enum class FLOOR_MODE
     {
@@ -339,6 +354,20 @@ public:
     {
         SURFACES,  ///< the closest points of the bodies, as get_distance(): the free space between them
         ORIGINS    ///< the origins of their frames, e.g., the center of a box
+    };
+
+    /// Which surfaces to consider at one end of get_distance() or add_measurement().
+    enum class BODY_SCOPE
+    {
+        BODY,    ///< Only this body's own geometries.
+        BRANCH   ///< Include descendants unless the other end belongs to this branch.
+    };
+
+    /// The choices for SURFACES, kept even when measuring ORIGINS.
+    struct MeasurementScopes
+    {
+        BODY_SCOPE from = BODY_SCOPE::BRANCH;  ///< First body of add_measurement().
+        BODY_SCOPE to = BODY_SCOPE::BRANCH;    ///< Second body of add_measurement().
     };
 
     /**
@@ -716,6 +745,10 @@ public:
     void set_joint_view(const bool& flag);
     void set_contact_view(const bool &flag);
     void set_center_of_mass_view(const bool& flag);
+    void set_center_of_mass_size(const MARKER_SIZE_MODE& mode, const double& value = 1.0);
+    MarkerSize get_center_of_mass_size() const;
+    void set_ground_projection_size(const MARKER_SIZE_MODE& mode, const double& value = 1.0);
+    MarkerSize get_ground_projection_size() const;
     void set_support_polygon_view(const bool& flag);
     void set_site_frame_view(const bool& flag);
     // The point of view: free (it can be moved with the mouse), following a body, or that of a camera of the model
@@ -1105,6 +1138,15 @@ public:
                          const std::string& other_bodyname,
                          const MEASUREMENT& type = MEASUREMENT::SURFACES,
                          const Eigen::Vector4d& rgba = Eigen::Vector4d(0.35, 0.85, 1.0, 1.0));
+    void add_measurement(const std::string& name,
+                         const std::string& bodyname,
+                         const std::string& other_bodyname,
+                         const MEASUREMENT& type,
+                         const BODY_SCOPE& from,
+                         const BODY_SCOPE& to,
+                         const Eigen::Vector4d& rgba = Eigen::Vector4d(0.35, 0.85, 1.0, 1.0));
+    void set_measurement_scopes(const std::string& name, const BODY_SCOPE& from, const BODY_SCOPE& to);
+    MeasurementScopes get_measurement_scopes(const std::string& name) const;
     void set_measurement_type(const std::string& name, const MEASUREMENT& type);
     MEASUREMENT get_measurement_type(const std::string& name) const;
     // What it measures now, also if it is hidden
@@ -1260,6 +1302,9 @@ public:
     // Shortest distance between two bodies, each one with everything attached below it (e.g., the base: the
     // whole robot), and their closest points. If one is below the other (e.g., "world"), the upper one alone
     Distance get_distance(const std::string& bodyname, const std::string& other_bodyname) const;
+    // Choose independently whether each body includes its descendants.
+    Distance get_distance(const std::string& bodyname, const std::string& other_bodyname,
+                          const BODY_SCOPE& from, const BODY_SCOPE& to) const;
 
     // Support polygon of a robot, given its floating base: the convex hull, seen from above, of its contacts
     // with the environment (pure quaternions in the world, counterclockwise; empty in the air)

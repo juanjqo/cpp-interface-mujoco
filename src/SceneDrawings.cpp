@@ -64,6 +64,8 @@ const Words<VIEW_GROUP> GROUPS = {{VIEW_GROUP::GEOMETRIES, "geometry_groups"}, {
                                   {VIEW_GROUP::JOINTS, "joint_groups"}};
 const Words<CALLOUT_STYLE> STYLES = {{CALLOUT_STYLE::FRAME, "frame"}, {CALLOUT_STYLE::CARD, "card"}, {CALLOUT_STYLE::UNDERLINE, "underline"},
                                      {CALLOUT_STYLE::LABEL, "label"}};
+using BODY_SCOPE = Simulator::BODY_SCOPE;
+const Words<BODY_SCOPE> BODY_SCOPES = {{BODY_SCOPE::BODY, "body"}, {BODY_SCOPE::BRANCH, "branch"}};
 const Words<MEASUREMENT> MEASUREMENTS = {{MEASUREMENT::SURFACES, "surfaces"}, {MEASUREMENT::ORIGINS, "origins"}};
 
 template <typename T>
@@ -220,6 +222,10 @@ std::string write_measurement(const Particles::Measurement& measurement)
 {
     std::vector<std::string> items = {"from=" + measurement.source_name, "to=" + measurement.other_name,
                                       "type=" + word_of(MEASUREMENTS, measurement.type), "color=" + text_of_all(measurement.rgba)};
+    if (measurement.scopes.from != BODY_SCOPE::BRANCH)
+        items.push_back("from_scope=" + word_of(BODY_SCOPES, measurement.scopes.from));
+    if (measurement.scopes.to != BODY_SCOPE::BRANCH)
+        items.push_back("to_scope=" + word_of(BODY_SCOPES, measurement.scopes.to));
     if (!measurement.enabled)
         items.push_back("visible=false");
     if (measurement.layer != Layers::MEASUREMENTS)
@@ -240,6 +246,10 @@ Particles::Measurement read_measurement(const std::string& data)
             measurement.other_name = value;
         else if (key == "type")
             measurement.type = value_of(MEASUREMENTS, value);
+        else if (key == "from_scope")
+            measurement.scopes.from = value_of(BODY_SCOPES, value);
+        else if (key == "to_scope")
+            measurement.scopes.to = value_of(BODY_SCOPES, value);
         else if (key == "color")
             measurement.rgba = floats_of<4>(value);
         else if (key == "visible")

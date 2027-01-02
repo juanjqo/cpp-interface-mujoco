@@ -20,6 +20,37 @@ since a virtual machine may not keep real time: run all the tests on a real Mac 
 HEADLESS mode only run with EGL, so not on macOS nor Windows. On Windows, `ctest` also needs `-C Release`, and the CI workflow
 leaves out the tests that open a window: they have not been run there yet.
 
+## Performance
+
+Use a Release build with tests enabled. Close other CPU-intensive programs and run
+
+```shell
+cmake --build build --config Release --target performance
+```
+
+The same benchmark runs alone during CTest. Use `ctest --test-dir build -C Release -V -R '^performance$'` to see its output.
+On Ubuntu, CI also shows the table and annotates warnings. A slow result never fails the build. Errors such as a model that cannot
+load or simulations that disagree still fail the test.
+
+Each row shows median nanoseconds per call over seven runs after warm-up, alternating which implementation runs first.
+**Added** and **Overhead** compare mujoco_stage with native MuJoCo on the same machine. **Previous** and **Change**
+compare the raw mujoco_stage time with the highest earlier version measured in this build directory.
+
+- **step** compares `trigger_next_simulation_step()` in HEADLESS mode with `mj_step()` from the same home keyframe.
+  Each run takes 10,000 steps for the manipulator, 5,000 for the quadruped and 1,000 for the humanoid. The test checks final joint positions.
+- **distance** compares 100,000 `get_distance()` queries on two small trees of spheres with `mj_geomDistance()` on known geometry IDs.
+  Body checks one pair and Branch checks four. The native loop already knows the pairs. The Stage time includes finding the bodies
+  by name, choosing collision geometries and returning the closest points. For short calls, look at the added nanoseconds too.
+
+The benchmark warns when Stage adds **more than 30% and 250 ns** to MuJoCo, or when a call grows by **more than 20% and 25 ns**
+compared with the previous version. For the second check, if MuJoCo also slowed down, the previous Stage time is scaled up
+by the same factor. Repeat warnings on an idle machine before drawing conclusions.
+
+The first run starts a local history under `build/tests/performance/`. Keep this folder across builds on the same machine.
+Runs replace only their own version. The benchmark separates configurations by system, architecture, compiler, build type and
+MuJoCo version. Ubuntu CI caches results per runner type and Filament setting. A clean build without history still compares with
+MuJoCo. Increment the benchmark format number in `tests/CMakeLists.txt` if a workload changes.
+
 ## Building the web page
 
 The web page, [juanjqo.github.io/mujoco_stage](https://juanjqo.github.io/mujoco_stage/), is updated on every push to `main`. It has three

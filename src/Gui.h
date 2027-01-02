@@ -175,6 +175,7 @@ public:
         bool enabled = true;
         Simulator::MEASUREMENT type = Simulator::MEASUREMENT::SURFACES;
         std::array<float, 4> rgba{};
+        Simulator::MeasurementScopes scopes;
         std::optional<double> distance = {};  // only if it is seen
         std::array<std::array<mjtNum, 3>, 2> points{};  // the ends of its line, then
     };
@@ -243,6 +244,7 @@ public:
         const mjvOption& opt;
         const mjvScene& scn;
         const mjvCamera& cam;
+        Simulator::MarkerSize center_size, projection_size;
         bool center_of_mass_projection;  // with the centers of mass (mjVIS_COM)
         bool support_polygons;  // of the robots with a floating base
         Statistics statistics;
@@ -628,10 +630,11 @@ public:
                || (object_.id >= 0 && (object_.type == mjOBJ_CAMERA || object_.type == mjOBJ_LIGHT || object_.type == mjOBJ_SITE));
     }
     // The selected body, or another object of the 3D view, for the outline of the view mode REALISTIC
-    void selection(mjtObj& type, int& id) const
+    void selection(mjtObj& type, int& id, bool& with_children) const
     {
         type = selected_body_ > 0 ? mjOBJ_BODY : static_cast<mjtObj>(object_.type);
         id = selected_body_ > 0 ? selected_body_ : object_.id;
+        with_children = type == mjOBJ_BODY && _selection_with_children();
     }
     // From the 3D view (the Scene panel reveals it), with the clicked point in the body frame
     void select_body(const int& body, const mjtNum local_point[3]);
@@ -829,6 +832,11 @@ private:
 
     // State of the panels (viewer thread only)
     int selected_body_ = -1;
+    SceneExpansion scene_expansion_;
+    bool _selection_with_children() const
+    {
+        return scene_expansion_.with_children(selected_body_, object_.type == mjOBJ_JOINT && object_.id >= 0);
+    }
     // An object of the Scene panel that is not a body: a joint (selected_body_ is then the body that it moves), or a
     // site, a camera, a light, a sensor or a geometry (then no body is selected)
     struct Object
@@ -879,6 +887,8 @@ private:
     // Gizmo (ImGuizmo) and navigation gizmo (ImOGuizmo), in the 3D view
     enum class Tool { SELECT, MOVE, ROTATE, SCALE, MEASURE };
     Tool tool_ = Tool::MOVE;
+    Simulator::BODY_SCOPE _measurement_scope(const mjModel* m, int body) const;
+    Simulator::BODY_SCOPE measured_scope_ = Simulator::BODY_SCOPE::BODY;
     std::string measured_body_;                  // the first one that was clicked with the ruler, or none
     mjtNum measured_point_[3] = {0, 0, 0};       // where, in its frame
     struct MeasureTarget  // what is under the cursor with the ruler
@@ -1253,7 +1263,7 @@ private:
     void _selection_box(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     void _measurement_outline(const Frame& frame, const float view_rect[4], const float view[16], const float projection[16]);
     SelectionBox selection_box_;
-    OrientedBox unscaled_box_;  // the last one of the selected body before it is scaled with the gizmo
+    std::optional<OrientedBox> unscaled_box_;  // the last one of the selected body before it is scaled with the gizmo, if it has one
     // While the gizmo scales a body or a site: a body changes when it is released (see _finish_object_edit()), and a site at once
     bool scaling_ = false;
     bool scale_changed_ = false;  // the handle is not where the drag started

@@ -111,6 +111,8 @@ The documentation of each class and method, with all its details, is at
 | `set_screen_text_position()`, `_color()`, `_font_size()`, `_font()`, `_visible()` | The same as those of a callout |
 | `add_measurement(name, body, other_body, type, rgba)` / `remove_measurement(name)` | A [line with the distance](visualization.md#measurements) between two bodies, between their `SURFACES` or their `ORIGINS`, only drawn / remove it |
 | `get_measurement(name)` / `get_measurement_names()` | What it measures now, as `get_distance()` / the names of all |
+| `add_measurement(name, body, other_body, type, from, to, rgba)` | Choose `BODY_SCOPE::BODY` or `BODY_SCOPE::BRANCH` independently for each end. Color is optional |
+| `set_measurement_scopes(name, from, to)` / `get_measurement_scopes(name)` | Change both ends together or get their choices as `MeasurementScopes` |
 | `set_measurement_type(name, type)` / `get_measurement_type(name)` | Between what it measures |
 | `set_measurement_color(name, rgba)` / `get_measurement_color(name)` | The color and the opacity of a measurement |
 | `set_measurement_visible(name, flag)` / `is_measurement_visible(name)` | Show or hide a measurement / whether it is shown |
@@ -136,6 +138,7 @@ The documentation of each class and method, with all its details, is at
 | `add_center_of_mass(body, radius, opacity, project_on_ground, projection_radius)` / `remove_center_of_mass(body)` | Draw it, with its projection onto the ground / stop drawing it |
 | `get_contacts(body)` | Contact points of a body and everything attached below it: the other body, the point, the normal, the force and the distance |
 | `get_distance(body, other_body)` | Shortest distance between two bodies and everything attached below them, and their closest points |
+| `get_distance(body, other_body, from, to)` | Choose `BODY_SCOPE::BODY` or `BODY_SCOPE::BRANCH` independently for each end of the [distance](visualization.md#distances) |
 | `get_support_polygon(body)` | Support polygon of a robot, given its floating base: its vertices in the world (pure quaternions) |
 | `get_stability_margin(body)` | Horizontal distance from the center of mass to the border of the support polygon, negative outside |
 | `add_support_polygon(body, opacity)` / `remove_support_polygon(body)` | Draw it / stop drawing it |
@@ -150,6 +153,8 @@ The documentation of each class and method, with all its details, is at
 | `set_view_mode(mode)` / `get_view_mode()` | How the window draws the scene: `WIREFRAME`, `NORMAL`, `DYNAMIC`, `COLLISION` or `REALISTIC` (see [View modes](visualization.md#view-modes)) / the current mode, also if it was chosen in the GUI |
 | `set_view_option(option, flag)` / `get_view_option(option)` | Show or hide shadows, joints, contact points, lights, ... (see [What is shown](visualization.md#what-is-shown)) / whether it is shown |
 | `set_view_frames(frames)`, `set_view_labels(labels)`, `set_view_group(type, group, flag)`, and their `get_` | The elements whose frames are drawn / whose names are written / the groups of geometries, sites and joints that are shown |
+| `set_center_of_mass_size(mode, value)` / `get_center_of_mass_size()` | [Sphere size](visualization.md#center-of-mass) for all robots, as a scale or a radius in meters |
+| `set_ground_projection_size(mode, value)` / `get_ground_projection_size()` | Independent size of the ground projection discs |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Shorthands of the most common ones |
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show or hide the [GUI](gui.md) of the viewer (shown by default) / whether it is shown / (static) always `true`, kept for older programs |
 | `set_editor_enabled(flag)` / `is_editor_enabled()` | Make the GUI an [editor](gui.md#editor) of models, as `mujoco_stage_editor` (off by default) / whether it is one |

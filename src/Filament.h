@@ -68,6 +68,7 @@ public:
         mjvPerturb perturb;          // what the mouse drags, set to none by take_shot()
         mjtObj selected_type = mjOBJ_UNKNOWN;  // of the object with an outline, if any
         int selected_id = -1;
+        bool selected_children = false;  // outline the descendants too when the body is collapsed in Scene
         bool bottom_up = false;      // the order of the rows of the image
 
         ~Shot();

@@ -255,13 +255,13 @@ void center_points(const mjModel* m, mjData* d, BodyDistance& closest)
 std::vector<int> distance_geoms(const mjModel* m, const int& body, const bool& with_attached, const bool& only_seen)
 {
     std::vector<int> geoms;
-    for (int i = 0; i < m->ngeom; i++)
-    {
-        const int b = m->geom_bodyid[i];
+    // MuJoCo stores the geometries of a single body consecutively.
+    const int first = with_attached ? 0 : m->body_geomadr[body];
+    const int end = with_attached ? m->ngeom : first + m->body_geomnum[body];
+    for (int i = first; i < end; i++)
         if ((only_seen || m->geom_contype[i] || m->geom_conaffinity[i])
-            && (with_attached ? is_attached_to(m, b, body) : b == body))
+            && (!with_attached || is_attached_to(m, m->geom_bodyid[i], body)))
             geoms.push_back(i);
-    }
     return geoms;
 }
 
@@ -288,6 +288,7 @@ BodyDistance find_distance(const mjModel* m, mjData* d, const std::vector<int>& 
         int a, b;
     };
     std::vector<Pair> pairs;
+    pairs.reserve(geoms.size() * other_geoms.size());
     for (const int& a : geoms)
         for (const int& b : other_geoms)
         {

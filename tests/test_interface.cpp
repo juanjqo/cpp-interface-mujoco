@@ -33,6 +33,8 @@ ffmpeg (it is skipped without it).
 #include "Cursors.h"  // internal: those that move and rotate the camera
 #include "MoveGuide.h"  // internal: the line to the floor of what is moved in the GUI
 #include "TurnSteps.h"  // internal: the angle of what is turned in the GUI
+#include "MarkerSize.h"
+#include "Performance.h"
 #include "WorldAxes.h"  // internal: the lines of the axes of the world
 #include "ViewDrag.h"  // internal: how the mouse moves it
 #include "LibraryFolder.h"  // internal: the models of a folder
@@ -636,6 +638,60 @@ static void center_of_mass()
     CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("link"));  // not added
     mi.remove_center_of_mass("base");
     CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("base"));
+}
+
+static void center_of_mass_sizes()
+{
+    using Mode = Simulator::MARKER_SIZE_MODE;
+    Simulator sim(HEADLESS), other(HEADLESS);
+    sim.set_center_of_mass_size(Mode::AUTO, 0.7);
+    sim.set_ground_projection_size(Mode::MANUAL, 0.012);
+    CHECK(other.get_center_of_mass_size().mode == Mode::MODEL);
+    CHECK(other.get_ground_projection_size().mode == Mode::MODEL);
+    for (double bad : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+    {
+        CHECK_THROWS(std::invalid_argument, sim.set_center_of_mass_size(Mode::MANUAL, bad));
+        CHECK_THROWS(std::invalid_argument, sim.set_ground_projection_size(Mode::AUTO, bad));
+    }
+    CHECK_THROWS(std::invalid_argument, sim.set_ground_projection_size(static_cast<Mode>(99), 1));
+
+    // Two robots with the same proportions, a loose object and an explicit scene scale.
+    Model model;
+    model.name = "marker_sizes.xml";
+    model.xml = R"(<mujoco><statistic meansize="5"/><worldbody>
+        <body name="small"><joint/><geom type="sphere" size=".02"/></body>
+        <body name="large" pos="1 0 0"><joint/><geom type="sphere" size=".2"/></body>
+        <body name="box" pos="3 0 0"><freejoint/><geom type="box" size=".5 .5 .5"/></body>
+    </worldbody></mujoco>)";
+    sim.load_model(model);
+    sim.set_center_of_mass_view(true);
+    sim.trigger_next_simulation_step();
+    sim.reset_simulation();
+    const auto sphere = sim.get_center_of_mass_size(), disc = sim.get_ground_projection_size();
+    CHECK(sphere.mode == Mode::AUTO && sphere.value == 0.7);
+    CHECK(disc.mode == Mode::MANUAL && disc.value == 0.012);
+    char error[500] = "";
+    std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)> spec(mj_parseXMLString(model.xml.c_str(), nullptr, error, sizeof(error)), mj_deleteSpec);
+    CHECK(spec);
+    std::unique_ptr<mjModel, decltype(&mj_deleteModel)> m(mj_compile(spec.get(), nullptr), mj_deleteModel);
+    CHECK(m);
+    std::vector<RobotSize> robots;
+    CHECK_NEAR(moving_body_sizes(m.get(), {}, robots), 0.11);
+    CHECK(robots.size() == 2);
+    CHECK_NEAR(robots[0].mean, 0.02);
+    CHECK_NEAR(robots[1].mean, 0.2);
+    for (const auto& robot : robots)
+    {
+        CHECK_NEAR(marker_radius(sphere, robot.mean, m.get(), 1), 0.7 * robot.mean * m->vis.scale.com);
+        CHECK_NEAR(marker_radius(disc, robot.mean, m.get(), 0.6), 0.012);
+        CHECK_NEAR(marker_radius({}, robot.mean, m.get(), 1), 5 * m->vis.scale.com);
+    }
+    sim.set_center_of_mass_size(Mode::MANUAL, 0.03);
+    sim.set_ground_projection_size(Mode::AUTO);
+    sim.edit_scene([](SceneBuilder& scene) { scene.remove("small"); });
+    sim.load_model(two_masses());
+    CHECK_NEAR(marker_radius(sim.get_center_of_mass_size(), 1, m.get(), 1), 0.03);
+    CHECK_NEAR(marker_radius(sim.get_ground_projection_size(), 1, m.get(), 0.6), 0.6 * m->vis.scale.com);
 }
 
 static void center_of_mass_after_edits_and_loads()
@@ -4149,6 +4205,52 @@ static void contacts_of_robots()
     CHECK(!mi.get_contacts("crate").empty());
 }
 
+static Model distance_scope_model()
+{
+    Model model;
+    model.name = "scopes.xml";
+    model.xml = R"(<mujoco><worldbody>
+        <body name="a"><geom size=".1"/><body name="tip_a" pos="1 0 0"><geom size=".1"/></body></body>
+        <body name="b" pos="5 0 0"><geom size=".1"/><body name="tip_b" pos="-2 0 0"><geom size=".1"/></body></body>
+        <body name="empty"><body name="child" pos="7 0 0"><geom size=".1"/></body></body>
+    </worldbody></mujoco>)";
+    return model;
+}
+
+static void distance_scopes()
+{
+    using Scope = Simulator::BODY_SCOPE;
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.get_distance("a", "b", Scope::BODY, Scope::BRANCH));
+    mi.load_model(distance_scope_model());
+    auto check = [&]() {
+        for (auto from : {Scope::BODY, Scope::BRANCH})
+            for (auto to : {Scope::BODY, Scope::BRANCH})
+            {
+                const auto d = mi.get_distance("a", "b", from, to);
+                const auto reverse = mi.get_distance("b", "a", to, from);
+                CHECK(d.body == (from == Scope::BODY ? "a" : "tip_a"));
+                CHECK(d.other_body == (to == Scope::BODY ? "b" : "tip_b"));
+                CHECK_NEAR(d.distance, 4.8 - (from == Scope::BRANCH ? 1 : 0) - (to == Scope::BRANCH ? 2 : 0));
+                CHECK_NEAR(reverse.distance, d.distance);
+                CHECK(error_of(reverse.point - d.other_point) < 1e-6);
+                CHECK(error_of(reverse.other_point - d.point) < 1e-6);
+            }
+        CHECK_NEAR(mi.get_distance("a", "b").distance, 1.8);
+        CHECK_NEAR(mi.get_distance("a", "tip_a", Scope::BRANCH, Scope::BODY).distance, 0.8);
+    };
+    check();
+    mi.start_simulation();
+    simulate_for(mi, 0.02);
+    check();
+    mi.stop_simulation();
+    CHECK_THROWS(std::invalid_argument, mi.get_distance("a", "b", static_cast<Scope>(99), Scope::BRANCH));
+    CHECK_THROWS(std::invalid_argument, mi.get_distance("a", "b", Scope::BODY, static_cast<Scope>(99)));
+    CHECK_THROWS(std::invalid_argument, mi.get_distance("a", "a", Scope::BODY, Scope::BRANCH));
+    CHECK_THROWS(std::runtime_error, mi.get_distance("a", "empty", Scope::BODY, Scope::BODY));
+    CHECK_THROWS(std::runtime_error, mi.get_distance("missing", "b", Scope::BODY, Scope::BRANCH));
+}
+
 static void distances()
 {
     const Vector4d gray(0.7, 0.7, 0.7, 1);
@@ -4214,7 +4316,8 @@ static void distances()
     CHECK_THROWS(std::runtime_error, mi.get_distance("unknown", "box"));
     CHECK_THROWS(std::runtime_error, mi.get_distance("box", "unknown"));
     CHECK_THROWS(std::invalid_argument, mi.get_distance("box", "box"));
-    CHECK_THROWS(std::runtime_error, mi.get_distance("box", "ghost"));  // it does not collide
+    CHECK_THROWS(std::runtime_error, mi.get_distance("box", "ghost"));
+    CHECK_THROWS(std::runtime_error, mi.get_distance("box", "ghost", Simulator::BODY_SCOPE::BRANCH, Simulator::BODY_SCOPE::BODY));  // it does not collide
     CHECK_THROWS(std::runtime_error, mi.get_distance("wall", "world"));  // planes
 
     Model terrain;
@@ -8078,6 +8181,21 @@ static void viewer_draws_in_both_modes()
  * GUI
  * *******************************************/
 
+// Test the warning policy with fixed numbers, independent of the speed of the test machine.
+static void performance_warnings()
+{
+    using performance::Timing;
+    const Timing reference{1000, 1100};
+    CHECK(!reference.high_overhead());
+    CHECK((Timing{1000, 1400}.high_overhead()));
+    CHECK((!Timing{10, 130}.high_overhead()));  // a large percentage of a small cost
+    CHECK((!Timing{10000, 10400}.high_overhead()));
+    CHECK((Timing{1000, 1400}.regression(reference)));
+    CHECK((!Timing{1500, 1650}.regression(reference)));  // the machine slowed down
+    CHECK((!Timing{500, 1100}.regression(reference)));   // only MuJoCo got faster
+    CHECK((!Timing{10, 65}.regression({10, 50})));
+}
+
 static void version()
 {
     CHECK(Simulator::get_version() == EXPECTED_VERSION);  // that of CMakeLists.txt
@@ -10704,6 +10822,50 @@ static void callouts()
     mi.end_replay();
 }
 
+static void measurement_scopes()
+{
+    using Scope = Simulator::BODY_SCOPE;
+    using Type = Simulator::MEASUREMENT;
+    Simulator mi(HEADLESS);
+    CHECK_THROWS(std::runtime_error, mi.get_measurement_scopes("gap"));
+    mi.load_model(distance_scope_model());
+    mi.add_measurement("all", "a", "b");
+    mi.add_measurement("gap", "a", "b", Type::SURFACES, Scope::BODY, Scope::BRANCH);
+    CHECK_NEAR(mi.get_measurement("all").distance, 1.8);
+    CHECK_NEAR(mi.get_measurement("gap").distance, 2.8);
+    CHECK(mi.get_measurement("gap").other_body == "tip_b");
+    mi.set_measurement_scopes("gap", Scope::BRANCH, Scope::BODY);
+    CHECK_NEAR(mi.get_measurement("gap").distance, 3.8);
+    mi.set_measurement_scopes("gap", Scope::BODY, Scope::BODY);
+    CHECK_NEAR(mi.get_measurement("gap").distance, 4.8);
+    CHECK_NEAR(mi.get_distance("a", "b").distance, 1.8);
+    mi.set_measurement_type("gap", Type::ORIGINS);
+    CHECK_NEAR(mi.get_measurement("gap").distance, 5.0);
+    mi.set_measurement_type("gap", Type::SURFACES);
+    mi.add_measurement("inside", "a", "tip_a");
+    CHECK_NEAR(mi.get_measurement("inside").distance, 0.8);
+
+    mi.add_measurement("child", "empty", "a");
+    CHECK_THROWS(std::runtime_error, mi.set_measurement_scopes("child", Scope::BODY, Scope::BODY));
+    CHECK(mi.get_measurement_scopes("child").from == Scope::BRANCH && mi.get_measurement_scopes("child").to == Scope::BRANCH);
+    CHECK_THROWS(std::invalid_argument, mi.set_measurement_scopes("gap", Scope::BRANCH, static_cast<Scope>(99)));
+    CHECK_THROWS(std::invalid_argument, mi.add_measurement("bad", "a", "b", Type::SURFACES, static_cast<Scope>(99), Scope::BODY));
+    CHECK_THROWS(std::runtime_error, mi.set_measurement_scopes("missing", Scope::BODY, Scope::BODY));
+    mi.reset_simulation();
+    CHECK_NEAR(mi.get_measurement("gap").distance, 4.8);
+
+    const TestDirectory folder("mujoco_stage_test_measurement_scopes");
+    const std::string file = (folder.path / "scopes.xml").string();
+    mi.set_measurement_scopes("gap", Scope::BRANCH, Scope::BODY);
+    mi.save_model(file);
+    CHECK(compiled_file(file)->nbody == 7);
+    Simulator other(HEADLESS);
+    other.load_model(file);
+    CHECK(other.get_measurement_scopes("gap").from == Scope::BRANCH && other.get_measurement_scopes("gap").to == Scope::BODY);
+    CHECK_NEAR(other.get_measurement("gap").distance, 3.8);
+    CHECK_NEAR(other.get_measurement("all").distance, 1.8);
+}
+
 static void measurements()
 {
     using Names = std::vector<std::string>;
@@ -10796,7 +10958,10 @@ static void measurements()
         if (k == 100)
             mi.add_measurement("n", "a", "world", TYPE::ORIGINS);
         if (k == 150)
+        {
             mi.set_measurement_type("m", TYPE::ORIGINS);
+            mi.set_measurement_scopes("m", Simulator::BODY_SCOPE::BODY, Simulator::BODY_SCOPE::BRANCH);
+        }
         if (k == 200)
         {
             mi.remove_measurement("n");
@@ -10814,6 +10979,8 @@ static void measurements()
     {
         mi.set_replay_time(k*0.002);
         CHECK((mi.get_measurement_names() == (k >= 100 && k < 200 ? Names{"m", "mine", "n"} : Names{"m", "mine"})));
+        CHECK(mi.get_measurement_scopes("m").from == (k < 150 ? Simulator::BODY_SCOPE::BRANCH : Simulator::BODY_SCOPE::BODY));
+        CHECK(mi.get_measurement_scopes("m").to == Simulator::BODY_SCOPE::BRANCH);
         CHECK(mi.get_measurement_type("m") == (k < 150 ? TYPE::SURFACES : TYPE::ORIGINS) && mi.is_measurement_visible("m") == (k < 250));
         CHECK(std::abs(mi.get_measurement("m").distance - (k < 150 ? 0.7 : 1.0) - 0.001*k) < 0.002);
         CHECK(mi.get_measurement_color("m") == (k < 200 ? Vector4d(1, 0, 0, 0.5) : Vector4d(0, 1, 0, 1)));
@@ -16583,6 +16750,31 @@ static void near_plane_of_view()
 
 // The camera that sees an object whole (fit_view())
 // The box that the GUI draws around the selected object
+static void scene_expansion()
+{
+    SceneExpansion tree;
+    CHECK(tree.with_children(2, false));
+    tree.resize(6);
+    tree.set(1, true);
+    tree.set(2, false);
+    CHECK(!tree.with_children(1, false) && tree.with_children(2, false));
+    tree.set(2, true);
+    tree.set(1, false);
+    tree.resize(6);  // the child is not drawn while its parent is collapsed
+    CHECK(tree.with_children(1, false) && !tree.with_children(2, false));
+    CHECK(tree.with_children(2, true));  // selecting the joint still includes the branch
+
+    // After an edit, each body keeps its state with its new id, also if the tree is not drawn
+    tree.set(4, true);
+    tree.update_ids([](const int& body) { return body == 4 ? -1 : body + 5; });  // one was removed, others were added before
+    CHECK(!tree.with_children(7, false));
+    CHECK(tree.with_children(2, false) && tree.with_children(4, false) && tree.with_children(6, false) && tree.with_children(9, false));
+    tree.update_ids([](const int& body) { return body - 5; });
+    CHECK(!tree.with_children(2, false));
+    tree.update_ids([](const int&) { return -1; });  // another model
+    CHECK(tree.with_children(2, false));
+}
+
 static void selection_box()
 {
     // The mesh is a thin rod along the diagonal of its body: the box of MuJoCo has other axes
@@ -16635,7 +16827,13 @@ static void selection_box()
     CHECK(std::abs(box.mat[0] - std::cos(M_PI/4)) < 1e-6);
     CHECK(find(nullptr, "box") && near(box.half, 0.1, 0.2, 0.3));
     // With what hangs from it, also when it moves
-    CHECK(find("arm"));
+    SceneExpansion tree;
+    tree.resize(m->nbody);
+    const int arm = mj_name2id(m, mjOBJ_BODY, "arm");
+    tree.set(arm, true);
+    CHECK(find("arm", nullptr, tree.with_children(arm, false)) && near(box.half, 0.1, 0.1, 0.1));
+    tree.set(arm, false);
+    CHECK(find("arm", nullptr, tree.with_children(arm, false)));
     CHECK(near(box.half, 0.575, 0.1, 0.25) && near(box.pos, 0.475, 0, 1));
     d->qpos[0] = 1;
     CHECK(find("arm") && near(box.half, 1.075, 0.1, 0.25));
@@ -18941,6 +19139,7 @@ int main(int argc, char** argv)
         {"texts", texts},
         {"callouts", callouts},
         {"callouts_in_window", callouts_in_window},
+        {"measurement_scopes", measurement_scopes},
         {"measurements", measurements},
         {"measurements_in_cameras", measurements_in_cameras},
         {"steady_measurements", steady_measurements},
@@ -18975,10 +19174,12 @@ int main(int argc, char** argv)
         {"point_clouds", point_clouds},
         {"orthographic_camera_depth", orthographic_camera_depth},
         {"center_of_mass", center_of_mass},
+        {"center_of_mass_sizes", center_of_mass_sizes},
         {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
         {"center_of_mass_in_window", center_of_mass_in_window},
         {"contacts", contacts},
         {"contacts_of_robots", contacts_of_robots},
+        {"distance_scopes", distance_scopes},
         {"distances", distances},
         {"distances_of_robots", distances_of_robots},
         {"support_polygon", support_polygon},
@@ -19107,6 +19308,7 @@ int main(int argc, char** argv)
         {"scene_builder_model_from_file", scene_builder_model_from_file},
         {"edit_scene_robot_with_meshes", edit_scene_robot_with_meshes},
         {"remove_and_add_again", remove_and_add_again},
+        {"performance_warnings", performance_warnings},
         {"version", version},
         {"gui_api", gui_api},
         {"gui_in_window_mode", gui_in_window_mode},
@@ -19166,6 +19368,7 @@ int main(int argc, char** argv)
         {"object_drags", object_drags},
         {"near_plane_of_view", near_plane_of_view},
         {"fit_view", fit_view},
+        {"scene_expansion", scene_expansion},
         {"selection_box", selection_box},
         {"fit_distance_to_points", fit_distance_to_points},
         {"library_robots_in_window", library_robots_in_window},

@@ -796,6 +796,27 @@ through it, fainter. The projection is a vertical line to the first surface belo
 there is none), with a disc where it lands. Without its radius, the disc is 0.6 times as big as the sphere.
 `set_center_of_mass_view(true)`, or "Center of Mass" in the GUI, shows those of all the robots.
 
+In **Visualization**, enable **Center of Mass** to adjust the sphere. Enable **Ground Projection** to adjust
+the disc independently. The mode and value of each marker apply to all robots.
+
+- **Auto** multiplies the mean link size of each robot by the MuJoCo COM scale and the chosen factor.
+  The editor starts at 0.60 for spheres and 0.85 for discs.
+- **Model** uses the scene mean instead. This is the library default with a factor of 1.
+- **Manual** sets the radius directly in meters.
+
+For Auto and Model the disc has its own reference radius, 60% of the unscaled sphere radius.
+Changing the sphere leaves the disc alone. Explicit markers from `add_center_of_mass()` keep their own radii.
+
+```cpp
+using Mode = mujoco_stage::Simulator::MARKER_SIZE_MODE;
+sim.set_center_of_mass_size(Mode::AUTO, 0.6);
+sim.set_ground_projection_size(Mode::MANUAL, 0.02);
+const auto size = sim.get_center_of_mass_size();  // size.mode and size.value
+```
+
+These settings can be changed from any thread, even before loading a model. They stay with the simulator
+across loads and edits and are not written to XML.
+
 ## Contacts
 
 ```cpp
@@ -835,10 +856,20 @@ std::cout << d.body << " is at " << d.distance << " m from " << d.other_body << 
 DQ to_the_table = d.other_point - d.point;  // the closest points, in the world (pure quaternions)
 ```
 
-It is the shortest distance between two bodies, e.g., to avoid a collision before there is a contact. Each one includes
+It is the shortest distance between two bodies, e.g., to avoid a collision before there is a contact. By default each one includes
 everything attached below it: the base is the whole robot. `body` and `other_body` tell which links are the closest
 ones. If a body is attached below the other, the upper one counts alone, e.g., two links of an arm, or a robot and the
 `"world"`, which is the floor.
+
+Use `BODY` to check one link and `BRANCH` to include its descendants. For example, to check the torso alone against an entire arm, use
+
+```cpp
+using Scope = Simulator::BODY_SCOPE;
+const auto gap = sim.get_distance("torso", "arm_base", Scope::BODY, Scope::BRANCH);
+```
+
+The Scene tree does not affect this query. If either end has no collision geometries in its chosen scope, the query throws
+`std::runtime_error`. The [ruler](#measurements) can also measure purely visual geometries.
 
 The distance is negative if one is inside the other: it is the depth, and moving the first one by `other_point - point`
 separates them. Only the geometries that can collide count, and a mesh is its convex hull (see [how MuJoCo computes it](https://mujoco.readthedocs.io/en/stable/computation/index.html#geom-distance)). Height fields and SDFs are
@@ -859,11 +890,23 @@ sim.remove_measurement("gap");
 A measurement is a line between two bodies with its length, in meters, which follows them. It is seen through what is in front. In the window,
 the [ruler](gui.md#measuring-distances) adds them with two clicks.
 
-- `SURFACES` joins the closest points of the bodies, those of [`get_distance()`](#distances), with the same rules: each body includes what is attached below it,
-  and it is negative if they overlap. But if a body has nothing that collides, what is only seen counts. The distance is always the
+By default both ends include descendants, as in [`get_distance()`](#distances). To measure from the torso alone to a whole robot, use
+
+```cpp
+using Scope = Simulator::BODY_SCOPE;
+sim.add_measurement("clearance", "torso", "robot", Simulator::MEASUREMENT::SURFACES, Scope::BODY, Scope::BRANCH);
+const auto ends = sim.get_measurement_scopes("clearance");
+sim.set_measurement_scopes("clearance", ends.from, Scope::BODY);
+```
+
+Each end keeps its choice across changes to the Scene tree, saves and recordings. If one end is a descendant of the other,
+the ancestor always counts alone, so the two sets of surfaces stay separate.
+
+- `SURFACES` joins the closest points of the chosen surfaces. The distance is negative if they overlap.
+  If an end has nothing that collides, what is only seen counts. The distance is always the
   shortest one, but the line does not jump when several places are almost as close: between two parallel faces, it is in the middle of what is in front of each
   other, and goes smoothly to the closest corner if one of them tilts.
-- `ORIGINS` joins the origins of their frames, e.g., the centers of two boxes.
+- `ORIGINS` joins the origins of their frames, e.g., the centers of two boxes. It keeps the scopes for when you return to `SURFACES`.
 - `"world"` is the floor, and whatever else is fixed in the world without a body.
 - They are at first in the [layer](#layers) `measurements`, which exists while there are some.
 - They are drawn where the [texts](#texts) are, also in the recordings, and are removed with any of their bodies. They are [saved with the scene](#what-is-saved-with-the-scene).

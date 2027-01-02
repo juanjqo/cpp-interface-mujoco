@@ -2110,6 +2110,7 @@ void MujocoGui::select_body(const int& body, const mjtNum local_point[3])
 
 void MujocoGui::update_body_ids(const std::function<int(const int&)>& new_id)
 {
+    scene_expansion_.update_ids(new_id);  // the tree may not be drawn to supply them
     for (int* body : {&selected_body_, &picked_body_, &gizmo_body_, &transform_body_})
         if (*body >= 0)
             *body = body == &transform_body_ && transform_type_ != mjOBJ_BODY ? -1 : new_id(*body);
@@ -2316,6 +2317,7 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
 {
     const int root = selected_body_;
     const bool is_body = root > 0 && root < m->nbody;
+    const bool with_children = _selection_with_children();
     if (!is_body && object_.type != mjOBJ_GEOM)
         return;  // a site has a mark over it (_object_overlay()), and its own color
     for (int i = 0; i < m->nlight && is_body; i++)
@@ -2342,12 +2344,16 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
     for (int i = 0; i < scn.ngeom; i++)
     {
         mjvGeom& geom = scn.geoms[i];
+        bool tint = true;
         if (is_body)
         {
             if (geom.objtype != mjOBJ_GEOM || geom.objid < 0 || geom.objid >= m->ngeom)
                 continue;  // decorations: frames, contacts, labels, ...
             // MuJoCo numbers the bodies in tree order (a parent before its children)
             int body = m->geom_bodyid[geom.objid];
+            tint = with_children || body == root;
+            if (!tint && !draft_.changed && !draft_.sent)
+                continue;
             while (body > root)
                 body = m->body_parentid[body];
             if (body != root)
@@ -2420,6 +2426,8 @@ void MujocoGui::highlight_selection(const mjModel* m, mjvScene& scn) const
             for (int k = 0; k < 3; k++)
                 geom.size[k] = static_cast<float>(size[sizes == 3 ? k : sizes == 2 && k == 2 ? 1 : 0]);
         }
+        if (!tint)
+            continue;  // edits still preview the whole branch
         // Mostly the selection color, so that the hue does not mix with that of the geom (blue and
         // amber would make gray), with some of the geom's color to keep its shading and texture
         geom.emission += 0.2f;
@@ -6813,6 +6821,7 @@ void MujocoGui::_scene_tree(const Frame& frame)
     auto is_geom_shown = [&](const int& g) { return show_tree_geoms_ || m->geom_bodyid[g] == 0; };
     // What is on each body, and the sensors of each object
     struct Children { std::vector<int> bodies, sites, cameras, lights, geoms; };
+    scene_expansion_.resize(m->nbody);
     std::vector<Children> children(m->nbody);
     for (int b = 1; b < m->nbody; b++)
         children[m->body_parentid[b]].bodies.push_back(b);
@@ -6892,7 +6901,9 @@ void MujocoGui::_scene_tree(const Frame& frame)
         const Children& c = children[b];
         const bool has_children = !c.bodies.empty() || !c.sites.empty() || !c.cameras.empty() || !c.lights.empty()
                                   || !c.geoms.empty() || sensors.count({mjOBJ_BODY, b}) > 0;
-        if (!node(mjOBJ_BODY, b, has_children, b == 0 || m->body_parentid[b] == 0))
+        const bool open = node(mjOBJ_BODY, b, has_children, b == 0 || m->body_parentid[b] == 0);
+        scene_expansion_.set(b, open);
+        if (!open)
             return;
         if (b > 0 && m->body_parentid[b] == 0)
             root = mj_id2name(m, mjOBJ_BODY, b);
@@ -8619,6 +8630,13 @@ void MujocoGui::_choose_tool(const Tool& tool)
     measured_body_.clear();
 }
 
+Simulator::BODY_SCOPE MujocoGui::_measurement_scope(const mjModel* m, int body) const
+{
+    // MuJoCo numbers bodies in tree order. A leaf and the world count alone.
+    const bool has_children = body > 0 && body + 1 < m->nbody && m->body_parentid[body + 1] == body;
+    return has_children && scene_expansion_.with_children(body, false) ? Simulator::BODY_SCOPE::BRANCH : Simulator::BODY_SCOPE::BODY;
+}
+
 void MujocoGui::pick_to_measure(const mjModel* m, const int& body, const mjtNum local_point[3])
 {
     if (body < 0)
@@ -8635,6 +8653,7 @@ void MujocoGui::pick_to_measure(const mjModel* m, const int& body, const mjtNum 
     if (measured_body_.empty())
     {
         measured_body_ = name;
+        measured_scope_ = _measurement_scope(m, body);
         mju_copy3(measured_point_, local_point);
         return;
     }
@@ -8649,8 +8668,8 @@ void MujocoGui::pick_to_measure(const mjModel* m, const int& body, const mjtNum 
         new_name = pair + " " + std::to_string(i);
     new_measurement_ = new_name;
     _choose_tool(Tool::SELECT);  // the next click is for an object, not for another line
-    _call([new_name, first, second = std::string(name)](Simulator& sim) {
-        sim.add_measurement(new_name, first, second);
+    _call([new_name, first, second = std::string(name), from = measured_scope_, to = _measurement_scope(m, body)](Simulator& sim) {
+        sim.add_measurement(new_name, first, second, Simulator::MEASUREMENT::SURFACES, from, to);
         sim.set_layer_visible(sim.get_layer(Simulator::LAYER_ELEMENT::MEASUREMENT, new_name), true);  // it was just asked for
     }, "The distance was not measured");
 }
@@ -8710,7 +8729,7 @@ void MujocoGui::_measure_overlay(const Frame& frame, const float view_rect[4], c
     const char* name = target.known && target.body >= 0 && target.body < m->nbody ? mj_id2name(m, mjOBJ_BODY, target.body) : nullptr;
     const int second = !target.name.empty() && name && target.name == name ? target.body : -1;
 
-    const auto draw_box = [&](const int& body, const int& other) {
+    const auto draw_box = [&](const int& body, const int& other, Simulator::BODY_SCOPE scope) {
         bool has_box = body > 0;  // the world, e.g., the floor, has no end
         for (int i = 0; i < m->nlight; i++)
             has_box &= m->light_type[i] != mjLIGHT_IMAGE || m->light_bodyid[i] != body;  // an environment: the view is inside it
@@ -8718,14 +8737,15 @@ void MujocoGui::_measure_overlay(const Frame& frame, const float view_rect[4], c
             has_box &= m->geom_type[g] != mjGEOM_PLANE;  // a floor
         // As the distance: if the other one hangs from it, only the body itself
         OrientedBox box;
-        if (has_box && selection_box_.find(m, frame.scn, body, -1, frame.state.xpos, frame.state.xquat, box, other < 0 || !is_attached_to(m, other, body)))
+        const bool children = scope == Simulator::BODY_SCOPE::BRANCH && (other < 0 || !is_attached_to(m, other, body));
+        if (has_box && selection_box_.find(m, frame.scn, body, -1, frame.state.xpos, frame.state.xquat, box, children))
             _draw_box(frame, box, MEASUREMENT, true, view_rect, view, projection);
     };
     ImDrawList* draw = ImGui::GetWindowDrawList();
     if (first >= 0)
-        draw_box(first, second == first ? -1 : second);
+        draw_box(first, second == first ? -1 : second, measured_scope_);
     if (second >= 0 && second != first)
-        draw_box(second, first);
+        draw_box(second, first, _measurement_scope(m, second));
     if (!is_over_view)
         return;
     const ImU32 line_color = ImGui::GetColorU32(color(MEASUREMENT));
@@ -8793,7 +8813,9 @@ void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], con
     }
     else if (mjtNum change[9]; _is_scaled(m, body, change))
     {
-        box = unscaled_box_;
+        if (!unscaled_box_)
+            return;  // nothing of the selection had a box
+        box = *unscaled_box_;
         mjtNum from[3], to[3], in_axes[9], factors[3];
         mju_sub3(from, box.pos, scale_pos_);
         mju_mulMatVec3(to, change, from);
@@ -8803,8 +8825,12 @@ void MujocoGui::_selection_box(const Frame& frame, const float view_rect[4], con
         for (int k = 0; k < 3; k++)
             box.half[k] *= factors[k];
     }
-    else if ((body < 0 && geom < 0) || !selection_box_.find(m, frame.scn, body, geom, frame.state.xpos, frame.state.xquat, box))
+    else if ((body < 0 && geom < 0)
+             || !selection_box_.find(m, frame.scn, body, geom, frame.state.xpos, frame.state.xquat, box, _selection_with_children()))
+    {
+        unscaled_box_.reset();  // not that of another object
         return;
+    }
     else
         unscaled_box_ = box;
     if (geom >= 0 && (draft_.changed || draft_.sent) && draft_.edit.action == SceneEdit::Action::EDIT_GEOMETRY && _can_edit_geometry(m, geom))
@@ -9692,6 +9718,34 @@ void MujocoGui::_measurement_properties(const Frame& frame, const Measurement& m
         {
             _select(frame.m, mjOBJ_BODY, b);
             reveal_selection_ = true;
+        }
+        if (measurement.type == Simulator::MEASUREMENT::SURFACES)
+        {
+            using Scope = Simulator::BODY_SCOPE;
+            auto scopes = measurement.scopes;
+            auto& end = body == &measurement.body ? scopes.from : scopes.to;
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 6.0f);
+            const float width = ImGui::GetContentRegionAvail().x * 0.5f;
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+            for (const auto scope : {Scope::BODY, Scope::BRANCH})
+            {
+                if (scope == Scope::BRANCH)
+                    ImGui::SameLine(0, 0);
+                const bool active = scope == end;
+                if (active)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+                if (ImGui::Button(scope == Scope::BODY ? "Body##scope" : "Branch##scope", ImVec2(width, 0)) && !active)
+                {
+                    end = scope;
+                    _call([name, scopes](Simulator& sim) { sim.set_measurement_scopes(name, scopes.from, scopes.to); },
+                          "The measurement was not changed");
+                }
+                if (active)
+                    ImGui::PopStyleColor();
+                ImGui::SetItemTooltip("%s", scope == Scope::BODY ? "Only this body" :
+                                      "Include children unless the other end is in this branch");
+            }
+            ImGui::PopStyleVar();
         }
         ImGui::PopID();
     }
@@ -10778,11 +10832,50 @@ void MujocoGui::_visualization_panel(const Frame& frame)
             _call([site_axes](Simulator& sim) { sim.set_site_frame_view(site_axes); });
         ImGui::SetItemTooltip("The axes of all the sites, as Frames below. Without them, only their shapes are drawn.\n"
                               "The selected one always has its axes.");
+        auto marker_size = [this](const char* id, Simulator::MarkerSize size, double initial_radius, auto setter) {
+            using Mode = Simulator::MARKER_SIZE_MODE;
+            ImGui::PushID(id);
+            const float width = ImGui::CalcTextSize("Manual").x + ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().FramePadding.x;
+            ImGui::SetNextItemWidth(width);
+            bool changed = false;
+            const char* label = size.mode == Mode::AUTO ? "Auto" : size.mode == Mode::MANUAL ? "Manual" : "Model";
+            if (ImGui::BeginCombo("##mode", label))
+            {
+                for (const Mode mode : {Mode::AUTO, Mode::MANUAL, Mode::MODEL})
+                {
+                    const char* name = mode == Mode::AUTO ? "Auto" : mode == Mode::MANUAL ? "Manual" : "Model";
+                    if (ImGui::Selectable(name, mode == size.mode) && mode != size.mode)
+                    {
+                        size = {mode, mode == Mode::MANUAL ? initial_radius : 1.0};
+                        changed = true;
+                    }
+                    ImGui::SetItemTooltip("%s", mode == Mode::AUTO ? "Scale each robot by its own mean link size."
+                                              : mode == Mode::MANUAL ? "Use the same radius in meters for every robot."
+                                                                     : "Use the shared scale of the scene.");
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::GetContentRegionAvail().x > width + 6 * ImGui::GetFontSize())
+                ImGui::SameLine();
+            const bool manual = size.mode == Mode::MANUAL;
+            const double low = manual ? 0.0001 : 0.01, high = 100;
+            ImGui::SetNextItemWidth(-1);
+            changed |= ImGui::DragScalar("##size", ImGuiDataType_Double, &size.value, manual ? 0.0005f : 0.01f,
+                                         &low, &high, manual ? "%.4f m" : "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetItemTooltip("%s", manual ? "Radius in meters" : "Scale factor");
+            if (changed)
+                _call([size, setter](Simulator& sim) { (sim.*setter)(size.mode, size.value); });
+            ImGui::PopID();
+        };
         const bool centers_of_mass = opt.flags[mjVIS_COM] != 0;
         checkbox("Center of Mass", centers_of_mass, VIEW_OPTION::CENTERS_OF_MASS);
         ImGui::Indent();
+        if (centers_of_mass)
+            marker_size("##sphere", frame.center_size, 0.025, &Simulator::set_center_of_mass_size);
         ImGui::BeginDisabled(!centers_of_mass);
         checkbox("Ground Projection", frame.center_of_mass_projection, VIEW_OPTION::GROUND_PROJECTIONS);
+        if (centers_of_mass && frame.center_of_mass_projection)
+            marker_size("##disc", frame.projection_size, 0.015, &Simulator::set_ground_projection_size);
         ImGui::EndDisabled();
         ImGui::Unindent();
         checkbox("Support Polygon", frame.support_polygons, VIEW_OPTION::SUPPORT_POLYGONS);

@@ -116,6 +116,7 @@ set(TESTS
     texts
     callouts
     callouts_in_window
+    measurement_scopes
     measurements
     measurements_in_cameras
     steady_measurements
@@ -150,11 +151,13 @@ set(TESTS
     body_layers_in_window
     orthographic_camera_depth
     center_of_mass
+    center_of_mass_sizes
     center_of_mass_after_edits_and_loads
     center_of_mass_in_window
     orthographic_view_in_window
     contacts
     contacts_of_robots
+    distance_scopes
     distances
     distances_of_robots
     support_polygon
@@ -285,6 +288,7 @@ set(TESTS
     scene_builder_model_from_file
     edit_scene_robot_with_meshes
     remove_and_add_again
+    performance_warnings
     version
     gui_api
     gui_in_window_mode
@@ -341,6 +345,7 @@ set(TESTS
     object_drags
     near_plane_of_view
     fit_view
+    scene_expansion
     selection_box
     scale_objects
     size_of_the_site_frames
@@ -509,3 +514,13 @@ if(VALGRIND)
              COMMAND ${VALGRIND} -q --error-exitcode=1 $<TARGET_FILE:test_interface> destroy_without_loading
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/models)
 endif()
+
+# Only a broken benchmark fails. Timings are advisory and run without competing CTest jobs.
+add_executable(test_performance performance.cpp)
+set_target_properties(test_performance PROPERTIES CXX_STANDARD 17)
+target_link_libraries(test_performance PRIVATE mujoco_stage::generic_robots mujoco::mujoco)
+target_compile_definitions(test_performance PRIVATE
+    PERFORMANCE_CONFIG="v1-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}-${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}-$<CONFIG>")
+add_test(NAME performance COMMAND test_performance)
+set_tests_properties(performance PROPERTIES LABELS performance RUN_SERIAL TRUE)
+add_custom_target(performance COMMAND test_performance DEPENDS test_performance USES_TERMINAL)
