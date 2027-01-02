@@ -796,6 +796,27 @@ through it, fainter. The projection is a vertical line to the first surface belo
 there is none), with a disc where it lands. Without its radius, the disc is 0.6 times as big as the sphere.
 `set_center_of_mass_view(true)`, or "Center of Mass" in the GUI, shows those of all the robots.
 
+In **Visualization**, enable **Center of Mass** to adjust the sphere. Enable **Ground Projection** to adjust
+the disc independently. The mode and value of each marker apply to all robots.
+
+- **Auto** multiplies the mean link size of each robot by the MuJoCo COM scale and the chosen factor.
+  The editor starts at 0.60 for spheres and 0.85 for discs.
+- **Model** uses the scene mean instead. This is the library default with a factor of 1.
+- **Manual** sets the radius directly in meters.
+
+For Auto and Model the disc has its own reference radius, 60% of the unscaled sphere radius.
+Changing the sphere leaves the disc alone. Explicit markers from `add_center_of_mass()` keep their own radii.
+
+```cpp
+using Mode = mujoco_stage::Simulator::MARKER_SIZE_MODE;
+sim.set_center_of_mass_size(Mode::AUTO, 0.6);
+sim.set_ground_projection_size(Mode::MANUAL, 0.02);
+const auto size = sim.get_center_of_mass_size();  // size.mode and size.value
+```
+
+These settings can be changed from any thread, even before loading a model. They stay with the simulator
+across loads and edits and are not written to XML.
+
 ## Contacts
 
 ```cpp

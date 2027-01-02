@@ -110,6 +110,8 @@ int main(int argc, char** argv)
 #endif
         Simulator sim(Simulator::DISPLAY::WINDOW, "mujoco_stage_editor");
         sim.set_editor_enabled(true);
+        sim.set_center_of_mass_size(Simulator::MARKER_SIZE_MODE::AUTO, 0.6);
+        sim.set_ground_projection_size(Simulator::MARKER_SIZE_MODE::AUTO, 0.85);
         sim.set_window_maximized(true);
         sim.set_floor_mode(Simulator::FLOOR_MODE::GRID);  // the first time. The next line brings the one that was chosen in the window
         sim.set_file_history(history_file());

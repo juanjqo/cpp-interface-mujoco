@@ -243,6 +243,7 @@ public:
         const mjvOption& opt;
         const mjvScene& scn;
         const mjvCamera& cam;
+        Simulator::MarkerSize center_size, projection_size;
         bool center_of_mass_projection;  // with the centers of mass (mjVIS_COM)
         bool support_polygons;  // of the robots with a floating base
         Statistics statistics;

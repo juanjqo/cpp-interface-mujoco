@@ -20,6 +20,7 @@ Copyright 2021 DeepMind Technologies Limited, licensed under the Apache License,
 #include "Capture.h"
 #include "Filament.h"
 #include "CenterOfMass.h"
+#include "MarkerSize.h"
 #include "Contacts.h"
 #include "ContextUse.h"
 #include "Distance.h"
@@ -927,6 +928,8 @@ public:
     };
     std::map<std::string, CenterOfMass> centers_of_mass_;
     std::mutex centers_of_mass_mutex_;
+    MarkerSize center_size_, projection_size_;  // viewer_mutex_
+    std::vector<RobotSize> robot_sizes_;  // rebuilt on load and edit
     bool center_of_mass_projection_{true};  // of set_center_of_mass_view(), with viewer_mutex_
 
     // Support polygons drawn in the viewer (add_support_polygon()), by body
@@ -1746,61 +1749,11 @@ public:
         // the objects, unless the model sets it (<statistic meansize>). If nothing moves, e.g., in a room, it is not larger than
         // that of a scene without bodies
         constexpr double LARGEST_FIXED = 0.2;  // m
+        const double size = moving_body_sizes(m_, find_environments(m_), robot_sizes_);
         if (std::isnan(spec_->stat.meansize))
         {
-            const double size = _mean_size_of_moving_bodies(m_);
             m_->stat.meansize = size > 0 ? size : std::min<double>(m_->stat.meansize, LARGEST_FIXED);
         }
-    }
-
-    /**
-     * @brief _mean_size_of_moving_bodies returns the mean size of the bodies of the robots (the kinematic trees with hinge, slide or
-     *        ball joints) or, if there are none, of the free objects. It is 0 if nothing moves. The size of a body is computed as
-     *        MuJoCo does for stat.meansize, which is the mean of all the bodies: a room around a small robot makes it much larger than
-     *        the robot. An environment does not count, even if it has doors.
-     */
-    static double _mean_size_of_moving_bodies(const mjModel* m)
-    {
-        std::vector<bool> is_robot(m->nbody, false), is_free(m->nbody, false);  // by the root of the tree
-        for (int j = 0; j < m->njnt; j++)
-            (m->jnt_type[j] != mjJNT_FREE ? is_robot : is_free)[m->body_rootid[m->jnt_bodyid[j]]] = true;
-        const std::set<int> environments = find_environments(m);
-
-        // The distances from the center of mass of each body to its joints, to those of its children, and to the far side of
-        // its geoms, in the frame of the body
-        std::vector<double> sizes(m->nbody, 1e-5);
-        auto reach = [&](const int& body, const mjtNum* point, const double& radius) {
-            sizes[body] = std::max<double>(sizes[body], mju_dist3(m->body_ipos + 3 * body, point) + radius);
-        };
-        for (int j = 0; j < m->njnt; j++)
-        {
-            const int body = m->jnt_bodyid[j];
-            if (m->jnt_type[j] == mjJNT_FREE)
-                continue;
-            reach(body, m->jnt_pos + 3 * j, 0);
-            mjtNum in_parent[3];
-            mju_rotVecQuat(in_parent, m->jnt_pos + 3 * j, m->body_quat + 4 * body);
-            mju_addTo3(in_parent, m->body_pos + 3 * body);
-            reach(m->body_parentid[body], in_parent, 0);
-        }
-        for (int g = 0; g < m->ngeom; g++)
-            if (m->geom_rbound[g] > 0)
-                reach(m->geom_bodyid[g], m->geom_pos + 3 * g, m->geom_rbound[g]);
-
-        for (const std::vector<bool>& is_chosen : {is_robot, is_free})
-        {
-            double sum = 0;
-            int count = 0;
-            for (int b = 1; b < m->nbody; b++)
-                if (is_chosen[m->body_rootid[b]] && !environments.count(b))
-                {
-                    sum += sizes[b];
-                    count++;
-                }
-            if (count > 0)
-                return sum / count;
-        }
-        return 0;
     }
 
     /**
@@ -2672,11 +2625,13 @@ public:
             }
         }
         if (opt_.flags[mjVIS_COM])
-            for (int j = 0; j < m_->njnt; j++)
+            for (const RobotSize& robot : robot_sizes_)
             {
-                const int root = m_->body_rootid[m_->jnt_bodyid[j]];
-                if (m_->jnt_type[j] != mjJNT_FREE && bodies.insert(root).second)
-                    add({root, m_->stat.meansize * m_->vis.scale.com, 0.6, center_of_mass_projection_, 0});
+                if (bodies.count(robot.root))
+                    continue;
+                const double radius = marker_radius(center_size_, robot.mean, m_, 1.0);
+                const double disc = marker_radius(projection_size_, robot.mean, m_, 0.6);
+                add({robot.root, radius, 0.6, center_of_mass_projection_, disc});
             }
         return markers;
     }
@@ -3599,7 +3554,7 @@ public:
                 signals_.take(signal_samples_);
                 gui->add_samples(signal_samples_, [this](const int& id) { return signals_.program_name(id); });
                 viewport = gui->begin_frame({m_, gui_state_, opt_, scn_, cam_,
-                                             center_of_mass_projection_, support_polygon_view_, statistics,
+                                             center_size_, projection_size_, center_of_mass_projection_, support_polygon_view_, statistics,
                                              screen_width_.load(), screen_height_.load(),
                                              viewport.width, viewport.height, gui_harnesses, cameras_.get(),
                                              _gui_trajectories(), _gui_effects(particles_.smokes()), _gui_effects(particles_.flames()),
@@ -12221,6 +12176,52 @@ void Simulator::set_contact_view(const bool &flag)
 void Simulator::set_center_of_mass_view(const bool &flag)
 {
     set_view_option(VIEW_OPTION::CENTERS_OF_MASS, flag);
+}
+
+/**
+ * @brief Size the center of mass spheres of set_center_of_mass_view(). Call from any thread, even before load_model().
+ * @param mode AUTO uses the mean link size times the model COM scale per robot. MODEL uses the scene mean.
+ *        MANUAL sets a fixed radius. Markers of add_center_of_mass() keep their own sizes.
+ * @param value Positive multiplier for AUTO or MODEL, or radius in meters for MANUAL.
+ * @throws std::invalid_argument For an unknown mode or a nonpositive or nonfinite value.
+ */
+void Simulator::set_center_of_mass_size(const MARKER_SIZE_MODE& mode, const double& value)
+{
+    const MarkerSize size = marker_size(mode, value, error_msg_layout_ + "set_center_of_mass_size");
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->center_size_ = size;
+}
+
+/**
+ * @brief Return the size setting of the center of mass spheres, including changes from the GUI. Call from any thread.
+ */
+Simulator::MarkerSize Simulator::get_center_of_mass_size() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->center_size_;
+}
+
+/**
+ * @brief Size the ground projection discs of set_center_of_mass_view(). Call from any thread, even before load_model().
+ * @param mode AUTO uses 0.6 times the mean link size times the model COM scale per robot. MODEL uses the scene mean.
+ *        MANUAL sets a fixed radius. Markers of add_center_of_mass() keep their own sizes.
+ * @param value Positive multiplier for AUTO or MODEL, or radius in meters for MANUAL.
+ * @throws std::invalid_argument For an unknown mode or a nonpositive or nonfinite value.
+ */
+void Simulator::set_ground_projection_size(const MARKER_SIZE_MODE& mode, const double& value)
+{
+    const MarkerSize size = marker_size(mode, value, error_msg_layout_ + "set_ground_projection_size");
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->projection_size_ = size;
+}
+
+/**
+ * @brief Return the size setting of the ground projection discs, including changes from the GUI. Call from any thread.
+ */
+Simulator::MarkerSize Simulator::get_ground_projection_size() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->projection_size_;
 }
 
 /**

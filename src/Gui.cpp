@@ -10778,11 +10778,50 @@ void MujocoGui::_visualization_panel(const Frame& frame)
             _call([site_axes](Simulator& sim) { sim.set_site_frame_view(site_axes); });
         ImGui::SetItemTooltip("The axes of all the sites, as Frames below. Without them, only their shapes are drawn.\n"
                               "The selected one always has its axes.");
+        auto marker_size = [this](const char* id, Simulator::MarkerSize size, double initial_radius, auto setter) {
+            using Mode = Simulator::MARKER_SIZE_MODE;
+            ImGui::PushID(id);
+            const float width = ImGui::CalcTextSize("Manual").x + ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().FramePadding.x;
+            ImGui::SetNextItemWidth(width);
+            bool changed = false;
+            const char* label = size.mode == Mode::AUTO ? "Auto" : size.mode == Mode::MANUAL ? "Manual" : "Model";
+            if (ImGui::BeginCombo("##mode", label))
+            {
+                for (const Mode mode : {Mode::AUTO, Mode::MANUAL, Mode::MODEL})
+                {
+                    const char* name = mode == Mode::AUTO ? "Auto" : mode == Mode::MANUAL ? "Manual" : "Model";
+                    if (ImGui::Selectable(name, mode == size.mode) && mode != size.mode)
+                    {
+                        size = {mode, mode == Mode::MANUAL ? initial_radius : 1.0};
+                        changed = true;
+                    }
+                    ImGui::SetItemTooltip("%s", mode == Mode::AUTO ? "Scale each robot by its own mean link size."
+                                              : mode == Mode::MANUAL ? "Use the same radius in meters for every robot."
+                                                                     : "Use the shared scale of the scene.");
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::GetContentRegionAvail().x > width + 6 * ImGui::GetFontSize())
+                ImGui::SameLine();
+            const bool manual = size.mode == Mode::MANUAL;
+            const double low = manual ? 0.0001 : 0.01, high = 100;
+            ImGui::SetNextItemWidth(-1);
+            changed |= ImGui::DragScalar("##size", ImGuiDataType_Double, &size.value, manual ? 0.0005f : 0.01f,
+                                         &low, &high, manual ? "%.4f m" : "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetItemTooltip("%s", manual ? "Radius in meters" : "Scale factor");
+            if (changed)
+                _call([size, setter](Simulator& sim) { (sim.*setter)(size.mode, size.value); });
+            ImGui::PopID();
+        };
         const bool centers_of_mass = opt.flags[mjVIS_COM] != 0;
         checkbox("Center of Mass", centers_of_mass, VIEW_OPTION::CENTERS_OF_MASS);
         ImGui::Indent();
+        if (centers_of_mass)
+            marker_size("##sphere", frame.center_size, 0.025, &Simulator::set_center_of_mass_size);
         ImGui::BeginDisabled(!centers_of_mass);
         checkbox("Ground Projection", frame.center_of_mass_projection, VIEW_OPTION::GROUND_PROJECTIONS);
+        if (centers_of_mass && frame.center_of_mass_projection)
+            marker_size("##disc", frame.projection_size, 0.015, &Simulator::set_ground_projection_size);
         ImGui::EndDisabled();
         ImGui::Unindent();
         checkbox("Support Polygon", frame.support_polygons, VIEW_OPTION::SUPPORT_POLYGONS);

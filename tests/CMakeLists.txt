@@ -150,6 +150,7 @@ set(TESTS
     body_layers_in_window
     orthographic_camera_depth
     center_of_mass
+    center_of_mass_sizes
     center_of_mass_after_edits_and_loads
     center_of_mass_in_window
     orthographic_view_in_window

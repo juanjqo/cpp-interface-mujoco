@@ -54,7 +54,10 @@ int main()
     //sim.set_wireframe_view(true);
     //sim.set_joint_view(true);
     //sim.set_contact_view(true);
-    //sim.set_center_of_mass_view(true);
+    // To show a sphere scaled to the arm and a disc with a radius of 2 cm, uncomment these lines.
+    // sim.set_center_of_mass_size(Simulator::MARKER_SIZE_MODE::AUTO, 0.6);
+    // sim.set_ground_projection_size(Simulator::MARKER_SIZE_MODE::MANUAL, 0.02);
+    // sim.set_center_of_mass_view(true);
 
     const std::vector<std::string>& jointnames = robot.joint_names;
 

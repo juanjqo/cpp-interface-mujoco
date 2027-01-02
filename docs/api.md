@@ -150,6 +150,8 @@ The documentation of each class and method, with all its details, is at
 | `set_view_mode(mode)` / `get_view_mode()` | How the window draws the scene: `WIREFRAME`, `NORMAL`, `DYNAMIC`, `COLLISION` or `REALISTIC` (see [View modes](visualization.md#view-modes)) / the current mode, also if it was chosen in the GUI |
 | `set_view_option(option, flag)` / `get_view_option(option)` | Show or hide shadows, joints, contact points, lights, ... (see [What is shown](visualization.md#what-is-shown)) / whether it is shown |
 | `set_view_frames(frames)`, `set_view_labels(labels)`, `set_view_group(type, group, flag)`, and their `get_` | The elements whose frames are drawn / whose names are written / the groups of geometries, sites and joints that are shown |
+| `set_center_of_mass_size(mode, value)` / `get_center_of_mass_size()` | [Sphere size](visualization.md#center-of-mass) for all robots, as a scale or a radius in meters |
+| `set_ground_projection_size(mode, value)` / `get_ground_projection_size()` | Independent size of the ground projection discs |
 | `set_wireframe_view`, `set_joint_view`, `set_contact_view`, `set_center_of_mass_view`, `set_support_polygon_view`, `set_site_frame_view` | Shorthands of the most common ones |
 | `set_gui_enabled(flag)` / `is_gui_enabled()` / `is_gui_available()` | Show or hide the [GUI](gui.md) of the viewer (shown by default) / whether it is shown / (static) always `true`, kept for older programs |
 | `set_editor_enabled(flag)` / `is_editor_enabled()` | Make the GUI an [editor](gui.md#editor) of models, as `mujoco_stage_editor` (off by default) / whether it is one |

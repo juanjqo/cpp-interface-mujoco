@@ -33,6 +33,7 @@ ffmpeg (it is skipped without it).
 #include "Cursors.h"  // internal: those that move and rotate the camera
 #include "MoveGuide.h"  // internal: the line to the floor of what is moved in the GUI
 #include "TurnSteps.h"  // internal: the angle of what is turned in the GUI
+#include "MarkerSize.h"
 #include "WorldAxes.h"  // internal: the lines of the axes of the world
 #include "ViewDrag.h"  // internal: how the mouse moves it
 #include "LibraryFolder.h"  // internal: the models of a folder
@@ -636,6 +637,60 @@ static void center_of_mass()
     CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("link"));  // not added
     mi.remove_center_of_mass("base");
     CHECK_THROWS(std::runtime_error, mi.remove_center_of_mass("base"));
+}
+
+static void center_of_mass_sizes()
+{
+    using Mode = Simulator::MARKER_SIZE_MODE;
+    Simulator sim(HEADLESS), other(HEADLESS);
+    sim.set_center_of_mass_size(Mode::AUTO, 0.7);
+    sim.set_ground_projection_size(Mode::MANUAL, 0.012);
+    CHECK(other.get_center_of_mass_size().mode == Mode::MODEL);
+    CHECK(other.get_ground_projection_size().mode == Mode::MODEL);
+    for (double bad : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+    {
+        CHECK_THROWS(std::invalid_argument, sim.set_center_of_mass_size(Mode::MANUAL, bad));
+        CHECK_THROWS(std::invalid_argument, sim.set_ground_projection_size(Mode::AUTO, bad));
+    }
+    CHECK_THROWS(std::invalid_argument, sim.set_ground_projection_size(static_cast<Mode>(99), 1));
+
+    // Two robots with the same proportions, a loose object and an explicit scene scale.
+    Model model;
+    model.name = "marker_sizes.xml";
+    model.xml = R"(<mujoco><statistic meansize="5"/><worldbody>
+        <body name="small"><joint/><geom type="sphere" size=".02"/></body>
+        <body name="large" pos="1 0 0"><joint/><geom type="sphere" size=".2"/></body>
+        <body name="box" pos="3 0 0"><freejoint/><geom type="box" size=".5 .5 .5"/></body>
+    </worldbody></mujoco>)";
+    sim.load_model(model);
+    sim.set_center_of_mass_view(true);
+    sim.trigger_next_simulation_step();
+    sim.reset_simulation();
+    const auto sphere = sim.get_center_of_mass_size(), disc = sim.get_ground_projection_size();
+    CHECK(sphere.mode == Mode::AUTO && sphere.value == 0.7);
+    CHECK(disc.mode == Mode::MANUAL && disc.value == 0.012);
+    char error[500] = "";
+    std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)> spec(mj_parseXMLString(model.xml.c_str(), nullptr, error, sizeof(error)), mj_deleteSpec);
+    CHECK(spec);
+    std::unique_ptr<mjModel, decltype(&mj_deleteModel)> m(mj_compile(spec.get(), nullptr), mj_deleteModel);
+    CHECK(m);
+    std::vector<RobotSize> robots;
+    CHECK_NEAR(moving_body_sizes(m.get(), {}, robots), 0.11);
+    CHECK(robots.size() == 2);
+    CHECK_NEAR(robots[0].mean, 0.02);
+    CHECK_NEAR(robots[1].mean, 0.2);
+    for (const auto& robot : robots)
+    {
+        CHECK_NEAR(marker_radius(sphere, robot.mean, m.get(), 1), 0.7 * robot.mean * m->vis.scale.com);
+        CHECK_NEAR(marker_radius(disc, robot.mean, m.get(), 0.6), 0.012);
+        CHECK_NEAR(marker_radius({}, robot.mean, m.get(), 1), 5 * m->vis.scale.com);
+    }
+    sim.set_center_of_mass_size(Mode::MANUAL, 0.03);
+    sim.set_ground_projection_size(Mode::AUTO);
+    sim.edit_scene([](SceneBuilder& scene) { scene.remove("small"); });
+    sim.load_model(two_masses());
+    CHECK_NEAR(marker_radius(sim.get_center_of_mass_size(), 1, m.get(), 1), 0.03);
+    CHECK_NEAR(marker_radius(sim.get_ground_projection_size(), 1, m.get(), 0.6), 0.6 * m->vis.scale.com);
 }
 
 static void center_of_mass_after_edits_and_loads()
@@ -18975,6 +19030,7 @@ int main(int argc, char** argv)
         {"point_clouds", point_clouds},
         {"orthographic_camera_depth", orthographic_camera_depth},
         {"center_of_mass", center_of_mass},
+        {"center_of_mass_sizes", center_of_mass_sizes},
         {"center_of_mass_after_edits_and_loads", center_of_mass_after_edits_and_loads},
         {"center_of_mass_in_window", center_of_mass_in_window},
         {"contacts", contacts},
