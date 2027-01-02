@@ -118,7 +118,7 @@ std::set<int> find_environments(const mjModel* m)
 bool has_environment(const mjModel* m) { return !find_environments(m).empty(); }
 
 bool find_fit_target(const mjModel* m, const ScenePoses& poses, const mjtObj& type, const int& id, const mjtByte* geomgroup,
-                     const HiddenBodies& hidden, FitTarget& target)
+                     const HiddenBodies& hidden, FitTarget& target, bool visible_only)
 {
     target = FitTarget();
     const std::set<int> environments = find_environments(m);
@@ -127,12 +127,16 @@ bool find_fit_target(const mjModel* m, const ScenePoses& poses, const mjtObj& ty
     switch (type)
     {
     case mjOBJ_BODY:
-        if (environments.count(id))
+        if (!visible_only && environments.count(id))
         {
             look_inside(m, poses, id, target);
             return true;
         }
-        add_bodies(m, poses, geomgroup, [&](const int& body) { return hangs_from(m, body, id); }, target);
+        add_bodies(m, poses, geomgroup, [&](const int& body) {
+            return (!visible_only || !is_hidden(hidden, body)) && hangs_from(m, body, id);
+        }, target);
+        if (visible_only && target.points.empty() && is_hidden(hidden, id))
+            return false;
         if (target.points.empty())  // only a frame
             add_box(poses.xpos.data() + 3*id, identity, zero, mark, target);
         break;

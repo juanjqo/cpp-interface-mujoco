@@ -38,6 +38,8 @@ ffmpeg (it is skipped without it).
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
 #include "LayerEdit.h"  // internal: the changes of the Layers panel
+#include "FileHistory.h"  // internal: what the editor remembers
+#include "BodyLayers.h"  // internal: temporary eyes of the Scene panel and the mask of the viewer
 #include "SensorWires.h"  // internal: how the sensors are drawn
 #include "JointWires.h"  // internal: how the joints are drawn
 #include "LightWires.h"  // internal: how the cameras and the lights of the model are drawn
@@ -11362,6 +11364,225 @@ static SceneBuilder scene_with_bodies()
     return scene;
 }
 
+static void scene_eyes()
+{
+    const Model model = scene_with_bodies().build();
+    char error[500] = "";
+    mjSpec* spec = mj_parseXMLString(model.xml.c_str(), nullptr, error, sizeof(error));
+    CHECK(spec != nullptr);
+    mjModel* m = mj_compile(spec, nullptr);
+    CHECK(m != nullptr);
+    const int base = mj_name2id(m, mjOBJ_BODY, "r_base"), arm = mj_name2id(m, mjOBJ_BODY, "r_arm");
+    const int hand = mj_name2id(m, mjOBJ_BODY, "r_hand"), box = mj_name2id(m, mjOBJ_BODY, "box");
+    CHECK(base > 0 && arm > 0 && hand > 0 && box > 0);
+    const int wrist = m->body_parentid[hand];  // unnamed
+    using Action = SceneEyeAction;
+    SceneEyes eyes;
+    HiddenBodies hidden;
+    auto view = [&](int in_hidden_layer = -1) {
+        hidden.clear();
+        if (in_hidden_layer > 0)
+        {
+            hidden.resize(m->nbody);
+            hidden[in_hidden_layer] = true;
+        }
+        apply_scene_visibility(m, eyes, hidden);
+    };
+    view();
+    CHECK(hidden.empty());
+
+    toggle_scene_eye(m, eyes, arm, Action::BODY);
+    view();
+    CHECK(hidden[arm] && !hidden[base] && !hidden[hand] && !hidden[box]);
+
+    // Closing and reopening the base keeps the link's own eye closed.
+    toggle_scene_eye(m, eyes, base, Action::BODY);
+    view(box);
+    CHECK(!hidden[0] && hidden[base] && hidden[arm] && hidden[wrist] && hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, base, Action::BODY);
+    view();
+    CHECK(hidden[arm] && !hidden[base] && !hidden[hand] && !hidden[box]);
+
+    // A branch hides the descendants even if the parent already had its individual eye closed.
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
+    view();
+    CHECK(!hidden[base] && hidden[arm] && hidden[wrist] && hidden[hand] && !hidden[box]);
+    CHECK(!eyes[hand].closed() && eyes[hand].inherited);
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
+    view(hand);
+    CHECK(hidden[arm] && !hidden[wrist] && hidden[hand] && !eyes[hand].hidden());
+    toggle_scene_eye(m, eyes, arm, Action::BODY);
+    CHECK(eyes.empty());
+
+    // An inner branch and an individually hidden child survive the outer branch being shown.
+    toggle_scene_eye(m, eyes, hand, Action::BODY);
+    toggle_scene_eye(m, eyes, wrist, Action::BRANCH);
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
+    view();
+    CHECK(!hidden[arm] && hidden[wrist] && hidden[hand]);
+    toggle_scene_eye(m, eyes, wrist, Action::BRANCH);
+    view();
+    CHECK(!hidden[wrist] && hidden[hand]);
+    toggle_scene_eye(m, eyes, hand, Action::BODY);
+    view();
+    CHECK(eyes.empty() && hidden.empty());
+
+    // Isolate a model with a hidden link and a hand in a hidden layer.
+    toggle_scene_eye(m, eyes, arm, Action::BODY);
+    view(hand);
+    const HiddenBodies before = hidden;
+    toggle_scene_eye(m, eyes, base, Action::ISOLATE);
+    view(hand);
+    CHECK(!hidden[0] && !hidden[base] && hidden[arm] && !hidden[wrist] && hidden[hand] && hidden[box]);
+
+    // Switching targets keeps the original eyes. Even the isolated body obeys its layer.
+    toggle_scene_eye(m, eyes, arm, Action::ISOLATE);
+    view(arm);
+    CHECK(hidden[arm] && eyes[arm].isolated && !eyes[base].isolated);
+    view();
+    CHECK(hidden[base] && !hidden[arm] && hidden[wrist] && hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, arm, Action::ISOLATE);
+    view(hand);
+    CHECK(hidden == before);
+
+    toggle_scene_eye(m, eyes, arm, Action::BODY);
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
+    toggle_scene_eye(m, eyes, hand, Action::ISOLATE);
+    view();
+    CHECK(!hidden[hand] && hidden[arm] && hidden[box]);
+    toggle_scene_eye(m, eyes, hand, Action::ISOLATE);
+    view();
+    CHECK(hidden[arm] && hidden[hand] && !hidden[box]);
+    toggle_scene_eye(m, eyes, arm, Action::BRANCH);
+    toggle_scene_eye(m, eyes, box, Action::ISOLATE);
+    view();
+    CHECK(hidden[base] && !hidden[box]);
+    toggle_scene_eye(m, eyes, box, Action::ISOLATE);
+    view();
+    CHECK(eyes.empty() && hidden.empty());
+
+    // H is not a toggle. A link hides on its own and a base hides its entire model.
+    toggle_scene_eye(m, eyes, arm, Action::HIDE);
+    toggle_scene_eye(m, eyes, arm, Action::HIDE);
+    view();
+    CHECK(hidden[arm] && !hidden[hand] && !hidden[base]);
+    toggle_scene_eye(m, eyes, base, Action::HIDE);
+    toggle_scene_eye(m, eyes, base, Action::HIDE);
+    view();
+    CHECK(hidden[base] && hidden[hand] && !hidden[box]);
+
+    // Shift+H and Alt+click share the same isolation. Alt+H clears only the Scene eyes.
+    toggle_scene_eye(m, eyes, hand, Action::ISOLATE);
+    view();
+    CHECK(!hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, 0, Action::SHOW_ALL);
+    view(box);
+    CHECK(eyes.empty() && !hidden[base] && !hidden[arm] && !hidden[hand] && hidden[box]);
+
+    // Local View includes descendants of a link. Neither Alt+H nor isolation can reveal another branch.
+    toggle_scene_eye(m, eyes, 0, Action::SHOW_ALL, arm);
+    view(hand);
+    CHECK(hidden[base] && !hidden[arm] && !hidden[wrist] && hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, box, Action::ISOLATE, arm);
+    view();
+    CHECK(!hidden[arm] && !hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, hand, Action::ISOLATE, arm);
+    view();
+    CHECK(hidden[arm] && !hidden[hand] && hidden[box]);
+    toggle_scene_eye(m, eyes, 0, Action::SHOW_ALL, arm);
+    view();
+    CHECK(hidden[base] && !hidden[arm] && !hidden[wrist] && !hidden[hand] && hidden[box]);
+    mj_deleteModel(m);
+    mj_deleteSpec(spec);
+}
+
+// The same with the functions of the API
+static void body_visibility()
+{
+    Simulator sim(HEADLESS);
+    CHECK_THROWS(std::runtime_error, sim.set_body_visible("box", false));  // no model
+    sim.load_model(scene_with_bodies().build());
+    auto seen = [&](const std::vector<std::string>& names) {
+        for (const std::string name : {"r_base", "r_arm", "r_hand", "box"})
+            if (sim.is_body_visible(name) != (std::find(names.begin(), names.end(), name) != names.end()))
+                return false;
+        return true;
+    };
+    CHECK(seen({"r_base", "r_arm", "r_hand", "box"}));
+    CHECK_THROWS(std::runtime_error, sim.set_body_visible("none", false));
+    CHECK_THROWS(std::invalid_argument, sim.set_body_visible("world", false));
+    CHECK_THROWS(std::invalid_argument, sim.set_isolated_body("world"));
+    CHECK_THROWS(std::invalid_argument, sim.set_local_view("world"));
+    CHECK_THROWS(std::runtime_error, sim.is_body_visible("none"));
+
+    // It is not a toggle. A base hides its model, and a link only itself, unless its children are asked too
+    for (int i = 0; i < 2; i++)
+    {
+        sim.set_body_visible("r_arm", false);
+        CHECK(seen({"r_base", "r_hand", "box"}));
+    }
+    sim.set_body_visible("r_base", false);
+    CHECK(seen({"box"}));
+    sim.set_body_visible("r_base", true);
+    sim.set_body_visible("r_arm", true);
+    sim.set_body_visible("r_arm", false, true);
+    CHECK(seen({"r_base", "box"}));
+    sim.set_layer(LAYER::BODY, "box", "hidden");
+    sim.set_layer_visible("hidden", false);
+    sim.show_all_bodies();
+    CHECK(seen({"r_base", "r_arm", "r_hand"}));  // the layers are others
+    sim.set_layer_visible("hidden", true);
+
+    sim.set_body_visible("r_hand", false);
+    sim.set_isolated_body("r_hand");
+    CHECK(seen({"r_hand"}) && sim.get_isolated_body() == "r_hand");
+    sim.set_isolated_body("box");
+    sim.set_isolated_body("box");
+    CHECK(seen({"box"}) && sim.get_isolated_body() == "box");
+    sim.set_isolated_body("");
+    CHECK(seen({"r_base", "r_arm", "box"}) && sim.get_isolated_body().empty());
+
+    // Local View has its own eyes. It goes from a branch to another one, and then back to the first view
+    Simulator::CameraView view;
+    view.azimuth = 30;
+    view.distance = 7;
+    sim.set_camera_view(view);
+    CHECK(sim.get_local_view().empty());
+    sim.set_local_view("r_arm");
+    CHECK(seen({"r_arm", "r_hand"}) && sim.get_local_view() == "r_arm");
+    CHECK(sim.get_camera_view().distance < 7 && std::abs(sim.get_camera_view().azimuth - 30) < 1e-9);
+    CHECK_THROWS(std::runtime_error, sim.set_body_visible("box", false));
+    CHECK_THROWS(std::runtime_error, sim.set_isolated_body("box"));
+    sim.set_body_visible("r_hand", false);
+    CHECK(seen({"r_arm"}));
+    sim.show_all_bodies();
+    CHECK(seen({"r_arm", "r_hand"}));
+    sim.set_local_view("box");
+    CHECK(seen({"box"}));
+    sim.set_layer(LAYER::BODY, "r_base", "robot");
+    sim.set_layer_visible("robot", false);
+    CHECK_THROWS(std::runtime_error, sim.set_local_view("r_base"));
+    CHECK(seen({"box"}) && sim.get_local_view() == "box");  // nothing changed
+    sim.set_layer_visible("robot", true);
+    sim.edit_scene([](SceneBuilder& scene) { scene.add_box("other", 1 + 0.5*E_*(3*i_), {0.1, 0.1, 0.1}); });
+    CHECK(seen({"box"}) && !sim.is_body_visible("other"));
+    sim.set_local_view("");
+    sim.set_local_view("");
+    CHECK(seen({"r_base", "r_arm", "box"}) && sim.is_body_visible("other") && sim.get_local_view().empty());
+    CHECK(std::abs(sim.get_camera_view().distance - 7) < 1e-9);
+
+    // It ends if its body is removed
+    sim.set_local_view("other");
+    sim.edit_scene([](SceneBuilder& scene) { scene.remove("other"); });
+    CHECK(sim.get_local_view().empty() && seen({"r_base", "r_arm", "box"}));
+    CHECK(std::abs(sim.get_camera_view().distance - 7) < 1e-9);
+
+    sim.set_local_view("box");
+    sim.load_model("test_scene.xml");
+    CHECK(sim.get_local_view().empty());
+}
+
 // The layers of the bodies, which hang from others
 static void body_layers()
 {
@@ -12596,6 +12817,60 @@ static void body_layers_in_cameras()
     CHECK(same_colors(image(), all));
 }
 
+// What the window draws in Local View and with each floor
+static void local_view_in_window()
+{
+    using Floor = Simulator::FLOOR_MODE;
+    const std::filesystem::path folder = empty_folder("local_view_in_window");
+    Simulator sim(Simulator::DISPLAY::WINDOW, "test", 640, 480);
+    int count = 0;
+    auto shot = [&]() {
+        const std::filesystem::path file = folder / (std::to_string(count++) + ".png");
+        sim.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
+        return colors_of(file);
+    };
+    sim.set_editor_enabled(true);
+    SceneBuilder scene("scene");
+    scene.add_floor("floor");
+    scene.add_box("red", 1 + 0.5*E_*(0.2*k_), {0.2, 0.2, 0.2}, BODY::FIXED, {1, 0, 0, 1});
+    scene.add_box("blue", 1 + 0.5*E_*(0.6*i_ + 0.2*k_), {0.2, 0.2, 0.2}, BODY::FIXED, {0, 0, 1, 1});
+    sim.load_model(scene.build());
+    shot();  // the first image of a scene can have other roundings
+
+    // The editor shows the floor of the model, and only hides it if the grid is chosen
+    const auto own_floor = shot();
+    sim.set_floor_mode(Floor::MUJOCO);
+    CHECK(shot() == own_floor);
+    sim.set_floor_mode(Floor::GRID);
+    const auto grid = shot();
+    CHECK(grid != own_floor);
+    sim.set_floor_mode(Floor::MUJOCO);
+    CHECK(shot() == own_floor);
+
+    // Whether there are pixels where red or blue is much more than the other colors
+    auto has = [](const std::vector<unsigned char>& rgb, const int& color) {
+        for (std::size_t i = 0; i + 2 < rgb.size(); i += 3)
+            if (rgb[i + color] > 60 && rgb[i + color] > 3*rgb[i + 1] && rgb[i + color] > 3*rgb[i + 2 - color])
+                return true;
+        return false;
+    };
+    sim.set_view_option(Simulator::VIEW_OPTION::WORLD_AXES, false);  // one is red
+    const auto before = shot();
+    CHECK(has(before, 0) && has(before, 2));
+    sim.set_body_visible("blue", false);
+    CHECK(!has(shot(), 2));
+    sim.show_all_bodies();
+    CHECK(shot() == before);
+    sim.set_local_view("blue");
+    const auto local = shot();
+    CHECK(!has(local, 0) && has(local, 2));
+    CHECK(sim.get_floor_mode() == Floor::MUJOCO);
+    sim.set_local_view("");
+    shot();  // as the first one of a scene, when the camera moves
+    CHECK(shot() == before);
+    std::filesystem::remove_all(folder);
+}
+
 static void body_layers_in_window()
 {
     using MODE = Simulator::VIEW_MODE;
@@ -13719,6 +13994,31 @@ static void dynamic_mode_options()
 // The light and the floor that the editor draws with the models that do not have them
 static void preview_environment()
 {
+    using Floor = Simulator::FLOOR_MODE;
+    Simulator sim(HEADLESS);
+    CHECK(sim.get_floor_mode() == Floor::OFF);
+    sim.set_view_option(Simulator::VIEW_OPTION::PREVIEW_ENVIRONMENT, true);
+    CHECK(sim.get_floor_mode() == Floor::MUJOCO);
+    sim.set_editor_enabled(true);
+    CHECK(sim.get_floor_mode() == Floor::GRID);
+    // The editor shows the floor of the model, if it has one
+    SceneBuilder without_floor("scene");
+    without_floor.add_box("box", DQ(1), {0.1, 0.1, 0.1});
+    sim.load_model(without_floor.build());
+    CHECK(sim.get_floor_mode() == Floor::GRID);
+    sim.edit_scene([](SceneBuilder& scene) { scene.add_floor("floor"); });
+    CHECK(sim.get_floor_mode() == Floor::MUJOCO);
+    sim.edit_scene([](SceneBuilder& scene) { scene.remove("floor"); });
+    CHECK(sim.get_floor_mode() == Floor::GRID);
+    sim.set_floor_mode(Floor::OFF);
+    sim.load_model(scene_with_bodies().build());
+    CHECK(sim.get_floor_mode() == Floor::OFF);
+    sim.set_floor_mode(Floor::MUJOCO);
+    sim.set_view_option(Simulator::VIEW_OPTION::PREVIEW_ENVIRONMENT, false);
+    CHECK(sim.get_floor_mode() == Floor::MUJOCO);
+    sim.set_floor_mode(Floor::GRID);
+    CHECK(sim.get_floor_mode() == Floor::GRID);
+
     auto check = [](const std::string& world, const bool& needs_floor, const double& height, const int& lights) {
         const std::string xml = "<mujoco><worldbody>" + world + "</worldbody></mujoco>";
         char error[500] = "";
@@ -13738,8 +14038,11 @@ static void preview_environment()
         mjv_makeScene(m, &scene, 1);
         const auto context = std::make_unique<mjrContext>();
         mjr_defaultContext(context.get());
-        preview.draw(m, scene, *context, false, true, true);
+        preview.draw(m, scene, *context, false, false, true);
         CHECK(scene.ngeom == 0 && scene.nlight == 0);
+        preview.draw(m, scene, *context, false, true, true);
+        CHECK(scene.ngeom == (needs_floor ? 1 : 0) && scene.nlight == 0);
+        scene.ngeom = 0;
         preview.draw(m, scene, *context, true, false, true);
         CHECK(scene.ngeom == 0 && scene.nlight == lights);
         for (int i = 0; i < 2; i++)  // the second one does not fit
@@ -16092,6 +16395,23 @@ static void recent_files()
     CHECK(second.get_recent_files().empty());
     CHECK(second.get_favorite_folders().size() == 1);
 
+    // The floor of the editor: the one that suits each model, until one is chosen
+    using Floor = Simulator::FLOOR_MODE;
+    FileHistory writer;
+    writer.set_file(history);
+    CHECK(!writer.floor());
+    for (const std::optional<Floor> floor : {std::optional(Floor::GRID), std::optional(Floor::MUJOCO), std::optional(Floor::OFF), std::optional<Floor>()})
+    {
+        writer.set_floor(floor);
+        FileHistory reader;
+        reader.set_file(history);
+        CHECK(reader.floor() == floor);
+        Simulator editor(HEADLESS);
+        editor.set_editor_enabled(true);
+        editor.set_file_history(history);
+        CHECK(editor.get_floor_mode() == floor.value_or(Floor::GRID));
+    }
+
     // At most 12, and a file that cannot be written is not an error
     for (int i = 0; i < 15; i++)
         second.save_model(path("model_" + std::to_string(i) + ".xml"));
@@ -16754,6 +17074,14 @@ static void library_robots_in_window()
     for (const auto& [name, robot] : all)
     {
         CHECK(!images[name].rgb.empty() && details[name].error.empty());
+        // The generic robots have a floor: a grey patch against the studio background.
+        const auto& rgb = images[name].rgb;
+        const std::size_t bottom = 3 * Thumbnail::WIDTH * (Thumbnail::HEIGHT - 1);
+        CHECK(rgb.size() == 3 * Thumbnail::WIDTH * Thumbnail::HEIGHT);
+        CHECK(rgb[0] < rgb[bottom]);
+        CHECK(rgb[2] - rgb[0] == 4 && rgb[bottom + 2] - rgb[bottom] == 4);
+        const std::size_t floor = bottom + 3 * (Thumbnail::WIDTH / 3);
+        CHECK(rgb[floor] == rgb[floor + 1] && rgb[floor] != rgb[bottom]);
         CHECK(details[name].actuators >= static_cast<int>(robot.joint_names.size()));
         CHECK(details[name].low[2] > -0.01 && details[name].high[2] > 0.05);  // on the floor
     }
@@ -17859,7 +18187,8 @@ static void library_folders_in_window()
     // The square is in the center, and the rest is gray
     CHECK((pixel(arm, Thumbnail::HEIGHT / 2, Thumbnail::WIDTH / 2) == std::array<int, 3>{255, 0, 0}));
     const std::array<int, 3> background = pixel(arm, Thumbnail::HEIGHT / 2, 2);
-    CHECK(background[0] > 100 && std::abs(background[0] - background[1]) < 20);
+    CHECK(background[0] > 30 && background[0] < 80 && std::abs(background[0] - background[1]) < 20);
+    CHECK(pixel(arm, Thumbnail::HEIGHT - 1, 2)[0] > pixel(arm, 0, 2)[0]);
     CHECK(images[hand].rgb.size() == 3u * Thumbnail::WIDTH * Thumbnail::HEIGHT);
     CHECK(images[broken].rgb.empty() && !details[broken].error.empty());
     CHECK(details[hand].error.empty() && details[hand].bodies == 1 && details[hand].dof == 1 && details[hand].actuators == 0);
@@ -17875,6 +18204,17 @@ static void library_folders_in_window()
     renderer.request(hand);
     renderer.request_details(hand);
     wait(1);
+    // Switching backgrounds refreshes the pictures but keeps the model details.
+    for (const bool studio : {false, true})
+    {
+        renderer.set_studio(studio);
+        images.clear();
+        renderer.request(arm);
+        wait(1);
+        CHECK((pixel(arm, Thumbnail::HEIGHT / 2, Thumbnail::WIDTH / 2) == std::array<int, 3>{255, 0, 0}));
+        const auto grey = pixel(arm, Thumbnail::HEIGHT / 2, 2);
+        CHECK(studio ? grey == background : grey[0] > 100 && std::abs(grey[0] - grey[1]) < 20);
+    }
     CHECK(glfw_errors == 0);
 }
 
@@ -18615,6 +18955,9 @@ int main(int argc, char** argv)
         {"layer_changes", layer_changes},
         {"layers_in_window", layers_in_window},
         {"body_layers", body_layers},
+        {"scene_eyes", scene_eyes},
+        {"body_visibility", body_visibility},
+        {"local_view_in_window", local_view_in_window},
         {"body_layers_in_file", body_layers_in_file},
         {"drawings_in_file", drawings_in_file},
         {"view_in_file", view_in_file},

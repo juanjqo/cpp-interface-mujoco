@@ -12,6 +12,12 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 namespace mujoco_stage
 {
 
+/// Whether the model has a plane or a height field: the others are drawn with a floor of the preview.
+bool has_floor(const mjModel* m);
+
+/// Background and XY grid of the viewer, immediately after mjr_render().
+void draw_floor_grid(const mjvScene& scn, const mjrRect& rect, float scale);
+
 /**
  * @brief The PreviewEnvironment class draws a light, a floor and a background with the models that do not have them, as
  *        most files of robots (Simulator::VIEW_OPTION::PREVIEW_ENVIRONMENT).
@@ -35,7 +41,7 @@ public:
 
     /**
      * @brief draw adds the environment to a scene that mjv_updateScene() just made, or hides the background.
-     * @param visible false to not draw it.
+     * @param visible Whether to add the preview light and background.
      * @param with_floor false to not draw the floor.
      * @param textured false to draw the floor without its tiles.
      */

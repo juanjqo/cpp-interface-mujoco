@@ -53,7 +53,7 @@ bool has_environment(const mjModel* m);
  * @return false if there is nothing to fit, e.g., a floor alone.
  */
 bool find_fit_target(const mjModel* m, const ScenePoses& poses, const mjtObj& type, const int& id, const mjtByte* geomgroup,
-                     const HiddenBodies& hidden, FitTarget& target);
+                     const HiddenBodies& hidden, FitTarget& target, bool visible_only = false);
 
 /**
  * @brief fit_distance returns how far from a point must be the camera that looks at it, so that others are seen.

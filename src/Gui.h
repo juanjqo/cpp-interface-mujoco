@@ -24,6 +24,7 @@ This file is part of mujoco_stage, a C++ toolkit for MuJoCo: https://github.com/
 #include <vector>
 #include "ActuatorGains.h"
 #include "Assistant.h"
+#include "BodyLayers.h"
 #include "Cameras.h"
 #include "mujoco/mujoco.h"
 #include "mujoco_stage/SceneBuilder.h"
@@ -262,10 +263,14 @@ public:
         const std::vector<Effect>& clouds;
         const std::vector<Measurement>& measurements;
         const LayerList& layers;
+        int local_body;
+        const SceneEyes& scene_eyes;
+        const HiddenBodies& hidden_bodies;  // including the layers and hidden branches
         bool recording;      // the window is being recorded
         bool capture_busy;   // a screenshot or a video is being started or written
         bool screenshot;     // this frame is a screenshot
         Simulator::VIEW_MODE view_mode;
+        Simulator::FLOOR_MODE floor;
         bool preview_environment;  // the light, floor and background that are only drawn
         bool preview_floor;        // the model has no floor, so one of those is drawn
         bool world_axes;
@@ -292,6 +297,7 @@ public:
         bool step = false;               // trigger_next_simulation_step(), if not running
         bool reset = false;              // reset_simulation(), to reset_keyframe if >= 0
         int reset_keyframe = -1;
+        std::optional<Simulator::FLOOR_MODE> floor = {};
         std::optional<double> replay_time = {};  // set_replay_time()
     };
 
@@ -675,6 +681,8 @@ public:
     std::vector<std::string> view_layout_cameras(const mjModel* m) const;
     void close_camera_windows();
     void request_camera_windows();  // asks again for the images of the open windows
+    int take_local_view();  // the branch, 0 to leave, or -1 for no action
+    int take_scene_eye(SceneEyeAction& action);  // the body, 0 for all eyes, or -1 for no action
     bool take_pick(Pick& pick);         // the last click in the 3D view, if any
     bool is_measuring() const { return tool_ == Tool::MEASURE; }
     // The body that was clicked with the ruler, or -1, and the point, in its frame
@@ -854,6 +862,10 @@ private:
         bool sent = false;     // the main thread is changing the scene
     };
     ObjectDraft draft_;
+    int local_view_ = -1;
+    int scene_eye_ = -1;
+    SceneEyeAction scene_eye_action_ = SceneEyeAction::BODY;
+    int search_row_ = 0;               // alternating rows in the search results of the Scene panel
     bool reveal_selection_ = false;     // open the tree of the Scene panel at the selection
     bool reveal_after_search_ = false;  // it was selected in the results of a search, or with a shortcut
     bool click_in_view_ = false;     // the left button was pressed in the 3D view
@@ -882,6 +894,7 @@ private:
     std::vector<std::string> measurement_names_;  // of the last frame
     bool gizmo_local_ = false;     // the axes of the body, instead of the world's
     bool show_navigation_ = true;
+    double slow_since_ = -1;  // when the simulation fell behind real time, for the status bar
     bool show_tools_ = true, show_view_modes_ = true, show_menu_bar_ = true, show_status_bar_ = true;
     bool navigation_pressed_ = false;  // the left button was pressed on the navigation gizmo
     bool gizmo_dragging_ = false;
@@ -1027,6 +1040,7 @@ private:
     int library_category_ = 0;
     std::string library_selection_;  // the object
     std::string library_variant_;    // the file of the selected model
+    bool library_studio_ = true;
     char library_search_[128] = "";
 
     // The Profiler panel: a point each PROFILER_PERIOD seconds with steps, for the last PROFILER_TIME
@@ -1173,8 +1187,10 @@ private:
     void _fit_library();
     void _scene_panel(const Frame& frame);
     void _select(const mjModel* m, const int& type, const int& id);  // in a panel
+    void _scene_row();  // alternating background of the next row
     // A row of the Scene panel, with its icon and its menu. Returns whether its children are shown
-    bool _scene_node(const Frame& frame, const int& type, const int& id, const bool& has_children, const bool& open);
+    bool _scene_node(const Frame& frame, const int& type, const int& id, const bool& has_children, const bool& open,
+                     const char* root = nullptr);
     void _scene_tree(const Frame& frame);
     void _update_object(const mjModel* m);
     void _properties_panel(const Frame& frame);
@@ -1190,6 +1206,7 @@ private:
     void _light_properties(const mjModel* m, const int& i);
     // The field to rename an object, on the body with name body_name
     void _name_field(const int& type, const char* name, const char* body_name);
+    void _selection_actions(const mjModel* m, const bool& duplicate, const bool& remove);
     void _object_section(const mjModel* m, const int& body);
     bool _can_move_body(const mjModel* m, const int& body) const;
     void _set_home(const mjModel* m, const State& state);

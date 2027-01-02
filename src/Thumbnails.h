@@ -53,7 +53,8 @@ struct ModelDetails
  * @brief The ThumbnailRenderer class renders the images of the objects of the library, one after the other, in its own thread
  *        and OpenGL context (a hidden window). Neither the simulation nor the window wait for them.
  *
- * The image of a model is the file with its name that is next to it (go2.png for go2.xml, as in MuJoCo Menagerie), if there is one.
+ * A picture next to a model (go2.png for go2.xml) is used if there is one. Those on a blue background in MuJoCo Menagerie
+ * are kept as a fallback if the model cannot be rendered.
  */
 class ThumbnailRenderer
 {
@@ -64,6 +65,7 @@ public:
     ThumbnailRenderer& operator=(const ThumbnailRenderer&) = delete;
 
     // Any thread
+    void set_studio(const bool& studio);  // request the pictures again when their background changes
     void set_robot(const std::string& object, const std::shared_ptr<const RobotDescription>& robot);  // before its requests
     void request(const std::string& object);        // only the first time has an effect
     void request_details(const std::string& file);  // the same. They are found before the images that are waiting
@@ -80,7 +82,7 @@ private:
     std::deque<std::string> pending_, pending_details_;
     std::vector<Thumbnail> finished_;
     std::vector<ModelDetails> finished_details_;
-    bool stop_ = false;
+    bool studio_ = true, stop_ = false;
     std::thread thread_;
 
     void _run();

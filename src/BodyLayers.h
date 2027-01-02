@@ -114,6 +114,118 @@ inline bool is_hidden(const HiddenBodies& hidden, const int& body)
     return body >= 0 && body < static_cast<int>(hidden.size()) && hidden[static_cast<std::size_t>(body)];
 }
 
+// The individual and branch preferences are independent of each other and of the layers.
+struct SceneEye
+{
+    bool body = false;
+    bool branch = false;
+    bool inherited = false;  // a branch above this body is hidden
+
+    bool isolated = false;  // the one eye chosen with Alt
+    bool outside = false;   // hidden by the isolation of another object
+
+    bool outside_local = false;  // outside the branch of Local View
+
+    bool closed() const { return body || branch; }
+    bool hidden() const { return outside_local || outside || (!isolated && (closed() || inherited)); }
+};
+
+using SceneEyes = std::vector<SceneEye>;  // by body id, empty when nothing is hidden or isolated
+
+// Parents precede their children. Update only on a click or a change of the tree, not every frame.
+inline void update_scene_eyes(const mjModel* m, SceneEyes& eyes, int local = 0)
+{
+    int isolated = 0;
+    for (int b = 1; b < m->nbody; b++)
+        if (eyes[b].isolated)
+        {
+            isolated = b;
+            break;
+        }
+    bool any = isolated != 0 || local != 0;
+    for (int b = 1; b < m->nbody; b++)
+    {
+        // A body detached from its parent now has only the model eye.
+        if (m->body_parentid[b] == 0 && eyes[b].body)
+        {
+            eyes[b].branch = true;
+            eyes[b].body = false;
+        }
+        const SceneEye& parent = eyes[m->body_parentid[b]];
+        eyes[b].outside_local = local && b != local && (m->body_parentid[b] == 0 || parent.outside_local);
+        // A base includes its model. A link is isolated on its own. The original eyes
+        // stay intact, including those of hidden links inside an isolated model.
+        eyes[b].outside = isolated && b != isolated && m->body_rootid[b] != isolated;
+        eyes[b].inherited = !parent.isolated && (parent.inherited || parent.branch);
+        any |= eyes[b].closed();
+    }
+    if (!any)
+        eyes.clear();
+}
+
+// Close or open the eye of a body, or that of its branch. A base only has that of its model.
+inline void set_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, const bool& branch, const bool& closed, int local = 0)
+{
+    if (eyes.empty())
+        eyes.resize(m->nbody);
+    SceneEye& eye = eyes[body];
+    if (closed)
+        eye.isolated = false;
+    (branch || m->body_parentid[body] == 0 ? eye.branch : eye.body) = closed;
+    update_scene_eyes(m, eyes, local);
+}
+
+// Isolate a body, or none if it is 0. The other eyes stay as they are.
+inline void isolate_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, int local = 0)
+{
+    if (eyes.empty())
+        eyes.resize(m->nbody);
+    for (int b = 1; b < m->nbody; b++)
+        eyes[b].isolated = b == body;
+    update_scene_eyes(m, eyes, local);
+}
+
+enum class SceneEyeAction { BODY, BRANCH, ISOLATE, HIDE, SHOW_ALL };
+
+inline void toggle_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, const SceneEyeAction& action, int local = 0)
+{
+    if (action == SceneEyeAction::SHOW_ALL)
+    {
+        eyes.clear();
+        if (local)
+        {
+            eyes.resize(m->nbody);
+            update_scene_eyes(m, eyes, local);
+        }
+        return;
+    }
+    if (eyes.empty())
+        eyes.resize(m->nbody);
+    SceneEye& eye = eyes[body];
+    if (eye.outside_local)
+        return;
+    if (action == SceneEyeAction::ISOLATE)
+    {
+        isolate_scene_eye(m, eyes, eye.isolated ? 0 : body, local);
+        return;
+    }
+    // H hides the selection even if its eye was already closed. A click toggles it.
+    eye.isolated = false;
+    const bool branch = action == SceneEyeAction::BRANCH || m->body_parentid[body] == 0;
+    set_scene_eye(m, eyes, body, branch, action == SceneEyeAction::HIDE || !(branch ? eye.branch : eye.body), local);
+}
+
+inline void apply_scene_visibility(const mjModel* m, const SceneEyes& eyes, HiddenBodies& hidden)
+{
+    if (eyes.empty())
+        return;
+    if (hidden.empty())
+        hidden.resize(m->nbody);
+    for (int b = 1; b < m->nbody; b++)
+        if (eyes[b].hidden())
+            hidden[b] = true;
+}
+
 /**
  * @brief SeenModel is a copy of a model where the geometries and the sites of the hidden bodies are transparent, so MuJoCo does not
  *        draw them, nor their frames and labels, and the rays go through them. The model itself never changes, since the

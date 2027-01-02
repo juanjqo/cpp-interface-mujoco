@@ -297,7 +297,10 @@ sim.add_library_folder("/home/user/mujoco_menagerie");
 ```
 
 - The image of a model is the `.png` file with its name, if there is one next to it (`go2.png` for `go2.xml`). Otherwise, it is
-  rendered.
+  rendered. Next to **Search**, choose **Studio** (default) or **Original**. Studio gives objects a grey background and a soft
+  shadow. If a robot includes a ground plane, Studio shows it as a grey surface under the robot.
+  For pictures with a blue background in `mujoco_menagerie`, it renders the model and keeps the picture as a fallback.
+  Original shows the picture as it is, or renders the model with the preview floor and light.
 - The variants of a model, such as `go2.xml` and `go2_mjx.xml`, share an image. Select it, and choose one at the right, where the
   panel also says how many bodies, degrees of freedom and actuators it has, or why it cannot be added.
 - The files named `scene*` are left out if the folder has others, since they are the same robot with a floor and lights.
@@ -454,7 +457,44 @@ added in the window.
 A hidden body is still in the simulation: the panels say **Hidden, but it still collides**. A click in the 3D view goes through it, but
 it can be selected in the Scene panel.
 
-All these changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies, the cameras, the lights and the sensors are saved with the scene. The changes that the
+The **eye in Scene** temporarily hides a body in the 3D view. The eye of a base (a direct child of the world) hides
+the entire model, including parts in other layers. Click the eye of a link to hide only that body, or **Shift + click**
+to hide the link and all its descendants, even in a collapsed branch. Shift + click again to restore the branch.
+This preserves individual eyes, nested hidden branches and hidden layers. A dimmed open eye means that an ancestor
+or the layer is hiding the body.
+
+**Alt + click** an eye to isolate a model by its base, or a single link by its own eye. The isolated eye has a blue
+background. Alt + click another eye to switch targets, or repeat on the blue eye to restore the previous view.
+Isolation can reveal the selected body temporarily, even inside a hidden branch. Other eyes in an isolated model
+and all layer settings still apply. A regular click on the blue eye ends isolation and toggles its usual setting.
+The eyes in Scene do not affect physics or camera images and are not saved with the model.
+
+Select a body in **Scene** or in the 3D view to use the visibility shortcuts.
+
+- **H** hides the selected body, or the entire model if its base is selected.
+- **Shift + H** isolates the selection, like Alt + click, keeping the chosen floor. Repeat to restore the previous view.
+- **Alt + H** ends isolation and opens all eyes in Scene, including hidden branches. This also works without a
+  selection. Hidden layers stay hidden.
+
+Select a body and press **/** (also on the numeric keypad) or choose **View > Local View** to frame the body
+and its descendants. Local View starts with the eyes of that branch open. Hidden layers stay hidden.
+Local View always uses **Grid**. If you enter from Realistic, it temporarily switches to the classic renderer.
+The floor selector shows Grid until you leave Local View.
+You can move the camera and use the eyes within the branch. Press **/** again or click **Local View** in the
+3D view to restore the previous camera and eyes, even if the selection has changed. Changes to the model
+and its layers are kept.
+
+A program can do the same:
+
+```cpp
+sim.set_body_visible("forearm", false);        // only that link. With a base, the whole model
+sim.set_body_visible("forearm", false, true);  // and all that hangs from it
+sim.set_isolated_body("robot_base");           // only that robot. "": the others too
+sim.show_all_bodies();                         // opens all the eyes
+sim.set_local_view("gripper");                 // "": back to the view from before
+```
+
+Layer changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies, the cameras, the lights and the sensors are saved with the scene. The changes that the
 program makes cannot be undone.
 
 In a [replay](simulation.md#record-and-replay-a-simulation), the eye also shows what was hidden during the simulation. What the recording
@@ -515,6 +555,9 @@ window does the same as the function in each frame.
 | Zones | `set_zone_visible()` |
 | Ghosts | `set_ghost_visible()` |
 | Point clouds | `set_point_cloud_visible()` |
+| Eyes of the Scene panel, H, Shift + H, Alt + H | `set_body_visible()`, `set_isolated_body()`, `show_all_bodies()` |
+| View > Local View (/) | `set_local_view()` |
+| Visualization > Floor | `set_floor_mode()` |
 | Layers panel | `set_layer()`, `set_layer_visible()`, `add_layer()`, `remove_layer()` |
 | Camera menu, mouse, navigation gizmo and its buttons | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()`, `set_orthographic_view()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
@@ -623,10 +666,18 @@ The [layers](#layers), the [callouts and texts](#callouts-and-texts), the [measu
 saved too, and a simulation that loads the file shows them: see [what is saved](visualization.md#what-is-saved-with-the-scene). Any program that uses MuJoCo can open the
 file: it ignores them. If only the view changed, the window does not ask to save it.
 
-The file of a robot usually has no floor, and often no light, since the scene that includes it has them. The editor draws a
-light, a floor and a background for those models, so that they can be seen well. They are only a preview: they are not saved,
-and nothing collides with that floor, so a robot with a floating base falls through it (the status bar says so). To hide them,
-use **Visualization > Preview light and floor** (see [Models without a light or a floor](visualization.md#models-without-a-light-or-a-floor)).
+The editor shows the floor of the model, or a grid if it has none. To see another one, choose a **Floor** in
+**Visualization > Rendering**. The editor remembers this choice separately from the XML, also for the other models, until you
+choose the one that the model would have anyway.
+
+- **MuJoCo** keeps the model floor or adds preview tiles when the model has no plane or height field.
+- **Grid** draws a metric grid at z = 0 against a gray background. It replaces horizontal,
+  upward-facing world planes at that height in the view. Walls, raised platforms and terrain remain visible.
+- **Off** removes the preview floor and keeps the model floor.
+
+**Preview light** controls the extra light and background for models that need them. Realistic has its own
+environment. The grid and preview tiles have no collisions. A robot with a floating base needs a physical floor.
+See [Choosing the floor from C++](visualization.md#models-without-a-light-or-a-floor).
 
 Your own programs with the GUI have **File > Save** too, e.g., to place a site by hand while the robot moves, and keep it.
 `sim.save_model("scene.xml")` does the same from the code, and `sim.set_editor_enabled(true)` makes the window an editor.

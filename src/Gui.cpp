@@ -152,6 +152,7 @@ ImGuiKey glfw_to_imgui_key(const int& key)
     case GLFW_KEY_MINUS:         return ImGuiKey_Minus;
     case GLFW_KEY_PERIOD:        return ImGuiKey_Period;
     case GLFW_KEY_COMMA:         return ImGuiKey_Comma;
+    case GLFW_KEY_KP_DIVIDE:     return ImGuiKey_KeypadDivide;
     case GLFW_KEY_SLASH:         return ImGuiKey_Slash;
     case GLFW_KEY_LEFT_CONTROL:  return ImGuiKey_LeftCtrl;
     case GLFW_KEY_RIGHT_CONTROL: return ImGuiKey_RightCtrl;
@@ -187,6 +188,26 @@ std::string body_label(const mjModel* m, const int& body)
 {
     const char* name = mj_id2name(m, mjOBJ_BODY, body);
     return (name && name[0]) ? name : "(body " + std::to_string(body) + ")";
+}
+
+// In the tree, leave out the words already in the name of the root body, e.g.,
+// generic_humanoid_left_hip becomes left_hip under generic_humanoid_pelvis.
+const char* scene_label(const std::string& name, const char* root)
+{
+    if (!root || !root[0])
+        return name.c_str();
+    std::size_t i = 0, start = 0;
+    while (i < name.size() && name[i] == root[i])
+    {
+        if (name[i] == '_')
+            start = i + 1;
+        i++;
+    }
+    if (i == name.size())
+        return name.c_str();
+    if (!root[i] && name[i] == '_')
+        start = i + 1;
+    return start < name.size() ? name.c_str() + start : name.c_str();
 }
 
 std::string object_label(const mjModel* m, const mjtObj& type, const int& id, const char* kind)
@@ -876,6 +897,101 @@ bool icon_button(const char* id, const Icon& icon, const char* tooltip, const bo
     return pressed && enabled;
 }
 
+// DockSpace draws each tab with the colors saved by Begin() of its panel in the previous frame.
+// Change only the label, leaving the text inside the panel alone.
+void dock_tab_labels(ImGuiDockNode* node)
+{
+    if (!node)
+        return;
+    if (node->IsSplitNode())
+    {
+        for (ImGuiDockNode* child : node->ChildNodes)
+            dock_tab_labels(child);
+        return;
+    }
+    const ImGuiContext& context = *ImGui::GetCurrentContext();
+    for (ImGuiWindow* panel : node->Windows)
+    {
+        const bool hovered = context.HoveredWindow == node->HostWindow && panel->DC.DockTabItemRect.Contains(context.IO.MousePos);
+        const bool active = node->SelectedTabId == panel->TabId || hovered || context.ActiveId == panel->TabId;
+        panel->DockStyle.Colors[ImGuiWindowDockStyleCol_Text] = ImGui::ColorConvertFloat4ToU32(color(active ? 0xEBEDF0 : 0xA1A7B0));
+    }
+}
+
+// Only the section headers are grey. Lists and menus keep the blue of the selection.
+bool property_header(const char* name)
+{
+    ImGui::PushStyleColor(ImGuiCol_Header, color(0x2B2D31));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, color(0x36393F));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, color(0x3E4249));
+    const bool open = ImGui::CollapsingHeader(name, ImGuiTreeNodeFlags_DefaultOpen);
+    ImGui::PopStyleColor(3);
+    return open;
+}
+
+// A wide color sample. The picker keeps the numeric fields and the original color.
+bool material_color(float rgba[4])
+{
+    const ImGuiColorEditFlags flags = ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf;
+    ImGui::PushID("##color");
+    ImVec4& original = ImGui::GetCurrentContext()->ColorPickerRef;
+    const ImVec4 sample(rgba[0], rgba[1], rgba[2], rgba[3]);
+    bool changed = false;
+    if (ImGui::ColorButton("##sample", sample, flags, ImVec2(ImGui::CalcItemWidth(), ImGui::GetFrameHeight())))
+    {
+        original = sample;
+        ImGui::OpenPopup("picker");
+    }
+    if (ImGui::BeginDragDropTarget())
+    {
+        if (const ImGuiPayload* rgb = ImGui::AcceptDragDropPayload(IMGUI_PAYLOAD_TYPE_COLOR_3F))
+        {
+            std::copy_n(static_cast<const float*>(rgb->Data), 3, rgba);
+            changed = true;
+        }
+        if (const ImGuiPayload* color = ImGui::AcceptDragDropPayload(IMGUI_PAYLOAD_TYPE_COLOR_4F))
+        {
+            std::copy_n(static_cast<const float*>(color->Data), 4, rgba);
+            changed = true;
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::OpenPopupOnItemClick("context", ImGuiPopupFlags_MouseButtonRight);
+    ImGui::ColorEditOptionsPopup(rgba, flags);
+    if (ImGui::BeginPopup("picker"))
+    {
+        ImGui::SetNextItemWidth(12 * ImGui::GetFrameHeight());
+        changed |= ImGui::ColorPicker4("##picker", rgba, flags | ImGuiColorEditFlags_DisplayMask_, &original.x);
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+// Right-align actions in Properties, leaving space for a second button if they fit together.
+float action_width(const char* text)
+{
+    return ImGui::CalcTextSize(text).x + 2 * ImGui::GetStyle().FramePadding.x;
+}
+
+bool property_button(const char* text, const float& extra = 0)
+{
+    const float width = action_width(text);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - width - extra));
+    return ImGui::Button(text);
+}
+
+// The same axis tag for editable and read-only values. Keep the letter as well as the color.
+void axis_tag(const ImVec2& p, const float& width, const char* name, const ImU32& axis)
+{
+    const float h = ImGui::GetFrameHeight();
+    const float stripe = std::max(1.0f, std::round(0.10f * h));
+    const ImVec2 size = ImGui::CalcTextSize(name);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(p, p + ImVec2(stripe, h), axis, ImGui::GetStyle().FrameRounding, ImDrawFlags_RoundLeft);
+    draw->AddText(p + ImVec2((width + stripe - size.x) * 0.5f, (h - size.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), name);
+}
+
 /**
  * @brief vector_row shows a labeled row of read-only values, each with a colored axis tag.
  */
@@ -898,15 +1014,12 @@ void vector_row(const char* label, const mjtNum* values, const int& n, const cha
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float tag = h * 0.9f;
         draw->AddRectFilled(p, p + ImVec2(width, h), ImGui::GetColorU32(ImGuiCol_FrameBg), rounding);
-        draw->AddRectFilled(p, p + ImVec2(tag, h), colors[i], rounding, ImDrawFlags_RoundLeft);
-        const ImVec2 name_size = ImGui::CalcTextSize(names[i]);
-        draw->AddText(p + ImVec2((tag - name_size.x) * 0.5f, (h - name_size.y) * 0.5f),
-                      IM_COL32(255, 255, 255, 235), names[i]);
+        axis_tag(p, tag, names[i], colors[i]);
         char text[32];
         std::snprintf(text, sizeof(text), "%.4f", values[i]);
         const ImVec2 text_size = ImGui::CalcTextSize(text);
         draw->PushClipRect(p + ImVec2(tag, 0), p + ImVec2(width, h), true);
-        draw->AddText(p + ImVec2(tag + ImGui::GetStyle().FramePadding.x, (h - text_size.y) * 0.5f),
+        draw->AddText(p + ImVec2(tag + std::max(0.0f, (width - tag - text_size.x) * 0.5f), (h - text_size.y) * 0.5f),
                       ImGui::GetColorU32(ImGuiCol_Text), text);
         draw->PopClipRect();
         ImGui::Dummy(ImVec2(width, h));
@@ -1048,10 +1161,9 @@ void edit_row(const char* label, mjtNum* values, const int& n, const char* const
         if (i > 0)
             ImGui::SameLine(0, spacing);
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        draw->AddRectFilled(p, p + ImVec2(tag, h), colors[i], ImGui::GetStyle().FrameRounding, ImDrawFlags_RoundLeft);
-        const ImVec2 name_size = ImGui::CalcTextSize(names[i]);
-        draw->AddText(p + ImVec2((tag - name_size.x) * 0.5f, (h - name_size.y) * 0.5f), IM_COL32(255, 255, 255, 235),
-                      names[i]);
+        const float rounding = ImGui::GetStyle().FrameRounding;
+        draw->AddRectFilled(p, p + ImVec2(tag + rounding, h), ImGui::GetColorU32(ImGuiCol_FrameBg), rounding, ImDrawFlags_RoundLeft);
+        axis_tag(p, tag, names[i], colors[i]);
         ImGui::Dummy(ImVec2(tag, h));
         ImGui::SameLine(0, 0);
         ImGui::PushID(i);
@@ -1186,16 +1298,58 @@ const float* drawn_color(const mjModel* m, const int& g)
     return default_color && m->geom_matid[g] >= 0 ? m->mat_rgba + 4 * m->geom_matid[g] : rgba;
 }
 
-/**
- * @brief status_dot draws a filled circle aligned with the current line of text.
- */
-void status_dot(const ImU32& col)
+// Keep a whole field as one item for its tooltip, including its label and units.
+struct StatusText
 {
-    const float r = ImGui::GetFontSize() * 0.28f;
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float line = ImGui::GetTextLineHeight();
-    ImGui::GetWindowDrawList()->AddCircleFilled(p + ImVec2(r, line * 0.5f), r, col);
-    ImGui::Dummy(ImVec2(2 * r, line));
+    const char* text;
+    ImU32 color;
+    const char* reserve = nullptr;  // Room for digits so that the next field stays in place
+};
+
+void status_field(std::initializer_list<StatusText> parts)
+{
+    const float h = ImGui::GetFontSize();
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    const float start = pos.x;
+    pos.y = std::floor(ImGui::GetWindowPos().y + (ImGui::GetWindowHeight() - h) * 0.5f);
+    for (const StatusText& part : parts)
+    {
+        const float width = ImGui::CalcTextSize(part.text).x;
+        if (part.reserve)
+            pos.x += std::max(0.0f, ImGui::CalcTextSize(part.reserve).x - width);
+        ImGui::GetWindowDrawList()->AddText(pos, part.color, part.text);
+        pos.x += width;
+    }
+    ImGui::Dummy(ImVec2(pos.x - start, h));
+}
+
+void status_separator()
+{
+    const float h = ImGui::GetFontSize();
+    const float x = ImGui::GetCursorScreenPos().x;
+    const float y = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() * 0.5f;
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(x, y - 0.32f * h), ImVec2(x, y + 0.32f * h),
+                                        ImGui::GetColorU32(ImGuiCol_Border), ImGui::GetStyle().SeparatorTextBorderSize);
+    ImGui::Dummy(ImVec2(1, h));
+}
+
+float status_badge_width(const char* text)
+{
+    return std::ceil(ImGui::CalcTextSize(text).x + 1.35f * ImGui::GetFontSize());
+}
+
+void status_badge(const char* text, const ImVec4& tint)
+{
+    const float h = ImGui::GetFontSize();
+    const float width = status_badge_width(text);
+    const float x = ImGui::GetCursorScreenPos().x;
+    const float y = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() * 0.5f;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(ImVec2(x, y - 0.59f * h), ImVec2(x + width, y + 0.59f * h),
+                        ImGui::GetColorU32(ImVec4(tint.x, tint.y, tint.z, 0.14f)), 0.25f * h);
+    draw->AddCircleFilled(ImVec2(x + 0.5f * h, y), 0.18f * h, ImGui::GetColorU32(tint));
+    draw->AddText(ImVec2(x + h, std::floor(y - 0.5f * h)), ImGui::GetColorU32(ImGuiCol_Text), text);
+    ImGui::Dummy(ImVec2(width, h));
 }
 }  // namespace
 
@@ -1370,7 +1524,7 @@ void MujocoGui::_apply_style()
     style.PopupRounding = 3;
     style.ScrollbarRounding = 6;
     style.GrabRounding = 2;
-    style.TabRounding = 2;
+    style.TabRounding = 3;
     style.WindowTitleAlign = ImVec2(0.0f, 0.5f);
     style.WindowMenuButtonPosition = ImGuiDir_None;
     style.SeparatorTextBorderSize = 1;
@@ -1416,12 +1570,12 @@ void MujocoGui::_apply_style()
     c[ImGuiCol_ResizeGripActive]          = color(ACCENT);
     c[ImGuiCol_InputTextCursor]           = color(0xD5D8DC);
     c[ImGuiCol_Tab]                       = color(0x17181B);
-    c[ImGuiCol_TabHovered]                = color(0x2E3238);
+    c[ImGuiCol_TabHovered]                = color(0x30343B);
     c[ImGuiCol_TabSelected]               = color(BACKGROUND);
     c[ImGuiCol_TabSelectedOverline]       = color(ACCENT);
     c[ImGuiCol_TabDimmed]                 = color(0x17181B);
     c[ImGuiCol_TabDimmedSelected]         = color(BACKGROUND);
-    c[ImGuiCol_TabDimmedSelectedOverline] = color(0x3A3E45);
+    c[ImGuiCol_TabDimmedSelectedOverline] = color(0x52667A);
     c[ImGuiCol_DockingPreview]            = color(ACCENT, 0.45f);
     c[ImGuiCol_DockingEmptyBg]            = color(BACKGROUND);
     c[ImGuiCol_PlotLines]                 = color(ACCENT);
@@ -1787,6 +1941,7 @@ mjrRect MujocoGui::begin_frame(const Frame& frame)
         reset_layout_ = false;
     }
     _fit_library();
+    dock_tab_labels(ImGui::DockBuilderGetNode(dockspace_id));
     // A panel can be docked beside the 3D view, but not over it
     ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(),
                                  ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
@@ -2834,7 +2989,20 @@ void MujocoGui::_viewport_toolbar(const Frame& frame, const float view_rect[4])
                                                                      : "Fit the whole scene to the view (F)", true, false, size))
             _fit_view(frame.m);
     }
+    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowWidth();
     ImGui::End();
+    if (frame.local_body)
+    {
+        ImGui::SetNextWindowPos(ImVec2(right + margin, view_rect[1] + margin));
+        ImGui::SetNextWindowBgAlpha(0.85f);
+        if (ImGui::Begin("##local_view", nullptr, flags))
+        {
+            if (ImGui::Button("Local View"))
+                local_view_ = 0;
+            ImGui::SetItemTooltip("%s\nLeave Local View (/)", body_label(frame.m, frame.local_body).c_str());
+        }
+        ImGui::End();
+    }
     ImGui::PopStyleVar(2);
 }
 
@@ -2916,8 +3084,10 @@ void MujocoGui::_view_mode_toolbar(const Frame& frame, const float view_rect[4])
         ImGui::SameLine();
         const bool filament = Simulator::is_renderer_available(Simulator::RENDERER::FILAMENT);
         button("##realistic", Icon::VIEW_REALISTIC, VIEW_MODE::REALISTIC,
-               filament ? "Realistic: with a physically based renderer (Filament)"
-                        : "Realistic: it needs a library built with MUJOCO_STAGE_BUILD_FILAMENT (and Vulkan, on Linux)", filament);
+               frame.local_body ? "Leave Local View to use Realistic"
+               : filament ? "Realistic: with a physically based renderer (Filament)"
+                          : "Realistic: it needs a library built with MUJOCO_STAGE_BUILD_FILAMENT (and Vulkan, on Linux)",
+               filament && !frame.local_body);
     }
     ImGui::End();
     ImGui::PopStyleVar(3);
@@ -3134,6 +3304,31 @@ void MujocoGui::_shortcuts(const Frame& frame)
         _restore_state();
     if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
         _remove_selection(frame.m);
+    if ((ImGui::IsKeyPressed(ImGuiKey_Slash, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadDivide, false))
+        && !ImGui::GetIO().KeyMods && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)
+        && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
+    {
+        if (frame.local_body)
+            local_view_ = 0;
+        else if (object_.id < 0 && selected_body_ > 0 && selected_body_ < frame.m->nbody)
+            local_view_ = selected_body_;
+    }
+    // Only a selected body has an eye. Alt+H also works without a selection.
+    if (ImGui::IsKeyPressed(ImGuiKey_H, false) && !ImGui::IsAnyItemActive()
+        && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
+    {
+        const ImGuiKeyChord mods = ImGui::GetIO().KeyMods;
+        if (mods == ImGuiMod_Alt)
+        {
+            scene_eye_ = 0;
+            scene_eye_action_ = SceneEyeAction::SHOW_ALL;
+        }
+        else if ((mods == 0 || mods == ImGuiMod_Shift) && object_.id < 0 && selected_body_ > 0 && selected_body_ < frame.m->nbody)
+        {
+            scene_eye_ = selected_body_;
+            scene_eye_action_ = mods == ImGuiMod_Shift ? SceneEyeAction::ISOLATE : SceneEyeAction::HIDE;
+        }
+    }
     // Not while something is dragged
     if (ImGui::GetIO().KeyCtrl && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
     {
@@ -5084,6 +5279,9 @@ void MujocoGui::_menu_bar(const Frame& frame)
         if (ImGui::MenuItem("Cappy, the assistant", nullptr, show_assistant_))
             _call([flag = !show_assistant_](Simulator& sim) { sim.set_panel_visible(Simulator::PANEL::ASSISTANT, flag); });
         ImGui::Separator();
+        if (ImGui::MenuItem("Local View", "/", frame.local_body != 0,
+                            frame.local_body || (object_.id < 0 && selected_body_ > 0 && selected_body_ < m->nbody)))
+            local_view_ = frame.local_body ? 0 : selected_body_;
         if (ImGui::MenuItem("Reset layout"))
             reset_panels();
         ImGui::EndMenu();
@@ -5389,62 +5587,98 @@ void MujocoGui::_status_bar(const Frame& frame)
             };
             if (frame.replay.active)
             {
-                status_dot(ImGui::GetColorU32(color(ACCENT)));
-                ImGui::TextUnformatted(s.running ? "Replaying" : "Replay");
+                status_badge(s.running ? "Replaying" : "Replay", color(ACCENT));
                 explain("What is shown is a recording of a simulation: the commands of the program have no effect.\n"
                         "Continue from here, below the 3D view, simulates again");
             }
             else if (s.running)
             {
-                status_dot(IM_COL32(95, 190, 110, 255));
-                ImGui::TextUnformatted("Running");
+                status_badge("Running", color(0x5FBE6E));
                 explain("The simulation runs in real time (Space: pause)");
             }
             else if (s.stepped_by_program)
             {
-                status_dot(ImGui::GetColorU32(color(ACCENT)));
-                ImGui::TextUnformatted("Stepped by the program");
+                status_badge("Stepped by the program", color(ACCENT));
                 explain(STEPPED_BY_PROGRAM);
             }
             else
             {
-                status_dot(IM_COL32(220, 165, 60, 255));
-                ImGui::TextUnformatted("Paused");
+                status_badge("Paused", color(0xDCA53C));
                 explain("The simulation is paused (Space: play, Right: one step)");
             }
-            ImGui::TextDisabled("|");
-            ImGui::Text("t = %.3f s", frame.state.time);
+            const ImU32 value = ImGui::GetColorU32(ImGuiCol_Text);
+            const ImU32 label = ImGui::GetColorU32(color(0xA1A7B0));
+            char number[64], timestep[48];
+            status_separator();
+            std::snprintf(number, sizeof(number), "%.3f", frame.state.time);
+            status_field({{"t ", label}, {number, value, "00.000"}, {" s", label}});
             explain("Simulated time");
+
+            // RTF samples cover half a second. Ignore a single slow sample and the initial zero.
+            const double now = ImGui::GetTime();
+            if (!s.running || frame.replay.active || s.stepped_by_program || s.real_time_factor <= 0 || s.real_time_factor >= 0.99)
+                slow_since_ = -1;
+            else if (slow_since_ < 0)
+                slow_since_ = now;
             if (s.running)
             {
-                ImGui::TextDisabled("|");
-                ImGui::Text("RTF %.2f", s.real_time_factor);
-                explain("Real-time factor: simulated time / real time.\n"
-                        "Below 1, the computer cannot keep up with real time.");
+                status_separator();
+                const bool slow = slow_since_ >= 0 && now - slow_since_ >= 0.6;
+                const ImU32 rtf = slow ? ImGui::GetColorU32(color(s.real_time_factor < 0.90 ? 0xED817B : 0xE5B45E)) : value;
+                std::snprintf(number, sizeof(number), "%.2f", s.real_time_factor);
+                status_field({{"RTF ", label}, {number, rtf}});
+                explain(frame.replay.active ? "Playback time / real time"
+                                            : "Real-time factor: simulated time / real time.\n"
+                                              "Below 1, the computer cannot keep up with real time.");
             }
-            ImGui::TextDisabled("|");
-            ImGui::Text("Step %.0f us / %g ms", s.step_time_us, 1000 * frame.m->opt.timestep);
-            explain("Time to compute a step / simulated time of a step (the timestep of the model).\n"
-                    "View > Profiler shows what takes the time.");
-            ImGui::TextDisabled("|");
-            ImGui::TextUnformatted(integrator_name(frame.m->opt.integrator));
-            explain(is_editor_ ? "Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
-                                 "The Physics panel changes it."
-                               : "Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
-                                 "The program changes it with set_integrator().");
-            ImGui::TextDisabled("|");
-            ImGui::Text("%.0f FPS", s.fps);
-            explain("Frames per second: how often the window is drawn (the simulation steps do not depend on it)");
+            // Leave room for the recording indicator before fitting the remaining statistics.
+            const float gap = 1 + 2 * ImGui::GetStyle().ItemSpacing.x;
+            const float right = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
+            char recording[64];
+            float limit = right;
             if (frame.replay.recording)
             {
-                ImGui::TextDisabled("|");
-                status_dot(IM_COL32(225, 75, 70, 255));
-                ImGui::Text("Recording %.1f s", frame.replay.recorded_time);
+                std::snprintf(recording, sizeof(recording), "Recording %.1f s", frame.replay.recorded_time);
+                limit -= gap + status_badge_width(recording);
+            }
+            auto fits = [&](const float& width) { return ImGui::GetCursorPosX() + gap + width <= limit; };
+            std::snprintf(number, sizeof(number), "%.0f", s.step_time_us);
+            std::snprintf(timestep, sizeof(timestep), "%g", 1000 * frame.m->opt.timestep);
+            if (fits(ImGui::CalcTextSize("Step 000 \u00B5s /  ms").x + ImGui::CalcTextSize(timestep).x
+                     + std::max(0.0f, ImGui::CalcTextSize(number).x - ImGui::CalcTextSize("000").x)))
+            {
+                status_separator();
+                status_field({{"Step ", label}, {number, value, "000"}, {" \u00B5s / ", label}, {timestep, value}, {" ms", label}});
+                explain("Time to compute a step / simulated time of a step (the timestep of the model).\n"
+                        "View > Profiler shows what takes the time.");
+            }
+            const char* integrator = integrator_name(frame.m->opt.integrator);
+            const float fps_width = ImGui::CalcTextSize("000 FPS").x;
+            if (fits(ImGui::CalcTextSize(integrator).x + gap + fps_width))
+            {
+                status_separator();
+                ImGui::TextUnformatted(integrator);
+                explain(is_editor_ ? "Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
+                                     "The Physics panel changes it."
+                                   : "Integrator of the model: how MuJoCo computes the velocities and the positions after each step.\n"
+                                     "The program changes it with set_integrator().");
+            }
+            if (fits(fps_width))
+            {
+                status_separator();
+                std::snprintf(number, sizeof(number), "%.0f", s.fps);
+                status_field({{number, value, "000"}, {" FPS", label}});
+                explain("Frames per second: how often the window is drawn (the simulation steps do not depend on it)");
+            }
+            if (frame.replay.recording)
+            {
+                status_separator();
+                status_badge(recording, color(0xE14B46));
                 explain("The simulation is being recorded (Capture > Stop recording the simulation)");
             }
             if (perturb_button_ >= 0 && selected_body_ > 0)
             {
-                ImGui::TextDisabled("|");
+                status_separator();
                 ImGui::TextColored(color(SELECTION), "%s %s",
                                    perturb_button_ == ImGuiMouseButton_Right ? "Moving" : "Rotating",
                                    body_label(frame.m, selected_body_).c_str());
@@ -5452,10 +5686,10 @@ void MujocoGui::_status_bar(const Frame& frame)
             const auto* joints = frame.m->jnt_type;
             if (s.running && frame.preview_floor && std::find(joints, joints + frame.m->njnt, mjJNT_FREE) != joints + frame.m->njnt)
             {
-                ImGui::TextDisabled("|");
+                status_separator();
                 ImGui::TextColored(color(ACCENT), "The floor is only a preview");
                 explain("The model has no floor, so nothing holds what falls. The one in the window is only drawn\n"
-                        "(Visualization > Preview light and floor).");
+                        "(Visualization > Rendering).");
             }
             _unread_messages();
             // The result of a screenshot or a video (not in the next ones)
@@ -5467,56 +5701,56 @@ void MujocoGui::_status_bar(const Frame& frame)
             if (!message.text.empty() && !frame.screenshot && !frame.recording
                 && std::chrono::steady_clock::now() - message.time < std::chrono::seconds(message.is_error ? 15 : 6))
             {
-                ImGui::TextDisabled("|");
+                status_separator();
                 ImGui::TextColored(color(message.is_error ? SELECTION : ACCENT), "%s", message.text.c_str());
                 explain(message.details.c_str());
             }
 
-            // On the right, the name of the model, and this library and its author. In a narrow window, only what
-            // fits of them. The space for what is on the left is that of long numbers, so that they do not
-            // blink when the numbers change.
-            const char* model = frame.m->names;  // the first name is the model's
-            const char* library = "mujoco_stage v" MUJOCO_STAGE_VERSION;
-            const char* author = AUTHOR;
+            // Fit the credits in the remaining space, keeping the model name and About separate.
+            const char* model = frame.m->names;
+            const char* library = "mujoco_stage";
+            const char* version = " v" MUJOCO_STAGE_VERSION;
             const char* author_version = "\u00A9 Juan Jose Quiroz Omana v" MUJOCO_STAGE_VERSION;
-            std::vector<const char*> texts;
-            const std::vector<std::vector<const char*>> options = {
-                {model, library, author}, {model, author_version}, {author_version}, {author}, {model}};
-            const char* longest = s.running ? "Running|t = 0000.000 s|RTF 0.00|Step 000 us / 2 ms|implicitfast|000 FPS"
-                                            : "Stepped by the program|t = 0000.000 s|Step 000 us / 2 ms|implicitfast|000 FPS";
-            const float spacing = ImGui::GetStyle().ItemSpacing.x;
-            const float dot = ImGui::GetFontSize();
-            const float left = std::max(ImGui::GetCursorPosX(), dot + ImGui::CalcTextSize(longest).x
-                                                                    + (s.running ? 12 : 10) * spacing);
-            const float right = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
-            float width = 0;
+            const char* options[][3] = {{model, library, AUTHOR}, {model, author_version}, {author_version}, {AUTHOR}, {model}};
+            const ImU32 muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
             for (const auto& option : options)
             {
-                texts.clear();
+                float width = 0;
                 for (const char* text : option)
-                    if (text && text[0])  // the model may have no name
-                        texts.push_back(text);
-                width = 0;
-                for (std::size_t i = 0; i < texts.size(); i++)
-                    width += ImGui::CalcTextSize(texts[i]).x
-                             + (i > 0 ? ImGui::CalcTextSize("|").x + 2 * spacing : 0);
-                if (left + width < right)
-                    break;
-            }
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - width));
-            for (std::size_t i = 0; i < texts.size(); i++)
-            {
-                if (i > 0)
-                    ImGui::TextDisabled("|");
-                ImGui::TextDisabled("%s", texts[i]);
-                if (texts[i] == model)
-                    explain("Name of the model");
-                else
+                    if (text && text[0])
+                    {
+                        width += (width > 0 ? gap : 0) + ImGui::CalcTextSize(text).x;
+                        if (text == library)
+                            width += ImGui::CalcTextSize(version).x;
+                    }
+                if (width == 0 || ImGui::GetCursorPosX() + width > right)
+                    continue;
+                ImGui::SetCursorPosX(right - width);
+                bool first = true;
+                for (const char* text : option)
                 {
-                    explain("About mujoco_stage: its version, license and libraries");
-                    if (ImGui::IsItemClicked())
-                        show_about_ = true;
+                    if (!text || !text[0])
+                        continue;
+                    if (!first)
+                        status_separator();
+                    first = false;
+                    if (text == model)
+                    {
+                        ImGui::TextUnformatted(model);
+                        explain("Name of the model");
+                    }
+                    else
+                    {
+                        if (text == library)
+                            status_field({{library, label}, {version, muted}});
+                        else
+                            ImGui::TextDisabled("%s", text);
+                        explain("About mujoco_stage: its version, license and libraries");
+                        if (ImGui::IsItemClicked())
+                            show_about_ = true;
+                    }
                 }
+                break;
             }
             ImGui::EndMenuBar();
         }
@@ -6294,14 +6528,44 @@ void MujocoGui::_update_object(const mjModel* m)
         object_ = Object();
 }
 
+// Draw behind the node so that selection and hover keep their colors, also in deep branches.
+void MujocoGui::_scene_row()
+{
+    // Siblings share a background. Search results form a flat list instead.
+    const ImGuiWindow* window = ImGui::GetCurrentWindow();
+    const int stripe = filter_[0] ? search_row_++ : window->DC.TreeDepth;
+    if (stripe % 2 == 0)
+        return;
+    const ImRect& area = window->InnerRect;
+    const float top = ImGui::GetCursorScreenPos().y - std::floor(0.5f * ImGui::GetStyle().ItemSpacing.y);
+    const float bottom = top + ImGui::GetTextLineHeightWithSpacing();
+    if (bottom > area.Min.y && top < area.Max.y)
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(area.Min.x, top), ImVec2(area.Max.x, bottom),
+                                                  ImGui::GetColorU32(ImGuiCol_TableRowBgAlt));
+}
+
+int MujocoGui::take_local_view()
+{
+    return std::exchange(local_view_, -1);
+}
+
+int MujocoGui::take_scene_eye(SceneEyeAction& action)
+{
+    action = scene_eye_action_;
+    return std::exchange(scene_eye_, -1);
+}
+
 bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, const bool& has_children,
-                            const bool& open)
+                            const bool& open, const char* root)
 {
     const mjModel* m = frame.m;
     const bool selected = type == mjOBJ_BODY ? selected_body_ == id && object_.id < 0
                                              : object_.type == type && object_.id == id;
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick
                                | ImGuiTreeNodeFlags_SpanAvailWidth;
+    // A model's guide spans its whole visible subtree, even when the base has only one joint below it.
+    if (has_children && type == mjOBJ_BODY && id > 0 && m->body_parentid[id] == 0)
+        flags |= ImGuiTreeNodeFlags_DrawLinesFull;
     if (!has_children)
         flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (open)
@@ -6315,18 +6579,33 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
     const int spaces = static_cast<int>(std::ceil((icon + 0.35f * ImGui::GetFontSize()) / ImGui::CalcTextSize(" ").x));
     const std::string label = type == mjOBJ_BODY ? body_label(m, id)
                                                  : object_label(m, static_cast<mjtObj>(type), id, object_kind(type));
+    const char* shown = scene_label(label, root);
     const ImVec2 corner = ImGui::GetCursorScreenPos();
+    _scene_row();
+    // Keep the eye outside the tree item's hit area, even when the name scrolls under it.
+    const bool eye = type == mjOBJ_BODY && id > 0;
+    const bool hidden_body = eye && is_hidden(frame.hidden_bodies, id);
+    const float height = ImGui::GetTextLineHeight();
+    const float eye_width = eye ? ICON_BUTTON_WIDTH * height : 0;
+    const ImRect area = ImGui::GetCurrentWindow()->InnerRect;
+    const float right = area.Max.x - eye_width;
+    if (eye)
+        ImGui::PushClipRect(area.Min, ImVec2(right, area.Max.y), true);
+    if (hidden_body)
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     const bool is_open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(id)), flags, "%*s%s", spaces, "",
-                                           label.c_str());
+                                           shown);
+    if (hidden_body)
+        ImGui::PopStyleColor();
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
         _select(m, type, id);
     if (selected && reveal_selection_)
     {
         // Deep in the tree, its name can be out of the panel
         ImGui::SetScrollHereY(0.5f);
-        const float end = corner.x + ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(label.c_str()).x + 2 * icon;
+        const float end = corner.x + ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(shown).x + 2 * icon;
         // The vertical scroll bar can appear in the next frame, if nodes were opened
-        const float hidden = end + ImGui::GetStyle().ScrollbarSize - ImGui::GetCurrentWindow()->InnerRect.Max.x;
+        const float hidden = end + ImGui::GetStyle().ScrollbarSize - right;
         ImGui::SetScrollX(std::max(0.0f, ImGui::GetScrollX() + hidden));
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
@@ -6335,6 +6614,8 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
                                                      : m->jnt_type[id] == mjJNT_SLIDE ? "Slide " : "Ball ";
         std::string kind = std::string(joint) + object_kind(type);
         kind[0] = static_cast<char>(std::toupper(kind[0]));
+        if (shown != label.c_str())
+            kind += "\n" + label;
         ImGui::SetTooltip("%s", kind.c_str());
     }
     draw_object_icon(ImGui::GetWindowDrawList(), m, type, id, corner + ImVec2(ImGui::GetTreeNodeToLabelSpacing(),
@@ -6451,12 +6732,71 @@ bool MujocoGui::_scene_node(const Frame& frame, const int& type, const int& id, 
         ImGui::EndPopup();
     }
     ImGui::PopID();
-    const char* kind = type != mjOBJ_BODY ? nullptr
-                       : has_free_joint(m, id) ? "free" : m->body_mocapid[id] >= 0 ? "kinematic" : nullptr;
+    const char* kind = type != mjOBJ_BODY || id == 0 ? nullptr
+                       : has_free_joint(m, id) ? "free"
+                       : m->body_mocapid[id] >= 0 ? "kinematic"
+                       : m->body_weldid[id] == 0 ? "fixed" : nullptr;
     if (kind)
     {
+        // Reserve only the space needed after a long name. Short names share a right-aligned column.
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", kind);
+        const float size = 0.85f * height;
+        const ImVec2 text = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, kind);
+        const float width = std::ceil(text.x + 0.7f * height);
+        const ImVec2 a(std::floor(std::max(ImGui::GetCursorScreenPos().x, right - 0.25f * height - width)), corner.y);
+        ImGui::Dummy(ImVec2(width, height));
+        if (ImGui::IsRectVisible(a, a + ImVec2(width, height)))
+        {
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled(a, a + ImVec2(width, height), ImGui::GetColorU32(ImGuiCol_Text, 0.09f), 0.25f * height);
+            draw->AddText(ImGui::GetFont(), size, a + (ImVec2(width, height) - text) * 0.5f,
+                          ImGui::GetColorU32(ImGuiCol_Text, selected ? 1.0f : 0.75f), kind);
+        }
+    }
+    if (eye)
+    {
+        ImGui::PopClipRect();
+        ImGui::SameLine(0, 0);
+        ImGui::Dummy(ImVec2(eye_width, height));  // scroll far enough to read the whole name and tag
+        if (corner.y + height > area.Min.y && corner.y < area.Max.y)
+        {
+            const SceneEye state = frame.scene_eyes.empty() ? SceneEye{} : frame.scene_eyes[id];
+            const bool base = m->body_parentid[id] == 0;
+            const bool branch = !base && (mujoco_stage::has_children(m, id) || state.branch);
+            ImGui::SameLine(0, 0);
+            ImGui::SetCursorScreenPos(ImVec2(right, corner.y));
+            ImGui::PushID(id);
+            const bool dimmed = hidden_body && (!state.closed() || state.isolated);
+            if (dimmed)
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            const Icon icon = state.closed() && !state.isolated ? Icon::EYE_CLOSED : Icon::EYE;
+            if (icon_button("##eye", icon, nullptr, true, state.isolated, height / ImGui::GetFrameHeight()))
+                scene_eye_ = id;
+            if (ImGui::IsItemActivated())
+            {
+                const ImGuiIO& io = ImGui::GetIO();
+                scene_eye_action_ = io.KeyAlt ? SceneEyeAction::ISOLATE
+                                  : branch && io.KeyShift ? SceneEyeAction::BRANCH : SceneEyeAction::BODY;
+            }
+            if (dimmed)
+                ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered())
+            {
+                const char* action = base ? (state.branch ? "Show this model" : "Hide this model")
+                                          : (state.body ? "Show this body" : "Hide only this body");
+                const char* shortcut = !branch ? "" : state.branch ? "\nShift + click: Show this branch"
+                                                                    : "\nShift + click: Hide this branch";
+                const char* isolate = state.isolated ? "Restore the previous view" : base ? "Isolate this model" : "Isolate this body";
+                const char* reason = state.outside_local ? "Outside Local View"
+                                   : state.outside ? "Hidden by isolation"
+                                   : state.inherited && !state.isolated ? "Hidden by a parent branch"
+                                   : hidden_body && !state.hidden() ? "Its layer is hidden"
+                                   : "Physics and cameras are unchanged.";
+                ImGui::SetTooltip("%s%s\nAlt + click: %s\n%s\nH: Hide selection    Shift+H: Isolate selection\nAlt+H: Reset Scene visibility",
+                                  action, shortcut, isolate, reason);
+            }
+            ImGui::PopID();
+        }
     }
     ImGui::PopID();
     return is_open && has_children;
@@ -6516,10 +6856,11 @@ void MujocoGui::_scene_tree(const Frame& frame)
             above.insert({mjOBJ_BODY, m->body_parentid[b]});
         }
     }
+    const char* root = nullptr;
     auto node = [&](const int& type, const int& id, const bool& has_children, const bool& open) {
         if (above.count({type, id}))
             ImGui::SetNextItemOpen(true);
-        return _scene_node(frame, type, id, has_children, open);
+        return _scene_node(frame, type, id, has_children, open, root);
     };
     auto draw_sensors = [&](const int& type, const int& id) {
         const auto list = sensors.find({type, id});
@@ -6553,6 +6894,8 @@ void MujocoGui::_scene_tree(const Frame& frame)
                                   || !c.geoms.empty() || sensors.count({mjOBJ_BODY, b}) > 0;
         if (!node(mjOBJ_BODY, b, has_children, b == 0 || m->body_parentid[b] == 0))
             return;
+        if (b > 0 && m->body_parentid[b] == 0)
+            root = mj_id2name(m, mjOBJ_BODY, b);
         draw_objects(mjOBJ_GEOM, c.geoms);
         draw_objects(mjOBJ_SITE, c.sites);
         draw_objects(mjOBJ_CAMERA, c.cameras);
@@ -6560,6 +6903,8 @@ void MujocoGui::_scene_tree(const Frame& frame)
         draw_sensors(mjOBJ_BODY, b);
         for (const int& child : c.bodies)
             draw_joint(child, m->body_jntadr[child]);
+        if (b > 0 && m->body_parentid[b] == 0)
+            root = nullptr;
         ImGui::TreePop();
     };
     draw_body(0);
@@ -6600,6 +6945,7 @@ void MujocoGui::_scene_panel(const Frame& frame)
             if (filter_[0])
             {
                 // Search: a flat list of the matching objects
+                search_row_ = 0;
                 const std::pair<int, bool> kinds[] = {
                     {mjOBJ_BODY, true}, {mjOBJ_JOINT, show_tree_joints_}, {mjOBJ_SITE, show_tree_sites_},
                     {mjOBJ_CAMERA, show_tree_cameras_}, {mjOBJ_LIGHT, show_tree_lights_},
@@ -6694,14 +7040,14 @@ void MujocoGui::_properties_panel(const Frame& frame)
         if (b > 0)
             _element_layer(frame.layers, Simulator::LAYER_ELEMENT::BODY, mj_id2name(m, mjOBJ_BODY, b));
 
-        if (ImGui::CollapsingHeader("Pose", ImGuiTreeNodeFlags_DefaultOpen))
+        if (property_header("Pose"))
             _pose_section(frame, b);
 
         if ((_was_added(m, mjOBJ_BODY, b) || _can_duplicate(m, mjOBJ_BODY, b))
-            && ImGui::CollapsingHeader("Object", ImGuiTreeNodeFlags_DefaultOpen))
+            && property_header("Object"))
             _object_section(m, b);
 
-        if (_can_set_material(m, mjOBJ_BODY, b) && ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen))
+        if (_can_set_material(m, mjOBJ_BODY, b) && property_header("Material"))
         {
             if (!(is_object(m, b) && _was_added(m, mjOBJ_BODY, b)))  // it is with its shape
                 _color_rows(m, mjOBJ_BODY, b);
@@ -6711,7 +7057,7 @@ void MujocoGui::_properties_panel(const Frame& frame)
 
         // The floor, etc., which are not selected with a click, or the shapes of a link
         if (((b == 0 && is_editor_ && m->body_geomnum[0] > 0) || (m->body_geomnum[b] > 1 && _was_added(m, mjOBJ_BODY, b)))
-            && ImGui::CollapsingHeader("Geometries", ImGuiTreeNodeFlags_DefaultOpen))
+            && property_header("Geometries"))
             for (int g = m->body_geomadr[b]; g < m->body_geomadr[b] + m->body_geomnum[b]; g++)
             {
                 ImGui::PushID(g);
@@ -6724,10 +7070,10 @@ void MujocoGui::_properties_panel(const Frame& frame)
             }
 
         for (const Harness& harness : frame.harnesses)
-            if (harness.body == b && ImGui::CollapsingHeader("Harness", ImGuiTreeNodeFlags_DefaultOpen))
+            if (harness.body == b && property_header("Harness"))
                 _harness_section(harness);
 
-        if (b > 0 && ImGui::CollapsingHeader("Trails", ImGuiTreeNodeFlags_DefaultOpen))
+        if (b > 0 && property_header("Trails"))
             _trails_section(frame, b);
 
         for (int i = 0; i < m->ncam; i++)
@@ -6741,7 +7087,7 @@ void MujocoGui::_properties_panel(const Frame& frame)
                 show_camera_window(name, open);
         }
 
-        if (ImGui::CollapsingHeader("Body", ImGuiTreeNodeFlags_DefaultOpen))
+        if (property_header("Body"))
         {
             const char* kind = b == 0 ? "world" : has_free_joint(m, b) ? "free (floating base)"
                                                 : m->body_mocapid[b] >= 0 ? "kinematic" : "fixed or jointed";
@@ -6766,7 +7112,7 @@ void MujocoGui::_properties_panel(const Frame& frame)
                 const char* name = mj_id2name(m, mjOBJ_BODY, b);
                 const bool followed = frame.cam.type == mjCAMERA_TRACKING && frame.cam.trackbodyid == b;
                 ImGui::BeginDisabled(!name);
-                if (ImGui::Button(followed ? "Stop following" : "Follow with the camera", ImVec2(-FLT_MIN, 0)))
+                if (property_button(followed ? "Stop following" : "Follow with the camera"))
                     _call([name = std::string(followed ? "" : name)](Simulator& sim) { sim.set_camera_tracking(name); });
                 ImGui::EndDisabled();
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -6887,7 +7233,7 @@ void MujocoGui::_object_properties(const Frame& frame)
         }
         if (has_single_dof(m, j))
         {
-            if (ImGui::Button("Plot", ImVec2(-FLT_MIN, 0)))
+            if (property_button("Plot"))
                 ImGui::OpenPopup("##plot");
             ImGui::SetItemTooltip("Draw the position, the velocity or the actuator force of this joint over time.\n"
                                   "Click: choose which one, for the Plots panel");
@@ -6913,7 +7259,7 @@ void MujocoGui::_object_properties(const Frame& frame)
                 row(k == 0 ? "Values" : "", "%.5g", s.sensordata[adr + k]);
             ImGui::EndTable();
         }
-        if (ImGui::Button("Plot", ImVec2(-FLT_MIN, 0)))
+        if (property_button("Plot"))
             add_plot(m, PlotSource::Kind::SENSOR, i);
         ImGui::SetItemTooltip("Draw what this sensor measures over time, in the Plots panel");
     }
@@ -6945,7 +7291,7 @@ void MujocoGui::_object_properties(const Frame& frame)
             _material_section(frame, mjOBJ_GEOM, i);
         }
         ImGui::Spacing();
-        if ((_was_added(m, mjOBJ_GEOM, i) || (_can_edit_geometry(m, i) && m->body_geomnum[m->geom_bodyid[i]] > 1)) && ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+        if ((_was_added(m, mjOBJ_GEOM, i) || (_can_edit_geometry(m, i) && m->body_geomnum[m->geom_bodyid[i]] > 1)) && property_button("Delete"))
             _remove_selection(m);
     }
 }
@@ -7033,7 +7379,7 @@ void MujocoGui::_connection_section(const Frame& frame, const int& site)
         if (_was_added(m, mjOBJ_SITE, other) && body_name && has_state)
         {
             ImGui::BeginDisabled(distance < 1e-6);
-            if (ImGui::Button("Bring the other site here", ImVec2(-FLT_MIN, 0)))
+            if (property_button("Bring the other site here"))
             {
                 SceneEdit edit;
                 edit.action = SceneEdit::Action::SET_PARENT;
@@ -7052,7 +7398,7 @@ void MujocoGui::_connection_section(const Frame& frame, const int& site)
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("It moves on its body to the point of this one, without moving the bodies");
         }
-        if (_was_added(m, mjOBJ_SITE, site) && ImGui::Button("Delete the connection", ImVec2(-FLT_MIN, 0)))
+        if (_was_added(m, mjOBJ_SITE, site) && property_button("Delete the connection"))
         {
             SceneEdit edit;
             edit.action = SceneEdit::Action::REMOVE;
@@ -7191,7 +7537,7 @@ void MujocoGui::_joint_section(const mjModel* m, const int& j)
         }
     if (!has_actuator && !is_ball)
     {
-        if (ImGui::Button("Add an actuator", ImVec2(-FLT_MIN, 0)))
+        if (property_button("Add an actuator"))
             ImGui::OpenPopup("##actuator");
         ImGui::SetItemTooltip("To move the joint with commands. Without one, it swings freely");
         if (ImGui::BeginPopup("##actuator"))
@@ -7202,7 +7548,7 @@ void MujocoGui::_joint_section(const mjModel* m, const int& j)
         }
     }
     ImGui::Spacing();
-    if (ImGui::Button("Delete the joint", ImVec2(-FLT_MIN, 0)))
+    if (property_button("Delete the joint"))
         _remove_selection(m);
     ImGui::SetItemTooltip("With its actuators and its sensors. Its body is then fixed to the one that carries it");
 }
@@ -7280,7 +7626,7 @@ void MujocoGui::_actuator_section(const mjModel* m, const int& a)
     }
     else if (name)
         ImGui::TextDisabled("Its gains cannot be changed here");
-    if (name && ImGui::Button("Delete the actuator", ImVec2(-FLT_MIN, 0)))
+    if (name && property_button("Delete the actuator"))
     {
         SceneEdit edit;
         edit.action = SceneEdit::Action::REMOVE;
@@ -7290,6 +7636,18 @@ void MujocoGui::_actuator_section(const mjModel* m, const int& a)
     }
     ImGui::PopID();
     ImGui::PopID();
+}
+
+void MujocoGui::_selection_actions(const mjModel* m, const bool& duplicate, const bool& remove)
+{
+    const float extra = ImGui::GetStyle().ItemSpacing.x + action_width("Delete");
+    const bool beside = duplicate && remove && action_width("Duplicate") + extra <= ImGui::GetContentRegionAvail().x;
+    if (duplicate && property_button("Duplicate", beside ? extra : 0))
+        _duplicate_selection(m);
+    if (beside)
+        ImGui::SameLine();
+    if (remove && property_button("Delete"))
+        _remove_selection(m);
 }
 
 /**
@@ -7381,8 +7739,7 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
             }
         }
         label("Color");
-        keep(ImGui::ColorEdit4("##color", edit.rgba, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf),
-             edit.new_color);
+        keep(material_color(edit.rgba), edit.new_color);
         if (own_mass && (edit.body == Movable::FREE || !in_world || m->body_jntnum[b] > 0))
         {
             keep(scalar_row("Mass", &edit.mass, 0.005f, "%.4g kg"), edit.new_mass);
@@ -7421,10 +7778,7 @@ void MujocoGui::_object_section(const mjModel* m, const int& b)
             draft_.changed = true;
         }
     }
-    if (_can_duplicate(m, mjOBJ_BODY, b) && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))
-        _duplicate_selection(m);
-    if (added && ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
-        _remove_selection(m);
+    _selection_actions(m, _can_duplicate(m, mjOBJ_BODY, b), added);
 }
 
 /**
@@ -7501,8 +7855,7 @@ void MujocoGui::_color_rows(const mjModel* m, const int& type, const int& id)
             ImGui::Text("Color %d", static_cast<int>(c) + 1);
         ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
         ImGui::SetNextItemWidth(-FLT_MIN);
-        const bool changed = ImGui::ColorEdit4("##color", edit.rgba,
-                                               ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
+        const bool changed = material_color(edit.rgba);
         if (colors.size() > 1)
             ImGui::SetItemTooltip("%d of the shapes of this body", static_cast<int>(geometries.size()));
         ImGui::PopID();
@@ -7641,7 +7994,7 @@ void MujocoGui::_material_section(const Frame& frame, const int& type, const int
                                  : "The relief, Metallic and Roughness are only seen in the realistic view, which this library was built "
                                    "without.");
     ImGui::PopStyleColor();
-    if (available && ImGui::Button("Realistic view", ImVec2(-FLT_MIN, 0)))
+    if (available && !frame.local_body && property_button("Realistic view"))
         _call([](Simulator& sim) { sim.set_view_mode(VIEW_MODE::REALISTIC); }, "The view mode was not changed");
 }
 
@@ -7826,7 +8179,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     // Many models have lights without a name, by which a change finds its object
     if (is_light && !name)
     {
-        if (ImGui::Button("Name it to change it", ImVec2(-FLT_MIN, 0)))
+        if (property_button("Name it to change it"))
         {
             SceneEdit edit;
             edit.action = SceneEdit::Action::RENAME;
@@ -7921,7 +8274,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     {
         // Not to the view of a camera
         ImGui::BeginDisabled(frame.cam.type == mjCAMERA_FIXED);
-        if (ImGui::Button("Align with the view", ImVec2(-FLT_MIN, 0)))
+        if (property_button("Align with the view"))
         {
             const ViewCamera camera = camera_of_view(mjv_averageCamera(frame.scn.camera, frame.scn.camera + 1), frame.cam, 1, 1);
             mju_mulPose(site_.pos, site_.quat, inverse_pos, inverse_quat, camera.pos, camera.quat);
@@ -7965,13 +8318,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
     if (!is_site)
     {
         ImGui::Spacing();
-        if (name && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))
-            _duplicate_selection(m);
-        if (added)
-        {
-            if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
-                _remove_selection(m);
-        }
+        _selection_actions(m, name != nullptr, added);
         return;
     }
 
@@ -8003,7 +8350,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
             size[k] = std::max(size[k], 1e-4);
         }
         label("Color");
-        changed |= ImGui::ColorEdit4("##color", rgba, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
+        changed |= material_color(rgba);
         if (changed)
         {
             input.new_shape = true;
@@ -8021,13 +8368,7 @@ void MujocoGui::_site_properties(const Frame& frame, const int& type, const int&
         _material_section(frame, mjOBJ_SITE, i);
     }
     ImGui::Spacing();
-    if (name && ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0)))
-        _duplicate_selection(m);
-    if (added)
-    {
-        if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
-            _remove_selection(m);
-    }
+    _selection_actions(m, name != nullptr, added);
 }
 
 /**
@@ -9219,6 +9560,7 @@ void MujocoGui::_measurement_nodes(const Frame& frame)
         if (reveal_selection_ && !selected_measurement_.empty())
             ImGui::SetNextItemOpen(true);
         const ImVec2 center = icon_center();
+        _scene_row();
         const bool is_open = ImGui::TreeNodeEx("##group", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth, "%*sMeasurements", spaces, "");
         ImGui::SetItemTooltip("The distances of the ruler (M), and of the program");
         if (ImGui::BeginPopupContextItem("##menu"))
@@ -9259,6 +9601,7 @@ void MujocoGui::_measurement_nodes(const Frame& frame)
         const ImGuiTreeNodeFlags kind = searching ? ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen
                                                   : ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(measurement.distance ? ImGuiCol_Text : ImGuiCol_TextDisabled));
+        _scene_row();
         const bool is_open = ImGui::TreeNodeEx("##node", kind | ImGuiTreeNodeFlags_SpanAvailWidth | (selected ? ImGuiTreeNodeFlags_Selected : 0),
                                                "%*s%s", spaces, "", name.c_str());
         ImGui::PopStyleColor();
@@ -9294,6 +9637,7 @@ void MujocoGui::_measurement_nodes(const Frame& frame)
                 const ImVec2 place = icon_center();
                 ImGui::PushID(id);
                 ImGui::PushStyleColor(ImGuiCol_Text, faint);
+                _scene_row();
                 ImGui::TreeNodeEx("##shortcut", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth,
                                   "%*s%s", spaces, "", body->c_str());
                 ImGui::PopStyleColor();
@@ -9369,7 +9713,7 @@ void MujocoGui::_measurement_properties(const Frame& frame, const Measurement& m
     if (ImGui::Checkbox("##shown", &enabled))
         _call([name, enabled](Simulator& sim) { sim.set_measurement_visible(name, enabled); });
     ImGui::Spacing();
-    if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+    if (property_button("Delete"))
         _call([name](Simulator& sim) { sim.remove_measurement(name); });
     ImGui::SetItemTooltip("Del. The two objects stay");
     ImGui::PopID();
@@ -9547,6 +9891,7 @@ void MujocoGui::_caption_nodes(const Frame& frame)
         if (reveal_selection_ && !selected_caption_.name.empty())
             ImGui::SetNextItemOpen(true);
         const ImVec2 corner = icon_corner();
+        _scene_row();
         const bool is_open = ImGui::TreeNodeEx("##group", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth, "%*sCallouts and texts", spaces, "");
         if (ImGui::BeginPopupContextItem("##menu"))
         {
@@ -9579,6 +9924,7 @@ void MujocoGui::_caption_nodes(const Frame& frame)
         ImGui::PushID(name.c_str());
         const ImVec2 corner = icon_corner();
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(caption.enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled));
+        _scene_row();
         ImGui::TreeNodeEx("##node", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth
                                     | (selected ? ImGuiTreeNodeFlags_Selected : 0), "%*s%s", spaces, "", name.c_str());
         ImGui::PopStyleColor();
@@ -9746,7 +10092,7 @@ void MujocoGui::_caption_properties(const Frame& frame, const Caption& caption)
         if (caption.has_own_colors)
         {
             label("");
-            if (ImGui::Button("Colors of the style", ImVec2(-FLT_MIN, 0)))
+            if (property_button("Colors of the style"))
                 _call([name = id.name](Simulator& sim) { sim.reset_callout_colors(name); });
             ImGui::SetItemTooltip("The line and the text have those of the style again");
         }
@@ -9762,7 +10108,7 @@ void MujocoGui::_caption_properties(const Frame& frame, const Caption& caption)
     if (ImGui::Checkbox("##shown", &enabled))
         _show_caption(id, enabled);
     ImGui::Spacing();
-    if (ImGui::Button("Delete", ImVec2(-FLT_MIN, 0)))
+    if (property_button("Delete"))
         _remove_caption(id);
     ImGui::SetItemTooltip(id.is_callout ? "Del. The object stays" : "Del");
     ImGui::PopID();
@@ -9955,7 +10301,7 @@ bool MujocoGui::_pose_fields(const int& type, const int& id, const mjtNum p[3], 
         ImGui::SetTooltip("Euler XYZ: rotations about the world X, then Y, then Z axes (roll, pitch, yaw)");
     if (editable)
     {
-        if (ImGui::Button("Move to origin", ImVec2(-FLT_MIN, 0)))
+        if (property_button("Move to origin"))
         {
             moved = true;
             mju_zero3(new_pos);
@@ -10336,10 +10682,42 @@ void MujocoGui::_visualization_panel(const Frame& frame)
         ImGui::SeparatorText("Rendering");
         checkboxes("##rendering", {VIEW_OPTION::SHADOWS, VIEW_OPTION::REFLECTIONS, VIEW_OPTION::SKYBOX, VIEW_OPTION::HAZE,
                                    VIEW_OPTION::FOG});
-        checkbox("Preview light and floor", frame.preview_environment, VIEW_OPTION::PREVIEW_ENVIRONMENT);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("A light, a floor and a background for the models that do not have them, as most files\n"
-                              "of robots. They are only drawn: they are not saved, and nothing collides with them.");
+        checkbox("Preview light", frame.preview_environment, VIEW_OPTION::PREVIEW_ENVIRONMENT);
+        ImGui::SetItemTooltip("Add preview lighting and a background where needed.");
+        {
+            using Floor = Simulator::FLOOR_MODE;
+            const Floor active = frame.floor;
+            const bool realistic = frame.view_mode == Simulator::VIEW_MODE::REALISTIC;
+            const float width = ImGui::CalcTextSize("MuJoCo").x + 2 * ImGui::GetStyle().FramePadding.x;
+            const float available = ImGui::GetContentRegionAvail().x;
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Floor");
+            if (available >= ImGui::CalcTextSize("Floor").x + ImGui::GetStyle().ItemSpacing.x + 3 * width)
+                ImGui::SameLine();
+            ImGui::BeginDisabled(frame.local_body || realistic);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+            auto segment = [&](Floor floor, const char* label, const char* tip) {
+                if (floor != Floor::MUJOCO)
+                    ImGui::SameLine(0, 0);
+                if (active == floor)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+                if (ImGui::Button(label, ImVec2(width, 0)) && floor != active)
+                {
+                    std::lock_guard<std::mutex> lock(requests_mutex_);
+                    requests_.floor = floor;
+                }
+                if (active == floor)
+                    ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("%s", frame.local_body ? "Local View always uses Grid."
+                                            : realistic ? "Realistic uses its own environment." : tip);
+            };
+            segment(Floor::MUJOCO, "MuJoCo", "Show the model floor or preview tiles if it has none.");
+            segment(Floor::GRID, "Grid", "A metric grid at z = 0. Physics is unchanged.");
+            segment(Floor::OFF, "Off", "Hide the preview floor. Keep the model floor.");
+            ImGui::PopStyleVar();
+            ImGui::EndDisabled();
+        }
 
         ElementValues headlight = read_headlight(frame.m->vis);
         float intensity = headlight_intensity(headlight);
@@ -10783,7 +11161,8 @@ void MujocoGui::_layer_row(const mjModel* m, const LayerList& list, const LayerE
     ImGui::GetWindowDrawList()->AddText(position + ImVec2(5.5f * ImGui::GetFontSize(), 0),
                                         visible && element.shown ? ImGui::GetColorU32(ImGuiCol_Text) : disabled, label.c_str());
     if (!element.shown)
-        ImGui::SetItemTooltip("It is hidden on its own (Visualization panel).\nDrag it to another layer, or right click");
+        ImGui::SetItemTooltip("It is hidden in %s.\nDrag it to another layer, or right click",
+                              element.type == Simulator::LAYER_ELEMENT::BODY ? "Scene" : "Visualization");
     else
         ImGui::SetItemTooltip("Drag it to another layer, or right click");
     if (ImGui::BeginDragDropSource())
@@ -10868,6 +11247,13 @@ void MujocoGui::_element_layer(const LayerList& list, const Simulator::LAYER_ELE
             hidden_but_collides();
         else
             ImGui::TextDisabled("Its layer is hidden");
+    }
+    else if (type == Simulator::LAYER_ELEMENT::BODY && !element->shown)
+    {
+        if (element->collides)
+            hidden_but_collides();
+        else
+            ImGui::TextDisabled("Hidden in Scene");
     }
     ImGui::Spacing();
 }
@@ -11765,7 +12151,7 @@ void MujocoGui::_unread_messages()
     std::string text = errors > 0 ? count_of(errors, "error") : "";
     if (warnings > 0)
         text += (errors > 0 ? ", " : "") + count_of(warnings, "warning");
-    ImGui::TextDisabled("|");
+    status_separator();
     ImGui::TextColored(message_color(errors > 0 ? MESSAGE::FAILURE : MESSAGE::WARNING), "%s", text.c_str());
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Click to open the Messages panel");
@@ -11906,17 +12292,45 @@ void MujocoGui::_library_panel(const Frame& frame)
             ImGui::EndChild();
             ImGui::SameLine();
         }
-        const float details_width = with_details ? 17 * em + ImGui::GetStyle().ItemSpacing.x : 0;
+        const float details_width = with_details ? 14 * em + ImGui::GetStyle().ItemSpacing.x : 0;
         if (ImGui::BeginChild("##objects", ImVec2(ImGui::GetContentRegionAvail().x - details_width, 0)))
         {
+            const float button = ImGui::CalcTextSize("Original").x + 2 * ImGui::GetStyle().FramePadding.x;
+            const float space = 2 * button + ImGui::GetStyle().ItemSpacing.x;
             if (!with_categories)
             {
-                ImGui::SetNextItemWidth(std::min(11 * em, 0.5f * ImGui::GetContentRegionAvail().x));
+                const float width_left = ImGui::GetContentRegionAvail().x - space - 5 * em - ImGui::GetStyle().ItemSpacing.x;
+                ImGui::SetNextItemWidth(width_left >= 6 * em ? std::min(11 * em, width_left) : -1);
                 _library_places(true);
-                ImGui::SameLine();
+                if (width_left >= 6 * em)
+                    ImGui::SameLine();
             }
-            ImGui::SetNextItemWidth(std::min(18 * em, ImGui::GetContentRegionAvail().x));
+            const float available = ImGui::GetContentRegionAvail().x;
+            const bool beside = available >= space + 5 * em;
+            ImGui::SetNextItemWidth(std::min(18 * em, beside ? available - space : available));
             ImGui::InputTextWithHint("##search", "Search", library_search_, sizeof(library_search_));
+            if (beside)
+                ImGui::SameLine();
+
+            // Two adjoining buttons, with the background in use highlighted.
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+            for (const bool studio : {true, false})
+            {
+                if (!studio)
+                    ImGui::SameLine(0, 0);
+                const bool selected = library_studio_ == studio;
+                if (selected)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+                if (ImGui::Button(studio ? "Studio" : "Original", ImVec2(button, 0)))
+                    library_studio_ = studio;
+                if (selected)
+                    ImGui::PopStyleColor();
+                ImGui::SetItemTooltip("%s", studio ? "Show thumbnails on a grey studio background"
+                                                   : "Use the original picture or the preview floor and light");
+            }
+            ImGui::PopStyleVar();
+            if (frame.thumbnails)
+                frame.thumbnails->set_studio(library_studio_);
             if (ImGui::BeginChild("##grid"))
                 _library_grid(frame, !with_details);
             ImGui::EndChild();
@@ -12216,12 +12630,16 @@ void MujocoGui::_library_grid(const Frame& frame, const bool& with_tooltips)
         const bool hovered = ImGui::IsItemHovered();
         if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
             _add_library_item(frame.cam, item);
-        if (with_tooltips && ImGui::BeginItemTooltip())
+        const float text_width = name_height > 0 ? ImGui::CalcTextSize(item.label.c_str()).x : 0;
+        if ((with_tooltips || name_height == 0 || text_width > image_size.x) && ImGui::BeginItemTooltip())
         {
             ImGui::PushTextWrapPos(24 * em);
             ImGui::TextUnformatted(item.label.c_str());
-            ImGui::TextDisabled("%s", item.description.c_str());
-            ImGui::TextDisabled("Double-click to add it, or drag it to the 3D view");
+            if (with_tooltips)
+            {
+                ImGui::TextDisabled("%s", item.description.c_str());
+                ImGui::TextDisabled("Double-click to add it, or drag it to the 3D view");
+            }
             ImGui::PopTextWrapPos();
             ImGui::EndTooltip();
         }
@@ -12230,20 +12648,20 @@ void MujocoGui::_library_grid(const Frame& frame, const bool& with_tooltips)
 
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const float rounding = style.FrameRounding;
-        if (item.object == library_selection_ || hovered)
-            draw->AddRectFilled(corner, corner + cell,
-                                ImGui::GetColorU32(item.object == library_selection_ ? ImGuiCol_Header : ImGuiCol_FrameBgHovered),
-                                rounding);
+        const bool selected = item.object == library_selection_;
+        const ImGuiCol background = selected ? ImGuiCol_Header : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg;
+        draw->AddRectFilled(corner, corner + cell, ImGui::GetColorU32(background), rounding + padding);
+        if (selected)
+            draw->AddRect(corner, corner + cell, ImGui::GetColorU32(color(ACCENT)), rounding + padding, content_scale_);
         const ImVec2 image = corner + ImVec2(padding, padding);
         const auto rendered = library_images_.find(item.object);
         if (rendered != library_images_.end() && rendered->second.texture)
             draw->AddImageRounded(static_cast<ImTextureID>(rendered->second.texture), image, image + image_size, ImVec2(0, 0), ImVec2(1, 1),
                                   IM_COL32_WHITE, rounding);
         else
-            draw->AddRectFilled(image, image + image_size, ImGui::GetColorU32(ImGuiCol_FrameBg), rounding);
+            draw->AddRectFilled(image, image + image_size, ImGui::GetColorU32(ImGuiCol_WindowBg), rounding);
         if (name_height == 0)
             continue;
-        const float text_width = ImGui::CalcTextSize(item.label.c_str()).x;
         const float text_x = image.x + std::max(0.0f, 0.5f * (image_size.x - text_width));
         const ImVec2 text(text_x, image.y + image_size.y + padding);
         ImGui::RenderTextEllipsis(draw, text, ImVec2(image.x + image_size.x, text.y + line), image.x + image_size.x,
@@ -12301,14 +12719,15 @@ void MujocoGui::_library_details(const Frame& frame)
                                    [this](const LibraryItem& i) { return i.object == library_selection_; });
     if (item == library_.end())
     {
-        ImGui::TextDisabled("Select an object to see what it is,");
-        ImGui::TextDisabled("double-click it to add it, or");
-        ImGui::TextDisabled("drag it to the 3D view");
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("Select an object to see what it is, double-click it to add it, or drag it to the 3D view");
+        ImGui::PopTextWrapPos();
         return;
     }
     // The button is always seen: the text can be longer than the panel
     if (ImGui::BeginChild("##text", ImVec2(0, -ImGui::GetFrameHeightWithSpacing())))
     {
+        ImGui::PushTextWrapPos(0);
         ImGui::TextUnformatted(item->label.c_str());
         const bool is_model = !item->folder.empty() || item->robot;
         if (item->robot)
@@ -12321,20 +12740,20 @@ void MujocoGui::_library_details(const Frame& frame)
         else if (item->files.size() > 1)
         {
             // The model or a variant
+            const std::string variant = std::filesystem::path(library_variant_).filename().string();
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::BeginCombo("##variant", std::filesystem::path(library_variant_).filename().string().c_str()))
+            if (ImGui::BeginCombo("##variant", variant.c_str()))
             {
                 for (const std::string& file : item->files)
                     if (ImGui::Selectable(std::filesystem::path(file).filename().string().c_str(), file == library_variant_))
                         library_variant_ = file;
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip("The variants of this model");
+            ImGui::SetItemTooltip("The variants of this model\n%s", variant.c_str());
         }
         else
             ImGui::TextDisabled("%s", std::filesystem::path(item->object).filename().string().c_str());
         ImGui::Spacing();
-        ImGui::PushTextWrapPos(0);
         if (is_model)
         {
             if (frame.thumbnails)

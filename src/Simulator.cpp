@@ -942,6 +942,18 @@ public:
 
     // The light, floor and background of VIEW_OPTION::PREVIEW_ENVIRONMENT, with viewer_mutex_
     PreviewEnvironment preview_;
+    std::optional<FLOOR_MODE> floor_mode_;  // explicit choice, with viewer_mutex_
+    std::optional<FLOOR_MODE> editor_floor_;  // chosen in the editor, which keeps it in file_history_
+    FLOOR_MODE _floor_mode() const
+    {
+        if (floor_mode_)
+            return *floor_mode_;
+        if (editor_enabled_)
+            return editor_floor_.value_or(_suitable_floor());
+        return preview_view_ ? FLOOR_MODE::MUJOCO : FLOOR_MODE::OFF;
+    }
+    // In the editor, a model is seen with its own floor, as in the other programs, and with a grid if it has none
+    FLOOR_MODE _suitable_floor() const { return m_ && has_floor(m_) ? FLOOR_MODE::MUJOCO : FLOOR_MODE::GRID; }
     // What is only drawn to edit a scene. It is shown in the editor, unless set_view_option() chose something else
     struct EditorOption
     {
@@ -970,6 +982,15 @@ public:
 
     Layers layers_;  // before the particles, which read them
     BodyLayers body_layers_;
+    struct LocalView
+    {
+        int body;
+        mjvCamera camera;
+        std::string tracked;
+        SceneEyes eyes;
+    };
+    std::optional<LocalView> local_view_;
+    SceneEyes scene_eyes_;  // temporary, only in the viewer (viewer_mutex_)
     bool sensor_layer_added_ = false;  // by _update_sensor_layer(), not by the program
     bool measurement_layer_added_ = false;  // by add_measurement(), the same
     SeenModel seen_model_;  // of the viewer thread
@@ -1370,7 +1391,11 @@ public:
         harnesses_.clear();
         external_wrenches_.clear();
         if (!same_model)
+        {
+            local_view_.reset();
+            scene_eyes_.clear();
             _load_body_layers(compiled.texts);
+        }
         {
             std::lock_guard<std::mutex> lock(centers_of_mass_mutex_);
             centers_of_mass_.clear();
@@ -2043,6 +2068,42 @@ public:
             _set_named_state(m_, d_, attached_state);
         }
         _apply_visual_settings();
+        // Follow the surviving bodies, not the ids that a new object might now have.
+        if (!scene_eyes_.empty())
+        {
+            SceneEyes eyes(m_->nbody), saved;
+            int local = 0;
+            if (local_view_ && !local_view_->eyes.empty())
+                saved.resize(m_->nbody);
+            for (int b = 1; b < m_->nbody; b++)
+            {
+                const char* name = mj_id2name(m_, mjOBJ_BODY, b);
+                if (!name || scene.was_removed(mjOBJ_BODY, name))
+                    continue;
+                const auto renamed = scene.renamed_bodies_.find(name);
+                const char* before = renamed == scene.renamed_bodies_.end() ? name : renamed->second.c_str();
+                const int old = mj_name2id(previous.model, mjOBJ_BODY, before);
+                if (old > 0)
+                {
+                    eyes[b] = scene_eyes_[old];
+                    if (local_view_ && old == local_view_->body)
+                        local = b;
+                    if (!saved.empty())
+                        saved[b] = local_view_->eyes[old];
+                }
+            }
+            if (local_view_)
+            {
+                if (!saved.empty())
+                    update_scene_eyes(m_, saved);
+                local_view_->eyes = std::move(saved);
+                local_view_->body = local;
+            }
+            update_scene_eyes(m_, eyes, local);
+            scene_eyes_ = std::move(eyes);
+            if (local_view_ && !local)
+                _leave_local_view();
+        }
         // The body ids can change: stop dragging any body
         mjv_defaultPerturb(&pert_);
         mju_zero(d_->xfrc_applied, 6 * m_->nbody);
@@ -2294,33 +2355,38 @@ public:
                 preview_.make_textures(con_);
             }
             preview_.update(m_);
-            for (const auto& [new_name, old_name] : scene.renamed_bodies_)
-                if (camera_tracking_body_ == old_name)
+            auto follow_camera = [&](mjvCamera& camera, std::string& tracked) {
+                for (const auto& [new_name, old_name] : scene.renamed_bodies_)
+                    if (tracked == old_name)
+                    {
+                        tracked = new_name;
+                        break;
+                    }
+                const int body_id = tracked.empty()
+                                    ? -1 : mj_name2id(m_, mjOBJ_BODY, tracked.c_str());
+                if (camera.type == mjCAMERA_TRACKING)
                 {
-                    camera_tracking_body_ = new_name;
-                    break;
+                    if (body_id >= 0)
+                        camera.trackbodyid = body_id;
+                    else
+                    {
+                        camera.type = mjCAMERA_FREE;
+                        camera.trackbodyid = -1;
+                        tracked.clear();
+                    }
                 }
-            const int body_id = camera_tracking_body_.empty()
-                                ? -1 : mj_name2id(m_, mjOBJ_BODY, camera_tracking_body_.c_str());
-            if (cam_.type == mjCAMERA_TRACKING)
-            {
-                if (body_id >= 0)
-                    cam_.trackbodyid = body_id;
-                else
+                else if (camera.type == mjCAMERA_FIXED)
                 {
-                    cam_.type = mjCAMERA_FREE;
-                    cam_.trackbodyid = -1;
-                    camera_tracking_body_.clear();
+                    // A camera of the model, chosen in the GUI. If it was removed, the view is free again:
+                    // MuJoCo exits the program when it draws from a camera that does not exist.
+                    camera.fixedcamid = new_id(mjOBJ_CAMERA, m_->ncam, old_camera_names, camera.fixedcamid);
+                    if (camera.fixedcamid < 0)
+                        camera.type = mjCAMERA_FREE;
                 }
-            }
-            else if (cam_.type == mjCAMERA_FIXED)
-            {
-                // A camera of the model, chosen in the GUI. If it was removed, the view is free again:
-                // MuJoCo exits the program when it draws from a camera that does not exist.
-                cam_.fixedcamid = new_id(mjOBJ_CAMERA, m_->ncam, old_camera_names, cam_.fixedcamid);
-                if (cam_.fixedcamid < 0)
-                    cam_.type = mjCAMERA_FREE;
-            }
+            };
+            follow_camera(cam_, camera_tracking_body_);
+            if (local_view_)
+                follow_camera(local_view_->camera, local_view_->tracked);
             if (gui_)
                 gui_->update_body_ids([&](const int& body) {
                     return new_id(mjOBJ_BODY, m_->nbody, old_body_names, body);
@@ -3327,7 +3393,10 @@ public:
             std::lock_guard<std::mutex> viewer_lock(viewer_mutex_);
             MujocoGui* gui = gui_enabled_ ? gui_.get() : nullptr;
             _move_view();
-            const mjvOption view_options = view_mode_options(view_mode_, _with_objects(opt_));
+            const bool local = local_view_.has_value();
+            const FLOOR_MODE floor = local ? FLOOR_MODE::GRID : _floor_mode();
+            const VIEW_MODE mode = local && view_mode_ == VIEW_MODE::REALISTIC ? VIEW_MODE::NORMAL : view_mode_;
+            const mjvOption view_options = view_mode_options(mode, _with_objects(opt_));
             double simulation_time;
             int model_geoms = 0;  // of the scene: those after them are drawn by this class
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
@@ -3338,7 +3407,16 @@ public:
             std::vector<CenterOfMassMarker> centers_of_mass;
             std::vector<SupportPolygonMarker> support_polygons;
             ParticleSnapshot particles;
-            const HiddenBodies hidden = _hidden_bodies();
+            // Keep the same background for the whole frame, even if / is pressed in begin_frame.
+            const bool grid = floor == FLOOR_MODE::GRID && mode != VIEW_MODE::REALISTIC
+                              && !scn_.flags[mjRND_DEPTH] && !scn_.flags[mjRND_SEGMENT];
+            const bool tiles = floor == FLOOR_MODE::MUJOCO && mode != VIEW_MODE::COLLISION && mode != VIEW_MODE::REALISTIC;
+            HiddenBodies hidden = _hidden_bodies();
+            if (local && grid)
+            {
+                hidden.resize(m_->nbody);
+                hidden[0] = true;  // the floor and other geometries attached directly to the world
+            }
             std::map<mjtObj, std::vector<char>> hidden_carried;  // cameras, lights and sensors
             for (const mjtObj& type : CARRIED_TYPES)
                 hidden_carried[type] = _hidden_carried(type);
@@ -3365,7 +3443,7 @@ public:
                         scn_.geoms[scn_.ngeom++] = geom;
                     }
                 fit_near_plane(scn_, cam_, has_environment(m_));
-                apply_view_mode(view_mode_, m_, d_, options, scn_);
+                apply_view_mode(mode, m_, d_, options, scn_);
                 remove_hidden_bodies(m_, d_, options, hidden, scn_);
                 bool any_hidden = !hidden.empty();
                 remove_hidden_rays(m_, hidden, hidden_sites, scn_);
@@ -3388,16 +3466,24 @@ public:
                                  [](const mjvGeom& geom) { return geom.category == mjCAT_DECOR; });
 #endif
                 // COLLISION shows only what collides, and REALISTIC has its own light
-                if (view_mode_ != VIEW_MODE::REALISTIC)
-                    preview_.draw(m_, scn_, con_, preview_view_, view_mode_ != VIEW_MODE::COLLISION,
-                                  options.flags[mjVIS_TEXTURE] != 0);
+                if (mode != VIEW_MODE::REALISTIC)
+                    preview_.draw(m_, scn_, con_, preview_view_, tiles, options.flags[mjVIS_TEXTURE] != 0);
+                if (grid && !local && !preview_.needs_floor())
+                {
+                    // Only replace a world plane coincident with the grid. Keep platforms, walls and terrain.
+                    auto ground = [this](const mjvGeom& geom) {
+                        return geom.type == mjGEOM_PLANE && geom.objtype == mjOBJ_GEOM && geom.objid >= 0
+                               && m_->geom_bodyid[geom.objid] == 0 && geom.mat[8] > 0.999999f && std::abs(geom.pos[2]) < 1e-6f;
+                    };
+                    scn_.ngeom = static_cast<int>(std::remove_if(scn_.geoms, scn_.geoms + scn_.ngeom, ground) - scn_.geoms);
+                }
                 model_geoms = scn_.ngeom;
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
                 mjvOption shot_options = _with_objects(opt_);
                 shot_options.flags[mjVIS_COM] = 0;
                 if (capture.filament)
                     shot = filament_->take_shot(d_, shot_options, cam_);
-                if (view_mode_ == VIEW_MODE::REALISTIC && _wants_realistic_view(!capture.screenshots.empty()))
+                if (mode == VIEW_MODE::REALISTIC && _wants_realistic_view(!capture.screenshots.empty()))
                 {
                     view_shot = filament_->take_shot(d_, shot_options, cam_);
                     if (view_shot)
@@ -3483,10 +3569,18 @@ public:
                     view_bottom_ = static_cast<float>(rect.bottom)/window_height;
                 }
 #ifdef MUJOCO_STAGE_HAS_FILAMENT
-                if (view_mode_ == VIEW_MODE::REALISTIC)
+                if (mode == VIEW_MODE::REALISTIC)
                     _draw_realistic_view(rect, std::move(view_shot), screenshot_of_window ? &capture : nullptr);
                 else
 #endif
+                if (grid)
+                {
+                    const mjtByte sky = std::exchange(scn_.flags[mjRND_SKYBOX], 0);
+                    mjr_render(rect, &scn_, &con_);
+                    scn_.flags[mjRND_SKYBOX] = sky;
+                    draw_floor_grid(scn_, rect, pixel_scale_);
+                }
+                else
                     mjr_render(rect, &scn_, &con_);
                 _draw_polylines(polylines);
                 draw_support_polygons(scn_, support_polygons);
@@ -3517,11 +3611,22 @@ public:
                                              _gui_effects(particles_.lasers()), _gui_annotations(particles_.pens()), _gui_annotations(particles_.arrows()), _gui_annotations(particles_.texts()),
                                              _gui_captions(),
                                              _gui_zones(), _gui_annotations(particles_.ghosts()),
-                                             _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(), _is_recording(),
+                                             _gui_annotations(particles_.clouds()), _gui_measurements(particles), _gui_layers(),
+                                             _local_body(), scene_eyes_, hidden, _is_recording(),
                                              capture_busy_ && capture.screenshots.empty(), !capture.screenshots.empty(),
-                                             view_mode_, preview_view_, preview_view_ && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, move_guide_view_, move_guide, large_tools_,
+                                             mode, floor, preview_view_, (tiles || grid) && preview_.needs_floor(), world_axes_, cameras_view_, lights_view_, sensors_view_, joints_view_, move_guide_view_, move_guide, large_tools_,
                                              _gui_replay(), image_renderer_ == RENDERER::FILAMENT, camera_renderers_,
                                              thumbnails_.get()});
+                SceneEyeAction action;
+                if (const int b = gui->take_scene_eye(action); b >= 0 && b < m_->nbody)
+                    toggle_scene_eye(m_, scene_eyes_, b, action, _local_body());
+                if (const int b = gui->take_local_view(); b >= 0 && b < m_->nbody)
+                {
+                    if (local_view_)
+                        _leave_local_view();
+                    else if (b && !_enter_local_view(b))
+                        gui->show_message("Local View", "The selected branch is hidden by Layers.", false);
+                }
                 // A click in the 3D view selects the body under the cursor, in the scene as drawn
                 MujocoGui::Pick pick;
                 if (gui->take_pick(pick))
@@ -4487,9 +4592,75 @@ public:
         return trajectories;
     }
 
-    // The bodies in hidden layers, or nothing if there is none. What is in the world itself (e.g., the floor) is always shown. The caller
-    // must hold viewer_mutex_, or be the main thread.
+    // The viewer lock is held. Local eyes are temporary, even when the user resets them with Alt+H. From another Local View, the view
+    // to restore is still the one before both. Returns false, without changes, if the layers hide the whole branch.
+    bool _enter_local_view(int body)
+    {
+        SceneEyes eyes(m_->nbody);
+        update_scene_eyes(m_, eyes, body);
+        HiddenBodies hidden = _hidden_by_layers();
+        apply_scene_visibility(m_, eyes, hidden);
+        std::unique_ptr<ScenePoses> poses;
+        mjtNum forward[3] = {0, 0, 0};  // where the camera of the model looks, if the view is that of one
+        {
+            std::lock_guard<std::mutex> lock(physics_mutex_);
+            poses = std::make_unique<ScenePoses>(m_, d_);
+            if (cam_.type == mjCAMERA_FIXED)
+                for (int k = 0; k < 3; k++)
+                    forward[k] = -d_->cam_xmat[9*cam_.fixedcamid + 3*k + 2];
+        }
+        FitTarget target;
+        if (!find_fit_target(m_, *poses, mjOBJ_BODY, body, opt_.geomgroup, hidden, target, true))
+            return false;
+
+        if (local_view_)
+            local_view_->body = body;
+        else
+            local_view_ = LocalView{body, cam_, camera_tracking_body_, std::move(scene_eyes_)};
+        scene_eyes_ = std::move(eyes);
+        view_transition_.reset();
+        if (cam_.type == mjCAMERA_FIXED)
+        {
+            cam_.azimuth = mju_atan2(forward[1], forward[0])*180/mjPI;
+            cam_.elevation = std::asin(std::clamp<double>(forward[2], -1, 1))*180/mjPI;
+        }
+        cam_.type = mjCAMERA_FREE;
+        cam_.trackbodyid = cam_.fixedcamid = -1;
+        camera_tracking_body_.clear();
+        mju_copy3(cam_.lookat, target.center);
+        cam_.distance = fit_distance(target.points, cam_, target.center, m_->vis.global.fovy, view_aspect_ratio_);
+        return true;
+    }
+
+    void _leave_local_view()
+    {
+        view_transition_.reset();
+        cam_ = local_view_->camera;
+        camera_tracking_body_ = std::move(local_view_->tracked);
+        scene_eyes_ = std::move(local_view_->eyes);
+        local_view_.reset();
+    }
+
+    int _local_body() const { return local_view_ ? local_view_->body : 0; }
+
+    // The caller holds viewer_mutex_
+    void _check_scene_eye(const int& body, const std::string& function) const
+    {
+        if (body == 0)
+            throw std::invalid_argument(interface_->error_msg_layout_ + function + ". The world has no eye.");
+        if (!scene_eyes_.empty() && scene_eyes_[body].outside_local)
+            throw std::runtime_error(interface_->error_msg_layout_ + function + ". The body is out of the Local View.");
+    }
+
+    // The viewer and fit_view use the same mask. The caller holds viewer_mutex_.
     HiddenBodies _hidden_bodies() const
+    {
+        HiddenBodies hidden = _hidden_by_layers();
+        apply_scene_visibility(m_, scene_eyes_, hidden);
+        return hidden;
+    }
+
+    HiddenBodies _hidden_by_layers() const
     {
         const std::map<std::string, bool> layers = layers_.all();
         if (!m_ || std::all_of(layers.begin(), layers.end(), [](const auto& layer) { return layer.second; }))
@@ -4683,15 +4854,16 @@ public:
         mjvCamera start;
         mjv_defaultCamera(&start);
         mjv_defaultFreeCamera(m_, &start);
-        if ((cam_.orthographic != 0) != (start.orthographic != 0))
-            view.orthographic = cam_.orthographic != 0;
-        view.followed_body = camera_tracking_body_;
+        const mjvCamera& camera = local_view_ ? local_view_->camera : cam_;
+        if ((camera.orthographic != 0) != (start.orthographic != 0))
+            view.orthographic = camera.orthographic != 0;
+        view.followed_body = local_view_ ? local_view_->tracked : camera_tracking_body_;
         const auto camera_of = [](const mjvCamera& c) {
             return SavedView::Camera{{c.lookat[0], c.lookat[1], c.lookat[2]}, c.distance, c.azimuth, c.elevation};
         };
-        if (!same_camera(camera_of(cam_), camera_of(start)) && !same_camera(camera_of(cam_), camera_of(first_camera_)))
-            view.camera = camera_of(cam_);
-        if (const char* name = cam_.type == mjCAMERA_FIXED ? mj_id2name(m_, mjOBJ_CAMERA, cam_.fixedcamid) : nullptr)
+        if (!same_camera(camera_of(camera), camera_of(start)) && !same_camera(camera_of(camera), camera_of(first_camera_)))
+            view.camera = camera_of(camera);
+        if (const char* name = camera.type == mjCAMERA_FIXED ? mj_id2name(m_, mjOBJ_CAMERA, camera.fixedcamid) : nullptr)
             view.model_camera = name;
         return view;
     }
@@ -4954,7 +5126,7 @@ public:
     }
 
     // Everything that is in the layers. The caller must hold viewer_mutex_ or physics_mutex_, or be the main thread.
-    std::vector<LayerElement> _layer_elements()
+    std::vector<LayerElement> _layer_elements(const bool& for_gui = false)
     {
         std::vector<LayerElement> elements;
         if (m_)
@@ -4967,6 +5139,8 @@ public:
                 if (const char* name = mj_id2name(m_, mjOBJ_BODY, b))
                 {
                     LayerElement& element = elements.emplace_back(LayerElement{LAYER_ELEMENT::BODY, name, layers[b], true});
+                    if (for_gui && !scene_eyes_.empty())
+                        element.shown = !scene_eyes_[b].hidden();
                     element.collides = collide[b];
                     element.listed = m_->body_parentid[b] == 0 || given.count(name) > 0;
                 }
@@ -5012,7 +5186,7 @@ public:
     {
         if (!gui_->panel(PANEL::LAYERS) && !(gui_->panel(PANEL::PROPERTIES) && (gui_->selected_body() > 0 || gui_->has_selected_element())))
             return {};
-        return {layers_.all(), _layer_elements()};
+        return {layers_.all(), _layer_elements(true)};
     }
 
     // The arrows, the texts, the zones, the ghosts or the point clouds
@@ -7214,6 +7388,19 @@ public:
                 {
                     std::cerr << "mujoco_stage: " << e.what() << std::endl;
                     gui_->show_message(call.error, e.what(), true);
+                }
+            }
+            if (requests.floor)
+            {
+                interface_->set_floor_mode(*requests.floor);
+                if (editor_enabled_)
+                {
+                    std::lock_guard<std::mutex> lock(viewer_mutex_);
+                    // To choose the one that suits the model is to go back to choosing it for each model
+                    editor_floor_ = std::exchange(floor_mode_, std::nullopt);
+                    if (editor_floor_ == _suitable_floor())
+                        editor_floor_.reset();
+                    file_history_.set_floor(editor_floor_);
                 }
             }
             for (const std::string& tip : gui_->take_seen_tips())
@@ -11386,6 +11573,29 @@ Simulator::VIEW_MODE Simulator::get_view_mode() const
 }
 
 /**
+ * @brief Choose the floor of the window independently of the preview light, also before load_model().
+ * @param mode See FLOOR_MODE. Until a floor is chosen, the editor uses MUJOCO with the models that have one and GRID with
+ *        the others, and the other programs follow PREVIEW_ENVIRONMENT (MUJOCO if on, OFF otherwise).
+ *
+ * The choice survives a change of model. It is not written to the model or to the editor preferences.
+ * Local View temporarily uses GRID. REALISTIC has its own environment outside Local View.
+ */
+void Simulator::set_floor_mode(const FLOOR_MODE& mode)
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->floor_mode_ = mode;
+}
+
+/**
+ * @brief The choice for the normal view, including a change made in the GUI, even during Local View.
+ */
+Simulator::FLOOR_MODE Simulator::get_floor_mode() const
+{
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return impl_->_floor_mode();
+}
+
+/**
  * @brief Show or hide something in the window, as the checkboxes of the Visualization panel of the GUI
  * @param option See VIEW_OPTION.
  * @param flag true to show it.
@@ -11617,8 +11827,10 @@ void Simulator::fit_view(const std::string& name, const double& transition_time,
     mjtNum forward[3] = {0, 0, 0};  // and where it looks
     std::unique_ptr<ScenePoses> poses;
     std::vector<mjtNum> subtree_com;
+    HiddenBodies hidden;
     {
         std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+        hidden = impl_->_hidden_bodies();
         std::copy(impl_->opt_.geomgroup, impl_->opt_.geomgroup + mjNGROUP, geomgroup);
         if (impl_->cam_.type == mjCAMERA_FIXED)
             fixed_camera = impl_->cam_.fixedcamid;
@@ -11633,7 +11845,7 @@ void Simulator::fit_view(const std::string& name, const double& transition_time,
                 forward[k] = -impl_->d_->cam_xmat[9*fixed_camera + 3*k + 2];
     }
     FitTarget target;
-    if (!find_fit_target(m, *poses, found, id, geomgroup, impl_->_hidden_bodies(), target))
+    if (!find_fit_target(m, *poses, found, id, geomgroup, hidden, target))
     {
         // Only a floor: as the view starts
         mjvCamera start;
@@ -11689,6 +11901,138 @@ std::string Simulator::get_camera_tracking() const
 {
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
     return impl_->cam_.type == mjCAMERA_TRACKING ? impl_->camera_tracking_body_ : "";
+}
+
+/**
+ * @brief Hide a body in the window, or show it again, as its eye in the Scene panel of the GUI
+ * @param bodyname The body. That of a base (a body in the world, e.g., that of a robot) is the whole model.
+ * @param flag false to hide it
+ * @param with_children With all that hangs from it, as Shift + click. Otherwise, only the body.
+ *
+ * It only changes what the window shows: the body still collides, the cameras of the model see it, and it is not saved. Nor does it
+ * change its layer (see set_layer_visible()), so a body is seen if its eye, those of the branches that it hangs from and its layer
+ * are open. A body and its branch have an eye each, so show it as it was hidden.
+ * edit_scene() keeps the eyes, and load_model() opens them.
+ *
+ * Example usage:
+ * @code
+ * sim.set_body_visible("forearm", false);        // only that link
+ * sim.set_body_visible("forearm", false, true);  // and the hand that it carries
+ * @endcode
+ * @throws std::invalid_argument If it is the world
+ * @throws std::runtime_error If the body does not exist, or it is out of the Local View (see set_local_view())
+ */
+void Simulator::set_body_visible(const std::string& bodyname, const bool& flag, const bool& with_children)
+{
+    _check_model();
+    const int body = impl_->_get_body_handle(bodyname);
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->_check_scene_eye(body, "set_body_visible");
+    set_scene_eye(impl_->m_, impl_->scene_eyes_, body, with_children, !flag, impl_->_local_body());
+}
+
+/**
+ * @brief Whether the window shows a body: nothing hides it, neither its eye, those of the branches that it hangs from, its layer,
+ *        another isolated body nor the Local View
+ * @throws std::runtime_error If the body does not exist
+ */
+bool Simulator::is_body_visible(const std::string& bodyname) const
+{
+    _check_model();
+    const int body = impl_->_get_body_handle(bodyname);
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    return !is_hidden(impl_->_hidden_bodies(), body);
+}
+
+/**
+ * @brief Open all the eyes of the Scene panel and end the isolation, as Alt + H. The hidden layers stay hidden, and the Local View goes on.
+ * @throws std::runtime_error If no model is loaded
+ */
+void Simulator::show_all_bodies()
+{
+    _check_model();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    toggle_scene_eye(impl_->m_, impl_->scene_eyes_, 0, SceneEyeAction::SHOW_ALL, impl_->_local_body());
+}
+
+/**
+ * @brief Show only a body in the window, as Alt + click on its eye or Shift + H
+ * @param bodyname The body. That of a base is the whole model, and a link is shown alone. An empty name ends the isolation, and
+ *        the other bodies are seen as before.
+ *
+ * The body is shown even if its eye is closed, but not if its layer is hidden. The world (e.g., the floor) is still seen.
+ * @throws std::invalid_argument If it is the world
+ * @throws std::runtime_error If the body does not exist, or it is out of the Local View
+ */
+void Simulator::set_isolated_body(const std::string& bodyname)
+{
+    _check_model();
+    const int body = bodyname.empty() ? 0 : impl_->_get_body_handle(bodyname);
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (!bodyname.empty())
+        impl_->_check_scene_eye(body, "set_isolated_body");
+    isolate_scene_eye(impl_->m_, impl_->scene_eyes_, body, impl_->_local_body());
+}
+
+/**
+ * @brief The body that is isolated, also from the GUI, or an empty name
+ * @throws std::runtime_error If no model is loaded
+ */
+std::string Simulator::get_isolated_body() const
+{
+    _check_model();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    const SceneEyes& eyes = impl_->scene_eyes_;
+    const auto eye = std::find_if(eyes.begin(), eyes.end(), [](const SceneEye& e) { return e.isolated; });
+    const char* name = eye != eyes.end() ? mj_id2name(impl_->m_, mjOBJ_BODY, static_cast<int>(eye - eyes.begin())) : nullptr;
+    return name ? name : "";
+}
+
+/**
+ * @brief Work on a part of the scene: show only a body and what hangs from it, over the grid, with the camera in front of it, as
+ *        View > Local View of the GUI (/)
+ * @param bodyname The body, or an empty name to leave the Local View. The camera and the eyes of the Scene panel are then those
+ *        from before it.
+ *
+ * All the eyes of the branch start open, and can be used in it (see set_body_visible()). The hidden layers stay hidden. If the view is
+ * REALISTIC, it is NORMAL until the end of the Local View. load_model() ends it, and edit_scene() too if it removes the body.
+ *
+ * Example usage:
+ * @code
+ * sim.set_local_view("gripper");
+ * sim.save_screenshot("gripper.png", CAPTURE_AREA::VIEW_3D);
+ * sim.set_local_view("");
+ * @endcode
+ * @throws std::invalid_argument If it is the world
+ * @throws std::runtime_error If the body does not exist, or its layer and those of all that hangs from it are hidden
+ */
+void Simulator::set_local_view(const std::string& bodyname)
+{
+    _check_model();
+    const int body = bodyname.empty() ? 0 : impl_->_get_body_handle(bodyname);
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    if (bodyname.empty())
+    {
+        if (impl_->local_view_)
+            impl_->_leave_local_view();
+        return;
+    }
+    if (body == 0)
+        throw std::invalid_argument(error_msg_layout_ + "set_local_view. The world cannot be shown alone.");
+    if (!impl_->_enter_local_view(body))
+        throw std::runtime_error(error_msg_layout_ + "set_local_view. The layers hide \"" + bodyname + "\" and all that hangs from it.");
+}
+
+/**
+ * @brief The body of the Local View, also from the GUI, or an empty name
+ * @throws std::runtime_error If no model is loaded
+ */
+std::string Simulator::get_local_view() const
+{
+    _check_model();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    const char* name = impl_->local_view_ ? mj_id2name(impl_->m_, mjOBJ_BODY, impl_->local_view_->body) : nullptr;
+    return name ? name : "";
 }
 
 /**
@@ -17107,8 +17451,8 @@ void Simulator::set_editor_enabled(const bool& flag)
 {
     if (flag)
         set_gui_enabled(true);
-    impl_->editor_enabled_ = flag;
     std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->editor_enabled_ = flag;
     for (Impl::EditorOption* option : {&impl_->preview_view_, &impl_->world_axes_, &impl_->cameras_view_, &impl_->lights_view_,
                                        &impl_->sensors_view_, &impl_->move_guide_view_})
         if (!option->chosen)
@@ -17285,6 +17629,9 @@ std::vector<std::string> Simulator::get_library_robots() const
 void Simulator::set_file_history(const std::string& file)
 {
     impl_->file_history_.set_file(file);
+    const std::optional<FLOOR_MODE> floor = impl_->file_history_.floor();
+    std::lock_guard<std::mutex> lock(impl_->viewer_mutex_);
+    impl_->editor_floor_ = floor;
 }
 
 /**
