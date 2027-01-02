@@ -68,6 +68,10 @@ The documentation of each class and method, with all its details, is at
 | `set_camera_tracking(body)` / `get_camera_tracking()` | Make the view follow a body (empty name: free view) / the body it follows |
 | `set_view_camera(name)` / `get_view_camera()` | Look from a camera of the model (empty name: free view) / that camera |
 | `set_orthographic_view(flag)` / `is_orthographic_view()` | Draw the window with an orthographic projection, instead of in perspective |
+| `set_body_visible(body, flag, with_children)` / `is_body_visible(body)` / `show_all_bodies()` | Hide a body in the window or show it again, as its eye in the Scene panel / whether the window shows it / open all the eyes |
+| `set_isolated_body(body)` / `get_isolated_body()` | Show only a robot, an object or a link (empty name: the others too) / the one that is isolated |
+| `set_local_view(body)` / `get_local_view()` | Show only a body and what hangs from it, seen from near (empty name: go back to the view from before) / that body |
+| `set_floor_mode(mode)` / `get_floor_mode()` | The [floor of the window](visualization.md#models-without-a-light-or-a-floor): that of the model (`MUJOCO`), a metric grid (`GRID`) or no preview floor (`OFF`) |
 | `add_reference_frame(name, length, width, opacity, label)` / `remove_reference_frame(name)` | Create or remove a frame that is only drawn (no XML needed) |
 | `set_reference_frame_pose(name, x)` / `get_reference_frame_pose(name)` | Pose of a reference frame as a unit dual quaternion |
 | `add_trajectory(name, points, rgba, line_width)` | Draw a line through fixed points (pure quaternions, in the world) |

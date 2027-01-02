@@ -730,6 +730,14 @@ public:
     std::string get_view_camera() const;
     void set_orthographic_view(const bool& flag);  // instead of in perspective
     bool is_orthographic_view() const;
+    // What it shows of the scene, as the eyes of the Scene panel. They do not change the layers, the collisions nor the images of the cameras
+    void set_body_visible(const std::string& bodyname, const bool& flag, const bool& with_children = false);
+    bool is_body_visible(const std::string& bodyname) const;
+    void show_all_bodies();
+    void set_isolated_body(const std::string& bodyname);  // empty: none
+    std::string get_isolated_body() const;
+    void set_local_view(const std::string& bodyname);  // only a body and what hangs from it, seen from near. Empty: the whole scene again
+    std::string get_local_view() const;
     // Shadows and reflections of the window, as the checkboxes of the GUI. Turning them off makes the
     // rendering faster, e.g. without a GPU. They can be set before load_model().
     void set_shadows_enabled(const bool& flag);

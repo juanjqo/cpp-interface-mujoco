@@ -184,7 +184,7 @@ if needed. `OFF` keeps only the model floor. The choice survives loading another
 normal view choice even while Local View temporarily shows Grid. Calling the setter leaves editor preferences
 and XML unchanged. Realistic uses its own environment outside Local View.
 
-The editor starts with Grid unless another floor was chosen in the GUI. Outside the editor, until you choose
+Unless a floor was chosen, the editor uses `MUJOCO` with the models that have a floor, and `GRID` with the others. Outside the editor, until you choose
 a floor, the preview floor follows `PREVIEW_ENVIRONMENT`. After a choice, that option controls the preview
 light and background independently of the floor.
 

@@ -128,6 +128,8 @@ set(TESTS
     layers_panel_in_window
     body_layers
     scene_eyes
+    body_visibility
+    local_view_in_window
     body_layers_in_file
     drawings_in_file
     view_in_file
@@ -425,6 +427,7 @@ set_tests_properties(
     flames_in_window
     layers_in_window
     layers_panel_in_window
+    local_view_in_window
     body_layers_in_window
     center_of_mass_in_window
     orthographic_view_in_window

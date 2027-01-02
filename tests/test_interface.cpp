@@ -38,6 +38,7 @@ ffmpeg (it is skipped without it).
 #include "LibraryFolder.h"  // internal: the models of a folder
 #include "Messages.h"  // internal: the log of the messages
 #include "LayerEdit.h"  // internal: the changes of the Layers panel
+#include "FileHistory.h"  // internal: what the editor remembers
 #include "BodyLayers.h"  // internal: temporary eyes of the Scene panel and the mask of the viewer
 #include "SensorWires.h"  // internal: how the sensors are drawn
 #include "JointWires.h"  // internal: how the joints are drawn
@@ -11496,6 +11497,92 @@ static void scene_eyes()
     mj_deleteSpec(spec);
 }
 
+// The same with the functions of the API
+static void body_visibility()
+{
+    Simulator sim(HEADLESS);
+    CHECK_THROWS(std::runtime_error, sim.set_body_visible("box", false));  // no model
+    sim.load_model(scene_with_bodies().build());
+    auto seen = [&](const std::vector<std::string>& names) {
+        for (const std::string name : {"r_base", "r_arm", "r_hand", "box"})
+            if (sim.is_body_visible(name) != (std::find(names.begin(), names.end(), name) != names.end()))
+                return false;
+        return true;
+    };
+    CHECK(seen({"r_base", "r_arm", "r_hand", "box"}));
+    CHECK_THROWS(std::runtime_error, sim.set_body_visible("none", false));
+    CHECK_THROWS(std::invalid_argument, sim.set_body_visible("world", false));
+    CHECK_THROWS(std::invalid_argument, sim.set_isolated_body("world"));
+    CHECK_THROWS(std::invalid_argument, sim.set_local_view("world"));
+    CHECK_THROWS(std::runtime_error, sim.is_body_visible("none"));
+
+    // It is not a toggle. A base hides its model, and a link only itself, unless its children are asked too
+    for (int i = 0; i < 2; i++)
+    {
+        sim.set_body_visible("r_arm", false);
+        CHECK(seen({"r_base", "r_hand", "box"}));
+    }
+    sim.set_body_visible("r_base", false);
+    CHECK(seen({"box"}));
+    sim.set_body_visible("r_base", true);
+    sim.set_body_visible("r_arm", true);
+    sim.set_body_visible("r_arm", false, true);
+    CHECK(seen({"r_base", "box"}));
+    sim.set_layer(LAYER::BODY, "box", "hidden");
+    sim.set_layer_visible("hidden", false);
+    sim.show_all_bodies();
+    CHECK(seen({"r_base", "r_arm", "r_hand"}));  // the layers are others
+    sim.set_layer_visible("hidden", true);
+
+    sim.set_body_visible("r_hand", false);
+    sim.set_isolated_body("r_hand");
+    CHECK(seen({"r_hand"}) && sim.get_isolated_body() == "r_hand");
+    sim.set_isolated_body("box");
+    sim.set_isolated_body("box");
+    CHECK(seen({"box"}) && sim.get_isolated_body() == "box");
+    sim.set_isolated_body("");
+    CHECK(seen({"r_base", "r_arm", "box"}) && sim.get_isolated_body().empty());
+
+    // Local View has its own eyes. It goes from a branch to another one, and then back to the first view
+    Simulator::CameraView view;
+    view.azimuth = 30;
+    view.distance = 7;
+    sim.set_camera_view(view);
+    CHECK(sim.get_local_view().empty());
+    sim.set_local_view("r_arm");
+    CHECK(seen({"r_arm", "r_hand"}) && sim.get_local_view() == "r_arm");
+    CHECK(sim.get_camera_view().distance < 7 && std::abs(sim.get_camera_view().azimuth - 30) < 1e-9);
+    CHECK_THROWS(std::runtime_error, sim.set_body_visible("box", false));
+    CHECK_THROWS(std::runtime_error, sim.set_isolated_body("box"));
+    sim.set_body_visible("r_hand", false);
+    CHECK(seen({"r_arm"}));
+    sim.show_all_bodies();
+    CHECK(seen({"r_arm", "r_hand"}));
+    sim.set_local_view("box");
+    CHECK(seen({"box"}));
+    sim.set_layer(LAYER::BODY, "r_base", "robot");
+    sim.set_layer_visible("robot", false);
+    CHECK_THROWS(std::runtime_error, sim.set_local_view("r_base"));
+    CHECK(seen({"box"}) && sim.get_local_view() == "box");  // nothing changed
+    sim.set_layer_visible("robot", true);
+    sim.edit_scene([](SceneBuilder& scene) { scene.add_box("other", 1 + 0.5*E_*(3*i_), {0.1, 0.1, 0.1}); });
+    CHECK(seen({"box"}) && !sim.is_body_visible("other"));
+    sim.set_local_view("");
+    sim.set_local_view("");
+    CHECK(seen({"r_base", "r_arm", "box"}) && sim.is_body_visible("other") && sim.get_local_view().empty());
+    CHECK(std::abs(sim.get_camera_view().distance - 7) < 1e-9);
+
+    // It ends if its body is removed
+    sim.set_local_view("other");
+    sim.edit_scene([](SceneBuilder& scene) { scene.remove("other"); });
+    CHECK(sim.get_local_view().empty() && seen({"r_base", "r_arm", "box"}));
+    CHECK(std::abs(sim.get_camera_view().distance - 7) < 1e-9);
+
+    sim.set_local_view("box");
+    sim.load_model("test_scene.xml");
+    CHECK(sim.get_local_view().empty());
+}
+
 // The layers of the bodies, which hang from others
 static void body_layers()
 {
@@ -12730,6 +12817,60 @@ static void body_layers_in_cameras()
     CHECK(same_colors(image(), all));
 }
 
+// What the window draws in Local View and with each floor
+static void local_view_in_window()
+{
+    using Floor = Simulator::FLOOR_MODE;
+    const std::filesystem::path folder = empty_folder("local_view_in_window");
+    Simulator sim(Simulator::DISPLAY::WINDOW, "test", 640, 480);
+    int count = 0;
+    auto shot = [&]() {
+        const std::filesystem::path file = folder / (std::to_string(count++) + ".png");
+        sim.save_screenshot(file.string(), CAPTURE_AREA::VIEW_3D);
+        return colors_of(file);
+    };
+    sim.set_editor_enabled(true);
+    SceneBuilder scene("scene");
+    scene.add_floor("floor");
+    scene.add_box("red", 1 + 0.5*E_*(0.2*k_), {0.2, 0.2, 0.2}, BODY::FIXED, {1, 0, 0, 1});
+    scene.add_box("blue", 1 + 0.5*E_*(0.6*i_ + 0.2*k_), {0.2, 0.2, 0.2}, BODY::FIXED, {0, 0, 1, 1});
+    sim.load_model(scene.build());
+    shot();  // the first image of a scene can have other roundings
+
+    // The editor shows the floor of the model, and only hides it if the grid is chosen
+    const auto own_floor = shot();
+    sim.set_floor_mode(Floor::MUJOCO);
+    CHECK(shot() == own_floor);
+    sim.set_floor_mode(Floor::GRID);
+    const auto grid = shot();
+    CHECK(grid != own_floor);
+    sim.set_floor_mode(Floor::MUJOCO);
+    CHECK(shot() == own_floor);
+
+    // Whether there are pixels where red or blue is much more than the other colors
+    auto has = [](const std::vector<unsigned char>& rgb, const int& color) {
+        for (std::size_t i = 0; i + 2 < rgb.size(); i += 3)
+            if (rgb[i + color] > 60 && rgb[i + color] > 3*rgb[i + 1] && rgb[i + color] > 3*rgb[i + 2 - color])
+                return true;
+        return false;
+    };
+    sim.set_view_option(Simulator::VIEW_OPTION::WORLD_AXES, false);  // one is red
+    const auto before = shot();
+    CHECK(has(before, 0) && has(before, 2));
+    sim.set_body_visible("blue", false);
+    CHECK(!has(shot(), 2));
+    sim.show_all_bodies();
+    CHECK(shot() == before);
+    sim.set_local_view("blue");
+    const auto local = shot();
+    CHECK(!has(local, 0) && has(local, 2));
+    CHECK(sim.get_floor_mode() == Floor::MUJOCO);
+    sim.set_local_view("");
+    shot();  // as the first one of a scene, when the camera moves
+    CHECK(shot() == before);
+    std::filesystem::remove_all(folder);
+}
+
 static void body_layers_in_window()
 {
     using MODE = Simulator::VIEW_MODE;
@@ -13859,6 +14000,15 @@ static void preview_environment()
     sim.set_view_option(Simulator::VIEW_OPTION::PREVIEW_ENVIRONMENT, true);
     CHECK(sim.get_floor_mode() == Floor::MUJOCO);
     sim.set_editor_enabled(true);
+    CHECK(sim.get_floor_mode() == Floor::GRID);
+    // The editor shows the floor of the model, if it has one
+    SceneBuilder without_floor("scene");
+    without_floor.add_box("box", DQ(1), {0.1, 0.1, 0.1});
+    sim.load_model(without_floor.build());
+    CHECK(sim.get_floor_mode() == Floor::GRID);
+    sim.edit_scene([](SceneBuilder& scene) { scene.add_floor("floor"); });
+    CHECK(sim.get_floor_mode() == Floor::MUJOCO);
+    sim.edit_scene([](SceneBuilder& scene) { scene.remove("floor"); });
     CHECK(sim.get_floor_mode() == Floor::GRID);
     sim.set_floor_mode(Floor::OFF);
     sim.load_model(scene_with_bodies().build());
@@ -16244,6 +16394,23 @@ static void recent_files()
     second.set_file_history(history);
     CHECK(second.get_recent_files().empty());
     CHECK(second.get_favorite_folders().size() == 1);
+
+    // The floor of the editor: the one that suits each model, until one is chosen
+    using Floor = Simulator::FLOOR_MODE;
+    FileHistory writer;
+    writer.set_file(history);
+    CHECK(!writer.floor());
+    for (const std::optional<Floor> floor : {std::optional(Floor::GRID), std::optional(Floor::MUJOCO), std::optional(Floor::OFF), std::optional<Floor>()})
+    {
+        writer.set_floor(floor);
+        FileHistory reader;
+        reader.set_file(history);
+        CHECK(reader.floor() == floor);
+        Simulator editor(HEADLESS);
+        editor.set_editor_enabled(true);
+        editor.set_file_history(history);
+        CHECK(editor.get_floor_mode() == floor.value_or(Floor::GRID));
+    }
 
     // At most 12, and a file that cannot be written is not an error
     for (int i = 0; i < 15; i++)
@@ -18789,6 +18956,8 @@ int main(int argc, char** argv)
         {"layers_in_window", layers_in_window},
         {"body_layers", body_layers},
         {"scene_eyes", scene_eyes},
+        {"body_visibility", body_visibility},
+        {"local_view_in_window", local_view_in_window},
         {"body_layers_in_file", body_layers_in_file},
         {"drawings_in_file", drawings_in_file},
         {"view_in_file", view_in_file},

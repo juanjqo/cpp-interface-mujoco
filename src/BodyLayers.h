@@ -163,6 +163,28 @@ inline void update_scene_eyes(const mjModel* m, SceneEyes& eyes, int local = 0)
         eyes.clear();
 }
 
+// Close or open the eye of a body, or that of its branch. A base only has that of its model.
+inline void set_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, const bool& branch, const bool& closed, int local = 0)
+{
+    if (eyes.empty())
+        eyes.resize(m->nbody);
+    SceneEye& eye = eyes[body];
+    if (closed)
+        eye.isolated = false;
+    (branch || m->body_parentid[body] == 0 ? eye.branch : eye.body) = closed;
+    update_scene_eyes(m, eyes, local);
+}
+
+// Isolate a body, or none if it is 0. The other eyes stay as they are.
+inline void isolate_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, int local = 0)
+{
+    if (eyes.empty())
+        eyes.resize(m->nbody);
+    for (int b = 1; b < m->nbody; b++)
+        eyes[b].isolated = b == body;
+    update_scene_eyes(m, eyes, local);
+}
+
 enum class SceneEyeAction { BODY, BRANCH, ISOLATE, HIDE, SHOW_ALL };
 
 inline void toggle_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body, const SceneEyeAction& action, int local = 0)
@@ -184,19 +206,13 @@ inline void toggle_scene_eye(const mjModel* m, SceneEyes& eyes, const int& body,
         return;
     if (action == SceneEyeAction::ISOLATE)
     {
-        const bool isolate = !eye.isolated;
-        for (SceneEye& other : eyes)
-            other.isolated = false;
-        eye.isolated = isolate;
+        isolate_scene_eye(m, eyes, eye.isolated ? 0 : body, local);
+        return;
     }
-    else
-    {
-        // H hides the selection even if its eye was already closed. A click toggles it.
-        eye.isolated = false;
-        bool& closed = (action == SceneEyeAction::BRANCH || m->body_parentid[body] == 0) ? eye.branch : eye.body;
-        closed = action == SceneEyeAction::HIDE || !closed;
-    }
-    update_scene_eyes(m, eyes, local);
+    // H hides the selection even if its eye was already closed. A click toggles it.
+    eye.isolated = false;
+    const bool branch = action == SceneEyeAction::BRANCH || m->body_parentid[body] == 0;
+    set_scene_eye(m, eyes, body, branch, action == SceneEyeAction::HIDE || !(branch ? eye.branch : eye.body), local);
 }
 
 inline void apply_scene_visibility(const mjModel* m, const SceneEyes& eyes, HiddenBodies& hidden)

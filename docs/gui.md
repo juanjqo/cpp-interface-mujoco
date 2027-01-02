@@ -484,6 +484,16 @@ You can move the camera and use the eyes within the branch. Press **/** again or
 3D view to restore the previous camera and eyes, even if the selection has changed. Changes to the model
 and its layers are kept.
 
+A program can do the same:
+
+```cpp
+sim.set_body_visible("forearm", false);        // only that link. With a base, the whole model
+sim.set_body_visible("forearm", false, true);  // and all that hangs from it
+sim.set_isolated_body("robot_base");           // only that robot. "": the others too
+sim.show_all_bodies();                         // opens all the eyes
+sim.set_local_view("gripper");                 // "": back to the view from before
+```
+
 Layer changes can be undone and redone (Ctrl+Z, Ctrl+Shift+Z). Those of the bodies, the cameras, the lights and the sensors are saved with the scene. The changes that the
 program makes cannot be undone.
 
@@ -545,6 +555,9 @@ window does the same as the function in each frame.
 | Zones | `set_zone_visible()` |
 | Ghosts | `set_ghost_visible()` |
 | Point clouds | `set_point_cloud_visible()` |
+| Eyes of the Scene panel, H, Shift + H, Alt + H | `set_body_visible()`, `set_isolated_body()`, `show_all_bodies()` |
+| View > Local View (/) | `set_local_view()` |
+| Visualization > Floor | `set_floor_mode()` |
 | Layers panel | `set_layer()`, `set_layer_visible()`, `add_layer()`, `remove_layer()` |
 | Camera menu, mouse, navigation gizmo and its buttons | `set_camera_view()`, `fit_view()`, `set_camera_tracking()`, `set_view_camera()`, `set_orthographic_view()` |
 | Visualization panel, view modes | `set_headlight_intensity()`, `set_view_option()`, `set_view_frames()`, `set_view_labels()`, `set_view_group()`, `set_view_mode()` |
@@ -653,10 +666,12 @@ The [layers](#layers), the [callouts and texts](#callouts-and-texts), the [measu
 saved too, and a simulation that loads the file shows them: see [what is saved](visualization.md#what-is-saved-with-the-scene). Any program that uses MuJoCo can open the
 file: it ignores them. If only the view changed, the window does not ask to save it.
 
-In **Visualization > Rendering**, choose a **Floor**. The editor remembers this choice separately from the XML.
+The editor shows the floor of the model, or a grid if it has none. To see another one, choose a **Floor** in
+**Visualization > Rendering**. The editor remembers this choice separately from the XML, also for the other models, until you
+choose the one that the model would have anyway.
 
 - **MuJoCo** keeps the model floor or adds preview tiles when the model has no plane or height field.
-- **Grid** (the editor default) draws a metric grid at z = 0 against a gray background. It replaces horizontal,
+- **Grid** draws a metric grid at z = 0 against a gray background. It replaces horizontal,
   upward-facing world planes at that height in the view. Walls, raised platforms and terrain remain visible.
 - **Off** removes the preview floor and keeps the model floor.
 

@@ -22,6 +22,7 @@ const std::string LIBRARY = "library ";
 const std::string TIP = "tip ";
 const std::string PLUGIN = "plugin ";
 const std::string MUJOCO_FLOOR = "floor mujoco";
+const std::string GRID_FLOOR = "floor grid";
 const std::string NO_FLOOR = "floor off";
 const std::string NO_ASSISTANT = "assistant off";  // all the line
 }  // namespace
@@ -147,7 +148,7 @@ std::set<std::string> FileHistory::tips() const
     return tips_;
 }
 
-void FileHistory::set_floor(Floor floor)
+void FileHistory::set_floor(const std::optional<Floor>& floor)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     _read();
@@ -157,7 +158,7 @@ void FileHistory::set_floor(Floor floor)
     _write();
 }
 
-FileHistory::Floor FileHistory::floor() const
+std::optional<FileHistory::Floor> FileHistory::floor() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     return floor_;
@@ -194,7 +195,7 @@ void FileHistory::_read()
     favorites_.clear();
     library_.clear();
     tips_.clear();
-    floor_ = Floor::GRID;
+    floor_.reset();
     assistant_ = true;
     for (std::string line; std::getline(in, line);)
     {
@@ -210,6 +211,8 @@ void FileHistory::_read()
             tips_.insert(line.substr(TIP.size()));
         else if (line == MUJOCO_FLOOR)
             floor_ = Floor::MUJOCO;
+        else if (line == GRID_FLOOR)
+            floor_ = Floor::GRID;
         else if (line == NO_FLOOR)
             floor_ = Floor::OFF;
         else if (line == NO_ASSISTANT)
@@ -237,8 +240,8 @@ void FileHistory::_write() const
         out << LIBRARY << folder << "\n";
     for (const std::string& tip : tips_)
         out << TIP << tip << "\n";
-    if (floor_ != Floor::GRID)
-        out << (floor_ == Floor::MUJOCO ? MUJOCO_FLOOR : NO_FLOOR) << "\n";
+    if (floor_)
+        out << (floor_ == Floor::MUJOCO ? MUJOCO_FLOOR : floor_ == Floor::GRID ? GRID_FLOOR : NO_FLOOR) << "\n";
     if (!assistant_)
         out << NO_ASSISTANT << "\n";
     out.close();
